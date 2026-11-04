@@ -21,3 +21,25 @@ server/_tmp_video_sources/
 server/ffmpeg
 server/ffmpeg.zip
 Архив/
+
+# Sensitive credentials
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+**/client_secret.json
+**/.telegram_api_credentials
+*.pem
+*.key
+*credentials*.json
+
+# Local environments
+.venv/
+.venv_*/
+venv/
+__pycache__/
+.pytest_cache/
+
+# Local backups
+backups/
