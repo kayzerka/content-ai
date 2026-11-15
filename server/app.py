@@ -9,6 +9,8 @@ from fastapi import Request,  FastAPI, Request, UploadFile, File, Form
 from routes.safety_calendar_api import router as safety_calendar_router
 from routes.funnels_api import router as funnels_router
 from routes.courses_api import router as courses_router
+from routes.horary_api import router as horary_router, start_horary, stop_horary
+from routes.horary_workspace import router as horary_workspace_router
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse, PlainTextResponse
 import sqlite3
@@ -48,6 +50,17 @@ app.include_router(safety_calendar_router)
 app.include_router(funnels_router)
 app.include_router(telegram_safe_router)
 app.include_router(courses_router)
+app.include_router(horary_router)
+app.include_router(horary_workspace_router)
+
+@app.on_event("startup")
+async def _horary_startup():
+    await start_horary(app)
+
+
+@app.on_event("shutdown")
+async def _horary_shutdown():
+    await stop_horary(app)
 
 MODEL_PATH = "/Volumes/B/Regresolog/content_ai/models/model.gguf"
 DB_PATH = os.getenv("CONTENT_AI_DB_PATH", os.path.join(os.getcwd(), "data", "content.db"))
