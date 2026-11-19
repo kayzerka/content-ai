@@ -1,0 +1,113 @@
+from pathlib import Path
+"""Local Telegram polling bridge for the existing course webhook."""
+
+import os
+import json
+import time
+
+import requests
+
+
+def run():
+    from crm_warm_group_intake_v1 import process_group_update
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).with_name(".env"))
+    token = os.getenv("CLIENT_TELEGRAM_BOT_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError("CLIENT_TELEGRAM_BOT_TOKEN не налаштовано")
+
+    base = os.getenv(
+        "TELEGRAM_LOCAL_API_URL",
+        "http://127.0.0.1:8081",
+    ).rstrip("/")
+
+    api = f"{base}/bot{token}"
+    offset_file = Path(__file__).with_name(".telegram_local_offset")
+    offset = (
+        int(offset_file.read_text(encoding="utf-8").strip())
+        if offset_file.exists()
+        else None
+    )
+
+    print("[telegram-local] polling bridge ready", flush=True)
+
+    while True:
+        try:
+            params = {"timeout": 25}
+            if os.getenv("CRM_WARM_GROUP_CHAT_ID", "").strip():
+                params["allowed_updates"] = json.dumps(["message","edited_message","callback_query","my_chat_member","chat_member","chat_join_request"])
+            if offset is not None:
+                params["offset"] = offset
+
+            response = requests.get(
+                f"{api}/getUpdates",
+                params=params,
+                timeout=35,
+            )
+            response.raise_for_status()
+            result = response.json()
+
+            if not result.get("ok"):
+                raise RuntimeError("Telegram getUpdates returned an error")
+
+            for update in result.get("result", []):
+                update_id = update["update_id"]
+
+                intake = process_group_update(update)
+                if intake.get("handled") and "chat_member" in update:
+                    offset = update_id + 1
+                    offset_file.write_text(str(offset), encoding="utf-8")
+                    print("[telegram-local] CRM warm group:", intake, flush=True)
+                    continue
+
+                forwarded = requests.post(
+                    "http://127.0.0.1:8000/api/telegram/funnel/webhook",
+                    json=update,
+                    headers={
+                        "X-CRM-Webhook-Secret":
+                            os.getenv(
+                                "CRM_TELEGRAM_WEBHOOK_SECRET", ""
+                            ).strip()
+                    },
+                    timeout=120,
+                )
+                forwarded.raise_for_status()
+
+                payload = forwarded.json()
+                if payload.get("ok") is False:
+                    print(
+                        "[telegram-local] rejected:",
+                        "update_id=", update_id,
+                        "type=", ",".join(
+                            k for k in update
+                            if k != "update_id"
+                        ),
+                        "reason=", str(payload.get("error") or "unknown")[:120],
+                        flush=True,
+                    )
+                    if payload.get("error") == "chat_id missing":
+                        offset = update_id + 1
+                        offset_file.write_text(str(offset), encoding="utf-8")
+                        continue
+                    raise RuntimeError(
+                        "Локальний обробник відхилив Telegram update"
+                    )
+
+                offset = update_id + 1
+                offset_file.write_text(str(offset), encoding="utf-8")
+
+        except KeyboardInterrupt:
+            print("[telegram-local] stopped", flush=True)
+            return
+        except Exception as exc:
+            print(
+                "[telegram-local] error:",
+                type(exc).__name__,
+                str(exc)[:250],
+                flush=True,
+            )
+            time.sleep(5)
+
+
+if __name__ == "__main__":
+    run()

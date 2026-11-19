@@ -640,17 +640,64 @@ def answer_callback_query(callback_id: str, text: str = ""):
         print("[telegram callback answer error]", e)
 
 
+
+# CRM_GROWTH_V41_OFFSET_STORAGE
+def _crm_internal_offset_path():
+    from pathlib import Path
+    return Path(__file__).resolve().parent / "data" / "crm_internal_telegram_offset.txt"
+
+
+def _crm_internal_offset_read():
+    path = _crm_internal_offset_path()
+    if not path.exists():
+        return 0
+    value = path.read_text(encoding="utf-8").strip()
+    if not value.isdigit():
+        raise RuntimeError("invalid_internal_telegram_offset")
+    return int(value)
+
+
+def _crm_internal_offset_write(value):
+    import os
+    path = _crm_internal_offset_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(str(value), encoding="utf-8")
+    os.replace(temp, path)
+
+
 def process_telegram_callbacks_once():
     t = token()
     if not t:
         return {"ok": False, "error": "missing_token"}
 
-    r = requests.get(f"https://api.telegram.org/bot{t}/getUpdates", timeout=20)
+    # CRM_GROWTH_V41_OFFSET
+    offset = _crm_internal_offset_read()
+    r = requests.get(
+        f"https://api.telegram.org/bot{t}/getUpdates",
+        params={"offset": offset, "timeout": 10, "allowed_updates": '["callback_query"]'},
+        timeout=20,
+    )
+    r.raise_for_status()
     data = r.json()
+
+    # CRM_GROWTH_V42_DIAGNOSTICS
+    print(
+        "[growth poll] api_ok=",
+        data.get("ok"),
+        "updates=",
+        len(data.get("result", [])),
+        flush=True,
+    )
 
     processed = 0
 
+    previous_update_id = None
     for upd in data.get("result", []):
+        if previous_update_id is not None:
+            _crm_internal_offset_write(previous_update_id + 1)
+        previous_update_id = int(upd["update_id"])
+
         cb = upd.get("callback_query")
         if not cb:
             continue
@@ -661,6 +708,35 @@ def process_telegram_callbacks_once():
         data_str = cb.get("data") or ""
         msg = cb.get("message") or {}
         chat_id = str(msg.get("chat", {}).get("id") or "")
+
+        # CRM_GROWTH_V31_CALLBACK_BRIDGE
+        if isinstance(data_str, str) and data_str.startswith("gr3:"):
+            import os
+            enabled = os.getenv("CRM_GROWTH_PLANNER_ENABLED", "0") == "1"
+            expected_chat = os.getenv("CRM_GROWTH_PLANNER_CHAT_ID", "")
+            if not enabled or not expected_chat:
+                answer_callback_query(callback_id, "Growth Planner вимкнений")
+                continue
+            if chat_id != expected_chat or not (cb.get("from") or {}).get("id"):
+                answer_callback_query(callback_id, "Немає доступу")
+                continue
+            try:
+                from routes.crm_api_v1 import db_connect
+                from crm_growth_v3 import init_v3, process_callback
+                growth_db = db_connect()
+                try:
+                    init_v3(growth_db)
+                    with growth_db:
+                        process_callback(growth_db, cb, expected_chat)
+                finally:
+                    growth_db.close()
+                answer_callback_query(callback_id, "Рішення збережено")
+            except ValueError:
+                answer_callback_query(callback_id, "Недійсна або використана кнопка")
+            except Exception as exc:
+                print("[growth planner callback error]", type(exc).__name__)
+                answer_callback_query(callback_id, "Помилка обробки; перевірте журнал")
+            continue
 
         if ":" not in data_str:
             answer_callback_query(callback_id, "Невідома дія")
@@ -689,6 +765,9 @@ def process_telegram_callbacks_once():
             answer_callback_query(callback_id, "Пост скасовано")
             send_to_chat(chat_id, "❌ Пост скасовано")
 
+    if previous_update_id is not None:
+        _crm_internal_offset_write(previous_update_id + 1)
+
     return {"ok": True, "processed": processed}
 
 
@@ -706,13 +785,16 @@ def start_callback_poller_loop():
             try:
                 process_telegram_callbacks_once()
             except Exception as e:
-                print("[telegram callback poller error]", e)
+                # Exception text may contain a Telegram API URL with the bot
+                # token. Never emit provider URLs or credentials to logs.
+                print("[telegram callback poller error]", type(e).__name__)
             time.sleep(3)
 
     th = threading.Thread(target=loop, daemon=True)
     th.start()
 
-start_callback_poller_loop()
+if os.getenv("CRM_INTERNAL_TELEGRAM_POLLER_ENABLED", "0") == "1":
+    start_callback_poller_loop()
 
 # === /TELEGRAM CALLBACK AUTO POLLER V1 ===
 

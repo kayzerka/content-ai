@@ -97,7 +97,7 @@ def explanation_provider_prompt(payload: GroundedHoraryExplanationPayload, *, co
     suffix = "\n\nCURRENT AVAILABILITY FLAGS (immutable):\n" + "\n".join(f"{k}={'YES' if v else 'NO'}" for k, v in flags.items())
 
     suffix += """
-
+    
 STRICT OUTPUT CONTRACT (mandatory):
 Return exactly one JSON object satisfying the requested explanation schema.
 
@@ -155,7 +155,7 @@ Before returning JSON, silently verify:
 
     if corrective:
         suffix += """
-
+        
 CORRECTIVE RETRY — STRICT REPAIR:
 The previous response was rejected. Repair the response rather than expanding it.
 Return the same required JSON schema.

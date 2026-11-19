@@ -673,8 +673,8 @@ def analyze(
                         update={"proposition_type": recommendation.proposition_type}
                     )
         if semantic_entity_v21 is not None:
-
-
+            
+            
 
             if semantic_entity_v21.proposition_type in {"ARMED_CONTACT_BETWEEN_SIDES", "WAR_START", "WAR_END"}:
                 doctrine_resolution = (
@@ -2130,7 +2130,6 @@ def analyze(
         # HORAR_THREE_HOUSE_BRIDGE_V1
         if request.include_house_system_comparison:
             from .house_system_bridge import compare_house_systems
-            from horary_engine.question_target import StructuredQuestionTarget
             _raw = request.proposition_type or "EVENT_OCCURRENCE"
             try:
                 _kind = PropositionType(_raw)

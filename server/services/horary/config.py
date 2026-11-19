@@ -81,7 +81,15 @@ def engine_identity() -> dict[str, str]:
     SHA-256 hex digest, and LF. Hash that manifest as UTF-8. No dataset, pyc,
     mtime, source location, or unverified Git identity participates.
     """
-    root = Path(horary_engine.__file__).resolve().parent
+    from horary_engine import chart_perfection
+    engine_file = getattr(chart_perfection, "__file__", None)
+
+    if not engine_file:
+        raise RuntimeError(
+            "HORARY_ENGINE_ENTRYPOINT_FILE_UNAVAILABLE"
+        )
+
+    root = Path(engine_file).resolve().parent
     paths = sorted(root.rglob("*.py"), key=lambda path: path.relative_to(root).as_posix())
     if not paths:
         raise RuntimeError("Horar Python source unavailable for identity verification")

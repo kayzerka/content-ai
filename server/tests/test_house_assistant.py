@@ -330,3 +330,4 @@ def test_c42_military_perspective_contract(api):
 
     # The two explicit perspectives must remain distinct.
     assert germany_body != russia_body
+

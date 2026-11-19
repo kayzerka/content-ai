@@ -422,9 +422,17 @@ async def astranova_webhook(request: Request):
 
     if text.startswith("/start"):
         payload = text.replace("/start", "", 1).strip() or None
+        existing_user = _get_user(tg_user_id) or {}
+
         _upsert_user(message, payload)
-        _safe_backup_users("start")
+
         user = _get_user(tg_user_id) or {}
+
+        # не перезапускаємо onboarding якщо користувач уже почав заповнення
+        if existing_user.get("onboarding_state") and existing_user.get("onboarding_state") != "completed":
+            user["onboarding_state"] = existing_user.get("onboarding_state")
+
+        _safe_backup_users("start")
 
         if not user.get("birth_date"):
             _tg_send_message(
@@ -556,6 +564,19 @@ async def astranova_webhook(request: Request):
 
         _set_current_location(tg_user_id, text)
         _safe_backup_users("current_location_saved")
+
+        _tg_send_message(
+            chat_id,
+            "Поточне місце збережено ✅\n\n"
+            f"<b>{text}</b>\n\n"
+            "🧠 <b>Аналізую ваш персональний профіль...</b>\n\n"
+            "🌙 Астрологічні цикли\n"
+            "🔢 Нумерологічний код\n"
+            "🌀 Кармічні патерни\n"
+            "📍 Вплив місця перебування\n\n"
+            "⏳ Формую ваш календар безпеки.\n"
+            "Це може зайняти до 15 секунд."
+        )
 
         generate_and_save_reports(
             telegram_user_id=tg_user_id,

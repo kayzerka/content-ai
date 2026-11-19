@@ -571,12 +571,14 @@
   </header>
 
   <nav>
+    <a id="nav_horary" class="btn" href="/horary">🔭 Horary</a>
     <button id="nav_dashboard" class="active" onclick="showSection('dashboard')">📊 Dashboard</button>
     <button id="nav_instagram" onclick="showSection('instagram'); loadInstagram()">📸 Instagram</button>
     <button id="nav_youtube" onclick="showSection('youtube'); loadYouTube()">▶️ YouTube</button>
     <button id="nav_publish" onclick="showSection('publish')">✍️ Центр публікацій</button>
     <button id="nav_planner" onclick="showSection('planner')">📅 Планувальник (Trello+Календар)</button>
     <button id="nav_funnels" onclick="showSection('funnels'); window.renderFunnelsNativeTab && window.renderFunnelsNativeTab();">🧲 Воронки</button>
+    <button id="nav_crm" onclick="showSection('crm'); window.crmNativeLoad && window.crmNativeLoad();">👥 CRM</button>
     <button id="nav_telegram" onclick="showSection('telegram'); tgLoadChats();">🤖 Telegram Center</button>
     <button id="nav_astranova" onclick="showSection('astranova'); window.loadAstraNovaCounts && window.loadAstraNovaCounts();">✨ AstraNova</button>
     <button id="nav_courses" onclick="showSection('courses'); setTimeout(function(){ if(window.CoursesModule){ window.CoursesModule.init(); } }, 50);">📚 Courses</button>
@@ -585,6 +587,11 @@
 </nav>
 
   <main>
+    <section id="crm" aria-label="CRM клієнти">
+      <h2>👥 CRM · Клієнти</h2>
+      <p>Контакти, оплати, історія та Telegram-чернетки — у головному Content AI.</p>
+      <div id="crm_native_root" class="card"><p>Натисніть «CRM» у верхньому меню для завантаження.</p></div>
+    </section>
     <section id="dashboard" class="active">
       <h2>Головна панель</h2>
 
@@ -2108,6 +2115,7 @@ window.tgSeedDefaultChats = tgSeedDefaultChats;
 
   <script src="/static/js/telegram-groups-modal.js"></script>
 <script src="/static/js/telegram-ai-settings.js?v=1"></script>
+<script src="/static/js/horary-nav.js" defer></script>
 <script src="/static/js/instagram-reaction-settings.js?v=1"></script>
 <script src="/static/js/instagram-reaction-tab.js?v=1"></script>
 <script src="/static/js/instagram-reaction-modal.js?v=1"></script>
@@ -2208,8 +2216,9 @@ window.restoreFunnelsSeedData = restoreFunnelsSeedData;
     ФОП Дарія Побережна • Україна • regresolog.top • dariapoberezhna88@gmail.com
 </footer>
 
+  <script src="/static/js/crm-native.js?v=1"></script>
   <script src="/static/js/telegram-birthday-module.js"></script>
-  <script src="/static/js/courses.js?v=course_render_sync_v1"></script>
+  <script src="/static/js/courses.js?v=20261029_110438"></script>
   <script src="/static/js/astranova-admin.js?v=2"></script>
 </body>
 </html>

@@ -1,0 +1,153 @@
+"""Explicitly authorized Google Calendar confirmation for pending CRM bookings.
+
+This module performs no network calls on import. Never wire it to an
+unauthenticated route, an automated sales agent, or the Telegram scheduler.
+"""
+from __future__ import annotations
+
+import hashlib
+import sqlite3
+from datetime import datetime, timezone
+
+from crm_consultation_booking_v1 import BookingError, _utc, google_freebusy_adapter, normalize_slot
+
+
+def event_id_for_booking(booking_id: str) -> str:
+    # Google Calendar accepts lowercase base32hex IDs (digits 0-9, letters a-v).
+    # Hexadecimal digest is a subset; deterministic across retries.
+    return "r" + hashlib.sha256(booking_id.encode("utf-8")).hexdigest()[:48]
+
+
+def _http_status(exc) -> int | None:
+    status = getattr(getattr(exc, "resp", None), "status", None)
+    try:
+        return int(status)
+    except (ValueError, TypeError):
+        return None
+
+
+def _lookup_event(service, calendar_id: str, event_id: str):
+    try:
+        return service.events().get(calendarId=calendar_id, eventId=event_id).execute()
+    except Exception as exc:
+        if _http_status(exc) == 404:
+            return None
+        raise BookingError("calendar_event_lookup_failed") from exc
+
+
+def _validate_event(event: dict, *, event_id: str, booking_id: str, start: datetime, end: datetime):
+    if not isinstance(event, dict) or event.get("id") != event_id or event.get("status") == "cancelled":
+        raise BookingError("google_event_identity_mismatch")
+    private = (event.get("extendedProperties") or {}).get("private") or {}
+    expected_hash = hashlib.sha256(booking_id.encode("utf-8")).hexdigest()
+    if private.get("regresolog_booking_hash") != expected_hash:
+        raise BookingError("google_event_identity_mismatch")
+    try:
+        actual_start = datetime.fromisoformat(event["start"]["dateTime"].replace("Z", "+00:00"))
+        actual_end = datetime.fromisoformat(event["end"]["dateTime"].replace("Z", "+00:00"))
+    except (KeyError, ValueError, TypeError) as exc:
+        raise BookingError("google_event_time_unverified") from exc
+    if actual_start.tzinfo is None or actual_end.tzinfo is None:
+        raise BookingError("google_event_time_unverified")
+    if _utc(actual_start) != _utc(start) or _utc(actual_end) != _utc(end):
+        raise BookingError("google_event_time_mismatch")
+
+
+def confirm_google_booking(
+    connection: sqlite3.Connection,
+    *,
+    booking_id: str,
+    service,
+    calendar_id: str,
+    owner_approved: bool = False,
+    live_enabled: bool = False,
+    learning_interest_verified: bool = False,
+):
+    """Owner-only, opt-in write. Caller must commit the pending reservation first.
+
+    Uses BEGIN IMMEDIATE to serialize confirmations in this SQLite database.
+    A deterministic Google event ID and event.get() reconcile a prior remote
+    success if the local database commit failed. Google Free/Busy is rechecked
+    immediately before insert, but Google does not offer atomic slot locking:
+    an independent calendar writer may still race this operation.
+    """
+    if owner_approved is not True or live_enabled is not True:
+        raise BookingError("live_calendar_write_not_authorized")
+    if not calendar_id or not isinstance(calendar_id, str):
+        raise BookingError("calendar_id_required")
+    if not booking_id or not isinstance(booking_id, str):
+        raise BookingError("booking_id_required")
+    if connection.in_transaction:
+        raise BookingError("commit_pending_reservation_first")
+
+    event_id = event_id_for_booking(booking_id)
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        row = connection.execute("""
+            SELECT contact_id, kind, start_utc, end_utc, status, google_event_id
+            FROM crm_consultation_bookings WHERE booking_id=?
+        """, (booking_id,)).fetchone()
+        if row is None:
+            raise BookingError("booking_not_found")
+        contact_id, kind, start_utc, end_utc, status, recorded_id = row
+        if status == "cancelled":
+            raise BookingError("booking_cancelled")
+        if recorded_id and recorded_id != event_id:
+            raise BookingError("google_event_identity_mismatch")
+        if status == "confirmed":
+            if recorded_id != event_id:
+                raise BookingError("confirmed_without_matching_event")
+            connection.commit()
+            return {"booking_id": booking_id, "status": "confirmed", "google_event_id": event_id, "duplicate": True}
+        if status != "pending":
+            raise BookingError("unexpected_booking_status")
+        if kind == "bv_training_intro" and learning_interest_verified is not True:
+            raise BookingError("learning_interest_not_verified")
+
+        start, end = normalize_slot(start_utc, kind)
+        if _utc(start) != start_utc or _utc(end) != end_utc:
+            raise BookingError("booking_time_integrity_failed")
+
+        event = _lookup_event(service, calendar_id, event_id)
+        if event is None:
+            try:
+                available = google_freebusy_adapter(service, calendar_id)(start, end)
+            except Exception as exc:
+                raise BookingError("calendar_unavailable") from exc
+            if available is not True:
+                raise BookingError("calendar_busy_or_unverified")
+
+            title = ("Консультація БВ — 20 хв" if kind == "bv_training_intro"
+                     else "Консультація — 60 хв")
+            payload = {
+                "id": event_id,
+                "summary": title,
+                "visibility": "private",
+                "start": {"dateTime": start.isoformat(), "timeZone": "Europe/Berlin"},
+                "end": {"dateTime": end.isoformat(), "timeZone": "Europe/Berlin"},
+                "extendedProperties": {"private": {
+                    "regresolog_booking_hash": hashlib.sha256(booking_id.encode("utf-8")).hexdigest()
+                }},
+            }
+            try:
+                event = service.events().insert(
+                    calendarId=calendar_id, body=payload, sendUpdates="none"
+                ).execute()
+            except Exception as exc:
+                if _http_status(exc) != 409:
+                    raise BookingError("calendar_event_insert_uncertain") from exc
+                event = _lookup_event(service, calendar_id, event_id)
+                if event is None:
+                    raise BookingError("calendar_event_conflict_unverified")
+
+        _validate_event(event, event_id=event_id, booking_id=booking_id, start=start, end=end)
+        connection.execute("""
+            UPDATE crm_consultation_bookings
+            SET status='confirmed', google_event_id=?
+            WHERE booking_id=? AND status='pending'
+        """, (event_id, booking_id))
+        connection.commit()
+        return {"booking_id": booking_id, "status": "confirmed", "google_event_id": event_id, "duplicate": False}
+    except Exception:
+        connection.rollback()
+        raise

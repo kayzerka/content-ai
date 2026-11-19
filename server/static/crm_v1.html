@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CRM — клієнти</title>
+<style>
+:root{font-family:system-ui,-apple-system,sans-serif;color:#19243b;background:#f5f7fb}
+*{box-sizing:border-box}body{margin:0}header{padding:22px 30px;background:#fff;border-bottom:1px solid #dde3ef}
+main{max-width:1200px;margin:25px auto;padding:0 20px}h1{margin:0;font-size:24px}
+nav{display:flex;gap:10px;margin:18px 0;flex-wrap:wrap}button{cursor:pointer;border:1px solid #cad3e5;background:white;padding:11px 17px;border-radius:9px}
+button.active{background:#263c80;color:#fff}button:focus-visible{outline:3px solid #7397fa}
+.panel{background:#fff;border:1px solid #e1e6ef;border-radius:14px;padding:20px;margin-bottom:16px}
+.toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+input{padding:10px;border:1px solid #c8d0de;border-radius:8px;min-width:220px}
+table{border-collapse:collapse;width:100%;margin-top:12px}th,td{text-align:left;padding:12px;border-bottom:1px solid #e8ebf2;font-size:14px}
+th{color:#58657d}small{color:#67728a}#message{min-height:24px;color:#a13030}
+@media(max-width:650px){.scroll{overflow-x:auto}table{min-width:660px}}
+</style></head>
+<body>
+<header><h1>CRM · Regresolog Content AI</h1><small>Контакти, замовлення та контроль платежів</small></header>
+<main>
+<section class="panel">
+<div class="toolbar"><strong>Захищений доступ</strong><button id="connect">Увійти з токеном</button></div>
+<p><small>Токен використовується лише в пам'яті цієї вкладки. Не вставляйте ключі WayForPay або monobank.</small></p>
+<p id="message" role="status"></p>
+</section>
+<nav aria-label="Розділи CRM">
+<button class="active" data-view="cold">Холодні ліди</button>
+<button data-view="warm">Теплі клієнти</button>
+<button data-view="unmatched">Невизначені платежі</button>
+<button data-view="outbox">Telegram · чернетки</button>
+</nav>
+<section class="panel">
+<div class="toolbar"><strong id="heading">Холодні ліди</strong><input id="filter" placeholder="Пошук у таблиці" aria-label="Пошук"></div>
+<div class="scroll"><table><thead id="columns"></thead><tbody id="rows"></tbody></table></div>
+</section>
+<section id="compose" class="panel" hidden>
+<h2>Нове повідомлення клієнту</h2>
+<p><small>Спершу підтвердіть прив’язку чату до контакту. Відправлення поки вимкнено.</small></p>
+<div class="toolbar"><input id="contact" placeholder="ID контакту" aria-label="ID контакту"><input id="chat" placeholder="Telegram chat ID" aria-label="Telegram chat ID"></div>
+<div class="toolbar"><select id="kind" aria-label="Тип Telegram"><option value="bot">Bot</option><option value="business">Business</option></select><input id="connection" placeholder="Business connection ID" aria-label="Business connection ID"></div>
+<p><textarea id="draftText" rows="5" maxlength="4096" style="width:100%;padding:12px" placeholder="Текст повідомлення"></textarea></p>
+<button id="createDraft">Зберегти чернетку</button>
+<p id="composeMessage" role="status"></p>
+</section>
+</main>
+<script>
+(()=>{'use strict';
+let token='',view='cold',items=[];
+const $=id=>document.getElementById(id);
+const titles={cold:'Холодні ліди',warm:'Теплі клієнти',unmatched:'Невизначені платежі',outbox:'Telegram · чернетки'};
+const cols={cold:[['display_name',"Ім'я"],['id','ID контакту'],['created_at','Створено']],
+warm:[['display_name',"Ім'я"],['birthday','Дата народження'],['id','ID контакту']],
+unmatched:[['provider','Провайдер'],['provider_payment_id','Транзакція'],['amount_minor','Сума (мін. од.)'],['currency','Валюта'],['created_at','Отримано']],outbox:[['contact_id','Контакт'],['chat_id','Чат'],['message_text','Повідомлення'],['status','Статус'],['created_at','Створено']]};
+function cell(value){const td=document.createElement('td');td.textContent=value==null?'—':String(value);return td}
+function render(){
+$('heading').textContent=titles[view];
+$('columns').replaceChildren();$('rows').replaceChildren();
+const tr=document.createElement('tr');
+cols[view].forEach(([k,title])=>{const th=document.createElement('th');th.textContent=title;tr.append(th)});
+$('columns').append(tr);
+const query=$('filter').value.trim().toLocaleLowerCase('uk');
+const filtered=items.filter(row=>Object.values(row).some(v=>String(v??'').toLocaleLowerCase('uk').includes(query)));
+for(const row of filtered){const tr=document.createElement('tr');cols[view].forEach(([key])=>tr.append(cell(row[key])));if(view==='outbox'&&row.status==='draft'){const td=document.createElement('td');const btn=document.createElement('button');btn.textContent='Переглянути і підтвердити';btn.addEventListener('click',()=>approveDraft(row));td.append(btn);tr.append(td)}$('rows').append(tr)}
+if(!filtered.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=cols[view].length;td.textContent='Немає записів';tr.append(td);$('rows').append(tr)}
+}
+async function load(){
+if(!token){$('message').textContent='Для перегляду введіть CRM_ADMIN_TOKEN';return}
+const url=view==='unmatched'?'/api/crm/payments/unmatched':view==='outbox'?'/api/crm/telegram/outbox':'/api/crm/contacts?lifecycle='+encodeURIComponent(view);
+try{const r=await fetch(url,{headers:{Authorization:'Bearer '+token},cache:'no-store'});
+if(!r.ok)throw Error('HTTP '+r.status);const result=await r.json();items=result.items||[];$('message').textContent='';render()}
+catch(e){items=[];render();$('message').textContent='Не вдалося отримати дані: '+e.message}}
+$('connect').addEventListener('click',()=>{const input=prompt('Введіть CRM_ADMIN_TOKEN (не ключ платежів)');if(input){token=input;load()}});
+document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener('click',()=>{
+view=button.dataset.view;$('compose').hidden=view!=='outbox';document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b===button));load()}));
+async function request(path,body){const response=await fetch(path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});if(!response.ok)throw Error('HTTP '+response.status+' '+(await response.text()).slice(0,200));return response.json()}
+async function approveDraft(row){if(!token)return;const preview='Клієнт: '+row.contact_id+'\\nЧат: '+row.chat_id+'\\n\\n'+row.message_text+'\\n\\nПідтвердити саме цей текст?';if(!confirm(preview))return;const operator=prompt('Ідентифікатор оператора');if(!operator)return;try{await request('/api/crm/telegram/outbox/'+encodeURIComponent(row.id)+'/approve',{operator_id:operator,expected_hash:row.message_hash});await load();alert('Підтверджено. Відправлення не виконувалося.')}catch(e){alert(e.message)}}
+$('createDraft').addEventListener('click',async()=>{if(!token)return;const operator=prompt('Ідентифікатор оператора');if(!operator)return;try{await request('/api/crm/telegram/outbox',{contact_id:$('contact').value.trim(),destination_kind:$('kind').value,chat_id:$('chat').value.trim(),business_connection_id:$('connection').value.trim()||null,message_text:$('draftText').value,operator_id:operator});$('composeMessage').textContent='Чернетку збережено. Повідомлення не надіслано.';await load()}catch(e){$('composeMessage').textContent=e.message}});
+$('filter').addEventListener('input',render);render();
+})();
+</script></body></html>

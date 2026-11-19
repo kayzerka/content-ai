@@ -394,7 +394,16 @@ async def house_assistant(payload: HouseAssistantRequest, request: Request):
         recommendation = await _resolve_house_recommendation(payload, request)
         if isinstance(recommendation, QuestionTargetRecommendation):
             recommendation = apply_explicit_lilly_role(recommendation, payload.known_subject_role)
-            return attach_dual_doctrine_recommendations(house_clarification.begin(payload, recommendation))
+            # HORAR V3: single-pass semantic recommendation.
+            # Do not start an automatic clarification conversation.
+            # Preserve unresolved statuses and certified house boundaries.
+            recommendation = recommendation.model_copy(update={
+                "clarification": None,
+                "clarification_required": False,
+                "missing_fields": [],
+                "ambiguity_fields": [],
+            })
+            return attach_dual_doctrine_recommendations(recommendation)
         return recommendation
     except HouseAssistantError as exc:
         status = 503 if exc.code in {'CLARIFICATION_PROVIDER_UNAVAILABLE', 'CLARIFICATION_CONFIGURATION_ERROR'} else 422
@@ -419,7 +428,12 @@ async def _resolve_house_recommendation(payload: HouseAssistantRequest, request:
                                       "Семантичний аналіз DeepSeek недоступний; оберіть дім вручну.")
             try:
                 intent = await run_in_threadpool(semantic_provider.classify, payload.question)
-            except Exception:
+            except Exception as exc:
+                import logging
+                logging.getLogger(__name__).exception(
+                    "HORAR_SEMANTIC_PROVIDER_FAILURE type=%s",
+                    type(exc).__name__,
+                )
                 return error_response(503, "HOUSE_SEMANTIC_PROVIDER_INVALID", "house_assistant",
                                       "Не вдалося перевірити семантику питання; оберіть дім вручну.")
             if not isinstance(intent, SemanticIntent):

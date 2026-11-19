@@ -1,3 +1,4 @@
+from fastapi import Request
 from routes.astranova_reports_api import router as astranova_reports_router
 from routes.astranova_backup_api import router as astranova_backup_router
 from routes.astranova_bot_webhook import router as astranova_bot_router
@@ -9,6 +10,11 @@ from fastapi import Request,  FastAPI, Request, UploadFile, File, Form
 from routes.safety_calendar_api import router as safety_calendar_router
 from routes.funnels_api import router as funnels_router
 from routes.courses_api import router as courses_router
+from routes.crm_api_v1 import router as crm_router
+from routes.methodology_api import router as methodology_router
+from routes.methodology_export_api import router as methodology_export_router
+from routes.methodology_library_api import router as methodology_library_v2_router
+from routes.tarot_expert_api import router as tarot_expert_router
 from routes.horary_api import router as horary_router, start_horary, stop_horary
 from routes.horary_workspace import router as horary_workspace_router
 from fastapi.staticfiles import StaticFiles
@@ -17,6 +23,8 @@ import sqlite3
 import subprocess
 import shutil
 import os
+import ssl
+import urllib.request
 import requests
 import hashlib
 from datetime import datetime
@@ -39,6 +47,10 @@ from telegram_birthday_module import (
 )
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
+load_dotenv(
+    BASE_DIR / "data" / "crm_google_calendar.env",
+    override=False,
+)
 
 app = FastAPI()
 app.include_router(astranova_reports_router)
@@ -50,8 +62,212 @@ app.include_router(safety_calendar_router)
 app.include_router(funnels_router)
 app.include_router(telegram_safe_router)
 app.include_router(courses_router)
+# CRM GOOGLE CALENDAR CONFIRMATION V1
+from routes.crm_api_v1 import admin_auth, db_connect
+from crm_consultation_confirmation_registration_v1 import register_confirmation_routes
+
+register_confirmation_routes(
+    crm_router,
+    admin_auth=admin_auth,
+    db_connect=db_connect,
+)
+
+
+# CRM CONSULTATION RESERVATION V1
+from fastapi.routing import APIRoute
+from crm_consultation_reservation_api_v1 import create_reservation_router
+from crm_consultation_confirmation_api_v1 import local_google_calendar_service
+
+_reservation_router = create_reservation_router(
+    admin_auth=admin_auth,
+    db_connect=db_connect,
+    google_service_factory=local_google_calendar_service,
+)
+
+for _route in _reservation_router.routes:
+    if not isinstance(_route, APIRoute):
+        raise RuntimeError("unexpected_reservation_route_type")
+    if _route.path != "/consultations/reserve" or _route.methods != {"POST"}:
+        raise RuntimeError("unexpected_reservation_route")
+    _expected_path = f"{crm_router.prefix}{_route.path}"
+    if any(getattr(r, "path", None) == _expected_path for r in crm_router.routes):
+        raise RuntimeError("reservation_route_already_registered")
+    crm_router.add_api_route(
+        _route.path,
+        _route.endpoint,
+        methods=["POST"],
+        name=_route.name,
+        tags=_route.tags,
+        include_in_schema=_route.include_in_schema,
+    )
+# /CRM CONSULTATION RESERVATION V1
+
+# CRM BOOKING MANAGEMENT V11
+from crm_consultation_management_api_v11 import create_management_router
+_management_v11 = create_management_router(
+    admin_auth=admin_auth,
+    db_connect=db_connect,
+    google_service_factory=local_google_calendar_service,
+)
+for _management_route in _management_v11.routes:
+    if not isinstance(_management_route, APIRoute):
+        raise RuntimeError("unexpected_management_route_type")
+    if _management_route.path not in (
+        "/consultations/{booking_id}/cancel",
+        "/consultations/{booking_id}/reschedule",
+    ) or _management_route.methods != {"POST"}:
+        raise RuntimeError("unexpected_management_route")
+    if any(getattr(_existing, "path", None) == crm_router.prefix + _management_route.path
+           for _existing in crm_router.routes):
+        raise RuntimeError("management_route_already_registered")
+    crm_router.add_api_route(
+        _management_route.path, _management_route.endpoint,
+        methods=["POST"], name=_management_route.name,
+        tags=_management_route.tags, include_in_schema=_management_route.include_in_schema,
+    )
+# /CRM BOOKING MANAGEMENT V11
+
+# CRM CONFIRMED CANCELLATION V12
+from crm_consultation_confirmed_cancel_v12 import create_confirmed_cancel_router
+_confirmed_cancel_v12 = create_confirmed_cancel_router(
+    admin_auth=admin_auth, db_connect=db_connect,
+    google_service_factory=local_google_calendar_service,
+)
+for _confirmed_cancel_route in _confirmed_cancel_v12.routes:
+    if not isinstance(_confirmed_cancel_route, APIRoute) or _confirmed_cancel_route.path != "/consultations/{booking_id}/cancel-confirmed" or _confirmed_cancel_route.methods != {"POST"}:
+        raise RuntimeError("unexpected_confirmed_cancel_route")
+    if any(getattr(r, "path", None) == crm_router.prefix + _confirmed_cancel_route.path for r in crm_router.routes):
+        raise RuntimeError("confirmed_cancel_route_already_registered")
+    crm_router.add_api_route(_confirmed_cancel_route.path, _confirmed_cancel_route.endpoint,
+        methods=["POST"], name=_confirmed_cancel_route.name,
+        tags=_confirmed_cancel_route.tags, include_in_schema=_confirmed_cancel_route.include_in_schema)
+# /CRM CONFIRMED CANCELLATION V12
+
+# CRM_GROWTH_V1_REGISTRATION
+from crm_growth_v1 import make_router as _make_growth_router_v1
+_growth_router_v1 = _make_growth_router_v1(admin_auth, db_connect)
+for _growth_route in _growth_router_v1.routes:
+    crm_router.add_api_route(
+        _growth_route.path, _growth_route.endpoint,
+        methods=list(_growth_route.methods),
+        dependencies=list(_growth_route.dependencies),
+        name=_growth_route.name,
+    )
+# END_CRM_GROWTH_V1_REGISTRATION
+
+# CRM_GROWTH_V2_REGISTRATION
+from crm_growth_v2 import make_router as _make_growth_router_v2
+_growth_router_v2 = _make_growth_router_v2(admin_auth, db_connect)
+for _growth_route_v2 in _growth_router_v2.routes:
+    crm_router.add_api_route(
+        _growth_route_v2.path, _growth_route_v2.endpoint,
+        methods=list(_growth_route_v2.methods),
+        dependencies=list(_growth_route_v2.dependencies),
+        name=_growth_route_v2.name,
+    )
+# END_CRM_GROWTH_V2_REGISTRATION
+
+# CRM_GROWTH_V3_REGISTRATION
+from crm_growth_v3 import make_router as _make_growth_router_v3
+_growth_router_v3 = _make_growth_router_v3(admin_auth, db_connect)
+for _growth_route_v3 in _growth_router_v3.routes:
+    crm_router.add_api_route(
+        _growth_route_v3.path, _growth_route_v3.endpoint,
+        methods=list(_growth_route_v3.methods),
+        dependencies=list(_growth_route_v3.dependencies),
+        name=_growth_route_v3.name,
+    )
+# END_CRM_GROWTH_V3_REGISTRATION
+
+# CRM_UNIFIED_WORKLIST_V49_REGISTRATION
+from crm_unified_worklist_v49 import make_router as _make_unified_worklist_v49
+_unified_router_v49 = _make_unified_worklist_v49(admin_auth, db_connect)
+for _unified_route_v49 in _unified_router_v49.routes:
+    crm_router.add_api_route(
+        _unified_route_v49.path, _unified_route_v49.endpoint,
+        methods=list(_unified_route_v49.methods),
+        dependencies=list(_unified_route_v49.dependencies),
+        name=_unified_route_v49.name,
+    )
+# END_CRM_UNIFIED_WORKLIST_V49_REGISTRATION
+
+# CRM_UNIFIED_PIPELINE_V50_REGISTRATION
+from crm_unified_pipeline_v50 import make_router as _make_unified_pipeline_v50
+_unified_pipeline_v50 = _make_unified_pipeline_v50(admin_auth, db_connect)
+for _route_v50 in _unified_pipeline_v50.routes:
+    crm_router.add_api_route(_route_v50.path, _route_v50.endpoint,
+        methods=list(_route_v50.methods), dependencies=list(_route_v50.dependencies),
+        name=_route_v50.name)
+# END_CRM_UNIFIED_PIPELINE_V50_REGISTRATION
+
+# CRM_UNIFIED_EXECUTION_V51_REGISTRATION
+from crm_unified_execution_v51 import make_router as _make_unified_execution_v51
+_unified_execution_v51 = _make_unified_execution_v51(admin_auth, db_connect)
+for _route_v51 in _unified_execution_v51.routes:
+    crm_router.add_api_route(_route_v51.path, _route_v51.endpoint,
+        methods=list(_route_v51.methods), dependencies=list(_route_v51.dependencies),
+        name=_route_v51.name)
+# END_CRM_UNIFIED_EXECUTION_V51_REGISTRATION
+
+# CRM_UNIFIED_REPORTING_V52_REGISTRATION
+from crm_unified_reporting_v52 import make_router as _make_unified_reporting_v52
+_unified_reporting_v52 = _make_unified_reporting_v52(admin_auth, db_connect)
+for _route_v52 in _unified_reporting_v52.routes:
+    crm_router.add_api_route(_route_v52.path, _route_v52.endpoint,
+        methods=list(_route_v52.methods), dependencies=list(_route_v52.dependencies),
+        name=_route_v52.name)
+# END_CRM_UNIFIED_REPORTING_V52_REGISTRATION
+
+# CRM_UNIFIED_SEGMENTATION_V54_REGISTRATION
+from crm_unified_segmentation_v54 import make_router as _make_unified_segmentation_v54
+_unified_segmentation_v54 = _make_unified_segmentation_v54(admin_auth, db_connect)
+for _route_v54 in _unified_segmentation_v54.routes:
+    crm_router.add_api_route(_route_v54.path, _route_v54.endpoint,
+        methods=list(_route_v54.methods), dependencies=list(_route_v54.dependencies),
+        name=_route_v54.name)
+# END_CRM_UNIFIED_SEGMENTATION_V54_REGISTRATION
+
+# CRM_UNIFIED_GUIDANCE_V55_REGISTRATION
+from crm_unified_guidance_v55 import make_router as _make_unified_guidance_v55
+_unified_guidance_v55 = _make_unified_guidance_v55(admin_auth, db_connect)
+for _route_v55 in _unified_guidance_v55.routes:
+    crm_router.add_api_route(_route_v55.path, _route_v55.endpoint,
+        methods=list(_route_v55.methods), dependencies=list(_route_v55.dependencies),
+        name=_route_v55.name)
+# END_CRM_UNIFIED_GUIDANCE_V55_REGISTRATION
+
+# CRM_UNIFIED_CONSULTATIONS_V56
+from crm_unified_consultations_v56 import make_router as _make_consultation_overview_v56
+_v56_router = _make_consultation_overview_v56(admin_auth, db_connect)
+for _v56_route in _v56_router.routes:
+    crm_router.add_api_route(_v56_route.path,_v56_route.endpoint,methods=list(_v56_route.methods),name=_v56_route.name)
+# END_CRM_UNIFIED_CONSULTATIONS_V56
+# CRM_UNIFIED_OUTCOMES_V57_REGISTRATION
+from crm_unified_outcomes_v57 import make_router as _make_unified_outcomes_v57
+_unified_outcomes_v57 = _make_unified_outcomes_v57(admin_auth, db_connect)
+for _route_v57 in _unified_outcomes_v57.routes:
+    crm_router.add_api_route(_route_v57.path,_route_v57.endpoint,methods=list(_route_v57.methods),dependencies=list(_route_v57.dependencies),name=_route_v57.name)
+# END_CRM_UNIFIED_OUTCOMES_V57_REGISTRATION
+app.include_router(crm_router)
+
+# META_QUEUE_ROUTERS_V1
+# Enabled only after durable queue integration tests pass.
+if os.getenv("META_QUEUE_ENABLED", "0").strip() == "1":
+    from meta_webhook_receiver_v1 import router as meta_receiver_router
+    from meta_queue_sync_api_v1 import router as meta_queue_sync_router
+
+    app.include_router(meta_receiver_router)
+    app.include_router(meta_queue_sync_router)
+# /META_QUEUE_ROUTERS_V1
+
+
+app.include_router(methodology_router)
+app.include_router(methodology_export_router)
+app.include_router(methodology_library_v2_router)
+app.include_router(tarot_expert_router)
 app.include_router(horary_router)
 app.include_router(horary_workspace_router)
+
 
 @app.on_event("startup")
 async def _horary_startup():
@@ -100,6 +316,47 @@ async def verify(request: Request):
     return {"error": "invalid token", "token_len": len(token), "expected_len": len(expected)}
 
 
+# META_WEBHOOK_V2_VERIFY_ROUTE
+@app.get("/meta/webhook/v2", include_in_schema=False)
+async def verify_meta_webhook_v2(request: Request):
+    if os.getenv("META_QUEUE_ENABLED", "0").strip() != "1":
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Not found")
+    from fastapi import HTTPException
+
+    expected = (
+        os.getenv("META_VERIFY_TOKEN")
+        or os.getenv("IG_WEBHOOK_VERIFY_TOKEN")
+        or VERIFY_TOKEN
+        or ""
+    ).strip()
+
+    if not expected:
+        raise HTTPException(status_code=503, detail="Verification not configured")
+
+    import hmac
+    from fastapi.responses import PlainTextResponse
+
+    params = request.query_params
+    mode = params.get("hub.mode")
+    token = params.get("hub.verify_token") or ""
+    challenge = params.get("hub.challenge")
+
+    if (
+        mode != "subscribe"
+        or challenge is None
+        or not hmac.compare_digest(token, expected)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Invalid verification request"
+        )
+
+    return PlainTextResponse(challenge)
+# /META_WEBHOOK_V2_VERIFY_ROUTE
+
+
+
 
 # === IG WEBHOOK SAVE V1 ===
 IG_WEBHOOK_DB = Path("db/instagram.sqlite")
@@ -126,9 +383,13 @@ def ig_webhook_init_db():
     con.commit()
     con.close()
 
+from contextvars import ContextVar
+_ig_new_webhook_mids = ContextVar('ig_new_webhook_mids', default=frozenset())
+
 def ig_webhook_save_payload(payload: dict) -> int:
     ig_webhook_init_db()
     saved = 0
+    new_mids = set()
     con = sqlite3.connect(str(IG_WEBHOOK_DB))
     cur = con.cursor()
 
@@ -159,15 +420,51 @@ def ig_webhook_save_payload(payload: dict) -> int:
 
             if cur.rowcount:
                 saved += 1
+                if mid:
+                    new_mids.add(mid)
 
     con.commit()
     con.close()
+    _ig_new_webhook_mids.set(frozenset(new_mids))
     return saved
 # === /IG WEBHOOK SAVE V1 ===
 
 @app.post("/webhook")
 async def webhook(req: Request):
     raw = await req.body()
+
+    # Verify Meta webhook signature before any side effects.
+    import hmac
+    import hashlib
+    from fastapi import HTTPException
+
+    app_secret = os.getenv("META_APP_SECRET", "").strip()
+
+    if not app_secret:
+        raise HTTPException(
+            status_code=503,
+            detail="Meta webhook verification unavailable"
+        )
+
+    received_signature = req.headers.get(
+        "X-Hub-Signature-256", ""
+    )
+
+    expected_signature = "sha256=" + hmac.new(
+        app_secret.encode("utf-8"),
+        raw,
+        hashlib.sha256
+    ).hexdigest()
+
+    if not hmac.compare_digest(
+        received_signature,
+        expected_signature
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Invalid Meta webhook signature"
+        )
+
 
     print("\n==== WEBHOOK HIT ====")
 
@@ -406,6 +703,36 @@ def llm_status():
         "local_model_exists": os.path.exists(MODEL_PATH),
     }
 
+
+@app.get("/api/crm/ai/owner-smoke-test")
+def crm_ai_owner_smoke_test(request: Request):
+    """Loopback-only synthetic classifier test using THIS server's DeepSeek config.
+
+    No user input, no CRM reads/writes, no Telegram sends, no AI draft approval.
+    The response contains no token, provider body, or private message content.
+    """
+    from fastapi import HTTPException
+    from crm_telegram_conversation_ai_v1 import (
+        SYSTEM_POLICY, deepseek_call, validate_model_proposal,
+    )
+
+    if request.client is None or request.client.host not in ("127.0.0.1", "::1"):
+        raise HTTPException(status_code=403, detail="loopback_only")
+    if not DEEPSEEK_API_KEY:
+        return {"status": "blocked", "reason": "server_deepseek_key_missing",
+                "send_allowed": False, "crm_writes": 0, "telegram_sent": 0}
+    synthetic = "Хочу навчатися БВ"
+    try:
+        raw = deepseek_call(
+            SYSTEM_POLICY, synthetic, api_key=DEEPSEEK_API_KEY,
+            api_base=DEEPSEEK_API_BASE, model_name=DEEPSEEK_MODEL,
+        )
+        decision = validate_model_proposal(synthetic, raw)
+        return {"status": "model_responded", "decision": decision,
+                "send_allowed": False, "crm_writes": 0, "telegram_sent": 0}
+    except RuntimeError as exc:
+        return {"status": "blocked", "reason": str(exc),
+                "send_allowed": False, "crm_writes": 0, "telegram_sent": 0}
 
 
 AI_ANALYSIS_PROMPT_VERSION = "master_reels_v2_2026_05_01"
@@ -5474,7 +5801,7 @@ def telegram_listener():
 
     while True:
         try:
-            url = f"https://api.telegram.org/bot{token}/getUpdates"
+            url = f"{os.getenv("TELEGRAM_BOT_API_BASE", "https://api.telegram.org").rstrip("/")}/bot{token}/getUpdates"
             r = requests.get(url, params={"offset": offset, "timeout": 30}, timeout=35)
             data = r.json()
 
@@ -5492,7 +5819,13 @@ def telegram_listener():
                 # Only intercept special Telegram deep-links like:
                 # /start funnel_1__external_user_id
                 # All regular bot behavior stays unchanged.
-                if text.startswith("/start funnel_"):
+                if text.startswith("/start course_"):
+                    start_payload = text.split(maxsplit=1)[1].strip()
+                    username = (msg.get("from") or {}).get("username") or ""
+                    res = tg_course_handle_start_payload(start_payload, str(chat_id), str(username or ""))
+                    print("[telegram course start]", res)
+
+                elif text.startswith("/start funnel_"):
                     res = handle_telegram_start_update(upd)
                     print("[telegram funnel start]", res)
 
@@ -5503,7 +5836,9 @@ def telegram_listener():
                     _telegram_send_message("✅ Бот працює")
 
         except Exception as e:
-            print("[telegram listener error]", e)
+            # Exception text may contain a Telegram API URL with the bot
+            # token. Keep startup/runtime logs secret-free.
+            print("[telegram listener error]", type(e).__name__)
 
         time.sleep(2)
 
@@ -6190,22 +6525,56 @@ def instagram_reaction_webhook_ingest(payload: dict):
         s = ig_save_reaction(ev, source="webhook")
 
         # WEBHOOK_TO_FUNNEL_AUTOSTART_V1
-        try:
-            from routes.funnels_api import dyn_start_funnel_from_instagram_webhook_event
-
-            funnel_res = dyn_start_funnel_from_instagram_webhook_event({
-                "source_user_id": ev.get("external_user_id") or ev.get("sender_id"),
-                "sender_id": ev.get("sender_id") or ev.get("external_user_id"),
-                "text": ev.get("reaction_text") or ev.get("text") or ev.get("message_text"),
-                "username": ev.get("username") or "",
-                "source_webhook_message_id": ev.get("id") or 0,
-            }, mode="send")
-
-            print("[webhook funnel autostart]", funnel_res, flush=True)
-
-        except Exception as e:
-            print("[webhook funnel autostart error]", repr(e), flush=True)
+        # Funnel dispatch is handled by the main webhook.
+        # Do not launch a second funnel during reaction ingestion.
         saved.append(s)
+
+        # CRM_INSTAGRAM_WEBHOOK_V1
+        # Only incoming, identifiable events enter CRM.
+        raw = ev.get("raw") or {}
+        messaging = raw.get("messaging") or {}
+        message = messaging.get("message") or {}
+
+        is_echo = bool(
+            messaging.get("is_echo")
+            or message.get("is_echo")
+        )
+
+        external_user_id = str(
+            ev.get("external_user_id") or ""
+        ).strip()
+
+        external_event_id = str(
+            ev.get("external_event_id") or ""
+        ).strip()
+
+        if (
+            not is_echo
+            and external_user_id
+            and external_event_id
+        ):
+            try:
+                from crm_instagram_ingest import ingest_instagram_event
+
+                crm_result = ingest_instagram_event(
+                    external_user_id=external_user_id,
+                    external_event_id=external_event_id,
+                    event_type=str(ev.get("event_type") or ""),
+                    text=str(ev.get("reaction_text") or ""),
+                    username=str(ev.get("username") or ""),
+                )
+
+                processed.append({
+                    "crm": crm_result,
+                    "event_id": external_event_id,
+                })
+
+            except Exception as crm_error:
+                processed.append({
+                    "crm": "error",
+                    "event_id": external_event_id,
+                    "error": str(crm_error),
+                })
 
         if s.get("reaction_id") and (s.get("inserted") is True):
             try:
@@ -7885,9 +8254,9 @@ def tg_funnel_now():
     return datetime.now().isoformat(timespec="seconds")
 
 def tg_funnel_send_message(chat_id, text, button_text="", button_url=""):
-    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    token = os.getenv("CLIENT_TELEGRAM_BOT_TOKEN", "").strip()
     if not token:
-        return {"ok": False, "error": "TELEGRAM_BOT_TOKEN missing"}
+        return {"ok": False, "error": "CLIENT_TELEGRAM_BOT_TOKEN missing"}
 
     payload = {
         "chat_id": chat_id,
@@ -7904,7 +8273,7 @@ def tg_funnel_send_message(chat_id, text, button_text="", button_url=""):
         }
 
     r = requests.post(
-        f"https://api.telegram.org/bot{token}/sendMessage",
+        f"{os.getenv("TELEGRAM_BOT_API_BASE", "https://api.telegram.org").rstrip("/")}/bot{token}/sendMessage",
         json=payload,
         timeout=20,
     )
@@ -7919,6 +8288,596 @@ def tg_funnel_send_message(chat_id, text, button_text="", button_url=""):
         "status_code": r.status_code,
         "telegram": data,
     }
+
+
+# =========================
+# COURSE BOT FLOW V1
+# /start course_<course_key>
+# lesson 1 intro -> choose mode:
+#   step: from lesson 2 with next lesson button
+#   full: open channel/full content link
+# =========================
+
+def _course_content_db_path():
+    return Path(__file__).resolve().parent / "data" / "content.db"
+
+
+def _course_db():
+    path = _course_content_db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return sqlite3.connect(str(path))
+
+
+def _course_rows(cur):
+    cols = [d[0] for d in cur.description]
+    return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+
+def _course_row(cur):
+    row = cur.fetchone()
+    if not row:
+        return None
+    cols = [d[0] for d in cur.description]
+    return dict(zip(cols, row))
+
+
+def _course_tg_token():
+    return (
+        os.getenv("CLIENT_TELEGRAM_BOT_TOKEN")
+        or os.getenv("TELEGRAM_BOT_TOKEN")
+        or os.getenv("BOT_TOKEN")
+        or ""
+    ).strip()
+
+
+def _course_tg_send(chat_id, text, buttons=None):
+    token = _course_tg_token()
+    if not token:
+        return {"ok": False, "error": "telegram_bot_token_missing"}
+
+    payload = {
+        "chat_id": str(chat_id),
+        "text": str(text or ""),
+        "disable_web_page_preview": False,
+    }
+
+    if buttons:
+        payload["reply_markup"] = {"inline_keyboard": buttons}
+
+    url = f"{os.getenv("TELEGRAM_BOT_API_BASE", "https://api.telegram.org").rstrip("/")}/bot{token}/sendMessage"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST"
+    )
+
+    with urllib.request.urlopen(req, timeout=30, context=ssl._create_unverified_context()) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _course_tg_answer_callback(callback_query_id: str, text: str = ""):
+    token = _course_tg_token()
+    if not token or not callback_query_id:
+        return {"ok": False}
+
+    payload = {"callback_query_id": callback_query_id}
+    if text:
+        payload["text"] = text
+
+    url = f"{os.getenv("TELEGRAM_BOT_API_BASE", "https://api.telegram.org").rstrip("/")}/bot{token}/answerCallbackQuery"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST"
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=15, context=ssl._create_unverified_context()) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception as e:
+        return {"ok": False, "error": repr(e)}
+
+
+def _course_get_project_by_key(course_key: str):
+    with _course_db() as con:
+        return _course_row(con.execute(
+            "SELECT * FROM course_projects WHERE course_key=?",
+            (course_key,)
+        ))
+
+
+def _course_get_project_by_id(course_id: int):
+    with _course_db() as con:
+        return _course_row(con.execute(
+            "SELECT * FROM course_projects WHERE id=?",
+            (course_id,)
+        ))
+
+
+def _course_get_lesson(course_key: str, lesson_no: int):
+    with _course_db() as con:
+        return _course_row(con.execute(
+            "SELECT * FROM course_lessons WHERE course_key=? AND lesson_no=?",
+            (course_key, int(lesson_no))
+        ))
+
+
+def _course_has_lesson(course_key: str, lesson_no: int):
+    return bool(_course_get_lesson(course_key, lesson_no))
+
+
+def _course_get_lesson_part(course_key: str, lesson_no: int, part_no: int):
+    """
+    Canonical course content lookup.
+
+    part_no == 1:
+        course_lessons
+
+    part_no >= 2:
+        course_lesson_parts
+    """
+    lesson_no = int(lesson_no)
+    part_no = int(part_no)
+
+    if part_no <= 1:
+        return _course_get_lesson(course_key, lesson_no)
+
+    with _course_db() as con:
+        return _course_row(con.execute(
+            """
+            SELECT *
+            FROM course_lesson_parts
+            WHERE course_key=? AND lesson_no=? AND part_no=?
+            """,
+            (course_key, lesson_no, part_no)
+        ))
+
+
+def _course_send_lecture_part(
+    chat_id: str,
+    course: dict,
+    lesson_no: int,
+    part_no: int,
+):
+    """
+    Send ONLY the long-form lecture material for one exact lesson/post.
+
+    Telegram channel announcement text is intentionally not sent here.
+    """
+    course_key = str(course.get("course_key") or "").strip()
+
+    part = _course_get_lesson_part(
+        course_key,
+        int(lesson_no),
+        int(part_no),
+    )
+
+    if not part:
+        _course_tg_send(
+            chat_id,
+            "Матеріал цього поста поки не знайдено."
+        )
+        return {
+            "ok": False,
+            "error": "course_part_not_found",
+            "lesson_no": int(lesson_no),
+            "part_no": int(part_no),
+        }
+
+    lecture_text = str(
+        (part or {}).get("lecture_text") or ""
+    ).strip()
+
+    title = str(
+        (part or {}).get("title")
+        or f"Урок {int(lesson_no)} · Пост {int(part_no)}"
+    ).strip()
+
+    if not lecture_text:
+        _course_tg_send(
+            chat_id,
+            "Для цього поста текст лекції поки порожній."
+        )
+        return {
+            "ok": False,
+            "error": "lecture_text_empty",
+            "lesson_no": int(lesson_no),
+            "part_no": int(part_no),
+        }
+
+    _course_tg_send(chat_id, f"📘 {title}")
+
+    # Telegram sendMessage has a message-size limit.
+    # Keep chunks safely below it.
+    chunk_size = 3900
+
+    for pos in range(0, len(lecture_text), chunk_size):
+        _course_tg_send(
+            chat_id,
+            lecture_text[pos:pos + chunk_size]
+        )
+
+    return {
+        "ok": True,
+        "course_key": course_key,
+        "lesson_no": int(lesson_no),
+        "part_no": int(part_no),
+    }
+
+
+def _course_upsert_progress(course_key: str, chat_id: str, mode: str, current_lesson_no: int):
+    with _course_db() as con:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS course_user_progress (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              course_key TEXT NOT NULL,
+              telegram_chat_id TEXT NOT NULL,
+              mode TEXT DEFAULT 'step',
+              current_lesson_no INTEGER DEFAULT 1,
+              status TEXT DEFAULT 'active',
+              created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+              updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+              UNIQUE(course_key, telegram_chat_id)
+            )
+        """)
+        con.execute("""
+            INSERT INTO course_user_progress
+            (course_key, telegram_chat_id, mode, current_lesson_no, status, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            ON CONFLICT(course_key, telegram_chat_id) DO UPDATE SET
+              mode=excluded.mode,
+              current_lesson_no=excluded.current_lesson_no,
+              status='active',
+              updated_at=CURRENT_TIMESTAMP
+        """, (course_key, str(chat_id), mode, int(current_lesson_no)))
+        con.commit()
+
+
+def _course_lesson_messages(lesson: dict):
+    post_text = str((lesson or {}).get("telegram_post_text") or "").strip()
+    lecture_text = str((lesson or {}).get("lecture_text") or "").strip()
+    title = str((lesson or {}).get("title") or "").strip()
+
+    parts = []
+    raw_parts = str((lesson or {}).get("telegram_parts_json") or "").strip()
+    if raw_parts:
+        try:
+            loaded = json.loads(raw_parts)
+            if isinstance(loaded, list):
+                parts = [str(x).strip() for x in loaded if str(x or "").strip()]
+        except Exception:
+            parts = []
+
+    messages = []
+    if post_text:
+        messages.append(post_text)
+
+    if parts:
+        messages.extend(parts)
+    elif lecture_text:
+        messages.append(lecture_text)
+
+    if not messages:
+        messages = [title or "Урок"]
+
+    return messages
+
+
+def _course_send_lesson(chat_id: str, course: dict, lesson_no: int, with_next_button: bool = False):
+    course_key = course.get("course_key")
+    lesson = _course_get_lesson(course_key, lesson_no)
+
+    if not lesson:
+        _course_tg_send(chat_id, "Цей урок поки не знайдено або ще не опублікований.")
+        return {"ok": False, "error": "lesson_not_found"}
+
+    title = lesson.get("title") or f"Урок {lesson_no}"
+    _course_tg_send(chat_id, f"📘 {title}")
+
+    for msg in _course_lesson_messages(lesson):
+        _course_tg_send(chat_id, msg)
+
+    if with_next_button:
+        next_no = int(lesson_no) + 1
+        if _course_has_lesson(course_key, next_no):
+            _course_tg_send(
+                chat_id,
+                "Коли будете готові — переходьте до наступного уроку.",
+                [[{
+                    "text": "➡️ Наступний урок",
+                    "callback_data": f"course:next:{course.get('id')}"
+                }]]
+            )
+        else:
+            _course_tg_send(chat_id, "✅ Ви дійшли до кінця доступних уроків курсу.")
+
+    return {"ok": True}
+
+
+def _course_send_intro_and_mode_choice(chat_id: str, course: dict):
+    course_title = course.get("title") or course.get("course_key")
+
+    _course_tg_send(
+        chat_id,
+        f"Вітаю 🌿\n\nВам відкрито доступ до курсу «{course_title}».\n\nСпочатку покажу вступний урок, а після нього ви оберете формат проходження навчання."
+    )
+
+    if not _rbl_ready(course.get('course_key'), 1):
+        _course_send_lesson(chat_id, course, 1, with_next_button=False)
+
+    _course_tg_send(
+        chat_id,
+        "Оберіть формат проходження курсу з другого уроку:",
+        [[
+            {
+                "text": "🎓 Покрокове навчання",
+                "callback_data": f"course:step:{course.get('id')}"
+            }
+        ], [
+            {
+                "text": "📚 Відкрити весь курс",
+                "callback_data": f"course:full:{course.get('id')}"
+            }
+        ]]
+    )
+
+    if _rbl_ready(course.get('course_key'), 1):
+        _rbl_menu(chat_id,course,1)
+    else:
+        _rbl_catalog(chat_id,course)
+
+    _course_upsert_progress(course.get("course_key"), chat_id, "intro", 1)
+    return {"ok": True, "mode": "intro"}
+
+
+def tg_course_handle_start_payload(start_payload: str, chat_id: str, username: str = ""):
+    payload = str(start_payload or "").strip()
+
+    if not payload.startswith("course_"):
+        return {"ok": False, "error": "not_course_payload", "payload": payload}
+
+    raw = payload.replace("course_", "", 1).strip()
+
+    # Announcement deep-link format:
+    #
+    # course_<course_key>__lesson_<lesson_no>__part_<part_no>
+    #
+    # Existing course_<course_key> links remain fully compatible.
+    m = re.match(
+        r"^(?P<course_key>.+)__lesson_(?P<lesson_no>\d+)__part_(?P<part_no>\d+)$",
+        raw
+    )
+
+    if m:
+        course_key = m.group("course_key").strip()
+        lesson_no = int(m.group("lesson_no"))
+        part_no = int(m.group("part_no"))
+
+        course = _course_get_project_by_key(course_key)
+
+        if not course:
+            _course_tg_send(chat_id, "Курс за цим посиланням не знайдено.")
+            return {
+                "ok": False,
+                "error": "course_not_found",
+                "course_key": course_key,
+            }
+
+        return _course_send_lecture_part(
+            chat_id,
+            course,
+            lesson_no,
+            part_no,
+        )
+
+    course_key = raw
+    course = _course_get_project_by_key(course_key)
+
+    if not course:
+        _course_tg_send(chat_id, "Курс за цим посиланням не знайдено.")
+        return {"ok": False, "error": "course_not_found", "course_key": course_key}
+
+    return _course_send_intro_and_mode_choice(chat_id, course)
+
+
+
+
+# REGRESOLOG_BOT_LESSON_CATALOG_V1
+
+def _rbl_ready(course_key, lesson_no):
+    with _course_db() as con:
+        exists = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='course_bot_lesson_packages'").fetchone()
+        return bool(exists and con.execute('SELECT 1 FROM course_bot_lesson_packages WHERE course_key=? AND lesson_no=?', (course_key, int(lesson_no))).fetchone())
+
+def _rbl_menu(chat_id, course, lesson_no):
+    key = course['course_key']
+    if not _rbl_ready(key, lesson_no):
+        _course_tg_send(chat_id, 'Цей урок ще не підготовлений для навчального бота.')
+        return {'ok':False,'error':'not_prepared'}
+    cid = int(course['id'])
+    rows = [
+        [{'text':'📖 Лекція','callback_data':f'course:lecture:{cid}:{lesson_no}'}],
+        [{'text':'🎬 Відео','callback_data':f'course:videos:{cid}:{lesson_no}'},
+         {'text':'📚 Методички','callback_data':f'course:methods:{cid}:{lesson_no}'}],
+        [{'text':'✍️ Практика','callback_data':f'course:practice:{cid}:{lesson_no}'},
+         {'text':'🎓 Лектор','callback_data':f'course:lecturer:{cid}:{lesson_no}'}],
+    ]
+    if _rbl_ready(key, lesson_no+1):
+        rows.append([{'text':'➡️ Наступний урок','callback_data':f'course:menu:{cid}:{lesson_no+1}'}])
+    rows.append([{'text':'📚 Усі доступні уроки','callback_data':f'course:catalog:{cid}'}])
+    lesson = _course_get_lesson(key, lesson_no) or {}
+    _course_tg_send(chat_id, f"📘 Урок {lesson_no}. {lesson.get('title') or ''}\n\nОберіть розділ:", rows)
+    _course_upsert_progress(key, chat_id, 'step', lesson_no)
+    return {'ok':True,'lesson_no':lesson_no}
+
+def _rbl_catalog(chat_id, course):
+    with _course_db() as con:
+        exists = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='course_bot_lesson_packages'").fetchone()
+        lessons = con.execute('SELECT lesson_no FROM course_bot_lesson_packages WHERE course_key=? ORDER BY lesson_no',(course['course_key'],)).fetchall() if exists else []
+    if not lessons:
+        _course_tg_send(chat_id,'Уроки для бота ще не підготовлені.')
+        return {'ok':False,'error':'empty_catalog'}
+    cid = int(course['id'])
+    buttons = [[{'text':f'📘 Урок {int(n)}','callback_data':f'course:menu:{cid}:{int(n)}'}] for (n,) in lessons]
+    _course_tg_send(chat_id, '📚 Доступні уроки:', buttons)
+    return {'ok':True,'count':len(lessons)}
+
+def _rbl_send_media(chat_id, path, method, field, caption=''):
+    # Reuse existing bot token; never edit bot settings or webhook.
+    from routes.courses_api import _telegram_send_file
+    return _telegram_send_file(_course_tg_token(),method,str(chat_id),field,path,{'caption':caption[:900]})
+
+def _rbl_send_section(chat_id, course, lesson_no, section):
+    from routes import methodology_library_api as ml
+    from pathlib import Path as _Path
+    key = course['course_key']
+    if not _rbl_ready(key, lesson_no):
+        return _rbl_menu(chat_id,course,lesson_no)
+    if section == 'lecture':
+        base = _course_get_lesson(key,lesson_no) or {}
+        parts = [base]
+        with _course_db() as con:
+            cur = con.execute('SELECT title,lecture_text FROM course_lesson_parts WHERE course_key=? AND lesson_no=? ORDER BY part_no',(key,lesson_no))
+            parts.extend(dict(zip([d[0] for d in cur.description], row)) for row in cur.fetchall())
+        count = 0
+        for p in parts:
+            body = str(p.get('lecture_text') or '').strip()
+            if body:
+                count += 1
+                _course_tg_send(chat_id,'📖 '+str(p.get('title') or f'Урок {lesson_no}'))
+                for pos in range(0,len(body),3900):
+                    _course_tg_send(chat_id,body[pos:pos+3900])
+        if not count: _course_tg_send(chat_id,'Лекція поки порожня.')
+    elif section == 'methods':
+        with ml.connection() as con:
+            ml.ensure(con)
+            docs = [dict(r) for r in con.execute('SELECT document_id,title,revision FROM methodology_documents WHERE course_key=? AND lesson_no=? AND archived_at IS NULL ORDER BY created_at,document_id',(key,lesson_no)).fetchall()]
+        count = 0
+        for doc in docs:
+            path = ml._ml_pdf_path(doc['document_id'],doc['revision'])
+            if path.is_file():
+                _rbl_send_media(chat_id,path,'sendDocument','document',doc['title'])
+                count += 1
+        if not count: _course_tg_send(chat_id,'Методички поки не додані.')
+    elif section == 'videos':
+        with _course_db() as con:
+            cur=con.execute('SELECT file_path,file_name,storage_type,source_url FROM course_assets WHERE course_key=? AND lesson_no=? AND asset_type=? ORDER BY id',(key,lesson_no,'video'))
+            assets=[dict(zip([d[0] for d in cur.description],row)) for row in cur.fetchall()]
+        count=0
+        for a in assets:
+            if a.get('storage_type') not in ('file',None,''):
+                if a.get('source_url'):
+                    _course_tg_send(chat_id,'🎬 '+str(a['source_url']))
+                    count+=1
+                continue
+            relative=_Path(str(a.get('file_path') or ''))
+            path=relative if relative.is_absolute() else _Path(__file__).resolve().parent / relative
+            if path.is_file():
+                _rbl_send_media(chat_id,path,'sendVideo','video',str(a.get('file_name') or ''))
+                count+=1
+        if not count: _course_tg_send(chat_id,'Відео поки не додані.')
+    elif section == 'practice':
+        _course_tg_send(chat_id,'Практичні завдання для цього уроку поки не налаштовані.')
+    elif section == 'lecturer':
+        _course_tg_send(chat_id,'Інформація про лектора поки не налаштована.')
+    return _rbl_menu(chat_id,course,lesson_no)
+
+
+def tg_course_handle_callback(callback_query: dict):
+    callback_id = callback_query.get("id") or ""
+    data = callback_query.get("data") or ""
+    msg = callback_query.get("message") or {}
+    chat = msg.get("chat") or {}
+    chat_id = chat.get("id")
+
+    if not chat_id or not data.startswith("course:"):
+        return {"ok": False, "error": "not_course_callback"}
+
+    _course_tg_answer_callback(callback_id)
+
+    parts = data.split(":")
+    if len(parts) < 3:
+        return {"ok": False, "error": "bad_callback_data", "data": data}
+
+    action = parts[1]
+    try:
+        course_id = int(parts[2])
+    except Exception:
+        return {"ok": False, "error": "bad_course_id", "data": data}
+
+    course = _course_get_project_by_id(course_id)
+    if not course:
+        _course_tg_send(chat_id, "Курс не знайдено.")
+        return {"ok": False, "error": "course_not_found"}
+
+    course_key = course.get("course_key")
+    course_title = course.get("title") or course_key
+
+    # REGRESOLOG_BOT_LESSON_CATALOG_V1: private-bot menu callbacks.
+    if action in ('menu','catalog','lecture','videos','methods','practice','lecturer'):
+        if action == 'catalog':
+            return _rbl_catalog(chat_id,course)
+        if len(parts) < 4:
+            return {'ok':False,'error':'missing_lesson_no'}
+        try:
+            requested_lesson = int(parts[3])
+        except ValueError:
+            return {'ok':False,'error':'invalid_lesson_no'}
+        if action == 'menu':
+            return _rbl_menu(chat_id,course,requested_lesson)
+        return _rbl_send_section(chat_id,course,requested_lesson,action)
+
+    if action == "step":
+        if _rbl_ready(course_key, 2):
+            return _rbl_menu(chat_id, course, 2)
+        _course_upsert_progress(course_key, chat_id, "step", 2)
+        _course_tg_send(chat_id, "🎓 Ви обрали покрокове навчання.\n\nПочинаємо з уроку 2.")
+        return _course_send_lesson(chat_id, course, 2, with_next_button=True)
+
+    if action == "full":
+        if _rbl_ready(course_key, 1):
+            return _rbl_catalog(chat_id, course)
+        _course_upsert_progress(course_key, chat_id, "full", 2)
+
+        channel_url = str(course.get("telegram_channel_url") or "").strip()
+        if channel_url and not channel_url.startswith("http"):
+            channel_url = "https://t.me/" + channel_url.lstrip("@")
+
+        if channel_url:
+            _course_tg_send(
+                chat_id,
+                f"📚 Ви обрали самостійне проходження курсу «{course_title}».\n\nОсь посилання на повний простір курсу:",
+                [[{"text": "📚 Відкрити курс", "url": channel_url}]]
+            )
+        else:
+            _course_tg_send(
+                chat_id,
+                "Для цього курсу ще не вказано Telegram channel URL. Додайте його в редакторі курсу."
+            )
+
+        return {"ok": True, "mode": "full"}
+
+    if action == "next":
+        with _course_db() as con:
+            progress = _course_row(con.execute("""
+                SELECT * FROM course_user_progress
+                WHERE course_key=? AND telegram_chat_id=?
+            """, (course_key, str(chat_id))))
+
+        next_no = int((progress or {}).get("current_lesson_no") or 2)
+
+        if not _course_has_lesson(course_key, next_no):
+            _course_tg_send(chat_id, "✅ Наступних уроків поки немає.")
+            return {"ok": True, "done": True}
+
+        _course_send_lesson(chat_id, course, next_no, with_next_button=True)
+        _course_upsert_progress(course_key, chat_id, "step", next_no + 1)
+        return {"ok": True, "sent_lesson": next_no}
+
+    return {"ok": False, "error": "unknown_course_action", "action": action}
+
 
 def tg_funnel_handle_start_payload(start_payload: str, chat_id: str, username: str = ""):
     dbp = tg_funnel_db_path()
@@ -8011,7 +8970,53 @@ def tg_funnel_handle_start_payload(start_payload: str, chat_id: str, username: s
     }
 
 @app.post("/api/telegram/funnel/webhook")
-async def telegram_funnel_webhook(update: dict = _TgFunnelBody(default={})):
+async def telegram_funnel_webhook(
+    update: dict = _TgFunnelBody(default={}),
+    request: "Request" = None,
+):
+    # CRM_WEBHOOK_SECRET_GUARD_V1
+    import hmac
+    from fastapi import HTTPException
+
+    expected = os.getenv(
+        "CRM_TELEGRAM_WEBHOOK_SECRET", ""
+    ).strip()
+
+    supplied = (
+        request.headers.get("X-CRM-Webhook-Secret", "")
+        if request is not None else ""
+    )
+
+    if not expected or not hmac.compare_digest(
+        supplied, expected
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Forbidden"
+        )
+    # /CRM_WEBHOOK_SECRET_GUARD_V1
+
+    # COURSE_CALLBACK_ROUTING_V1: only course:* callbacks are dispatched here.
+    course_callback = update.get("callback_query") or {}
+    if isinstance(course_callback, dict) and str(course_callback.get("data") or "").startswith("course:"):
+        return tg_course_handle_callback(course_callback)
+
+    # CRM_TELEGRAM_INTAKE_V1
+    # Intake only new private messages. Never sends outbound messages.
+    try:
+        from crm_telegram_intake_v1 import intake_update
+        crm_intake_result = intake_update(update)
+        if crm_intake_result.get("reason") == "identity_conflict":
+            print("[CRM] Telegram identity conflict; intake skipped", flush=True)
+    except Exception as crm_exc:
+        print(
+            "[CRM] Telegram intake error:",
+            type(crm_exc).__name__,
+            str(crm_exc)[:200],
+            flush=True,
+        )
+    # /CRM_TELEGRAM_INTAKE_V1
+
     msg = update.get("message") or update.get("edited_message") or {}
     chat = msg.get("chat") or {}
     text = str(msg.get("text") or "").strip()
@@ -8024,6 +9029,10 @@ async def telegram_funnel_webhook(update: dict = _TgFunnelBody(default={})):
 
     if not chat_id:
         return {"ok": False, "error": "chat_id missing"}
+
+    if text.startswith("/start course_"):
+        start_payload = text.split(maxsplit=1)[1].strip()
+        return tg_course_handle_start_payload(start_payload, str(chat_id), str(username or ""))
 
     if text.startswith("/start funnel_"):
         start_payload = text.split(maxsplit=1)[1].strip()
@@ -8042,6 +9051,12 @@ def telegram_funnel_test_start(payload: dict = _TgFunnelBody(default={})):
 
     if not start_payload or not chat_id:
         return {"ok": False, "error": "start_payload and chat_id required"}
+
+    if start_payload.startswith("course_"):
+        return tg_course_handle_start_payload(start_payload, chat_id, username)
+
+    if str(start_payload).startswith("course_"):
+        return tg_course_handle_start_payload(start_payload, chat_id, username)
 
     return tg_funnel_handle_start_payload(start_payload, chat_id, username)
 
@@ -8361,12 +9376,38 @@ def ig_auto_funnel_dispatch_payload(payload: dict, saved_count: int = 0):
     if os.getenv("FUNNEL_AUTODISPATCH_ENABLED", "1").strip() != "1":
         return {"ok": True, "disabled": True}
 
+
+    # FUNNEL_TEXT_ONLY_DEDUP_V1
+    # No new stored messages means no funnel dispatch.
+    if saved_count <= 0:
+        return {
+            "ok": True,
+            "skipped": True,
+            "reason": "no_new_messages"
+        }
+
+    # FUNNEL_PER_MID_DEDUP_V1
+    new_mids = _ig_new_webhook_mids.get()
     results = []
 
     for entry in payload.get("entry") or []:
         for m in entry.get("messaging") or []:
             sender_id = str((m.get("sender") or {}).get("id") or "").strip()
             msg = m.get("message") or {}
+
+            # Only incoming text messages may start funnels.
+            # Reactions and echo messages are not funnel triggers.
+            if m.get("is_echo") or msg.get("is_echo"):
+                continue
+
+            if not str(msg.get("mid") or "").strip():
+                continue
+
+            if str(msg.get('mid') or '').strip() not in new_mids:
+                continue
+
+            if not str(msg.get("text") or "").strip():
+                continue
 
             text = (
                 msg.get("text")
@@ -8693,4 +9734,57 @@ def api_telegram_birthday_contacts_restore_json(payload: dict):
     return restore_birthday_contacts_from_payload(payload or {})
 
 # === /TELEGRAM BIRTHDAY BOT MODULE ===
+
+# COURSE_LESSON_TREE_PREVIEW_V1
+# Read-only preview. No Telegram sends, token access or channel modifications.
+@app.get("/api/course-lesson-tree/preview/{course_key}")
+def course_lesson_tree_preview_v1(course_key: str):
+    course = _course_get_project_by_key(course_key)
+    if not course:
+        return {"ok": False, "error": "course_not_found"}
+    with _course_db() as con:
+        con.row_factory = sqlite3.Row
+        lessons = con.execute(
+            "SELECT lesson_no, title, status FROM course_lessons "
+            "WHERE course_key=? ORDER BY lesson_no", (course_key,)
+        ).fetchall()
+        assets = con.execute(
+            "SELECT lesson_no, asset_type, COUNT(*) AS amount FROM course_assets "
+            "WHERE course_key=? GROUP BY lesson_no, asset_type", (course_key,)
+        ).fetchall()
+        posts = con.execute(
+            "SELECT lesson_no, post_type FROM course_lesson_special_posts "
+            "WHERE course_key=?", (course_key,)
+        ).fetchall()
+        docs = []
+        try:
+            docs = con.execute(
+                "SELECT lesson_no, COUNT(*) AS amount FROM methodology_documents "
+                "WHERE course_key=? AND archived_at IS NULL GROUP BY lesson_no",
+                (course_key,)
+            ).fetchall()
+        except sqlite3.OperationalError:
+            pass  # Methodology may be in a separate database. Do not guess.
+    asset_map = {}
+    for row in assets:
+        asset_map.setdefault(row["lesson_no"], {})[str(row["asset_type"] or "").lower()] = row["amount"]
+    post_map = {}
+    for row in posts:
+        post_map.setdefault(row["lesson_no"], []).append(row["post_type"])
+    doc_map = {row["lesson_no"]: row["amount"] for row in docs}
+    result = []
+    for row in lessons:
+        no = row["lesson_no"]
+        a = asset_map.get(no, {})
+        result.append({
+            "lesson_no": no, "title": row["title"], "status": row["status"],
+            "stages": ["intro", "video", "practice", "methodology", "next"],
+            "video_count": a.get("video", 0),
+            "other_asset_types": {k: v for k, v in a.items() if k != "video"},
+            "special_post_types": post_map.get(no, []),
+            "methodology_count_in_course_db": doc_map.get(no, 0),
+            "methodology_count_may_be_external": True,
+        })
+    return {"ok": True, "course_key": course_key, "lessons": result,
+            "note": "Read-only preview; not a Telegram publication or delivery."}
 

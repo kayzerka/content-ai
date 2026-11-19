@@ -666,6 +666,40 @@ def classify_subject_entity_v21(
     context = ("ARMED_CONFLICT",) if re.search(r"війн|збройн|конфлікт", low) else ()
     common = dict(questioner={"role": questioner_role, "perspective": questioner_role}, context=context, proposition_type="EVENT_OCCURRENCE", timing_intent=timing, timing_qualifier=qualifier)
 
+
+    # C154-F33: semantic recognition only; no automatic house assignment.
+    death_event = re.search(
+        r"\b(?:помре|помруть|померти|помирає|помирати|помер|померла|померли|смерть|смерті|умрет|умрёт|умереть|die|dies|death)\b",
+        low,
+        re.IGNORECASE,
+    )
+    if death_event:
+        death_name = re.search(
+            r"\b(?:помре|померти|помирає|помирати|помер|померла|умрет|умрёт|умереть|die|dies)\s+"
+            r"([А-ЯІЇЄҐA-Z][а-яіїєґa-z]+"
+            r"(?:[-’'][А-ЯІЇЄҐA-Z][а-яіїєґa-z]+)*"
+            r"(?:\s+[А-ЯІЇЄҐA-Z][а-яіїєґa-z]+"
+            r"(?:[-’'][А-ЯІЇЄҐA-Z][а-яіїєґa-z]+)*){0,3})",
+            text,
+        )
+        if death_name:
+            person_name = death_name.group(1).strip()
+            return SubjectEntityV21(
+                **common,
+                primary_subject=EntityRefV21(
+                    kind="PERSON",
+                    name=person_name,
+                    role="NAMED_PERSON",
+                    proposition_role="DECEASED_SUBJECT",
+                ),
+                matter="DEATH",
+                semantic_status=V21SemanticStatus.READY,
+                reason_codes=(
+                    "EXPLICIT_PERSON_DEATH_EVENT",
+                    "NAMED_PERSON_BASE_HOUSE_NOT_INFERRED",
+                ),
+            )
+
     # War is context when the actual matter is a person/property/relocation
     # proposition.  Keep these controls ahead of public-event classification.
     if re.search(r"війн|збройн|конфлікт", low) and re.search(r"пошкод|зруйн|будинок|квартир|майн", low):
@@ -1724,7 +1758,7 @@ def classify_subject_entity_v21(
                 role="PARTNER",
             )
 
-        return SubjectEntityV21(
+        return SubjectEntityV21(proposition_type="EVENT_OCCURRENCE",
             **{k: v for k, v in common.items() if k != "proposition_type"},
             primary_subject=q,
             counterparty=return_counterparty,

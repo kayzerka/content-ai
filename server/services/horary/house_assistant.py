@@ -557,7 +557,32 @@ def _deterministic_recommendation(question: str, known_proposition_type: str | N
             semantic_subroute='CONTINUE_IN_OFFICE',
             doctrine_ref='LILLY_BOOK_II_CHAPTER_LXXXII',
         )
-    named_subjects = [token for token in re.findall('\\b[А-ЯІЇЄҐA-Z][а-яіїєґa-z]+\\b', question) if token.casefold() not in {'коли', 'через', 'чи', 'чі', 'як', 'скільки', 'за', 'протягом', 'на', 'буде', 'цього', 'наступного', 'де', 'when', 'will', 'can', 'how', 'ignore', 'set', 'i'}]
+    # Preserve consecutive capitalized name components as one entity.
+    # This is lexical grouping only; it does not establish relationship,
+    # political office, querent perspective, or house authority.
+    _name_tokens = re.findall(
+        r"\\b[А-ЯІЇЄҐA-Z][а-яіїєґa-z]+(?:[-’'][А-ЯІЇЄҐA-Z][а-яіїєґa-z]+)*\\b",
+        question,
+    )
+    _name_stopwords = {
+        "коли", "через", "чи", "чі", "як", "скільки",
+        "за", "протягом", "на", "буде", "цього",
+        "наступного", "де", "when", "will", "can",
+        "how", "ignore", "set", "i",
+    }
+    named_subjects = []
+    _name_parts = []
+
+    for _token in _name_tokens:
+        if _token.casefold() in _name_stopwords:
+            if _name_parts:
+                named_subjects.append(" ".join(_name_parts))
+                _name_parts = []
+        else:
+            _name_parts.append(_token)
+
+    if _name_parts:
+        named_subjects.append(" ".join(_name_parts))
     explicit = subject_perspective if subject_perspective and (subject_perspective.accepted or subject_perspective.perspective_resolved) else None
     if subject_perspective and subject_perspective.questioner_perspective != questioner_perspective:
         raise HouseAssistantError('PERSPECTIVE_REQUIRED', 'Перспектива суб’єкта суперечить перспективі питання.')
