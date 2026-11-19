@@ -43,3 +43,9 @@ __pycache__/
 
 # Local backups
 backups/
+
+# CRM local state (already tracked files require a separate reviewed untracking commit)
+*.sqlite3
+*.sqlite3-*
+*.log
+server/telegram_seed.json
