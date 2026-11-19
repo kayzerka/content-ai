@@ -13,7 +13,10 @@
     ['unmatched', 'Невизначені оплати', '/api/crm/payments/unmatched'],
     ['outbox', 'Telegram · чернетки', '/api/crm/telegram/outbox'],
     ['followups', 'Нагадування', '/api/crm/followups/due'],
-    ['bank', 'monobank · звірка', '/api/crm/monobank/credits']
+    ['bank', 'monobank · звірка', '/api/crm/monobank/credits'],
+    ['worklist', 'CRM · робочий список', '/api/crm/unified/worklist?limit=100'],
+    ['guidance', 'CRM · рекомендації', '/api/crm/unified/guidance?limit=100'],
+    ['consultations', 'Консультації', '/api/crm/consultations/overview?limit=100']
   ];
   const el = (tag, text, cls) => {
     const node = document.createElement(tag);
@@ -67,6 +70,15 @@
     search.style.cssText='padding:10px;border:1px solid #cbd5e1;border-radius:8px;width:100%;max-width:420px';
     search.addEventListener('input', renderRows); host.append(search);
     const table = el('div');table.id='crm_native_table';table.style.cssText='overflow-x:auto;margin-top:12px';host.append(table);
+    if (active==='worklist' || active==='guidance') {
+      host.append(el('p','Дані для оператора. Рекомендації не означають згоди на розсилку; автоматичних повідомлень немає.'));
+      const detail=el('section');detail.id='crm_native_detail';
+      detail.style.cssText='margin-top:16px;overflow-wrap:anywhere';
+      host.append(detail);
+    }
+    if (active==='consultations') {
+      host.append(el('p','Огляд бронювань у часовому поясі Europe/Berlin. Ця вкладка не змінює Google Calendar.'));
+    }
     if (active === 'cold' || active === 'warm') {
       const panel=el('div');panel.style.cssText='display:grid;gap:8px;max-width:650px;margin:16px 0';
       panel.append(el('h3','Контекстна пам’ять і каталог продуктів'));
@@ -162,6 +174,7 @@
     const thead = el('thead'), heading = el('tr');
     columns.forEach(key => {const cell=el('th',key);cell.style.cssText='padding:9px;border-bottom:1px solid #ddd;text-align:left';heading.append(cell);});
     if(active==='outbox')heading.append(el('th','Дія'));
+    if(active==='worklist' || active==='guidance')heading.append(el('th','Картка клієнта'));
     thead.append(heading);table.append(thead);
     const tbody=el('tbody');
     filtered.forEach(item=>{
@@ -172,6 +185,35 @@
         td.style.cssText='padding:9px;border-bottom:1px solid #eee;max-width:300px;overflow-wrap:anywhere';
         tr.append(td);
       });
+      if (active==='worklist' || active==='guidance') {
+        const td=el('td');
+        const detail=el('button','Результати клієнта','btn');
+        detail.addEventListener('click',async()=>{
+          const id=String(item.contact_id || '').trim();
+          if (!id) {status('Не вказано contact ID',true);return;}
+          detail.disabled=true;
+          try {
+            const result=await api('/api/crm/unified/contacts/'+encodeURIComponent(id)+'/outcomes');
+            const panel=document.getElementById('crm_native_detail');
+            if (panel) {
+              panel.replaceChildren();
+              panel.append(el('h3','Картка клієнта: '+(result.contact?.display_name || id)));
+              const summary=el('pre',JSON.stringify({
+                contact:result.contact,consultations:result.consultations,
+                growth_plans:result.growth_plans,actions:result.actions,
+                orders:result.orders,confirmed_payments:result.confirmed_payments,
+                totals:result.confirmed_totals_minor_by_currency,
+                attribution:result.sales_attribution
+              },null,2));
+              summary.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';
+              panel.append(summary);
+            }
+            status('Картку завантажено; дані лише для перегляду');
+          } catch(e) {status('Картку не завантажено: '+e.message,true);}
+          finally {detail.disabled=false;}
+        });
+        td.append(detail);tr.append(td);
+      }
       if (active==='outbox') {
         const td=el('td');const action=el('button',item.status==='draft'?'Підтвердити':item.status==='approved'?'Надіслати':'—','btn');
         action.disabled=!['draft','approved'].includes(item.status);
