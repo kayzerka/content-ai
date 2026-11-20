@@ -11,6 +11,7 @@ from routes.safety_calendar_api import router as safety_calendar_router
 from routes.funnels_api import router as funnels_router
 from routes.courses_api import router as courses_router
 from routes.crm_api_v1 import router as crm_router
+from crm_multichannel_api_v1 import router as crm_multichannel_router
 from routes.methodology_api import router as methodology_router
 from routes.methodology_export_api import router as methodology_export_router
 from routes.methodology_library_api import router as methodology_library_v2_router
@@ -249,6 +250,7 @@ for _route_v57 in _unified_outcomes_v57.routes:
     crm_router.add_api_route(_route_v57.path,_route_v57.endpoint,methods=list(_route_v57.methods),dependencies=list(_route_v57.dependencies),name=_route_v57.name)
 # END_CRM_UNIFIED_OUTCOMES_V57_REGISTRATION
 app.include_router(crm_router)
+app.include_router(crm_multichannel_router)
 
 # META_QUEUE_ROUTERS_V1
 # Enabled only after durable queue integration tests pass.
@@ -9016,6 +9018,26 @@ async def telegram_funnel_webhook(
             flush=True,
         )
     # /CRM_TELEGRAM_INTAKE_V1
+
+    # CRM_TELEGRAM_BUSINESS_INTAKE_V1
+    # Reuse the webhook secret guard above; opt-in and allowlist fail closed.
+    # Business and bot identities remain separate; no outbound sends.
+    if isinstance(update.get("business_message"), dict):
+        try:
+            from crm_telegram_intake_v1 import intake_business_update
+            crm_business_result = intake_business_update(update)
+            if crm_business_result.get("reason") in (
+                "business_configuration_missing", "business_connection_not_allowed"
+            ):
+                print("[CRM] Telegram Business intake skipped:", crm_business_result["reason"], flush=True)
+        except Exception as crm_business_exc:
+            print("[CRM] Telegram Business intake error:",
+                  type(crm_business_exc).__name__, flush=True)
+        # Business updates must not fall through into bot funnel handlers.
+        return {"ok": True, "crm_business_handled": bool(
+            crm_business_result.get("handled", False)
+        ) if "crm_business_result" in locals() else False}
+    # /CRM_TELEGRAM_BUSINESS_INTAKE_V1
 
     msg = update.get("message") or update.get("edited_message") or {}
     chat = msg.get("chat") or {}

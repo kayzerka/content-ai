@@ -359,7 +359,15 @@ def list_contacts() -> Dict[str, Any]:
         ORDER BY updated_at DESC, id DESC
     """).fetchall()
     con.close()
-    return {"ok": True, "items": [dict(r) for r in rows], "count": len(rows)}
+    from crm_birthday_registry_api_v1 import birthday_crm_contacts
+    crm_result = birthday_crm_contacts()
+    return {
+        "ok": True,
+        "items": [dict(r) for r in rows],
+        "count": len(rows),
+        "crm_contacts": crm_result["contacts"],
+        "crm_count": crm_result["total"],
+    }
 
 
 def list_logs(limit: int = 100) -> Dict[str, Any]:

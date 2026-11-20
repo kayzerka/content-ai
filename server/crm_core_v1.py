@@ -93,6 +93,22 @@ def ingest_lead(db, *, platform: str, external_id: str, event_id: str,
             (platform, external_id)).fetchone()
         if row:
             contact_id = row["contact_id"]
+            # A later event may supply the real name after an ID-only import.
+            # Never overwrite a real name with a platform identifier or blank.
+            candidate = (display_name or "").strip()
+            if candidate and not candidate.lower().startswith(
+                ("instagram:", "telegram:", "telegram_bot:", "telegram_business:")
+            ) and not candidate.isdigit():
+                current = db.execute(
+                    "SELECT display_name FROM crm_contacts WHERE id=?", (contact_id,)
+                ).fetchone()
+                previous = (current["display_name"] or "").strip() if current else ""
+                if not previous or previous.lower().startswith(
+                    ("instagram:", "telegram:", "telegram_bot:", "telegram_business:")
+                ) or previous.isdigit():
+                    db.execute(
+                        "UPDATE crm_contacts SET display_name=?,updated_at=? WHERE id=?",
+                        (candidate, _now(), contact_id))
         else:
             contact_id = uuid4().hex
             now = _now()
@@ -165,9 +181,35 @@ def confirm_payment(db, *, order_id: str, provider: str,
 def list_contacts(db, lifecycle: str):
     if lifecycle not in ("cold", "warm"):
         raise ValueError("unknown lifecycle")
-    return [dict(row) for row in db.execute(
+    contacts = [dict(row) for row in db.execute(
         "SELECT * FROM crm_contacts WHERE lifecycle=? ORDER BY updated_at DESC",
         (lifecycle,)).fetchall()]
+    # Return only channel types, not raw platform IDs or send permissions.
+    # The bot must use the identity table and channel-specific authorization
+    # when preparing any interaction; no platform implies consent.
+    identity_rows = db.execute("""
+        SELECT i.contact_id, i.platform
+        FROM crm_identities i
+        JOIN crm_contacts c ON c.id=i.contact_id
+        WHERE c.lifecycle=?
+        ORDER BY i.contact_id, i.platform
+    """, (lifecycle,)).fetchall()
+    channels = {}
+    for identity in identity_rows:
+        platform = str(identity["platform"]).lower()
+        channel = ("instagram" if platform.startswith("instagram")
+                   else "telegram" if platform.startswith("telegram")
+                   else platform)
+        bucket = channels.setdefault(identity["contact_id"], [])
+        if channel not in bucket:
+            bucket.append(channel)
+    for contact in contacts:
+        contact["platforms"] = channels.get(contact["id"], [])
+        contact["preferred_platform"] = (
+            contact["platforms"][0] if len(contact["platforms"]) == 1 else None
+        )
+        contact["outbound_authorized"] = False
+    return contacts
 
 
 def set_warm_birthday(db, contact_id: str, birthday: str):

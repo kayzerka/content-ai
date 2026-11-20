@@ -34,6 +34,10 @@ def normalize_business_update(update: dict, *, owner_user_id: int | None = None)
         return None
     if owner_user_id is None or sender.get("is_bot") or not sender.get("id") or str(sender["id"]) == str(owner_user_id):
         return None
+    # Private incoming Business chats must identify the same customer as sender.
+    # Never attribute forwarded or mismatched chat identities to a customer.
+    if not chat.get("id") or str(chat["id"]) != str(sender["id"]):
+        return None
     # A business owner's own outgoing messages must not create customer leads.
     if message.get("sender_business_bot") or message.get("is_automatic_forward"):
         return None

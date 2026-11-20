@@ -128,3 +128,103 @@ def intake_update(update, db_path=None):
         }
     finally:
         db.close()
+
+
+def intake_business_update(update, db_path=None):
+    """Opt-in Telegram Business intake with connection allowlist and owner guard.
+
+    Does not merge Business identities with bot identities, does not send.
+    Webhook authentication must be enforced by the caller before this function.
+    """
+    from crm_telegram_business_v1 import normalize_business_update
+    if not isinstance(update, dict) or not isinstance(update.get("business_message"), dict):
+        return {"handled": False, "reason": "not_business_message"}
+    if os.getenv("CRM_TELEGRAM_BUSINESS_ENABLED") != "1":
+        return {"handled": False, "reason": "business_disabled"}
+    allowed = {v.strip() for v in os.getenv("CRM_TELEGRAM_BUSINESS_CONNECTION_IDS", "").split(",") if v.strip()}
+    owner = os.getenv("CRM_TELEGRAM_BUSINESS_OWNER_USER_ID", "").strip()
+    if not allowed or not owner.isdecimal():
+        return {"handled": False, "reason": "business_configuration_missing"}
+    message = update["business_message"]
+    if str(message.get("business_connection_id") or "") not in allowed:
+        return {"handled": False, "reason": "business_connection_not_allowed"}
+    normalized = normalize_business_update(update, owner_user_id=int(owner))
+    if normalized is None:
+        return {"handled": False, "reason": "business_message_ineligible"}
+    if normalized["external_id"] in excluded_ids():
+        return {"handled": False, "reason": "excluded"}
+    path = db_path or os.getenv("CRM_DB_PATH", str(ROOT / "data/crm_v1.sqlite"))
+    db = connect(path)
+    try:
+        # Namespaced identities: never automatically merge bot and business users.
+        cid = ingest_lead(db, **{key: normalized[key] for key in
+            ("platform", "external_id", "event_id", "display_name", "event_type")})
+
+        # Business identities stay namespaced by their connection ID.
+        # Capture only incoming customer text, never send a message.
+        # Birthday extraction requires an existing, explicit pending request.
+        from crm_telegram_business_message_storage_v1 import store_business_message
+        with db:
+            message_storage_status = store_business_message(
+                db,
+                message=message,
+                normalized=normalized,
+                contact_id=cid,
+            )
+
+        body = message.get("text")
+        if not isinstance(body, str):
+            body = message.get("caption")
+        birthday_status = "no_text"
+        if isinstance(body, str) and body.strip():
+            from crm_birthday_voluntary_v1 import capture_voluntary_birthday
+            with db:
+                voluntary_status = capture_voluntary_birthday(
+                    db, contact_id=cid, text=body
+                )
+            if voluntary_status in (
+                "birthday_saved",
+                "birthday_confirmed",
+                "birthday_conflict_review",
+            ):
+                birthday_status = voluntary_status
+        if birthday_status not in (
+            "birthday_saved",
+            "birthday_confirmed",
+            "birthday_conflict_review",
+        ):
+            if isinstance(body, str) and body.strip():
+                from crm_birthday_capture_v1 import process_message
+                with db:
+                    birthday_status = process_message(
+                        db,
+                        platform=normalized["platform"],
+                        chat_id=str(message["chat"]["id"]),
+                        message_id=normalized["message_id"],
+                        contact_id=cid,
+                        direction="incoming",
+                        text=body,
+                    )
+        if birthday_status in (
+            "birthday_saved",
+            "birthday_confirmed",
+        ):
+            try:
+                from crm_birthday_registry_sync_v1 import sync_registry
+                sync_registry()
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception(
+                    "CRM_BIRTHDAY_REGISTRY_SYNC_FAILED "
+                    "contact_id=%s",
+                    cid,
+                )
+
+        return {
+            "handled": True,
+            "contact_id": cid,
+            "platform": "telegram_business",
+            "birthday_status": birthday_status,
+        }
+    finally:
+        db.close()

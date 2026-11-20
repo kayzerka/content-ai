@@ -101,7 +101,7 @@ def allow_chat(db, platform, chat_id, approved_by):
     if not approved_by or not str(approved_by).strip():
         raise ValueError("approved_by is required")
 
-    if platform not in ("telegram", "instagram"):
+    if platform not in ("telegram", "instagram", "facebook"):
         raise ValueError("unsupported platform")
 
     chat_id = str(chat_id).strip()
@@ -239,6 +239,17 @@ def ingest_message(
             ),
         )
 
+    # CRM_BIRTHDAY_CAPTURE_V1_INTEGRATION
+    from crm_birthday_capture_v1 import process_message
+    process_message(
+        db,
+        platform=platform,
+        chat_id=chat_id,
+        message_id=message_id,
+        contact_id=contact_id,
+        direction=direction,
+        text=text,
+    )
     return {
         "status": "created",
         "interests": interests,

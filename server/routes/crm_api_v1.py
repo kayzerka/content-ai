@@ -798,3 +798,22 @@ def telegram_existing_chats(_: None = Depends(admin_auth)):
         return {"items": read_existing_chats(registry_path)}
     except (OSError, ValueError, __import__("sqlite3").DatabaseError) as exc:
         raise HTTPException(503, "Existing Telegram registry is unavailable") from exc
+
+
+# === CRM BIRTHDAY REGISTRY READ-ONLY API ===
+
+@router.get("/birthday/registry")
+def crm_birthday_registry(
+    _: None = Depends(admin_auth)
+):
+    from crm_birthday_registry_api_v1 import birthday_crm_contacts
+
+    result = birthday_crm_contacts(with_birthday=True)
+
+    return {
+        "ok": True,
+        "total": result["total"],
+        "contacts": result["contacts"]
+    }
+
+# === END CRM BIRTHDAY REGISTRY API ===

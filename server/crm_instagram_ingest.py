@@ -18,7 +18,9 @@ def ingest_instagram_event(
 ):
     user_id = str(external_user_id or "").strip()
     event_id = str(external_event_id or "").strip()
-    username = str(username or "").strip().lower().lstrip("@")
+    username = str(username or "").strip().lstrip("@")
+    if username.lower().startswith("instagram:") or username.isdigit():
+        username = ""
 
     if not user_id or not event_id:
         return {"status": "skipped", "reason": "missing_identity_or_event"}
@@ -63,6 +65,21 @@ def ingest_instagram_event(
         if identity:
             contact_id = identity[0]
             created = False
+            # Later webhook events can enrich an ID-only contact.
+            # Preserve names already supplied by a real person.
+            if username:
+                previous = db.execute(
+                    "SELECT display_name FROM crm_contacts WHERE id=?",
+                    (contact_id,)
+                ).fetchone()
+                old_name = str(previous[0] or "").strip() if previous else ""
+                if (not old_name or old_name.lower().startswith("instagram:")
+                        or old_name.isdigit()):
+                    db.execute("""
+                        UPDATE crm_contacts
+                        SET display_name=?, updated_at=?
+                        WHERE id=?
+                    """, (username, now, contact_id))
         else:
             contact_id = uuid.uuid4().hex
             created = True
@@ -73,7 +90,7 @@ def ingest_instagram_event(
                 VALUES (?, ?, ?, ?, ?)
             """, (
                 contact_id,
-                username or f"instagram:{user_id}",
+                username,
                 detected,
                 now,
                 now,
