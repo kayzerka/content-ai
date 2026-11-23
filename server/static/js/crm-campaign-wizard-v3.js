@@ -98,6 +98,16 @@ const renderDraft=(d)=>{
  header.append(E('h3','✏️ Редактор кампанії — '+d.title));
  const close=btn('✕ Закрити редактор',()=>closeModal());header.append(close);
  dashboard.append(header,E('p','Статус: '+d.status+' · Продукт: '+d.product_id+' · Тільки чернетка, без автоматичних розсилок'));
+ // crm-v3-persist-audience-v1: the campaign's saved audience, not the local visual canvas.
+ const audiencePicker=select([['cold','Тільки холодні'],['warm','Тільки теплі'],['all','Усі контакти CRM — холодні + теплі']]);
+ audiencePicker.value=d.audience;
+ const audienceBox=E('div');
+ audienceBox.style.cssText='margin:12px 0;padding:12px;border:1px solid #a5b4fc;background:#eef2ff;border-radius:10px';
+ audienceBox.append(field('🎯 Збережена аудиторія кампанії',audiencePicker));
+ const audienceHint=E('p','Це налаштування записується в CRM лише кнопкою «💾 Зберегти редакцію» нижче. Вибір у візуальній карті не змінює аудиторію кампанії автоматично.');
+ audienceHint.style.cssText='font-size:13px;color:#475569;margin:8px 0 0';
+ audienceBox.append(audienceHint);
+ dashboard.append(audienceBox);
  const blocks=[];
  const grid=E('div');grid.style.cssText='display:grid!important;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:12px';
  d.blocks.forEach((block,i)=>{
@@ -170,18 +180,38 @@ const renderDraft=(d)=>{
   report.append(E('h5',label),E('p',String(d.report?.[key]||'—')));
  }
  dashboard.append(report);
+ const saveFeedback=E('p');
+ saveFeedback.setAttribute('role','status');
+ saveFeedback.style.cssText='font-weight:600;margin:8px 0;color:#334155';
  const save=btn('💾 Зберегти редакцію',async()=>{
   if(working)return;busy(true);save.disabled=true;
+  saveFeedback.textContent='Зберігаємо налаштування в CRM…';
   try{
+   const requestedAudience=audiencePicker.value;
    const updated=await api('/drafts/'+encodeURIComponent(current.id)+'/blocks',{
     blocks:blocks.map(x=>({title:x.name.value,text:x.text.value})),
+    audience:requestedAudience,
     expected_updated_at:current.updated_at
    });
-   say('Редакцію збережено.');renderDraft(updated);await refresh();
-  }catch(e){say('Помилка збереження: '+e.message)}
-  finally{busy(false);save.disabled=false}
+   if(updated.audience!==requestedAudience)throw Error('server_returned_different_audience');
+   const verified=await api('/drafts/'+encodeURIComponent(updated.id));
+   if(verified.audience!==requestedAudience)throw Error('audience_not_persisted_reload_required');
+   if(fields)fields.audience.value=verified.audience;
+   renderDraft(verified);
+   const message='✓ Збережено в CRM: '+({cold:'тільки холодні',warm:'тільки теплі',all:'усі контакти (холодні + теплі)'}[verified.audience]||verified.audience)+'.';
+   say(message);
+   const liveFeedback=dashboard.querySelector('[data-campaign-save-feedback="1"]');
+   if(liveFeedback)liveFeedback.textContent=message;
+   await refresh();
+   if(typeof window.crmCampaignRegistryV3Refresh==='function')window.crmCampaignRegistryV3Refresh();
+  }catch(e){
+   const message='Помилка збереження: '+e.message;
+   saveFeedback.textContent=message;
+   say(message);
+  }finally{busy(false);save.disabled=false}
  });
- save.dataset.action='1';dashboard.append(save);
+ saveFeedback.dataset.campaignSaveFeedback='1';
+ save.dataset.action='1';dashboard.append(save,saveFeedback);
  const remove=btn('🗑️ Видалити кампанію',async()=>{
   if(working)return;
   if(!confirm('Безповоротно видалити чернетку «'+d.title+'»? Цю дію неможливо скасувати.'))return;
