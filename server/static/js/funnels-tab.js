@@ -277,6 +277,10 @@
       simulate.type="button";simulate.textContent="🧪 Тест воронки для контакту";
       simulate.title="Створює симуляцію в CRM без повідомлень в Instagram";
       const note=document.createElement("p");note.className="fu-muted";
+      // crm-test-report-mount-v2: stable report area outside the note observer.
+      const testReportHost=document.createElement("div");
+      testReportHost.id="crm-campaign-test-report-host";
+      testReportHost.style.cssText="display:block;flex-basis:100%;width:100%;margin:12px 0;clear:both";
       note.textContent="Вибір одержувачів — попередній перегляд. Автоматичний запуск кампанії не підключено.";
 
       // crm-multiselect-v1: safe recipient basket and explicit inclusion controls.
@@ -556,9 +560,8 @@
           note.textContent="🧪 Симуляція створена: "+result.simulation_id+
             " · "+result.steps.length+" кроків · повідомлень відправлено: 0.";
           // crm-test-report-readable-v1: readable step cards, safe text only.
-          const previous=slot.querySelector('[data-crm-test-report="1"]');
-          if(previous)previous.remove();
-          const details=document.createElement("section");
+          testReportHost.replaceChildren();
+          const details=document.createElement("div");
           details.dataset.crmTestReport="1";
           details.setAttribute("aria-label","Звіт тестування воронки");
           details.style.cssText="margin:14px 0;padding:16px;border:1px solid #cbd5e1;border-radius:12px;background:#fff;color:#172033;font-family:system-ui,-apple-system,sans-serif;font-size:14px;line-height:1.55;max-height:600px;overflow:auto";
@@ -601,7 +604,8 @@
             content.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere;color:#172033;font-size:14px;line-height:1.65";
             card.append(heading,transition,content);details.append(card);
           }
-          note.after(details);
+          testReportHost.append(details);
+          if(!testReportHost.isConnected)slot.insertBefore(testReportHost,slot.querySelector("table")||null);
         }catch(e){note.textContent="Помилка тесту: "+e.message}
         finally{simulate.disabled=false}
       });
@@ -640,7 +644,7 @@
       });
       if(data.items.length){
         chooser.append("Кампанія:",campaignSelect,"Кому:",target,person,addMulti,multiPanel,preview,prepare,simulate);
-        slot.append(chooser,note);
+        slot.append(chooser,note,testReportHost);
         if(window.crmCampaignPendingContactId){
           const contactId=window.crmCampaignPendingContactId;
           window.crmCampaignPendingContactId=null;
