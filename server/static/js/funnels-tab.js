@@ -23,13 +23,15 @@
   const PANEL_ID = "funnels-ui-v2-panel";
 
   let state = {
-    view: "list",
+    view: "campaigns",
     selectedKey: "",
     funnels: [],
     current: null,
     steps: [],
     leads: [],
     sessions: [],
+    crmContacts: [],
+    crmContactsError: "",
     last: null
   };
 
@@ -113,10 +115,25 @@
   async function loadAll(){
     const funnels = await api("/api/funnels/configs/list");
     state.funnels = funnels.items || [];
-    const leads = await api("/api/funnels/leads/list_safe?limit=100");
-    state.leads = leads.items || [];
-    const sessions = await api("/api/funnels/runtime/sessions?limit=50");
-    state.sessions = sessions.items || [];
+    // Legacy leads are isolated from the main CRM contact view.
+    if(["list","edit","steps","sessions"].includes(state.view)){
+      const leads=await api("/api/funnels/leads/list_safe?limit=100");
+      state.leads=leads.items||[];
+      const sessions=await api("/api/funnels/runtime/sessions?limit=50");
+      state.sessions=sessions.items||[];
+    }
+    if(state.view==="leads"){
+      state.crmContacts=[];state.crmContactsError="";
+      try{
+        for(const lifecycle of ["cold","warm"]){
+          const r=await fetch("/api/crm/contacts?lifecycle="+lifecycle,{
+            credentials:"same-origin",headers:{"X-CRM-Local-Session":"1"},cache:"no-store"});
+          if(!r.ok)throw Error("CRM HTTP "+r.status);
+          const data=await r.json();
+          state.crmContacts.push(...(data.items||[]).map(c=>({...c,lifecycle})));
+        }
+      }catch(e){state.crmContactsError=e.message}
+    }
   }
 
   async function loadOne(key){
@@ -135,28 +152,33 @@
     r.innerHTML = `
       <div class="fu-head">
         <div>
-          <h3 style="margin:0">🧲 Конструктор воронок</h3>
-          <div class="fu-muted">Створення з нуля, редагування, статус, кроки, ручний запуск лідів.</div>
+          <h3 style="margin:0">✨ AI-кампанії та їхні воронки</h3>
+          <div class="fu-muted">Стратегія та технічна воронка редагуються всередині кожної кампанії.</div>
         </div>
         <button id="fu-close">×</button>
       </div>
 
       <div class="fu-row">
         <button type="button" id="fu-ai-campaign" onclick="window.crmCampaignStudioOpen && window.crmCampaignStudioOpen()">✨ AI-розробка кампаній</button> <!-- crm-ai-campaign-button-v2 -->
-          <button class="primary" id="fu-new">➕ Нова воронка</button>
-        <button id="fu-list">📋 Всі воронки</button>
-        <button id="fu-leads">👥 Ліди</button>
-        <button id="fu-sessions">🧾 Sessions</button>
-        <button id="fu-pull-render-backup">💾 Backup Render → Local</button>
-        <button id="fu-status">Status</button>
+          <button class="primary" id="fu-campaigns">✨ AI-кампанії</button>
+        <button id="fu-leads">👥 Контакти CRM</button>
+
+
       </div>
 
-      ${state.view === "edit" ? editorHtml() : ""}
-      ${state.view === "steps" ? stepsHtml() : ""}
-      ${state.view === "leads" ? leadsHtml() : ""}
-      ${state.view === "sessions" ? sessionsHtml() : ""}
 
-      ${state.view === "list" ? listHtml() : ""}
+
+      ${state.view === "leads" ? leadsHtml() : ""}
+
+
+
+
+      ${state.view === "campaigns" ? `
+        <div id="crm-campaign-registry-slot-v3" class="fu-card">
+          <h4>✨ Створені AI-кампанії</h4>
+          <p class="fu-muted">Завантаження збережених чернеток CRM…</p>
+        </div>
+      ` : ""}
 
       <div class="fu-card">
         <h4>Raw output</h4>
@@ -165,12 +187,401 @@
     `;
 
     bind();
+    loadCampaignRegistryV3();
+
+  }
+
+  // The funnels view is re-rendered with innerHTML. Fetch and render the campaign
+  // registry here so it does not depend on the separate wizard being initialized.
+  async function loadCampaignRegistryV3(){
+    const slot = document.getElementById("crm-campaign-registry-slot-v3");
+    if(!slot)return;
+    const heading = document.createElement("h4");
+    heading.textContent = "✨ Створені AI-кампанії";
+    const status = document.createElement("p");
+    status.className = "fu-muted";
+    status.textContent = "Завантаження кампаній…";
+    slot.replaceChildren(heading,status);
+    try{
+      const endpoint="/api/crm/marketing-wizard/v3/drafts";
+      const request=()=>fetch(endpoint,{credentials:"same-origin",cache:"no-store",
+        headers:{"X-CRM-Local-Session":"1"}});
+      let response=await request();
+      if(response.status===401){
+        const session=await fetch("/api/crm/local-session",{
+          method:"POST",credentials:"same-origin",
+          headers:{"X-CRM-Local-Session":"1"}});
+        if(!session.ok)throw Error("CRM session HTTP "+session.status);
+        response=await request();
+      }
+      if(!response.ok)throw Error("CRM API HTTP "+response.status);
+      const data=await response.json();
+      if(!Array.isArray(data.items))throw Error("CRM API: items is not an array");
+      if(!slot.isConnected)return;
+      status.textContent="Збережено кампаній: "+data.items.length;
+      if(!data.items.length)return;
+      const chooser=document.createElement("div");
+      chooser.style.cssText="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0";
+      const campaignSelect=document.createElement("select");
+      campaignSelect.setAttribute("aria-label","Вибрати AI-кампанію");
+      for(const item of data.items){
+        const option=document.createElement("option");
+        option.value=item.id;option.textContent=item.title;campaignSelect.append(option);
+      }
+      const target=document.createElement("select");
+      for(const [value,label] of [["group","Група кампанії"],["single","Окремий контакт CRM"]]){
+        const option=document.createElement("option");option.value=value;option.textContent=label;target.append(option);
+      }
+      const person=document.createElement("select");
+      person.style.display="none";
+      person.setAttribute("aria-label","Контакт CRM");
+        // crm-contact-search-v1
+        const personSearch=document.createElement("input");
+        personSearch.type="search";
+        personSearch.placeholder="🔎 Пошук за ім’ям або Instagram-ніком";
+        personSearch.setAttribute("aria-label","Пошук контакту CRM");
+        personSearch.autocomplete="off";
+        personSearch.style.cssText="display:none;width:100%;box-sizing:border-box;padding:11px;margin:8px 0;border:1px solid #cbd5e1;border-radius:9px";
+        let contactOptions=[];
+        const filterContacts=()=>{
+          const query=personSearch.value.trim().toLocaleLowerCase();
+          const previous=person.value;
+          person.replaceChildren();
+          const matches=contactOptions.filter(item=>
+            item.label.toLocaleLowerCase().includes(query)
+          );
+          for(const item of matches){
+            const option=document.createElement("option");
+            option.value=item.value;
+            option.textContent=item.label;
+            person.append(option);
+          }
+          if(matches.some(item=>item.value===previous))person.value=previous;
+          if(!matches.length){
+            const option=document.createElement("option");
+            option.value="";
+            option.textContent="Контактів не знайдено";
+            person.append(option);
+          }
+        };
+        personSearch.addEventListener("input",filterContacts);
+
+      const preview=document.createElement("button");
+      preview.type="button";preview.textContent="👥 Перевірити вибір (без запуску)";
+      const prepare=document.createElement("button");
+      prepare.type="button";prepare.textContent="📤 Підготувати реальну відправку";
+      prepare.title="Створити Telegram outbox із перевіркою прив'язки, без автоматичного відправлення";
+      const simulate=document.createElement("button");
+      simulate.type="button";simulate.textContent="🧪 Тест воронки для контакту";
+      simulate.title="Створює симуляцію в CRM без повідомлень в Instagram";
+      const note=document.createElement("p");note.className="fu-muted";
+      note.textContent="Вибір одержувачів — попередній перегляд. Автоматичний запуск кампанії не підключено.";
+
+        // crm-campaign-action-report-v1
+        const report=document.createElement("section");
+        report.id="crm-campaign-action-report";
+        report.setAttribute("role","status");
+        report.setAttribute("aria-live","polite");
+        report.style.cssText="margin:14px 0;padding:16px;border:1px solid #cbd5e1;border-left:4px solid #64748b;border-radius:10px;background:#f8fafc;white-space:normal";
+
+        const reportTitle=document.createElement("strong");
+        const reportDetails=document.createElement("p");
+        const reportResult=document.createElement("p");
+        const reportNext=document.createElement("p");
+
+        reportDetails.style.cssText="margin:8px 0;color:#475569";
+        reportResult.style.cssText="margin:8px 0;white-space:pre-wrap";
+        reportNext.style.cssText="margin:8px 0 0;font-weight:600";
+
+        report.append(reportTitle,reportDetails,reportResult,reportNext);
+
+        let reportAction="initial";
+
+        const renderReport=()=>{
+          const campaign=data.items.find(x=>x.id===campaignSelect.value);
+          const contact=target.value==="single"
+            ?person.options[person.selectedIndex]?.textContent
+            :"Група кампанії";
+
+          const message=note.textContent.trim();
+          const error=/помилка|error|failed|http [45]\d\d|не вдалося/i.test(message);
+
+          const info={
+            initial:[
+              "Очікування дії",
+              "Спочатку перевірте вибір кампанії та контакту.",
+              "Наступний крок: 👥 Перевірити вибір (без запуску)."
+            ],
+            preview:[
+              "Перевірка вибору",
+              "Результат CRM: "+message,
+              error
+                ?"Виправте помилку та повторіть перевірку."
+                :"Наступний крок: 🧪 Тест воронки для контакту."
+            ],
+            simulate:[
+              "Тест воронки",
+              "Результат CRM: "+message,
+              error
+                ?"Перевірте помилку перед продовженням."
+                :"Перевірте результат симуляції. Реальне повідомлення не відправлялося цією кнопкою."
+            ],
+            prepare:[
+              "Підготовка реальної відправки",
+              "Результат CRM: "+message,
+              error
+                ?"Підготовка завершилася помилкою. Не підтверджуйте відправлення."
+                :"Перевірте створений Outbox і Telegram-підтвердження. Не натискайте підтвердження, доки не перевірите отримувача й текст."
+            ]
+          };
+
+          const current=info[reportAction]||info.initial;
+          reportTitle.textContent=(error?"⚠️ ":"📋 ")+current[0];
+          reportDetails.textContent=
+            "Кампанія: "+(campaign?.title||"не вибрано")+
+            " | Контакт: "+(contact||"не вибрано");
+          reportResult.textContent=current[1];
+          reportNext.textContent=current[2];
+          report.style.borderLeftColor=error?"#dc2626":"#2563eb";
+        };
+
+        [
+          [preview,"preview"],
+          [simulate,"simulate"],
+          [prepare,"prepare"]
+        ].forEach(([button,action])=>{
+          button.addEventListener("click",()=>{
+            reportAction=action;
+            reportTitle.textContent="⏳ Виконується дія…";
+            reportResult.textContent="Очікуємо результат CRM.";
+            reportNext.textContent="Не натискайте кнопку повторно.";
+          });
+        });
+
+        const noteObserver=new MutationObserver(renderReport);
+        noteObserver.observe(note,{
+          childList:true,
+          characterData:true,
+          subtree:true
+        });
+
+        const attachReport=()=>{
+          if(!note.isConnected)return false;
+          if(!report.isConnected)note.after(report);
+          renderReport();
+          return true;
+        };
+
+        if(!attachReport()){
+          const mountObserver=new MutationObserver(()=>{
+            if(attachReport())mountObserver.disconnect();
+          });
+          mountObserver.observe(document.body,{
+            childList:true,
+            subtree:true
+          });
+        }
+
+      const getSelected=()=>data.items.find(x=>x.id===campaignSelect.value);
+      const loadContacts=async()=>{
+          if(!personSearch.isConnected)person.before(personSearch);
+          personSearch.style.display="block";
+          contactOptions=[];
+
+        person.replaceChildren();
+        const selected=getSelected();
+        if(!selected)return;
+        const groups=["cold","warm"]; // Show all CRM contacts; campaign audience remains unchanged
+        for(const lifecycle of groups){
+          const response=await fetch("/api/crm/contacts?lifecycle="+encodeURIComponent(lifecycle),{
+            credentials:"same-origin",headers:{"X-CRM-Local-Session":"1"},cache:"no-store"});
+          if(!response.ok)throw Error("CRM contacts HTTP "+response.status);
+          const result=await response.json();
+          for(const contact of result.items||[]){
+            const option=document.createElement("option");option.value=contact.id;
+            option.textContent=(contact.display_name||contact.name||contact.id)+" · "+lifecycle;
+            contactOptions.push({
+                value:String(option.value),
+                label:option.textContent
+              });
+          }
+        }
+      filterContacts();
+        };
+      target.addEventListener("change",async()=>{
+        person.style.display=target.value==="single"?"":"none";
+          personSearch.style.display=target.value==="single"?"block":"none";
+
+        if(target.value==="single")try{await loadContacts()}catch(e){note.textContent=e.message}
+      });
+      campaignSelect.addEventListener("change",async()=>{
+        if(target.value==="single")try{await loadContacts()}catch(e){note.textContent=e.message}
+      });
+      preview.addEventListener("click",async()=>{
+        const selected=getSelected();if(!selected)return;
+        if(target.value==="single"){
+          note.textContent=person.value?
+            "Обрано кампанію «"+selected.title+"» та контакт CRM "+person.selectedOptions[0].textContent+". Запуск вимкнено.":
+            "Спочатку оберіть контакт CRM.";
+          return;
+        }
+        try{
+          const response=await fetch("/api/crm/marketing-wizard/v3/drafts/"+encodeURIComponent(selected.id),{
+            credentials:"same-origin",headers:{"X-CRM-Local-Session":"1"},cache:"no-store"});
+          if(!response.ok)throw Error("CRM draft HTTP "+response.status);
+          const draft=await response.json();
+          const previewResponse=await fetch("/api/crm/marketing-wizard/v3/preview",{
+            method:"POST",credentials:"same-origin",
+            headers:{"X-CRM-Local-Session":"1","Content-Type":"application/json"},
+            body:JSON.stringify({title:draft.title,product_id:draft.product_id,
+              scenario:draft.scenario,audience:draft.audience,goal:draft.goal,
+              interest_product_id:draft.interest_product_id,channel:draft.channel})
+          });
+          if(!previewResponse.ok)throw Error("CRM preview HTTP "+previewResponse.status);
+          const info=await previewResponse.json();
+          note.textContent="Кампанія: "+selected.title+" · група: "+selected.audience+
+            " · збігів у CRM: "+info.audience_count+
+            " · лише перегляд, без запуску. "+(info.note||"");
+        }catch(e){note.textContent="Помилка попереднього перегляду: "+e.message}
+      });
+      simulate.addEventListener("click",async()=>{
+        const selected=getSelected();
+        if(!selected||target.value!=="single"||!person.value){
+          note.textContent="Для тесту виберіть окремий контакт CRM.";return;
+        }
+        simulate.disabled=true;
+        try{
+          const r=await fetch("/api/crm/marketing-wizard/v3/drafts/"+
+            encodeURIComponent(selected.id)+"/test-run",{
+              method:"POST",credentials:"same-origin",
+              headers:{"X-CRM-Local-Session":"1","Content-Type":"application/json"},
+              body:JSON.stringify({contact_id:person.value})
+            });
+          if(!r.ok)throw Error("HTTP "+r.status+" "+(await r.text()).slice(0,200));
+          const result=await r.json();
+          note.textContent="🧪 Симуляція створена: "+result.simulation_id+
+            " · "+result.steps.length+" кроків · повідомлень відправлено: 0.";
+          const details=document.createElement("pre");
+          details.style.cssText="white-space:pre-wrap;max-height:360px;overflow:auto";
+          details.textContent=result.steps.map(x=>x.key+" → "+(x.next||"кінець")+
+            (x.content?"\n"+x.content:"")).join("\n\n");
+          note.after(details);
+        }catch(e){note.textContent="Помилка тесту: "+e.message}
+        finally{simulate.disabled=false}
+      });
+      prepare.addEventListener("click",async()=>{
+        const selected=getSelected();
+        if(!selected||target.value!=="single"||!person.value){
+          note.textContent="Виберіть одну кампанію та конкретний CRM-контакт.";return;
+        }
+        try{
+          const detail=await fetch("/api/crm/marketing-wizard/v3/drafts/"+
+            encodeURIComponent(selected.id),{credentials:"same-origin",
+            headers:{"X-CRM-Local-Session":"1"},cache:"no-store"});
+          if(!detail.ok)throw Error("Campaign HTTP "+detail.status);
+          const campaign=await detail.json();
+          const message=String(campaign.blocks?.[3]?.text||"").trim();
+          if(!message)throw Error("Перший контакт кампанії порожній");
+          const channel=campaign.channel==="all"?
+            prompt("Канал доставки: telegram або instagram","telegram"):campaign.channel;
+          if(!["telegram","instagram"].includes(channel))return;
+          if(!confirm("Підготувати повідомлення для "+person.selectedOptions[0].textContent+
+            " через "+channel+"?\n\n"+message.slice(0,1000)))return;
+          const operator_id=prompt("Ідентифікатор оператора для аудиту","crm_operator");
+          if(!operator_id)return;
+          const r=await fetch("/api/crm/marketing-wizard/v3/drafts/"+
+            encodeURIComponent(selected.id)+"/prepare-delivery",{
+            method:"POST",credentials:"same-origin",
+            headers:{"X-CRM-Local-Session":"1","Content-Type":"application/json"},
+            body:JSON.stringify({contact_id:person.value,operator_id,
+              expected_text:message,channel,confirm:true})
+          });
+          if(!r.ok)throw Error("HTTP "+r.status+" "+(await r.text()).slice(0,300));
+          const result=await r.json();
+          note.textContent="Telegram outbox: "+result.outbox_id+
+            ". Чернетку створено; для реального відправлення потрібне підтвердження в Telegram outbox.";
+        }catch(e){note.textContent="Не підготовлено: "+e.message}
+      });
+      if(data.items.length){
+        chooser.append("Кампанія:",campaignSelect,"Кому:",target,person,preview,prepare,simulate);
+        slot.append(chooser,note);
+        if(window.crmCampaignPendingContactId){
+          const contactId=window.crmCampaignPendingContactId;
+          window.crmCampaignPendingContactId=null;
+          target.value="single";person.style.display="";
+          try{
+            await loadContacts();
+            person.value=contactId;
+            note.textContent=person.value===contactId?
+              "Обрано контакт CRM. Перевірте кампанію та натисніть «Перевірити вибір». Запуск вимкнено.":
+              "Контакт не входить до аудиторії цієї кампанії. Оберіть відповідну кампанію.";
+          }catch(e){note.textContent="Помилка завантаження контакту: "+e.message}
+        }
+      }
+      const table=document.createElement("table");
+      table.className="fu-table";
+      const thead=document.createElement("thead");
+      const header=document.createElement("tr");
+      ["Назва","Продукт","Сценарій","Аудиторія","Статус","Дії"].forEach(label=>{
+        const th=document.createElement("th");th.textContent=label;header.append(th);
+      });
+      thead.append(header);table.append(thead);
+      const tbody=document.createElement("tbody");
+      for(const item of data.items){
+        const tr=document.createElement("tr");
+        for(const key of ["title","product_id","scenario","audience","status"]){
+          const td=document.createElement("td");
+          td.textContent=String(item[key]??"—");tr.append(td);
+        }
+        const td=document.createElement("td");
+        const button=document.createElement("button");
+        button.type="button";button.textContent="✏️ Редактор";
+        button.addEventListener("click",async()=>{
+          button.disabled=true;
+          const label=button.textContent;
+          button.textContent="⏳ Відкриваю…";
+          try{
+            if(typeof window.crmCampaignV3OpenEditor!=="function")
+              throw Error("Модуль редактора V3 не завантажений");
+            await window.crmCampaignV3OpenEditor(item.id);
+          }catch(error){
+            status.textContent="Помилка редактора: "+error.message;
+            console.error("CRM V3 editor",error);
+          }finally{
+            button.disabled=false;button.textContent=label;
+          }
+        });
+        td.append(button);
+        const remove=document.createElement("button");
+        remove.type="button";remove.textContent="🗑️ Видалити";
+        remove.style.cssText="margin-left:8px;color:#b91c1c";
+        remove.addEventListener("click",async()=>{
+          if(item.status!=="draft"){status.textContent="Видаляти можна лише чернетки.";return;}
+          if(!confirm("Безповоротно видалити кампанію «"+item.title+"»?"))return;
+          remove.disabled=true;
+          try{
+            const response=await fetch("/api/crm/marketing-wizard/v3/drafts/"+encodeURIComponent(item.id),{
+              method:"DELETE",credentials:"same-origin",
+              headers:{"X-CRM-Local-Session":"1"}
+            });
+            if(!response.ok)throw Error("HTTP "+response.status+" "+(await response.text()).slice(0,150));
+            await loadCampaignRegistryV3();
+          }catch(error){status.textContent="Помилка видалення: "+error.message;remove.disabled=false}
+        });
+        td.append(remove);tr.append(td);tbody.append(tr);
+      }
+      table.append(tbody);slot.append(table);
+    }catch(error){
+      if(slot.isConnected)status.textContent="Не вдалося завантажити кампанії: "+error.message;
+      console.error("CRM campaign registry V3",error);
+    }
   }
 
   function listHtml(){
     return `
       <div class="fu-card">
-        <h4>Всі створені воронки</h4>
+        <h4>⚙️ Технічні воронки (legacy)</h4>
+        <p class="fu-muted">Це налаштування runtime, а не AI-кампанії. Не запускайте їх без перевірки.</p>
         <table class="fu-table">
           <thead>
             <tr>
@@ -325,53 +736,16 @@
   function leadsHtml(){
     return `
       <div class="fu-card">
-        <h4>Ліди</h4>
-        <div class="fu-row">
-          <button class="primary" id="fu-ingest-leads">🔄 Оновити ліди з Instagram</button>
-        </div>
+        <h4>👥 Єдині контакти CRM</h4>
+        <p class="fu-muted">Джерело: /api/crm/contacts. Старі Instagram-ліди не імпортуються автоматично. Запуск повідомлень вимкнено.</p>
+        ${state.crmContactsError?`<p role="alert">Помилка CRM: ${esc(state.crmContactsError)}</p>`:""}
         <table class="fu-table">
-          <thead>
-            <tr>
-              <th>Дата</th>
-              <th>Джерело</th>
-              <th>User</th>
-              <th>Текст</th>
-              <th>Matched / активна</th>
-              <th>Запуск</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${state.leads.map(l => {
-              const uid = leadUserId(l);
-              const matchedKey = leadMatchedFunnelKey(l);
-              const activeKey = leadActiveFunnelKey(l);
-              const sess = latestSessionForLead(l);
-              const selectedKey = activeKey || matchedKey;
-
-              return `
-              <tr>
-                <td>${esc(l.created_at || "")}</td>
-                <td>${esc(l.source_table || "")}</td>
-                <td>${esc(uid)}<br><span class="fu-muted">${esc(l.username || "")}</span></td>
-                <td>${esc((l.text || "").slice(0,140))}</td>
-                <td>
-                  <div><b>Matched:</b> ${esc(matchedKey || "—")}</div>
-                  <div><b>Active:</b> ${esc(activeKey || "—")}</div>
-                  ${activeKey ? `<span class="fu-active-lead">✅ Активна</span>` : `<span class="fu-inactive-lead">○ Ще не запущено</span>`}
-                  ${sess ? `<div class="fu-muted">session #${esc(sess.id || "")} · ${esc(sess.stage || sess.status || "")}</div>` : ""}
-                </td>
-                <td>
-                  <select data-funnel-select="${esc(uid)}">
-                    ${state.funnels.map(f => `<option value="${esc(f.funnel_key)}" ${f.funnel_key === selectedKey ? "selected" : ""}>${f.funnel_key === activeKey ? "✅ " : ""}${esc(f.funnel_name || f.funnel_key)}</option>`).join("")}
-                  </select>
-                  <button class="primary" data-start-lead="${esc(uid)}" data-lead-text="${esc(l.text || "")}" data-lead-user="${esc(l.username || "")}">
-                    ▶️ ${activeKey ? "Застосувати іншу" : "Застосувати"}
-                  </button>
-                  <div class="fu-muted" data-start-status="${esc(uid)}"></div>
-                </td>
-              </tr>`;
-            }).join("") || `<tr><td colspan="6" class="fu-muted">Лідів не знайдено.</td></tr>`}
-          </tbody>
+          <thead><tr><th>Контакт</th><th>CRM ID</th><th>Група</th><th>Вибір кампанії</th></tr></thead>
+          <tbody>${state.crmContacts.map(c=>`
+            <tr><td>${esc(c.display_name||c.name||"—")}</td><td><code>${esc(c.id)}</code></td>
+            <td>${esc(c.lifecycle)}</td>
+            <td><button data-crm-contact="${esc(c.id)}">Обрати для кампанії</button></td></tr>
+          `).join("")||'<tr><td colspan="4">Контактів немає або CRM недоступна.</td></tr>'}</tbody>
         </table>
       </div>
     `;
@@ -495,15 +869,24 @@
       else r.remove();
     };
 
-    document.getElementById("fu-new").onclick = async () => {
+    const newFunnel=document.getElementById("fu-new");
+    if(newFunnel)newFunnel.onclick = async () => {
       state.view = "edit";
       state.current = {};
       await render();
     };
 
-    document.getElementById("fu-list").onclick = async () => { state.view = "list"; await render(); };
+    document.getElementById("fu-campaigns").onclick=async()=>{state.view="campaigns";await render()};
+
     document.getElementById("fu-leads").onclick = async () => { state.view = "leads"; await render(); };
-    document.getElementById("fu-sessions").onclick = async () => { state.view = "sessions"; await render(); };
+    const sessionsButton=document.getElementById("fu-sessions");
+    if(sessionsButton)sessionsButton.onclick = async () => { state.view = "sessions"; await render(); };
+    document.querySelectorAll("[data-crm-contact]").forEach(button=>{
+      button.onclick=async()=>{
+        window.crmCampaignPendingContactId=button.getAttribute("data-crm-contact");
+        state.view="campaigns";await render();
+      };
+    });
     const pullRenderBackupBtn = document.getElementById("fu-pull-render-backup");
     if (pullRenderBackupBtn) pullRenderBackupBtn.onclick = async () => {
       pullRenderBackupBtn.disabled = true;
@@ -530,7 +913,8 @@
       }
     };
 
-    document.getElementById("fu-status").onclick = async () => show(await api("/api/funnels/runtime/status"));
+    const statusButton=document.getElementById("fu-status");
+    if(statusButton)statusButton.onclick = async () => show(await api("/api/funnels/runtime/status"));
     var ingestLeadsBtn = document.getElementById("fu-ingest-leads");
     if (ingestLeadsBtn) ingestLeadsBtn.onclick = async () => {
       const res = await api("/api/funnels/leads/ingest", {
