@@ -470,6 +470,10 @@ def send_telegram_message(chat_id: str, text: str, parse_mode: Optional[str] = N
         }
 
 def maybe_deliver_telegram(contact: Dict[str, Any], text: str, cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    # CRM_FUNNEL_TELEGRAM_GUARD_V1: fail closed for all funnel Telegram delivery.
+    # A separate, reviewed CRM Outbox integration is required to release a message.
+    return {"ok": False, "status": "approval_required", "sent": False,
+            "reason": "CRM_OUTBOX_APPROVAL_REQUIRED"}
     cfg = cfg or {}
     state = get_contact_state(contact)
 
@@ -790,6 +794,10 @@ def run_due_jobs(limit: int = 50):
         next_step = int(payload.get("next_step") or contact.get("current_step") or 1)
         step = get_step(contact["funnel_id"], next_step)
 
+        # CRM_FUNNEL_TELEGRAM_GUARD_V1: leave queued jobs pending; never claim delivery.
+        if step and (step.get("step_type") in ("send_message", "send_dm", "send_telegram_invite", "send_free_gift", "send_cta", "send_ai_message") or (isinstance(step.get("config"), dict) and (step["config"].get("delivery") == "telegram" or step["config"].get("send_via") == "telegram"))):
+            results.append({"job_id": job["id"], "status": "approval_required", "sent": False})
+            continue
         if step:
             res = execute_step(contact, step)
         else:

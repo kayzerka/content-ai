@@ -249,6 +249,20 @@ _unified_outcomes_v57 = _make_unified_outcomes_v57(admin_auth, db_connect)
 for _route_v57 in _unified_outcomes_v57.routes:
     crm_router.add_api_route(_route_v57.path,_route_v57.endpoint,methods=list(_route_v57.methods),dependencies=list(_route_v57.dependencies),name=_route_v57.name)
 # END_CRM_UNIFIED_OUTCOMES_V57_REGISTRATION
+
+# CRM_CONTACT_AI_V1_REGISTRATION
+from crm_contact_ai_v1 import make_router as _make_contact_ai_v1
+_contact_ai_router_v1 = _make_contact_ai_v1(admin_auth, db_connect)
+for _ai_route in _contact_ai_router_v1.routes:
+    crm_router.add_api_route(
+        _ai_route.path,
+        _ai_route.endpoint,
+        methods=list(_ai_route.methods),
+        dependencies=list(_ai_route.dependencies),
+        name=_ai_route.name,
+    )
+# END_CRM_CONTACT_AI_V1_REGISTRATION
+
 app.include_router(crm_router)
 app.include_router(crm_multichannel_router)
 

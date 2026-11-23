@@ -10,6 +10,7 @@
   let sortColumn = null;
   let sortAscending = true;
   let page = 0;
+  let crmHighlightedContactId = null; // crm-ai-name-to-table-v1
   const pageSize = 25;
   const tabs = [
     ['cold', 'Холодні ліди', '/api/crm/contacts?lifecycle=cold'],
@@ -22,7 +23,7 @@
     ['guidance', 'CRM · рекомендації', '/api/crm/unified/guidance?limit=100'],
     ['consultations', 'Консультації', '/api/crm/consultations/overview?limit=100'],
     ['products', 'Каталог продуктів', '/api/crm/products'],
-    ['campaigns', 'Кампанії', '/api/crm/campaigns']
+    ['funnels', '🧲 Воронки', null]
   ];
   const el = (tag, text, cls) => {
     const node = document.createElement(tag);
@@ -31,14 +32,36 @@
     return node;
   };
   const root = () => document.getElementById('crm_native_root');
+  // crm-session-get-retry-v1: renew local session once on authenticated GET failure.
+  let crmSessionRenewal = null;
+  const renewCrmSession = async () => {
+    if (!crmSessionRenewal) {
+      crmSessionRenewal = (async () => {
+        const response = await fetch('/api/crm/local-session', {
+          method: 'POST', credentials: 'same-origin',
+          headers: {'X-CRM-Local-Session': '1'}, cache: 'no-store'
+        });
+        if (!response.ok) throw new Error('Локальна сесія CRM: HTTP ' + response.status);
+        sessionReady = true;
+      })().finally(() => { crmSessionRenewal = null; });
+    }
+    return crmSessionRenewal;
+  };
   const api = async (path, payload) => {
-    const response = await fetch(path, {
-      method: payload === undefined ? 'GET' : 'POST',
-      headers: {'X-CRM-Local-Session': '1', ...(payload === undefined ? {} : {'Content-Type':'application/json'})},
+    const isGet = payload === undefined;
+    const request = () => fetch(path, {
+      method: isGet ? 'GET' : 'POST',
+      headers: {'X-CRM-Local-Session': '1', ...(isGet ? {} : {'Content-Type':'application/json'})},
       credentials: 'same-origin',
-      ...(payload === undefined ? {} : {body: JSON.stringify(payload)}),
+      ...(isGet ? {} : {body: JSON.stringify(payload)}),
       cache: 'no-store'
     });
+    let response = await request();
+    if (response.status === 401 && isGet) {
+      sessionReady = false;
+      await renewCrmSession();
+      response = await request();
+    }
     if (!response.ok) throw new Error('HTTP ' + response.status + ' · ' + (await response.text()).slice(0,180));
     return response.json();
   };
@@ -63,11 +86,350 @@
       finally{sync.disabled=false;}
     });
     toolbar.append(sync);
+    // crm-bulk-ai-v1: operator-controlled local batch analysis.
+    const bulkBtn=el('button','🧠 AI-аналіз інтересів','btn');
+    toolbar.append(bulkBtn);
+    const bulkPanel=el('section');bulkPanel.style.cssText='display:none;border:1px solid #cbd5e1;border-radius:12px;padding:14px;margin:12px 0;max-width:700px';
+    bulkPanel.append(el('h3','Масовий AI-аналіз інтересів'));
+    const bulkLine=el('div');bulkLine.style.cssText='display:flex;gap:10px;flex-wrap:wrap;align-items:center';
+    const bulkSelect=(opts)=>{const sel=el('select');sel.style.cssText='padding:8px;border:1px solid #cbd5e1;border-radius:8px';opts.forEach(([value,label])=>{const op=el('option',label);op.value=value;sel.append(op)});bulkLine.append(sel);return sel};
+    // CRM_AI_AUDIENCE_SYNC_V1: independent lifecycle filter, enforced by server.
+    const bulkAudience=bulkSelect([['all','Усі без аналізу'],['cold','Холодні без аналізу'],['warm','Теплі без аналізу']]); // CRM_AI_UNANALYZED_V3
+    bulkAudience.setAttribute('aria-label','Аудиторія AI-аналізу');
+    const bulkChannel=bulkSelect([['all','Усі канали'],['instagram','Instagram'],['telegram','Telegram']]);
+    const bulkMode=bulkSelect([['unanalyzed_new','Спочатку нові'],['unanalyzed_old','Спочатку давніші']]);
+    const bulkLimit=bulkSelect([['3','3 контакти'],['1','1 контакт'],['5','5 контактів'],['10','10 контактів'],['20','20 контактів'],['50','50 контактів'],['100','100 контактів'],['150','150 контактів']]);
+    bulkPanel.append(bulkLine);
+    const bulkProgress=el('p','Локальна Qwen · результати потребують перевірки · без розсилок');bulkPanel.append(bulkProgress);
+    const bulkStart=el('button','▶ Запустити','btn primary');bulkStart.style.marginRight='8px';
+    // crm-bulk-results-v15: history browser; no AI execution.
+    const bulkResultsBtn=el('button','📋 Результати аналізу','btn');bulkResultsBtn.style.marginRight='8px';
+    const bulkCancel=el('button','Зупинити після поточного контакту','btn');bulkCancel.disabled=true;
+    // CRM_BULK_STOP_INDICATOR_V2: server status is authoritative.
+    let bulkCancelPending=false;
+    const bulkCancelVisual=(mode)=>{
+      const palette={idle:['#f8fafc','#334155','#cbd5e1'],pending:['#ffedd5','#9a3412','#fb923c'],accepted:['#fee2e2','#991b1b','#f87171'],done:['#dcfce7','#166534','#86efac']};
+      const c=palette[mode]||palette.idle;
+      bulkCancel.style.backgroundColor=c[0];bulkCancel.style.color=c[1];bulkCancel.style.border='2px solid '+c[2];
+      bulkCancel.style.fontWeight=mode==='idle'?'500':'700';
+      bulkCancel.textContent=mode==='pending'?'⏳ Надсилаємо запит…':mode==='accepted'?'■ Зупинку прийнято · завершуємо контакт':mode==='done'?'✓ AI-завдання завершено':'Зупинити після поточного контакту';
+      bulkCancel.title=mode==='pending'?'Очікуємо відповіді сервера':mode==='accepted'?'Зупинка підтверджена сервером; поточний контакт ще обробляється':mode==='done'?'AI-завдання завершене':'Зупинити після поточного контакту';
+      bulkCancel.setAttribute('aria-label',bulkCancel.textContent);
+    };
+    bulkCancelVisual('idle');
+    bulkPanel.append(bulkStart,bulkResultsBtn,bulkCancel);
+    // crm-bulk-ai-resume-v20: server remains authoritative; localStorage is a hint only.
+    const bulkStorageKey='crm_bulk_ai_active_job_v20';
+    let bulkJob=null,bulkTimer=null,bulkPolling=false;
+    const bulkSetJob=(jobId)=>{
+      bulkJob=jobId||null;
+      try{if(bulkJob)localStorage.setItem(bulkStorageKey,bulkJob);else localStorage.removeItem(bulkStorageKey);}catch(_){}
+    };
+    const bulkPaint=(j)=>{
+      const counts=j.counts&&typeof j.counts==='object'?j.counts:{};
+      bulkProgress.textContent='Оброблено '+(j.done||0)+' / '+(j.total||0)+' · '+(j.state||'UNKNOWN')+
+        (j.current?' · Поточний: '+j.current:'')+' · '+JSON.stringify(counts);
+      const running=j.state==='RUNNING';
+        bulkStart.disabled=running;
+        if(j.cancel){bulkCancelPending=false;bulkCancelVisual(running?'accepted':'done');}
+        else if(!running){bulkCancelPending=false;bulkCancelVisual('done');}
+        else{bulkCancelVisual(bulkCancelPending?'pending':'idle');}
+        bulkCancel.disabled=!running||Boolean(j.cancel)||bulkCancelPending;
+    };
+    const bulkPoll=async()=>{
+      if(!bulkJob||bulkPolling||!bulkPanel.isConnected)return;
+      bulkPolling=true;
+      const jobId=bulkJob;
+      try{
+        const j=await api('/api/crm/bulk-ai/'+encodeURIComponent(jobId));
+        if(!bulkPanel.isConnected||bulkJob!==jobId)return;
+        bulkPaint(j);
+        if(j.state!=='RUNNING'){bulkSetJob(null);crmAiStatusReload();return;}
+      }catch(e){
+        if(!bulkPanel.isConnected||bulkJob!==jobId)return;
+        if(String(e.message||e).includes('HTTP 404')){
+          // crm-bulk-ai-stale-job-v21: stop polling an ID lost on restart.
+          bulkSetJob(null);
+          bulkStart.disabled=false;
+          bulkCancel.disabled=true;
+          bulkProgress.textContent='AI-завдання більше не знайдено на сервері. Можна запускати новий аналіз.';
+        }else{
+          bulkProgress.textContent='Статус тимчасово недоступний: '+e.message;
+        }
+      }finally{
+        bulkPolling=false;
+        clearTimeout(bulkTimer);
+        if(bulkPanel.isConnected&&bulkJob===jobId)bulkTimer=setTimeout(bulkPoll,1800);
+      }
+    };
+    const bulkRestore=async()=>{
+      try{
+        const active=await api('/api/crm/bulk-ai/active');
+        if(!bulkPanel.isConnected)return;
+        if(active.job_id&&active.state==='RUNNING'){
+          bulkSetJob(active.job_id);bulkPaint(active);bulkPoll();return;
+        }
+        let saved=null;
+        try{saved=localStorage.getItem(bulkStorageKey)}catch(_){}
+        if(saved){
+          try{
+            const last=await api('/api/crm/bulk-ai/'+encodeURIComponent(saved));
+            if(!bulkPanel.isConnected)return;
+            bulkPaint(last);
+            if(last.state==='RUNNING'){bulkSetJob(saved);bulkPoll();return;}
+          }catch(e){
+            // crm-bulk-ai-stale-job-v21: job IDs are memory-only on the server.
+            // A 404 after restart means the stored browser ID is obsolete.
+            if(!String(e.message||e).includes('HTTP 404'))throw e;
+            if(!bulkPanel.isConnected)return;
+            bulkProgress.textContent='Попереднє AI-завдання більше не активне. Можна запускати новий аналіз.';
+          }
+        }
+        bulkSetJob(null);bulkStart.disabled=false;bulkCancel.disabled=true;
+      }catch(e){
+        if(!bulkPanel.isConnected)return;
+        bulkProgress.textContent='Не вдалося відновити стан AI: '+e.message;
+        bulkStart.disabled=true;bulkCancel.disabled=true;
+      }
+    };
+    bulkStart.disabled=true;
+    bulkRestore();
+    bulkStart.addEventListener('click',async()=>{
+      if(bulkJob)return;
+      bulkStart.disabled=true;
+      try{
+        // A second tab or a freshly rendered table may already have a running job.
+        const active=await api('/api/crm/bulk-ai/active');
+        if(active.job_id&&active.state==='RUNNING'){
+          bulkSetJob(active.job_id);bulkPaint(active);bulkPoll();return;
+        }
+        const j=await api('/api/crm/bulk-ai/start',{channel:bulkChannel.value,lifecycle:bulkAudience.value,selection:bulkMode.value,limit:Number(bulkLimit.value)});
+        bulkSetJob(j.job_id);bulkPaint(j);bulkPoll();
+      }catch(e){
+        bulkProgress.textContent='Запуск не виконано: '+e.message;
+        bulkRestore();
+      }
+    });
+    bulkCancel.addEventListener('click',async()=>{
+        if(!bulkJob||bulkCancelPending||bulkCancel.disabled)return;
+        const requestedJob=bulkJob;
+        bulkCancelPending=true;bulkCancel.disabled=true;bulkCancelVisual('pending');
+        try{
+          await api('/api/crm/bulk-ai/'+encodeURIComponent(requestedJob)+'/cancel',{});
+          if(bulkJob!==requestedJob)return;
+          bulkProgress.textContent='Запит на зупинку прийнято. Очікуємо підтвердження стану сервера…';
+          bulkPoll();
+        }catch(e){
+          if(bulkJob!==requestedJob)return;
+          bulkCancelPending=false;bulkCancelVisual('idle');bulkCancel.disabled=false;
+          bulkProgress.textContent='Не вдалося зупинити: '+e.message;
+        }
+      });
+    // crm-bulk-results-v15: reuse existing contact plan modal.
+    bulkResultsBtn.addEventListener('click',async()=>{
+      const overlay=el('div');
+      overlay.style.cssText='position:fixed;inset:0;background:rgba(15,23,42,.65);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px';
+      const dialog=el('div');dialog.style.cssText='background:#fff;color:#0f172a;border-radius:14px;padding:20px;width:min(1100px,96vw);max-height:90vh;overflow:auto';
+      dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Результати AI-аналізу');
+      const top=el('div');top.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:12px';
+      top.append(el('h3','Збережені результати AI'));
+      const close=el('button','Закрити','btn');top.append(close);dialog.append(top);
+      const filters=el('div');filters.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin:12px 0';
+      const filterSelect=(options)=>{const s=el('select');s.style.cssText='padding:8px;border:1px solid #cbd5e1;border-radius:8px';options.forEach(([v,t])=>{const o=el('option',t);o.value=v;s.append(o)});filters.append(s);return s};
+      const channel=filterSelect([['all','Усі канали'],['instagram','Instagram'],['telegram','Telegram']]);
+      const state=filterSelect([['all','Усі статуси'],['REVIEW','REVIEW'],['UNVERIFIED','UNVERIFIED'],['NO_EVIDENCE','NO_EVIDENCE'],['INSUFFICIENT_DATA','INSUFFICIENT_DATA'],['INVALID','INVALID'],['ERROR','ERROR'],['TIMEOUT','TIMEOUT']]);
+      const search=el('input');search.placeholder='Пошук за ім’ям';search.style.cssText='padding:8px;border:1px solid #cbd5e1;border-radius:8px;flex:1;min-width:180px';filters.append(search);
+      dialog.append(filters);
+      const count=el('p','Завантаження…');dialog.append(count);
+      const wrap=el('div');wrap.style.cssText='overflow:auto';dialog.append(wrap);
+      const dismiss=()=>{overlay.remove();document.removeEventListener('keydown',onKey)};
+      const onKey=e=>{if(e.key==='Escape')dismiss()};
+      close.addEventListener('click',dismiss);
+      overlay.addEventListener('click',e=>{if(e.target===overlay)dismiss()});
+      overlay.append(dialog);document.body.append(overlay);
+      document.addEventListener('keydown',onKey);close.focus();
+      let items=[];
+      const render=()=>{
+        const term=search.value.trim().toLowerCase();
+        // crm-ai-results-dedup-v2: one row per CRM contact, not per channel.
+        // Preserve original channel records in the database and in the per-contact plan.
+        const grouped=new Map();
+        for(const r of items){
+          const key=String(r.contact_id||'');
+          if(!key)continue;
+          if(!grouped.has(key))grouped.set(key,[]);
+          grouped.get(key).push(r);
+        }
+        const informative=(r)=>{
+          let analysis={};
+          try{const payload=JSON.parse(r.result_json||'{}');analysis=payload.analysis||{}}catch(_){}
+          const content=Boolean(analysis.need||analysis.product_interest||
+            (Array.isArray(analysis.objections)&&analysis.objections.length)||
+            (Array.isArray(analysis.needs)&&analysis.needs.length)||
+            (Array.isArray(analysis.buying_signals)&&analysis.buying_signals.length));
+          const status=String(r.status||'').toUpperCase();
+          const rank={REVIEW:5,UNVERIFIED:4,NO_EVIDENCE:2,INSUFFICIENT_DATA:1,TIMEOUT:0,INVALID:0,ERROR:0};
+          return (content?100:0)+(rank[status]??2);
+        };
+        const consolidated=Array.from(grouped.values()).map(rows=>{
+          rows.sort((a,b)=>informative(b)-informative(a)||String(b.created_at||'').localeCompare(String(a.created_at||'')));
+          const primary={...rows[0]};
+          primary._channelRows=rows;
+          primary._channels=Array.from(new Set(rows.map(x=>String(x.channel||'')).filter(Boolean)));
+          return primary;
+        });
+        const filtered=consolidated.filter(r=>
+          (channel.value==='all'||r._channelRows.some(x=>channel.value==='telegram'?String(x.channel).startsWith('telegram'):x.channel===channel.value))&&
+          (state.value==='all'||r._channelRows.some(x=>x.status===state.value))&&
+          (!term||String(r.display_name||'').toLowerCase().includes(term)));
+        count.textContent='Контактів: '+filtered.length+' · записів за каналами: '+
+          filtered.reduce((n,r)=>n+r._channelRows.length,0)+' · один рядок на контакт';
+        wrap.replaceChildren();
+        if(!filtered.length){wrap.append(el('p','За цими фільтрами результатів немає.'));return;}
+        const table=el('table');table.style.cssText='width:100%;border-collapse:collapse;font-size:14px';
+        const head=el('thead');const hr=el('tr');
+        ['Контакт','Канал','Статус','Дата','Висновок','Дія'].forEach(t=>{const th=el('th',t);th.style.cssText='text-align:left;padding:10px;border-bottom:2px solid #cbd5e1';hr.append(th)});head.append(hr);table.append(head);
+        const body=el('tbody');
+        filtered.forEach(r=>{
+          const tr=el('tr');tr.style.cssText='border-bottom:1px solid #e2e8f0';
+          let analysis={};try{const payload=JSON.parse(r.result_json||'{}');analysis=payload.analysis||{}}catch(_){}
+          const hasClaim=Boolean(analysis.need||analysis.product_interest||(Array.isArray(analysis.objections)&&analysis.objections.length));
+          const explicitNonprofile=/Профільного інтересу до послуг не виявлено/i.test(String(analysis.summary||'')) && /Загальні теми\s*:\s*\S/i.test(String(analysis.summary||''));
+          const summary=explicitNonprofile?'Непрофільний інтерес':(hasClaim?'Є поля AI (потребує перевірки)':'Немає підтвердженого висновку');
+          const channels=(r._channels||[r.channel]).join(', ');
+          const other=(r._channelRows||[]).filter(x=>x!==r&&
+            (x.channel!==r.channel||x.status!==r.status));
+          const channelInfo=channels+(other.length?' · '+other.map(x=>x.channel+': '+x.status).join('; '):'');
+          const cells=[r.display_name||'Ім’я не отримано',channelInfo,r.status||'',r.created_at?new Date(r.created_at).toLocaleString('uk-UA'):'',summary];
+          cells.forEach((t,index)=>{
+            const td=el('td');td.style.cssText='padding:10px;vertical-align:top';
+            if(index===0 && r.contact_id){
+              const jump=el('button',String(t),'');
+              jump.type='button';
+              jump.style.cssText='border:0;background:transparent;padding:0;color:#1d4ed8;text-decoration:underline;text-underline-offset:3px;cursor:pointer;font:inherit;text-align:left';
+              jump.title='Знайти контакт в основній таблиці CRM';
+              jump.addEventListener('click',async()=>{
+                // crm-ai-name-to-table-v2: exact-ID navigation, clear filters, page and highlight.
+                if(jump.disabled)return;
+                jump.disabled=true;
+                const wanted=String(r.contact_id||'').trim();
+                try{
+                  if(!wanted)throw new Error('У результаті AI відсутній contact_id');
+                  const preferred=r.lifecycle==='warm'?'warm':'cold';
+                  let match=null,segment=null,rows=[];
+                  for(const candidate of [preferred,preferred==='warm'?'cold':'warm']){
+                    const data=await api('/api/crm/contacts?lifecycle='+candidate);
+                    const candidates=Array.isArray(data.items)?data.items:[];
+                    const found=candidates.find(x=>String(x.id)===wanted);
+                    if(found){match=found;segment=candidate;rows=candidates;break;}
+                  }
+                  if(!match){
+                    count.textContent='Контакт '+wanted+' не знайдено в CRM. Можливо, його видалено або перенесено.';
+                    return;
+                  }
+                  dismiss();
+                  active=segment;
+                  items=rows;
+                  page=0;
+                  sortColumn=null;
+                  sortAscending=true;
+                  crmAiStatusFilter='all';
+                  crmHighlightedContactId=wanted;
+                  layout();
+                  const searchInput=document.getElementById('crm_native_search');
+                  if(searchInput)searchInput.value='';
+                  const index=items.findIndex(x=>String(x.id)===wanted);
+                  page=Math.floor(index/pageSize);
+                  renderRows();
+                  status('Знайдено: '+crmContactName(match)+' · '+(segment==='warm'?'Теплі клієнти':'Холодні ліди'));
+                  const targetRow=Array.from(document.querySelectorAll('[data-crm-contact-id]'))
+                    .find(x=>x.dataset.crmContactId===wanted);
+                  if(targetRow)targetRow.scrollIntoView({block:'center',behavior:'auto'});
+                  else status('Контакт знайдено, але рядок не відображено. Спробуйте «Оновити».',true);
+                }catch(err){
+                  count.textContent='Помилка переходу: '+String(err.message||err);
+                }finally{jump.disabled=false;}
+              });
+              td.append(jump);
+            }else td.textContent=String(t);
+            tr.append(td);
+          });
+          const td=el('td');td.style.cssText='padding:10px';
+          const open=el('button','Відкрити картку','btn');
+          open.addEventListener('click',async()=>{
+            // crm-ai-results-back-v1: preserve filters and scroll position in the results modal.
+            const previousDisplay=overlay.style.display;
+            overlay.style.display='none';
+            const priorChildren=new Set(Array.from(document.body.children));
+            let contactOverlay=null;
+            let observer=null;
+            let restored=false;
+            const restoreResults=()=>{
+              if(restored)return;
+              restored=true;
+              if(observer)observer.disconnect();
+              if(overlay.isConnected){overlay.style.display=previousDisplay;}
+            };
+            try{
+              await openContactPlan({id:r.contact_id,display_name:r.display_name,lifecycle:r.lifecycle});
+              const added=Array.from(document.body.children).filter(node=>!priorChildren.has(node));
+              contactOverlay=added.find(node=>node.querySelector &&
+                Array.from(node.querySelectorAll('h1,h2,h3')).some(h=>h.textContent.includes('Карта просування продукту')));
+              if(!contactOverlay){restoreResults();return;}
+              const heading=Array.from(contactOverlay.querySelectorAll('h1,h2,h3'))
+                .find(h=>h.textContent.includes('Карта просування продукту'));
+              const back=document.createElement('button');
+              back.type='button';
+              back.className='btn';
+              back.textContent='← Назад до результатів';
+              back.style.cssText='display:inline-flex;align-items:center;margin:0 0 12px;padding:8px 12px;border:1px solid #2563eb;border-radius:9px;background:#fff;color:#1d4ed8;font-weight:600;cursor:pointer';
+              back.addEventListener('click',()=>{
+                if(contactOverlay.isConnected)contactOverlay.remove();
+                restoreResults();
+              });
+              if(heading && heading.parentNode)heading.parentNode.insertBefore(back,heading);
+              else contactOverlay.prepend(back);
+              observer=new MutationObserver(()=>{
+                if(!contactOverlay.isConnected)restoreResults();
+              });
+              observer.observe(document.body,{childList:true});
+            }catch(err){
+              restoreResults();
+              console.error('CRM: cannot open contact from AI results',err);
+            }
+          });
+          td.append(open);tr.append(td);body.append(tr);
+        });table.append(body);wrap.append(table);
+      };
+      channel.addEventListener('change',render);state.addEventListener('change',render);search.addEventListener('input',render);
+      try{const data=await api('/api/crm/bulk-ai-results');if(!overlay.isConnected)return;items=Array.isArray(data.items)?data.items:[];render()}
+      catch(e){if(overlay.isConnected)count.textContent='Не вдалося завантажити результати: '+String(e.message||e)}
+    });
+
+    bulkBtn.addEventListener('click',()=>{bulkPanel.style.display=bulkPanel.style.display==='none'?'block':'none';});
+    host.append(bulkPanel);
     host.append(toolbar);
     const nav = el('div'); nav.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px';
     tabs.forEach(([key,label]) => {
       const button = el('button',label,'btn' + (active === key ? ' primary' : ''));
-      button.addEventListener('click', () => {active = key;page=0;sortColumn=null;layout(); refresh();});
+      // crm-funnels-nav-v1: open the EXISTING Funnels section, not CRM campaigns.
+      button.addEventListener('click', () => {
+        if (key === 'funnels') {
+          if (typeof window.showSection !== 'function') {
+            status('Модуль воронок недоступний: showSection не знайдено',true);
+            return;
+          }
+          window.showSection('funnels');
+          if (typeof window.renderFunnelsNativeTab === 'function') {
+            try { Promise.resolve(window.renderFunnelsNativeTab()).catch(e=>console.error('Funnels render failed',e)); }
+            catch(e) { console.error('Funnels render failed',e); }
+          } else {
+            console.error('Funnels module not loaded: renderFunnelsNativeTab missing');
+          }
+          return;
+        }
+        active = key;page=0;sortColumn=null;layout(); refresh();
+      });
       nav.append(button);
     });
     host.append(nav);
@@ -416,24 +778,980 @@
     }
     return typeof value==='object' ? JSON.stringify(value) : value;
   };
+  // crm-contact-edit-profiles-v1: safe contact editor; identity keys remain immutable.
+  async function crmOpenContactEditor(item, afterSave) {
+    const id=String(item.id||item.contact_id||'').trim();
+    if(!id){status('Немає ID контакту',true);return;}
+    let data;
+    try{data=await api('/api/crm/contacts/'+encodeURIComponent(id)+'/edit-data');}
+    catch(e){window.alert('Не вдалося отримати дані контакту: '+e.message);return;}
+    const overlay=el('div');overlay.style.cssText='position:fixed;inset:0;z-index:110000;background:#0f172ab3;display:flex;align-items:center;justify-content:center;padding:14px';
+    const dialog=el('div');dialog.style.cssText='background:white;color:#0f172a;border-radius:14px;padding:20px;width:min(620px,96vw);max-height:92vh;overflow:auto;display:grid;gap:10px';
+    dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Редагування контакту');
+    const top=el('div');top.style.cssText='display:flex;justify-content:space-between;align-items:center';
+    top.append(el('h3','✏️ Редагувати контакт'));
+    const close=el('button','✕ Закрити','btn');close.type='button';top.append(close);dialog.append(top);
+    const dismiss=()=>{overlay.remove();document.removeEventListener('keydown',onKey);};
+    const onKey=e=>{if(e.key==='Escape')dismiss();};
+    close.addEventListener('click',dismiss);overlay.addEventListener('click',e=>{if(e.target===overlay)dismiss();});
+    const fields={};
+    const addField=(key,title,value,multiline=false)=>{
+      const label=el('label',title);label.style.cssText='font-weight:600;font-size:13px';
+      const input=el(multiline?'textarea':'input');input.value=value||'';
+      input.style.cssText='padding:9px;border:1px solid #cbd5e1;border-radius:8px;width:100%;box-sizing:border-box';
+      if(multiline)input.rows=3;
+      dialog.append(label,input);fields[key]=input;
+    };
+    addField('display_name','Ім’я контакту',data.contact.display_name);
+    const statusLabel=el('label','Статус CRM');statusLabel.style.fontWeight='600';dialog.append(statusLabel);
+    const lifecycle=el('select');lifecycle.style.cssText='padding:9px;border:1px solid #cbd5e1;border-radius:8px';
+    [['cold','Холодний'],['warm','Теплий']].forEach(([v,t])=>{const o=el('option',t);o.value=v;lifecycle.append(o);});
+    lifecycle.value=data.contact.lifecycle;dialog.append(lifecycle);
+    addField('birthday','Дата народження (РРРР-ММ-ДД, тільки для теплих)',data.contact.birthday);
+    fields.birthday.type='date';
+    addField('notes','Примітки',data.notes,true);
+    addField('tags','Теги (через кому)',data.tags);
+    const links=el('div');links.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
+    (data.links||[]).forEach(link=>{
+      if(!['instagram','telegram'].includes(link.platform))return;
+      const a=el('a',link.platform==='instagram'?'↗ Instagram':'↗ Telegram','btn');
+      a.href=link.url;a.target='_blank';a.rel='noopener noreferrer';links.append(a);
+    });
+    if(links.childNodes.length)dialog.append(links);
+    dialog.append(el('p','ID платформи та історія переписки не змінюються. Якщо посилання немає, профіль за збереженим ID не можна надійно відкрити.'));
+    const save=el('button','Зберегти зміни','btn primary');save.type='button';
+    save.addEventListener('click',async()=>{
+      if(lifecycle.value==='cold'&&fields.birthday.value){window.alert('Дата народження доступна лише для теплого контакту.');return;}
+      save.disabled=true;
+      try{
+        await api('/api/crm/contacts/'+encodeURIComponent(id)+'/edit-data',{
+          display_name:fields.display_name.value.trim(),lifecycle:lifecycle.value,
+          birthday:fields.birthday.value||null,notes:fields.notes.value,tags:fields.tags.value,
+          expected_updated_at:data.contact.updated_at
+        });
+        dismiss();
+        if(afterSave)await afterSave();else await refresh();
+        status('Дані контакту збережено');
+      }catch(e){window.alert('Збереження не виконано: '+e.message);save.disabled=false;}
+    });
+    dialog.append(save);overlay.append(dialog);document.body.append(overlay);
+    document.addEventListener('keydown',onKey);fields.display_name.focus();
+  }
+  async function crmRenderProfileLinks(item, host) {
+    const id=String(item.id||item.contact_id||'').trim();
+    if(!id)return;
+    try{
+      const data=await api('/api/crm/contacts/'+encodeURIComponent(id)+'/edit-data');
+      if(!host.isConnected)return;
+      const line=el('div');line.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 14px';
+      (data.links||[]).forEach(link=>{
+        if(!['instagram','telegram'].includes(link.platform))return;
+        const a=el('a',link.platform==='instagram'?'↗ Instagram':'↗ Telegram','btn');
+        a.href=link.url;a.target='_blank';a.rel='noopener noreferrer';line.append(a);
+      });
+      const edit=el('button','✏️ Редагувати контакт','btn');
+      edit.addEventListener('click',()=>crmOpenContactEditor(item,async()=>{
+        const updated=await api('/api/crm/contacts/'+encodeURIComponent(id)+'/edit-data');
+        title.textContent='Клієнт: '+crmContactName(updated.contact)+' · статус CRM: '+updated.contact.lifecycle;
+        await refresh();
+      }));
+      line.append(edit);
+      const title=host;
+      title.after(line);
+    }catch(e){console.warn('CRM profile links unavailable:',e.message);}
+  }
+  // Per-contact product promotion map. Read-only until the operator explicitly creates a draft.
+  async function openContactPlan(item) {
+    const id=String(item.id || item.contact_id || '').trim();
+    if (!id) {status('У контакту немає ID',true);return;}
+    document.getElementById('crm_contact_plan_modal')?.remove();
+    const overlay=el('div');overlay.id='crm_contact_plan_modal';
+    overlay.style.cssText='position:fixed;inset:0;z-index:100000;background:rgba(15,23,42,.6);display:flex;align-items:center;justify-content:center;padding:16px';
+    const dialog=el('div');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
+    dialog.setAttribute('aria-label','Карта просування продукту');
+    dialog.style.cssText='background:white;color:#0f172a;border-radius:14px;padding:22px;max-width:850px;width:100%;max-height:90vh;overflow:auto;box-shadow:0 18px 70px #0004';
+    const top=el('div');top.style.cssText='display:flex;justify-content:space-between;gap:12px;align-items:center';
+    top.append(el('h2','Карта просування продукту'));
+    const close=el('button','✕ Закрити','btn');close.type='button';
+    const previousFocus=document.activeElement;
+    const dismiss=()=>{overlay.remove();document.removeEventListener('keydown',onKey);previousFocus?.focus?.();};
+    const onKey=e=>{if(e.key==='Escape')dismiss();};
+    close.addEventListener('click',dismiss);top.append(close);dialog.append(top);
+    const contactTitle=el('p','Клієнт: '+crmContactName(item)+' · статус CRM: '+(item.lifecycle||active));
+    dialog.append(contactTitle);
+    crmRenderProfileLinks(item,contactTitle);
+
+    // crm-contact-ai-tools-v1
+    // AI actions are contact-scoped and require dedicated server endpoints.
+    const aiTools=el('div');
+    aiTools.style.cssText='margin:16px 0;padding:14px;border:1px solid #dbeafe;border-radius:12px;background:#f8fafc';
+
+    const aiTitle=el('h3','AI-інструменти контакту');
+    aiTitle.style.cssText='margin:0 0 12px';
+    aiTools.append(aiTitle);
+
+    const aiButtons=el('div');
+    aiButtons.style.cssText='display:flex;flex-wrap:wrap;gap:10px';
+
+    const interestBtn=el('button','🧠 AI-аналіз інтересів','btn');
+    interestBtn.type='button';
+
+    const funnelBtn=el('button','🔀 AI-план воронок','btn');
+    funnelBtn.type='button';
+
+    aiButtons.append(interestBtn,funnelBtn);
+    aiTools.append(aiButtons);
+
+    const aiStatus=el('p','Оберіть AI-дію для цього контакту.');
+    aiStatus.style.cssText='font-size:13px;margin:12px 0 0';
+    aiStatus.setAttribute('aria-live','polite');
+    aiTools.append(aiStatus);
+
+    const aiResult=el('div');
+    aiResult.style.cssText='margin-top:10px;overflow-wrap:anywhere';
+    aiTools.append(aiResult);
+
+    dialog.append(aiTools);
+
+    // Persistent, append-only AI history. Each report has its own container and actions.
+    const historyTitle=el('h3','Історія AI-аналізів');
+    historyTitle.style.cssText='margin:16px 0 8px';
+    aiTools.append(historyTitle);
+    const historyList=el('div');
+    historyList.style.cssText='display:flex;flex-direction:column;gap:12px';
+    aiTools.append(historyList);
+    const aiPath='/api/crm/contacts/'+encodeURIComponent(id)+'/ai';
+    const addAction=(parent,caption,handler)=>{
+      const btn=el('button',caption,'btn');btn.type='button';
+      btn.addEventListener('click',async()=>{
+        btn.disabled=true;
+        try{await handler();}
+        catch(e){aiStatus.textContent='Дію не виконано: '+String(e?.message||e);aiStatus.style.color='#b91c1c';}
+        finally{btn.disabled=false;}
+      });
+      parent.append(btn);
+    };
+    const appendText=(parent,heading,values)=>{
+      if(values==null)return;
+      const arr=Array.isArray(values)?values:[values];
+      const meaningful=arr.filter(v=>v!==null&&v!==undefined&&v!=='');
+      if(!meaningful.length)return;
+      const section=el('section');section.style.cssText='margin:10px 0';
+      const title=el('strong',heading);section.append(title);
+      for(const value of meaningful){
+        const line=el('div',typeof value==='string'?value:JSON.stringify(value,null,2));
+        line.style.cssText='margin:5px 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5';
+        section.append(line);
+      }
+      parent.append(section);
+    };
+    const renderAnalysis=(record)=>{
+      const report=record.result||{};
+      const isInterest=record.analysis_type==='interests';
+      const card=el('article');
+      card.style.cssText='background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:14px';
+      const date=record.created_at?new Date(record.created_at).toLocaleString('uk-UA'): 'Щойно';
+      const header=el('h4',(isInterest?'🧠 Аналіз інтересів':'🔀 План воронок')+' · '+date);
+      header.style.cssText='margin:0 0 8px';card.append(header);
+      appendText(card,'Висновок',report.summary);
+      if(isInterest){
+        appendText(card,'Потреби',report.needs);
+        appendText(card,'Заперечення',report.objections);
+        appendText(card,'Сигнали покупки',report.buying_signals);
+        appendText(card,'Невизначеності',report.uncertainties);
+        appendText(card,'Рекомендовані дії',report.recommended_operator_actions);
+        for(const interest of (Array.isArray(report.product_interests)?report.product_interests:[])){
+          appendText(card,'Інтерес до продукту',[
+            'Продукт: '+String(interest.product_id||'—'),
+            String(interest.reason||''),
+            'Джерела: '+(Array.isArray(interest.evidence_refs)?interest.evidence_refs.join(', '):'—')
+          ]);
+        }
+        const interests=(Array.isArray(report.product_interests)?report.product_interests:[])
+          .filter(x=>x&&x.product_id&&x.reason&&Array.isArray(x.evidence_refs)&&x.evidence_refs.length);
+        if(interests.length){
+          addAction(card,'💾 Зберегти інтереси в CRM',async()=>{
+            if(!window.confirm('Зберегти '+interests.length+' інтересів з цього аналізу?'))return;
+            const saved=await api(aiPath+'/interests/save',{product_interests:interests,needs:report.needs||[]});
+            aiStatus.textContent='Збережено/оновлено інтересів: '+String(saved.saved??0);
+            aiStatus.style.color='#166534';
+          });
+        }
+        const suggestion=report.suggested_name;
+        if(suggestion&&suggestion.name&&suggestion.evidence_ref){
+          appendText(card,'Можливе ім’я',[suggestion.name,'Джерело: '+suggestion.evidence_ref]);
+          addAction(card,'✓ Підтвердити ім’я',async()=>{
+            const name=window.prompt('Перевір ім’я у переписці:',suggestion.name);
+            if(!name)return;
+            const existing=String(item.display_name||'').trim();
+            const overwrite=Boolean(existing);
+            if(overwrite&&!window.confirm('Замінити поточне ім’я/нік '+existing+'?'))return;
+            await api(aiPath+'/name/confirm',{
+              name,evidence_ref:suggestion.evidence_ref,confirm_replace_existing:overwrite
+            });
+            item.display_name=name;
+            aiStatus.textContent='Ім’я підтверджено: '+name;
+          });
+        }
+      }else{
+        appendText(card,'Відсутня інформація',report.missing_information);
+        for(const funnel of (Array.isArray(report.funnels)?report.funnels:[])){
+          appendText(card,'Воронка: '+String(funnel.product_id||'—'),[
+            funnel.goal||'',funnel.rationale||'',
+            'Джерела: '+(Array.isArray(funnel.evidence_refs)?funnel.evidence_refs.join(', '):'—')
+          ]);
+          for(const stage of (Array.isArray(funnel.stages)?funnel.stages:[])){
+            appendText(card,'Етап: '+String(stage.stage||'—'),[
+              stage.operator_action||'',stage.draft_message||'',stage.condition_to_continue||''
+            ]);
+          }
+          appendText(card,'Ризики',funnel.risks);
+        }
+      }
+      if(!card.querySelector('section'))appendText(card,'Повна відповідь AI',JSON.stringify(report,null,2));
+      historyList.append(card);
+    };
+    const loadAiHistory=async()=>{
+      historyList.replaceChildren(el('p','Завантаження історії AI…'));
+      try{
+        const data=await api(aiPath+'/history');
+        if(!overlay.isConnected)return;
+        historyList.replaceChildren();
+        const records=Array.isArray(data.items)?data.items:[];
+        // Separate per-contact AI history from bulk AI status: do not mislabel as absent.
+        if(records.some(r=>r&&r.analysis_type==='interests')){
+          const badge=document.querySelector('[data-crm-ai-contact-id=+CSS.escape(id)+]');
+          if(badge){badge.textContent='AI ✓ Історія інтересів';badge.title='Є індивідуальний AI-аналіз у плані контакту (окремо від масового AI)';}
+        }
+        if(!records.length)historyList.append(el('p','Історія поки порожня.'));
+        records.forEach(renderAnalysis);
+      }catch(e){
+        if(overlay.isConnected)historyList.replaceChildren(el('p','Не вдалося завантажити історію: '+String(e.message||e)));
+      }
+    };
+    const runContactAI=async(kind)=>{
+      const isInterest=kind==='interests';
+      if(!isInterest&&!window.confirm('Створити AI-план воронок? Розсилки не запускаються.'))return;
+      interestBtn.disabled=true;funnelBtn.disabled=true;
+      aiStatus.style.color='#475569';
+      aiStatus.textContent=isInterest?'Виконується AI-аналіз…':'AI готує план воронок…';
+      try{
+        const endpoint=isInterest?aiPath+'/interests/analyze':aiPath+'/funnels/plan';
+        const result=await api(endpoint,{
+          contact_id:id,dry_run:true,auto_send:false,require_operator_approval:true
+        });
+        if(!overlay.isConnected)return;
+        if(!result.persisted)throw new Error('Сервер не підтвердив збереження аналізу');
+        await loadAiHistory();
+        if(isInterest)await load();
+        aiStatus.textContent='Новий аналіз збережено в історії. Попередні записи не змінені.';
+        aiStatus.style.color='#166534';
+      }catch(e){
+        if(!overlay.isConnected)return;
+        const msg=String(e?.message||e);
+        aiStatus.textContent=msg.includes('409')
+          ?'Немає текстової Instagram-переписки для цього контакту.'
+          :'AI-операцію не виконано: '+msg;
+        aiStatus.style.color='#b91c1c';
+      }finally{
+        if(overlay.isConnected){interestBtn.disabled=false;funnelBtn.disabled=false;}
+      }
+    };
+
+    interestBtn.addEventListener('click',()=>runContactAI('interests'));
+    funnelBtn.addEventListener('click',()=>runContactAI('funnels'));
+
+    const content=el('div');content.setAttribute('aria-live','polite');dialog.append(content);
+    overlay.append(dialog);document.body.append(overlay);
+    loadAiHistory();
+    overlay.addEventListener('click',e=>{if(e.target===overlay)dismiss();});
+    document.addEventListener('keydown',onKey);close.focus();
+    // crm-interests-human-v18: presentation only; preserve original CRM facts and source data.
+    const section=(heading,records)=>{
+      const panel=el('div');panel.style.cssText='margin:16px 0;padding:14px;border:1px solid #e2e8f0;border-radius:10px';
+      panel.append(el('h3',heading));
+      if(!Array.isArray(records)||!records.length){panel.append(el('p','Поки немає записів'));content.append(panel);return;}
+      if(heading==='Інтереси та потреби'){
+        const labels={need:'Потреба',interest:'Інтерес',preference:'Уподобання',objection:'Заперечення',note:'Примітка'};
+        const textValue=(v)=>{
+          if(v===null||v===undefined)return '';
+          if(Array.isArray(v))return v.map(textValue).filter(Boolean).join('; ');
+          if(typeof v==='object')return String(v.text||v.value||v.description||'').trim();
+          return String(v).trim();
+        };
+        const isQwen=(r)=>String(r.source||'').toLowerCase().includes('qwen');
+        const hasEvidence=(r)=>{
+          const refs=r.evidence_refs;
+          return Array.isArray(refs)?refs.length>0:typeof refs==='string'&&refs.trim()!==''&&refs.trim().toLowerCase()!=='немає';
+        };
+        let shown=0;
+        records.forEach(r=>{
+          if(!r||typeof r!=='object')return;
+          const value=textValue(r.value??r.text??r.description);
+          if(!value)return;
+          shown++;
+          const entry=el('div');entry.style.cssText='padding:12px 0;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere';
+          const label=labels[String(r.kind||'').toLowerCase()]||'Інформація про клієнта';
+          const headingEl=el('strong',label);headingEl.style.cssText='display:block;margin-bottom:5px';
+          entry.append(headingEl,el('div',value));
+          const source=String(r.source||'');
+          const qwen=isQwen(r);
+          const channel=source.toLowerCase().includes('instagram')?'Instagram':source.toLowerCase().includes('telegram')?'Telegram':'';
+          const rawDate=r.created_at||r.analyzed_at||r.date||'';
+          let date='';
+          if(rawDate){const parsed=new Date(rawDate);date=Number.isNaN(parsed.getTime())?'':parsed.toLocaleDateString('uk-UA');}
+          const meta=[qwen?'AI-аналіз Qwen':(channel?'Джерело: '+channel:''),qwen&&channel?channel:'',date].filter(Boolean).join(' · ');
+          if(meta){const line=el('div',meta);line.style.cssText='font-size:12px;color:#64748b;margin-top:6px';entry.append(line);}
+          const status=String(r.status||'').toUpperCase();
+          if(qwen&&(status==='UNVERIFIED'||status==='NO_EVIDENCE'||!hasEvidence(r))){
+            const caution=el('div','Припущення AI — не підтверджено повідомленнями. Потрібна перевірка.');
+            caution.style.cssText='font-size:12px;color:#92400e;margin-top:5px';entry.append(caution);
+          }
+          panel.append(entry);
+        });
+        if(!shown)panel.append(el('p','Змістовних записів поки немає'));
+        content.append(panel);return;
+      }
+      records.forEach((record,index)=>{
+        const card=el('div');card.style.cssText='padding:10px 0;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere';
+        const title=record.product_name||record.title||record.name||record.stage||record.action_type||record.status||('Етап '+(index+1));
+        card.append(el('strong',title));
+        Object.entries(record).filter(([k,v])=>v!==null&&v!==''&&v!==undefined&&k!=='id'&&k!=='contact_id'&&k!=='product_name'&&k!=='title'&&k!=='name').slice(0,12).forEach(([k,v])=>{
+          card.append(el('div',k+': '+(typeof v==='object'?JSON.stringify(v):String(v))));
+        });
+        panel.append(card);
+      });
+      content.append(panel);
+    };
+    const load=async()=>{
+      content.replaceChildren(el('p','Завантаження карти…'));
+      try{
+        const result=await api('/api/crm/unified/contacts/'+encodeURIComponent(id)+'/outcomes');
+        if(!overlay.isConnected)return;
+        content.replaceChildren();
+        try {
+          const ctx=await api('/api/crm/contacts/'+encodeURIComponent(id)+'/context');
+          if(!overlay.isConnected)return;
+          const facts=Array.isArray(ctx.facts)?ctx.facts:[];
+          // Group membership is context, not an evidenced intention to purchase.
+          const bvMembership=facts.some(f=>f && f.source==='telegram_group_membership' &&
+            f.kind==='interest' && f.value==='warm_group_member' &&
+            /^group:-1004495667251:user:[0-9]+$/.test(String(f.evidence_ref||'')));
+          if(bvMembership){
+            const badge=el('span','Telegram · Група БВ');
+            badge.style.cssText='display:inline-block;margin:8px 0;padding:5px 10px;border-radius:999px;background:#e0f2fe;color:#075985;border:1px solid #7dd3fc;font-size:12px;font-weight:600';
+            badge.title='Підтверджена участь у групі; не є підтвердженим наміром покупки';
+            content.append(badge);
+            const contextNote=el('p','Контекст: учасник групи БВ. Інтерес до покупки потребує окремих доказів із повідомлень.');
+            contextNote.style.cssText='font-size:12px;color:#64748b;margin:4px 0 10px';
+            content.append(contextNote);
+          }
+          // crm-qwen-interests-v17: merge saved bulk Qwen insights into the EXISTING interests section.
+          const existingInterests=facts.filter(f=>
+            ['interest','need','preference','objection','note'].includes(f.kind) &&
+            !(f.source==='telegram_group_membership' && f.value==='warm_group_member'));
+          const qwenInterests=[];
+          try {
+            const bulkData=await api('/api/crm/bulk-ai/contact/'+encodeURIComponent(id)+'/history');
+            if(!overlay.isConnected)return;
+            const bulkRecords=Array.isArray(bulkData.history)?bulkData.history:[];
+            const parseBulk=(value)=>{
+              if(value&&typeof value==='object')return value;
+              try{return JSON.parse(value||'{}')||{}}catch(_){return {}}
+            };
+            const seen=new Set();
+            bulkRecords.forEach(record=>{
+              const payload=parseBulk(record.result_json);
+              const analysis=payload.analysis&&typeof payload.analysis==='object'?payload.analysis:{};
+              const source=String(record.channel||'Qwen');
+              const status=String(record.status||'UNKNOWN');
+              const date=String(record.created_at||'');
+              const evidence=Array.isArray(analysis.evidence_refs)?analysis.evidence_refs:[];
+              const meta='Qwen · '+source+' · '+status+(date?' · '+date:'');
+              const add=(kind,label,value)=>{
+                const values=Array.isArray(value)?value:[value];
+                values.forEach(v=>{
+                  if(v===null||v===undefined||typeof v==='object')return;
+                  const text=String(v).trim();
+                  if(!text||['none','null','unknown','not specified','не визначено'].includes(text.toLowerCase()))return;
+                  const key=[source,kind,text].join('|');
+                  if(seen.has(key))return;
+                  seen.add(key);
+                  qwenInterests.push({kind,source:meta,title:label,value:text,
+                    status:status==='UNVERIFIED'||status==='NO_EVIDENCE'?'Не підтверджено повідомленнями':status,
+                    evidence_refs:evidence.length?evidence.join(', '):'Немає'});
+                });
+              };
+              // crm-qwen-analysis-v2: full structured report, historical results remain intact.
+              add('note','Висновок Qwen',analysis.summary);
+              add('need','Потреба',Array.isArray(analysis.needs)&&analysis.needs.length?analysis.needs:analysis.need);
+              add('interest','Інтерес до продукту',analysis.product_interest);
+              add('objection','Заперечення',analysis.objections);
+              add('note','Сигнали покупки',analysis.buying_signals);
+              add('note','Невизначеності',analysis.uncertainties);
+              add('note','Рекомендовані дії',analysis.recommended_operator_actions);
+            });
+          } catch(e) {
+            // Do not hide existing CRM facts if the bulk-history API is unavailable.
+            const warning=el('p','Не вдалося завантажити результати Qwen: '+String(e?.message||e));
+            warning.style.cssText='font-size:12px;color:#b45309';
+            content.append(warning);
+          }
+          // crm-deepseek-full-report-v192: latest saved interests analysis only; historical records remain in AI history.
+          const deepseekInterests=[];
+          try {
+            const aiData=await api(aiPath+'/history');
+            if(!overlay.isConnected)return;
+            const records=Array.isArray(aiData.items)?aiData.items:[];
+            const latest=records.filter(r=>r&&r.analysis_type==='interests'&&
+              String(r.model_source||'').toLowerCase()==='deepseek')
+              .sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')))[0];
+            if(latest){
+              const report=latest.result&&typeof latest.result==='object'?latest.result:{};
+              const date=String(latest.created_at||'');
+              const source='DeepSeek'+(date?' · '+date:'');
+              const seenDeepseek=new Set();
+              const normalize=(v)=>String(v||'').trim().replace(/\s+/g,' ').toLocaleLowerCase();
+              const readable=(value)=>{
+                if(typeof value==='string'||typeof value==='number')return String(value).trim();
+                if(!value||typeof value!=='object')return '';
+                return String(value.text||value.value||value.description||value.reason||value.summary||value.name||'').trim();
+              };
+              const add=(kind,label,raw)=>{
+                for(const item of (Array.isArray(raw)?raw:[raw])){
+                  const value=readable(item);
+                  if(!value||['none','null','unknown','не визначено'].includes(normalize(value)))continue;
+                  const key=kind+'|'+normalize(value);
+                  if(seenDeepseek.has(key))continue;
+                  seenDeepseek.add(key);
+                  deepseekInterests.push({kind,title:label,value,source,
+                    status:'Пропозиція DeepSeek — потребує перевірки оператором'});
+                }
+              };
+              add('note','Загальний висновок DeepSeek',report.summary);
+              add('need','Потреба',report.needs);
+              add('objection','Заперечення',report.objections);
+              add('note','Сигнали покупки',report.buying_signals);
+              add('note','Що потрібно уточнити',report.uncertainties);
+              add('note','Рекомендовані дії менеджера',report.recommended_operator_actions);
+              for(const interest of (Array.isArray(report.product_interests)?report.product_interests:[])){
+                if(!interest||typeof interest!=='object')continue;
+                const product=String(interest.product_name||interest.product_id||'').trim();
+                const reason=String(interest.reason||'').trim();
+                const refs=Array.isArray(interest.evidence_refs)?interest.evidence_refs.filter(Boolean):[];
+                const description=[product?'Продукт: '+product:'',reason,refs.length?'Джерела повідомлень: '+refs.join(', '):''].filter(Boolean).join(' — ');
+                add('interest','Інтерес до продукту',description);
+              }
+            }
+          }catch(err){
+            const warning=el('p','Не вдалося завантажити історію DeepSeek: '+String(err?.message||err));
+            warning.style.cssText='font-size:12px;color:#b45309';content.append(warning);
+          }
+          section('Інтереси та потреби',existingInterests.concat(qwenInterests,deepseekInterests));
+          section('Підтверджені покупки',ctx.verified_purchases);
+          section('Раніше запропоновані продукти',ctx.previous_recommendations);
+          if(Array.isArray(ctx.verified_purchases)&&ctx.verified_purchases.length&&item.lifecycle==='cold'){
+            const warning=el('p','Статус cold суперечить наявності підтверджених покупок. Перевірте прив’язку платежів і статус контакту.');
+            warning.style.cssText='color:#9a3412;font-weight:600';
+            content.prepend(warning);
+          }
+        }catch(e){content.append(el('p','Історія інтересів і покупок недоступна: '+e.message));}
+        section('Плани просування продуктів',result.growth_plans);
+        section('Етапи та дії оператора',result.actions);
+        section('Консультації',result.consultations);
+        section('Замовлення',result.orders);
+        section('Підтверджені оплати',result.confirmed_payments);
+        content.append(el('p','AI-розробка персональної воронки поки не підключена до серверного API. Ця кнопка створює чернетку Growth Planner, не AI-воронку.'));
+        if(!Array.isArray(result.growth_plans)||!result.growth_plans.length){
+          const note=el('p','Плану ще немає. Можна підготувати чернетку після перевірки готовності клієнта.');
+          content.append(note);
+          const prepare=el('button','Створити чернетку плану (без AI)','btn');prepare.type='button';
+          prepare.addEventListener('click',async()=>{
+            prepare.disabled=true;
+            try{
+              const readiness=await api('/api/crm/unified/contacts/'+encodeURIComponent(id)+'/growth-readiness');
+              if(readiness.ready_to_prepare !== true){
+                content.append(el('p','Перевірка готовності: '+JSON.stringify(readiness)));
+                return;
+              }
+              if(!window.confirm('Створити чернетку плану для '+crmContactName(item)+'? Жодних повідомлень клієнту не надсилати.'))return;
+              await api('/api/crm/unified/contacts/'+encodeURIComponent(id)+'/prepare-growth',{confirm:true});
+              await load();
+            }catch(e){content.append(el('p','Не вдалося підготувати план: '+e.message));}
+            finally{prepare.disabled=false;}
+          });
+          content.append(prepare);
+        }
+      }catch(e){if(overlay.isConnected)content.replaceChildren(el('p','Не вдалося завантажити карту: '+e.message));}
+    };
+    await load();
+  }
+  // crm-ai-status-v1: statuses are historical and read-only; no AI job is started.
+  // CRM_AI_QUEUE_VISIBILITY_V4
+  let crmAiQueueSummary = {};
+  let crmAiStatusByContact = {};
+  let crmAiStatusFilter = 'all';
+  let crmAiStatusLoading = false;
+  let crmAiStatusLoaded = false;
+  let crmAiStatusFailed = false;
+  function crmAiStatus(item) {
+    const entry=crmAiStatusByContact[String(item.id)] || null;
+    if(!entry)return 'pending';
+    const states=Object.values(entry.channels||{}).map(x=>x.status);
+    if(states.includes('REVIEW'))return 'review';
+    if(states.includes('NO_EVIDENCE'))return 'no_evidence';
+    if(states.some(x=>['INVALID','ERROR','TIMEOUT'].includes(x)))return 'failed';
+    if(states.includes('UNVERIFIED'))return 'unverified';
+    if(states.includes('INSUFFICIENT_DATA'))return 'insufficient';
+    return 'pending';
+  }
+  async function crmAiStatusReload() {
+    if(crmAiStatusLoading)return;
+    crmAiStatusLoading=true;
+    try {
+      const data=await api('/api/crm/bulk-ai/status-summary');
+      crmAiStatusByContact=data.contacts||{};
+      crmAiQueueSummary=data.queue_summary||{};
+      crmAiStatusLoaded=true;crmAiStatusFailed=false;
+      crmInterestLoaded=false;
+    } catch(err) {
+      crmAiStatusFailed=true;status('Не вдалося завантажити AI-статуси: '+err.message,true);
+      console.warn('CRM AI status unavailable:',err.message);
+    } finally {
+      crmAiStatusLoading=false;
+      renderRows();
+    }
+  }
+  function crmAiStatusControls(target) {
+    if(!['cold','warm'].includes(active))return;
+    if(document.getElementById('crm_ai_status_controls'))return;
+    const bar=el('div');bar.id='crm_ai_status_controls';
+    bar.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0';
+    const label=el('label','AI-аналіз: ');
+    const select=el('select');select.setAttribute('aria-label','Фільтр AI-аналізу');
+    [['all','Усі'],['review','Є висновок'],['no_evidence','Без доказів'],['pending','Без результату масового AI'],['failed','Помилка AI'],['unverified','Без доказів · перевірити'],['insufficient','Недостатньо даних']].forEach(([v,t])=>{
+      const option=el('option',t);option.value=v;select.append(option);
+    });
+    select.value=crmAiStatusFilter;
+    select.addEventListener('change',()=>{crmAiStatusFilter=select.value;page=0;renderRows();});
+    const refreshBtn=el('button','↻ Оновити AI-статуси','btn');refreshBtn.type='button';
+    refreshBtn.addEventListener('click',crmAiStatusReload);
+    const counts=el('span');counts.id='crm_ai_status_counts';counts.style.cssText='font-size:12px;color:#64748b';
+    bar.append(label,select,refreshBtn,counts);
+    crmInterestControls(bar);
+    target.parentNode.insertBefore(bar,target);
+  }
+  function crmAiStatusBadge(item) {
+    const s=crmAiStatus(item);
+    const labels={review:'AI ✓ Є висновок',no_evidence:'AI ✓ Без доказів',pending:'AI · Статус не визначено',failed:'AI ! Помилка',unverified:'AI ? Перевірити',insufficient:'AI · Мало даних'};
+    const eligibility=crmAiStatusByContact[String(item.id)]?.queue_eligibility;
+    if(s==='pending'){
+      if(eligibility==='ready')labels.pending='AI · Без аналізу · готовий';
+      else if(eligibility==='no_dialogue')labels.pending='AI · Без аналізу · немає діалогу';
+    }
+    const badge=el('span',labels[s]);
+    badge.dataset.crmAiContactId=String(item.id);
+    const style={review:'background:#dcfce7;color:#166534',no_evidence:'background:#e0f2fe;color:#075985',pending:'background:#f1f5f9;color:#475569',failed:'background:#fee2e2;color:#991b1b',unverified:'background:#fef3c7;color:#92400e',insufficient:'background:#fef3c7;color:#92400e'};
+    badge.style.cssText='display:inline-block;margin-left:6px;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;'+style[s];
+    const entry=crmAiStatusByContact[String(item.id)];
+    if(entry)badge.title=Object.entries(entry.channels||{}).map(([ch,v])=>ch+': '+v.status+' ('+v.at+')').join('; ');
+    return badge;
+  }
+
+  // crm-interest-counters-v1: read-only cohort counters; current V2.1 analyses only.
+  let crmInterestRows=[];
+  let crmInterestLoaded=false;
+  let crmInterestLoading=false;
+  let crmInterestError=null;
+  // CRM_LEGACY_INTEREST_V3: strict evidence-gated legacy compatibility.
+  // CRM_INTEREST_CLASSIFIER_V5: refusals are not positive service interest.
+  function crmInterestClassify(row) {
+    if(!row || !['REVIEW','NO_EVIDENCE','UNVERIFIED'].includes(row.status))return null;
+    let raw;try{raw=JSON.parse(row.result_json||'{}')}catch(_){return null}
+    const data=raw && raw.analysis && typeof raw.analysis==='object' && !Array.isArray(raw.analysis) ? raw.analysis : null;
+    if(!data)return null;
+    const summary=typeof data.summary==='string'?data.summary.trim():'';
+    const evidence=(()=>{try{return JSON.parse(row.evidence_json||'[]')}catch(_){return []}})();
+    const verified=row.status==='REVIEW'&&Array.isArray(evidence)&&evidence.length>0;
+    const text=v=>typeof v==='string'?v.trim():'';
+    const serviceText=[text(data.need),text(data.product_interest)].filter(Boolean).join(' ');
+    const negative=/\b(?:відмов(?:а|ив|ила|ля|лено)|відхил(?:ив|ила|ено)|не\s+цікав(?:ить|о)|не\s+потрібн|не\s+хоч(?:е|у)|відмова|refus(?:al|ed)|reject(?:ed|ion)|not interested|declined)\b/i;
+    const refusalSummary=/Заперечення\s*:\s*(?:Відмова|відмов)/i.test(summary);
+    const explicitNoProfile=/Профільного інтересу до послуг не виявлено/i.test(summary);
+    const positiveProfile=/Профільний інтерес\s*:\s*(?!немає|не\s+виявлено|відсутн)/i.test(summary);
+    // A legacy need/product_interest value alone does not establish buying intent.
+    // Positive service signals must be explicitly recorded and backed by evidence.
+    const positiveSignal=/(?:хоч(?:е|у|уть)|цікав(?:ить|иться|люсь)|плану(?:є|ю)|запис(?:атись|атися|у)|замов(?:ити|ля)|куп(?:ити|лю)|готов(?:а|ий)\s+(?:придбати|купити)|вартіст(?:ь|ю)|скільки\s+коштує|ціна\s+(?:сеанс|консультац|курс|навчан)|навчан(?:ня|ні)\s*бв|регресі(?:я|ї|ю)|божественн(?:ий|ого)\s+потік|сеанс\s*бв|квантов(?:а|ої)\s+регрес)/i;
+    const isNegative=refusalSummary||explicitNoProfile||negative.test(summary)||negative.test(serviceText);
+    const profileOk=verified&&!isNegative&&Boolean(serviceText)&&
+      (positiveProfile||positiveSignal.test(serviceText));
+    // General interests are never inferred from old unstructured summaries.
+    // Explicit no-profile classification requires a real semantic finding;
+    // missing messages and failed AI runs remain unknown, not nonprofile.
+    const noProfileWithTopic=explicitNoProfile && /Загальні теми\s*:\s*\S/i.test(summary);
+    const generalMatch=summary.match(/Загальні теми\s*:\s*([^\n]+)/i);
+    const generalOk=Boolean(noProfileWithTopic && generalMatch && generalMatch[1].trim().length>2);
+    if(!profileOk&&!generalOk)return null;
+    return {profile:profileOk,general:generalOk,summary};
+  }
+
+  async function crmInterestReload(){
+    crmColdWorkGroup=null;crmColdWorkError=null;crmColdWorkLoad();
+    if(crmInterestLoading)return;
+    crmInterestLoading=true;
+    try{
+      const data=await api('/api/crm/bulk-ai-results');
+      crmInterestRows=Array.isArray(data.items)?data.items:[];
+      crmInterestLoaded=true;
+    }catch(err){crmInterestLoaded=true;crmInterestError=String(err.message||err);console.warn('CRM interest counters unavailable',crmInterestError);status('Лічильники інтересів: '+crmInterestError,true)}
+    finally{crmInterestLoading=false;renderRows()}
+  }
+  // CRM_INTEREST_V4: API lifecycle is authoritative; local tab items are optional.
+  // CRM_COLD_WORKGROUP_V2: authoritative read-only campaign audience.
+  let crmColdWorkGroup=null,crmColdWorkLoading=false,crmColdWorkError=null;
+  let crmWarmInterestGroups=[];
+  function crmColdWorkLoad(){
+    if(crmColdWorkLoading)return;
+    crmColdWorkLoading=true;
+    api('/api/crm/interest-groups/v18').then(data=>{
+      if(!Array.isArray(data.groups))throw Error('Invalid interest groups response');
+      crmColdWorkGroup=data.groups.find(g=>g.lifecycle==='cold'&&g.category==='cold_no_profile')||{members:[],count:0};
+      crmWarmInterestGroups=data.groups.filter(g=>String(g.lifecycle||'').toLowerCase()==='warm' && Array.isArray(g.members) && g.members.length>0);
+      crmColdWorkError=null;
+    }).catch(err=>{crmColdWorkError=String(err.message||err);crmColdWorkGroup=null;crmWarmInterestGroups=[]})
+      .finally(()=>{crmColdWorkLoading=false;renderRows()});
+  }
+  function crmColdWorkOpen(){
+    if(!crmColdWorkGroup)return;
+    const overlay=el('div');overlay.style.cssText='position:fixed;inset:0;z-index:100050;background:rgba(15,23,42,.6);display:flex;align-items:center;justify-content:center;padding:12px';
+    const dialog=el('div');dialog.style.cssText='background:#fff;color:#0f172a;width:min(1000px,96vw);max-height:90vh;overflow:auto;border-radius:14px;padding:18px';
+    const close=()=>overlay.remove();dialog.append(el('h3','Без підтвердженого профільного інтересу · '+crmColdWorkGroup.members.length));
+    const done=el('button','Закрити','btn');done.onclick=close;dialog.append(done);
+    const info=el('p','Непрофільний інтерес — підтверджений сторонній діалог. Інтерес не визначено — недостатньо доказів. Обидві категорії в одній робочій аудиторії.');dialog.append(info);
+    const search=el('input');search.placeholder='Пошук контакту';search.style.cssText='padding:9px;width:95%;margin:10px 0';dialog.append(search);
+    const holder=el('div');dialog.append(holder);
+    const draw=()=>{holder.replaceChildren();const table=el('table');table.style.width='100%';for(const m of crmColdWorkGroup.members.filter(m=>(m.display_name+' '+m.contact_id).toLowerCase().includes(search.value.toLowerCase()))){
+      const tr=el('tr');for(const v of [m.display_name,m.reason==='explicit_no_profile'?'Непрофільний інтерес':'Інтерес не визначено']){const td=el('td',v);td.style.padding='8px';tr.append(td)}
+      const td=el('td'),btn=el('button','Знайти в CRM','btn');btn.onclick=()=>{close();crmHighlightedContactId=String(m.contact_id);page=0;const inp=document.getElementById('crm_native_search');if(inp)inp.value=m.display_name;renderRows();};td.append(btn);tr.append(td);table.append(tr)
+    }holder.append(table)};search.oninput=draw;draw();overlay.append(dialog);document.body.append(overlay);
+  }
+  // CRM_WARM_INTEREST_GROUPS_V1: display existing server-generated groups; no AI rerun.
+  function crmWarmGroupsOpen(profileOnly=false){
+    const groups=profileOnly
+      ? crmWarmInterestGroups.filter(crmIsProductInterestGroup)
+      : crmWarmInterestGroups;
+    const overlay=el('div');overlay.style.cssText='position:fixed;inset:0;z-index:100050;background:rgba(15,23,42,.6);display:flex;align-items:center;justify-content:center;padding:12px';
+    const dialog=el('div');dialog.style.cssText='background:#fff;color:#0f172a;width:min(1050px,96vw);max-height:90vh;overflow:auto;border-radius:14px;padding:18px';
+    dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
+    const dismiss=()=>{overlay.remove();document.removeEventListener('keydown',esc)};
+    const esc=e=>{if(e.key==='Escape')dismiss()};
+    dialog.append(el('h3',profileOnly
+      ? 'Профільні продуктові інтереси · теплі клієнти'
+      : 'Сформовані групи інтересів · теплі клієнти'));
+    const done=el('button','Закрити','btn');done.addEventListener('click',dismiss);dialog.append(done);
+    const search=el('input');search.placeholder='Пошук групи або контакту';search.style.cssText='display:block;margin:12px 0;padding:9px;width:95%;border:1px solid #cbd5e1;border-radius:8px';dialog.append(search);
+    const holder=el('div');dialog.append(holder);
+    const draw=()=>{
+      holder.replaceChildren();const term=search.value.trim().toLowerCase();let shown=0;
+      for(const g of groups){
+        const members=g.members.filter(m=>String((m.display_name||'')+' '+(m.contact_id||m.id||'')+' '+(g.label||g.name||g.category||'')).toLowerCase().includes(term));
+        if(!members.length)continue;
+        shown+=members.length;
+        const title=el('h4',String(g.label||g.name||g.category||'Група')+' · '+members.length);title.style.margin='16px 0 6px';holder.append(title);
+        const table=el('table');table.style.cssText='width:100%;border-collapse:collapse';
+        for(const m of members){
+          const tr=el('tr');tr.style.borderBottom='1px solid #e2e8f0';
+          const name=el('td',m.display_name||'Ім’я не отримано');name.style.padding='8px';tr.append(name);
+          const reason=el('td',m.reason||'');reason.style.padding='8px';tr.append(reason);
+          const action=el('td');action.style.padding='8px';
+          const jump=el('button','Знайти в CRM','btn');jump.type='button';
+          jump.addEventListener('click',async()=>{
+            const wanted=String(m.contact_id||m.id||'');if(!wanted)return;
+            jump.disabled=true;
+            try{
+              const data=await api('/api/crm/contacts?lifecycle=warm');
+              const rows=Array.isArray(data.items)?data.items:[];
+              const index=rows.findIndex(x=>String(x.id)===wanted);
+              if(index<0)throw Error('Контакт відсутній у теплій таблиці');
+              dismiss();active='warm';items=rows;page=Math.floor(index/pageSize);sortColumn=null;crmAiStatusFilter='all';crmHighlightedContactId=wanted;
+              layout();renderRows();status('Знайдено: '+crmContactName(rows[index]));
+              document.querySelector('[data-crm-contact-id="'+wanted.replace(/[^a-zA-Z0-9_-]/g,'')+'"]')?.scrollIntoView({block:'center'});
+            }catch(err){window.alert('Перехід не виконано: '+String(err.message||err));}
+            finally{jump.disabled=false;}
+          });action.append(jump);tr.append(action);table.append(tr);
+        }holder.append(table);
+      }
+      if(!shown)holder.append(el('p','За цим пошуком контактів немає.'));
+    };
+    search.addEventListener('input',draw);draw();overlay.append(dialog);document.body.append(overlay);
+    overlay.addEventListener('click',e=>{if(e.target===overlay)dismiss()});document.addEventListener('keydown',esc);search.focus();
+  }
+  // CRM_WARM_PROFILE_COUNTER_V2
+  function crmIsProductInterestGroup(group){
+    const category=String(group.category||'').toLowerCase();
+    return category==='confirmed_product'||category==='product_marker';
+  }
+
+  function crmWarmProfileIds(){
+    const ids=new Set();
+    for(const group of crmWarmInterestGroups){
+      if(!crmIsProductInterestGroup(group))continue;
+      for(const member of (Array.isArray(group.members)?group.members:[])){
+        const id=String(member.contact_id||member.id||'').trim();
+        if(id)ids.add(id);
+      }
+    }
+    return ids;
+  }
+
+  function crmInterestCohort(kind){
+    if(!['cold','warm'].includes(active))return [];
+    const current=new Map(items.map(item=>[String(item.id),item]));
+    const matches=new Map();
+    for(const row of crmInterestRows){
+      if(String(row.lifecycle||'').toLowerCase()!==active)continue;
+      const classification=crmInterestClassify(row);
+      if(!classification||!classification[kind])continue;
+      const id=String(row.contact_id||'');if(!id)continue;
+      const item=current.get(id)||{id,display_name:row.display_name||'',lifecycle:row.lifecycle};
+      const existing=matches.get(id);
+      if(!existing||String(row.created_at)>String(existing.row.created_at))matches.set(id,{item,row,classification});
+    }
+    return [...matches.values()].sort((a,b)=>String(b.row.created_at).localeCompare(String(a.row.created_at)));
+  }
+  function crmInterestOpen(kind){
+    const records=crmInterestCohort(kind);
+    const overlay=el('div');overlay.style.cssText='position:fixed;inset:0;z-index:100050;background:rgba(15,23,42,.6);display:flex;align-items:center;justify-content:center;padding:12px';
+    const dialog=el('div');dialog.style.cssText='background:#fff;color:#0f172a;width:min(1100px,96vw);max-height:90vh;overflow:auto;border-radius:14px;padding:18px';
+    dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
+    const heading=el('h3',(kind==='profile'?'Профільні':'Непрофільні')+' інтереси · '+records.length);
+    const close=()=>{overlay.remove();document.removeEventListener('keydown',onEsc)};
+    const onEsc=e=>{if(e.key==='Escape')close()};
+    const done=el('button','Закрити','btn');done.addEventListener('click',close);
+    dialog.append(heading,done);
+    const search=el('input');search.placeholder='Пошук за ім’ям або висновком';search.style.cssText='display:block;margin:12px 0;padding:9px;width:95%;border:1px solid #cbd5e1;border-radius:8px';dialog.append(search);
+    const holder=el('div');holder.style.overflowX='auto';dialog.append(holder);
+    function draw(){
+      holder.replaceChildren();const term=search.value.toLowerCase();
+      const list=records.filter(x=>(crmContactName(x.item)+' '+x.classification.summary).toLowerCase().includes(term));
+      const table=el('table');table.style.cssText='width:100%;border-collapse:collapse;min-width:650px';
+      const head=el('tr');for(const name of ['Контакт','Канал','AI-висновок','Дата','Дія']){const th=el('th',name);th.style.cssText='padding:9px;text-align:left;border-bottom:1px solid #cbd5e1';head.append(th)}table.append(head);
+      for(const entry of list){
+        const tr=el('tr');const values=[crmContactName(entry.item),entry.row.channel,entry.classification.summary,entry.row.created_at];
+        for(const value of values){const td=el('td',value);td.style.cssText='padding:9px;border-bottom:1px solid #e2e8f0;vertical-align:top';tr.append(td)}
+        const td=el('td');const jump=el('button','Знайти в CRM','btn');jump.type='button';jump.addEventListener('click',()=>{
+          close();crmHighlightedContactId=String(entry.item.id);crmAiStatusFilter='all';page=0;
+          const input=document.getElementById('crm_native_search');if(input)input.value=crmContactName(entry.item);
+          renderRows();document.getElementById('crm_native_table')?.scrollIntoView({behavior:'smooth',block:'start'});
+          status('Контакт виділено у таблиці. Відкрий його картку з рядка.');
+        });td.append(jump);tr.append(td);table.append(tr);
+      }holder.append(table);if(!list.length)holder.append(el('p','Контактів немає.'));
+    }
+    search.addEventListener('input',draw);draw();overlay.append(dialog);document.body.append(overlay);
+    overlay.addEventListener('click',e=>{if(e.target===overlay)close()});document.addEventListener('keydown',onEsc);search.focus();
+  }
+  function crmInterestControls(bar){
+    if(!['cold','warm'].includes(active))return;
+    if(!crmInterestLoaded&&!crmInterestLoading){crmInterestLoading=true;
+      api('/api/crm/bulk-ai-results').then(data=>{if(!Array.isArray(data.items))throw new Error('Invalid AI results response');crmInterestRows=data.items;crmInterestError=null;crmInterestLoaded=true})
+      .catch(err=>{crmInterestLoaded=true;crmInterestError=String(err.message||err);console.warn('CRM interest counters unavailable',crmInterestError);status('Лічильники інтересів: '+crmInterestError,true)})
+      .finally(()=>{crmInterestLoading=false;renderRows()});
+    }
+    if(!crmColdWorkGroup&&!crmColdWorkLoading&&!crmColdWorkError)crmColdWorkLoad();
+    const profile=crmInterestCohort('profile').length,general=crmInterestCohort('general').length;
+    if(active==='warm'){
+      const ids=crmWarmProfileIds();
+
+      const b=el('button',
+        'Профільні інтереси: '+
+        (crmColdWorkError?'Помилка':crmColdWorkLoading?'…':ids.size),
+        'btn');
+
+      b.type='button';
+      b.disabled=crmColdWorkLoading||!!crmColdWorkError||!ids.size;
+      b.title='Унікальні контакти у продуктових групах CRM';
+      b.addEventListener('click',()=>crmWarmGroupsOpen(true));
+      bar.append(b);
+
+      const ai=el('button',
+        'AI-підтверджено: '+
+        (crmInterestError?'Помилка':crmInterestLoaded?profile:'…'),
+        'btn');
+
+      ai.type='button';
+      ai.disabled=!crmInterestLoaded||!!crmInterestError;
+      ai.addEventListener('click',()=>crmInterestOpen('profile'));
+      bar.append(ai);
+    }else{
+      const button=el('button',
+        'Профільні інтереси (AI): '+
+        (crmInterestError?'Помилка':crmInterestLoaded?profile:'…'),
+        'btn');
+
+      button.type='button';
+      button.disabled=!crmInterestLoaded||!!crmInterestError;
+      button.addEventListener('click',()=>crmInterestOpen('profile'));
+      bar.append(button);
+    }
+    if(active==='cold'){
+      const n=crmColdWorkGroup?crmColdWorkGroup.members.length:'…';
+      const b=el('button','Без профільного інтересу: '+(crmColdWorkError?'Помилка':n),'btn');
+      b.type='button';b.disabled=!crmColdWorkGroup;b.onclick=crmColdWorkOpen;
+      b.title=crmColdWorkError||'Спільна холодна робоча аудиторія';bar.append(b);
+    }
+    if(active==='warm'){
+      const count=crmWarmInterestGroups.reduce((n,g)=>n+g.members.length,0);
+      const b=el('button','Сформовані групи: '+(crmColdWorkError?'Помилка':crmColdWorkLoading?'…':crmWarmInterestGroups.length)+' · контактів: '+count,'btn');
+      b.type='button';b.disabled=crmColdWorkLoading||!!crmColdWorkError||!crmWarmInterestGroups.length;
+      b.title=crmColdWorkError||'Готові групи з API без повторного AI-аналізу';b.addEventListener('click',crmWarmGroupsOpen);bar.append(b);
+    }
+    const reload=el('button','↻ Інтереси','btn');reload.type='button';reload.addEventListener('click',crmInterestReload);bar.append(reload);
+  }
+
+  // crm-products-cards-v1: catalog is a collection of editable product cards.
+  // crm-product-render-v3: independent cards with visible errors, no silent removal.
+  // crm-product-tables-v4: two explicit tables; no nested section/card styling.
+  function renderProductCards(target) {
+    const term=(document.getElementById('crm_native_search')?.value||'').trim().toLowerCase();
+    const products=items.filter(p=>p&&typeof p==='object'&&[p.id,p.name,p.description,p.audience,...(Array.isArray(p.tags)?p.tags:[])].join(' ').toLowerCase().includes(term));
+    const intro=el('p','Каталог продуктів · '+products.length+' із '+items.length);
+    intro.style.cssText='margin:8px 0 16px;color:#475569';target.append(intro);
+    const highIds=new Set(['regression','bv_training','numerology_course','divine_flow','mentorship','ethics_power']);
+    const lowIds=new Set(['karma_reading','numerology_self','horary','horary_5','bv_session','bv_complex']);
+    const tier=p=>{
+      const id=String(p.id||'').toLowerCase(),name=String(p.name||'').toLowerCase();
+      if(highIds.has(id)||/регрес|навчання бв|курс нумеролог|божественний потік|наставництво|етика.*сила/.test(name))return 'high';
+      if(lowIds.has(id)||/кармічний розбір|нумеролог для себе|хорар|сеанс бв|комплекс бв/.test(name))return 'low';
+      return 'other';
+    };
+    const money=p=>{
+      if(p.price_minor==null)return 'Не вказана';
+      const amount=Number(p.price_minor)/100;
+      return Number.isFinite(amount)?amount.toLocaleString('uk-UA',{minimumFractionDigits:0,maximumFractionDigits:2})+' '+(p.currency||''):'Некоректна ціна';
+    };
+    const groups=[['low','Низькочекові продукти'],['high','Високочекові продукти'],['other','Без визначеної категорії']];
+    const counts={low:0,high:0,other:0};
+    const tables={};
+    for(const [key,label] of groups){
+      const wrap=el('div');wrap.style.cssText='display:block!important;visibility:visible!important;opacity:1!important;margin:20px 0 26px;width:100%';
+      const heading=el('h3',label);heading.style.cssText='display:block!important;font-size:20px;margin:0 0 10px';wrap.append(heading);
+      const scroll=el('div');scroll.style.cssText='display:block!important;overflow-x:auto;width:100%';
+      const table=el('table');table.style.cssText='display:table!important;visibility:visible!important;opacity:1!important;width:100%;border-collapse:collapse;background:white;min-width:440px';
+      const thead=el('thead'),head=el('tr');
+      for(const name of ['Назва продукту','Ціна','Дія']){
+        const th=el('th',name);th.style.cssText='text-align:left;padding:12px;border-bottom:2px solid #cbd5e1';head.append(th);
+      }
+      thead.append(head);table.append(thead);
+      const tbody=el('tbody');table.append(tbody);scroll.append(table);wrap.append(scroll);target.append(wrap);
+      tables[key]={wrap,tbody};
+    }
+    for(const p of products){
+      try{
+        const group=tier(p);counts[group]++;
+        const row=el('tr');
+        const name=el('td',p.name||p.id||'Без назви');
+        name.style.cssText='padding:12px;border-bottom:1px solid #e2e8f0;font-weight:600';
+        const price=el('td',money(p));price.style.cssText='padding:12px;border-bottom:1px solid #e2e8f0;white-space:nowrap';
+        const action=el('td');action.style.cssText='padding:12px;border-bottom:1px solid #e2e8f0';
+        const edit=el('button','✏️ Редагувати','btn');edit.type='button';
+        edit.addEventListener('click',()=>{
+          const overlay=el('div');overlay.style.cssText='position:fixed;inset:0;z-index:100010;background:rgba(15,23,42,.65);display:flex;align-items:center;justify-content:center;padding:14px';
+          const dialog=el('div');dialog.style.cssText='width:min(680px,96vw);max-height:92vh;overflow:auto;background:white;color:#0f172a;border-radius:14px;padding:22px;display:grid;gap:12px';
+          dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.append(el('h3','Редагування: '+(p.name||p.id)));
+          const fields={};
+          const field=(key,label,value,multiline=false)=>{
+            const wrap=el('label');wrap.style.cssText='display:grid;gap:5px;font-weight:600';wrap.append(el('span',label));
+            const input=el(multiline?'textarea':'input');input.value=value==null?'':String(value);if(multiline)input.rows=5;
+            input.style.cssText='width:100%;box-sizing:border-box;padding:10px;border:1px solid #cbd5e1;border-radius:8px;font:inherit;font-weight:400';
+            wrap.append(input);dialog.append(wrap);fields[key]=input;return input;
+          };
+          field('name','Назва продукту',p.name);field('description','Повний опис продукту',p.description,true);
+          const audWrap=el('label');audWrap.append(el('span','Для кого продукт'));
+          const audience=el('select');[['both','Усі клієнти'],['cold','Холодні ліди'],['warm','Теплі клієнти']].forEach(([v,t])=>{const opt=el('option',t);opt.value=v;audience.append(opt)});audience.value=p.audience||'both';audWrap.append(audience);dialog.append(audWrap);
+          field('tags','Теги через кому',Array.isArray(p.tags)?p.tags.join(', '):'');field('url','HTTPS-посилання',p.url||'');
+          field('price','Ціна',p.price_minor==null?'':(Number(p.price_minor)/100).toFixed(2).replace('.',','));field('currency','Валюта',p.currency||'');
+          const enabled=el('input');enabled.type='checkbox';enabled.checked=Boolean(p.active);const enabledLabel=el('label');enabledLabel.append(enabled,el('span',' Продукт активний'));dialog.append(enabledLabel);
+          dialog.append(el('p','ID: '+p.id+' (не змінюється)'));
+          const error=el('p');error.style.color='#b91c1c';dialog.append(error);
+          const actions=el('div');actions.style.cssText='display:flex;gap:10px;justify-content:flex-end';
+          const cancel=el('button','Скасувати','btn'),save=el('button','Зберегти зміни','btn primary');
+          const close=()=>{overlay.remove();document.removeEventListener('keydown',esc)};
+          const esc=e=>{if(e.key==='Escape')close()};cancel.addEventListener('click',close);overlay.addEventListener('click',e=>{if(e.target===overlay)close()});
+          save.addEventListener('click',async()=>{
+            error.textContent='';const name=fields.name.value.trim(),description=fields.description.value.trim();
+            if(!name||!description||name.length>200||description.length>1500){error.textContent='Назва й опис обов’язкові (до 200 і 1500 символів).';return;}
+            const raw=fields.price.value.trim().replace(',','.');const amount=raw===''?null:Number(raw);
+            if(raw!==''&&(!Number.isFinite(amount)||amount<0||Math.abs(amount*100-Math.round(amount*100))>0.000001)){error.textContent='Некоректна ціна.';return;}
+            const currency=fields.currency.value.trim().toUpperCase();if(currency&&!/^[A-Z]{3}$/.test(currency)){error.textContent='Валюта має містити 3 літери.';return;}
+            if(amount!==null&&!currency){error.textContent='Для ціни потрібна валюта.';return;}
+            const url=fields.url.value.trim();if(url){try{const u=new URL(url);if(u.protocol!=='https:'||u.username||u.password)throw Error()}catch(_){error.textContent='Потрібне коректне HTTPS-посилання.';return;}}
+            const payload={id:p.id,name,description,audience:audience.value,tags:fields.tags.value.split(',').map(x=>x.trim()).filter(Boolean),url:url||null,price_minor:amount===null?null:Math.round(amount*100),currency:currency||null,active:enabled.checked};
+            save.disabled=true;
+            try{await api('/api/crm/products',payload);close();await refresh();status('Продукт «'+name+'» збережено.');}
+            catch(e){error.textContent='Не вдалося зберегти: '+e.message;save.disabled=false;}
+          });
+          actions.append(cancel,save);dialog.append(actions);overlay.append(dialog);document.body.append(overlay);document.addEventListener('keydown',esc);fields.name.focus();
+        });
+        action.append(edit);row.append(name,price,action);tables[group].tbody.append(row);
+      }catch(error){
+        const group=tier(p);counts[group]++;
+        const row=el('tr');const cell=el('td','Помилка відображення «'+String(p.name||p.id||'')+'»: '+String(error.message||error));
+        cell.colSpan=3;cell.style.cssText='padding:12px;color:#b91c1c';row.append(cell);tables[group].tbody.append(row);
+        console.error('CRM product table row error',p.id,error);
+      }
+    }
+    for(const [key] of groups){
+      if(counts[key]===0){
+        if(key==='other')tables[key].wrap.remove();
+        else {const row=el('tr'),cell=el('td','Продуктів у цій категорії немає');cell.colSpan=3;cell.style.padding='12px';row.append(cell);tables[key].tbody.append(row)}
+      }
+    }
+  }
+
   function renderRows() {
     const target = document.getElementById('crm_native_table');
     if (!target) return;
     target.replaceChildren();
+    if(active==='products'){renderProductCards(target);return;}
+    if(['cold','warm'].includes(active)) {
+      document.getElementById('crm_ai_status_controls')?.remove();
+      crmAiStatusControls(target);
+      if(!crmAiStatusLoaded && !crmAiStatusLoading && !crmAiStatusFailed) { crmAiStatusLoading=true;
+        api('/api/crm/bulk-ai/status-summary').then(data=>{crmAiStatusByContact=data.contacts||{};crmAiQueueSummary=data.queue_summary||{};crmAiStatusLoaded=true;crmAiStatusFailed=false;})
+          .catch(err=>{crmAiStatusLoaded=false;crmAiStatusFailed=true;console.warn('CRM AI status unavailable:',err.message);status('Не вдалося завантажити AI-статуси: '+err.message,true);})
+          .finally(()=>{crmAiStatusLoading=false;renderRows();});
+      }
+    }
     const term = (document.getElementById('crm_native_search')?.value || '').toLowerCase();
     const filtered = items.filter(item => JSON.stringify(item).toLowerCase().includes(term));
-    if (!filtered.length) {target.append(el('p','Записів немає.'));return;}
-    const columns = (active==='cold'||active==='warm') ? ['display_name','lifecycle','birthday','created_at','updated_at'].filter(k=>Object.prototype.hasOwnProperty.call(filtered[0],k)) : Object.keys(filtered[0]).slice(0,12);
+    if(['cold','warm'].includes(active)) {
+      const counts={review:0,no_evidence:0,pending:0,failed:0,insufficient:0,unverified:0};
+      items.forEach(x=>{counts[crmAiStatus(x)]++;});
+      const counter=document.getElementById('crm_ai_status_counts');
+      if(counter)counter.textContent='Висновки: '+counts.review+' · Без доказів: '+counts.no_evidence+' · Без запису масового AI: '+counts.pending+' · Помилки: '+counts.failed+' · Мало даних: '+counts.insufficient+' · Без доказів: '+counts.unverified;
+    }
+    if(['cold','warm'].includes(active)){
+      const s=crmAiQueueSummary[active];
+      const counter=document.getElementById('crm_ai_status_counts');
+      if(s&&counter){
+        const detail='Усього: '+s.total+' · Спроби AI: '+s.attempted+' · Готові до AI: '+s.ready+' · Без діалогу: '+s.no_dialogue;
+        counter.textContent=detail+' | '+counter.textContent;
+      }
+    }
+    const aiFiltered=['cold','warm'].includes(active) && crmAiStatusFilter!=='all' ? filtered.filter(x=>crmAiStatus(x)===crmAiStatusFilter) : filtered;
+
+    if (!aiFiltered.length) {target.append(el('p','Записів немає.'));return;}
+    const columns = (active==='cold'||active==='warm') ? ['display_name','lifecycle','birthday','created_at','updated_at'].filter(k=>Object.prototype.hasOwnProperty.call(aiFiltered[0],k)) : Object.keys(aiFiltered[0]).slice(0,12);
     if(sortColumn && columns.includes(sortColumn)){
-      filtered.sort((a,b)=>{
+      aiFiltered.sort((a,b)=>{
         const left=String(a[sortColumn]??'');
         const right=String(b[sortColumn]??'');
         return left.localeCompare(right,'uk',{numeric:true})*(sortAscending?1:-1);
       });
     }
-    const maxPage=Math.max(0,Math.ceil(filtered.length/pageSize)-1);
+    const maxPage=Math.max(0,Math.ceil(aiFiltered.length/pageSize)-1);
     page=Math.min(page,maxPage);
-    const visible=filtered.slice(page*pageSize,(page+1)*pageSize);
+    const visible=aiFiltered.slice(page*pageSize,(page+1)*pageSize);
     const table = el('table');table.style.cssText='border-collapse:collapse;width:100%;min-width:600px';
     const thead = el('thead'), heading = el('tr');
     columns.forEach(key => {
@@ -442,21 +1760,87 @@
       button.addEventListener('click',()=>{if(sortColumn===key)sortAscending=!sortAscending;else{sortColumn=key;sortAscending=true;}page=0;renderRows();});
       cell.append(button);heading.append(cell);
     });
+    if(active==='cold'||active==='warm')heading.append(el('th','План'));
+    if(active==='cold'||active==='warm')heading.append(el('th','Змінити статус'));
+    if(active==='cold'||active==='warm')heading.append(el('th','Редагувати'));
+    // crm-contact-delete-v1
+    if(active==='cold'||active==='warm')heading.append(el('th','Видалити'));
     if(active==='outbox')heading.append(el('th','Дія'));
     if(active==='worklist' || active==='guidance')heading.append(el('th','Картка клієнта'));
     thead.append(heading);table.append(thead);
     const tbody=el('tbody');
     visible.forEach(item=>{
       const tr=el('tr');
+      if(active==='cold'||active==='warm')tr.dataset.crmContactId=String(item.id);
+      if((active==='cold'||active==='warm') && String(item.id)===crmHighlightedContactId){
+        tr.style.cssText='background:#fef3c7;outline:2px solid #d97706;outline-offset:-2px';
+      }
       columns.forEach(key=>{
         const val=item[key];
         const td=el('td',key==='display_name' && (active==='cold'||active==='warm') ? crmContactName(item) : crmDisplayValue(key,val));
         td.style.cssText='padding:9px;border-bottom:1px solid #eee;max-width:300px;overflow-wrap:anywhere';
         if (key==='display_name' && (active==='cold'||active==='warm')) {
           td.append(contactPlatformBadges(item));
+          td.append(crmAiStatusBadge(item));
         }
         tr.append(td);
       });
+      if (active==='cold' || active==='warm') {
+        const td=el('td');
+        const plan=el('button','План','btn');plan.type='button';
+        plan.setAttribute('aria-label','Карта просування: '+crmContactName(item));
+        plan.addEventListener('click',()=>openContactPlan(item));
+        td.append(plan);tr.append(td);
+      }
+      if(active==='cold'||active==='warm'){
+        const td=el('td');
+        const current=item.lifecycle;
+        const next=current==='cold'?'warm':'cold';
+        const button=el('button',next==='warm'?'→ Теплі':'→ Холодні','btn');
+        button.type='button';
+        button.setAttribute('aria-label','Змінити статус '+crmContactName(item)+' на '+(next==='warm'?'теплий':'холодний'));
+        button.addEventListener('click',async()=>{
+          const reason=window.prompt('Причина ручного переведення '+crmContactName(item)+' до '+(next==='warm'?'теплих':'холодних')+':');
+          if(reason===null)return;
+          if(reason.trim().length<3){status('Вкажіть причину (щонайменше 3 символи)',true);return;}
+          if(!window.confirm('Підтвердити зміну статусу '+crmContactName(item)+' з '+current+' на '+next+'?'))return;
+          button.disabled=true;
+          try{
+            await api('/api/crm/contacts/'+encodeURIComponent(item.id)+'/lifecycle',{
+              lifecycle:next,expected_lifecycle:current,reason:reason.trim()
+            });
+            await refresh();
+            status('Статус клієнта змінено. Дія записана в історію.');
+          }catch(e){status('Не вдалося змінити статус: '+e.message,true);button.disabled=false;}
+        });
+        td.append(button);tr.append(td);
+      }
+      // crm-contact-delete-v1: explicit, double-confirmed, per-contact deletion.
+      if(active==='cold'||active==='warm'){
+        const td=el('td');
+        const remove=el('button','🗑 Видалити','btn');
+        remove.type='button';
+        remove.style.cssText='color:#b91c1c;border:1px solid #fecaca';
+        remove.addEventListener('click',async()=>{
+          const name=String(item.display_name||'');
+          if(!window.confirm('Безповоротно видалити контакт «'+name+'» та всі його дані з CRM?\n\nЦю дію неможливо скасувати.'))return;
+          remove.disabled=true;
+          try{
+            await api('/api/crm/contacts/'+encodeURIComponent(item.id)+'/delete-permanently',{
+              confirm:'DELETE',expected_name:name
+            });
+            await refresh();
+            status('Контакт «'+name+'» видалено з CRM.');
+          }catch(e){status('Видалення заблоковано: '+e.message,true);remove.disabled=false;}
+        });
+        td.append(remove);tr.append(td);
+      }
+      if(active==='cold'||active==='warm'){
+        const td=el('td');
+        const edit=el('button','✏️ Редагувати','btn');edit.type='button';
+        edit.addEventListener('click',()=>crmOpenContactEditor(item));
+        td.append(edit);tr.append(td);
+      }
       if (active==='worklist' || active==='guidance') {
         const td=el('td');
         const detail=el('button','Результати клієнта','btn');
@@ -547,8 +1931,8 @@
       prev.addEventListener('click',()=>gotoPage(page-1));
       pager.append(prev);
       const start=page*pageSize+1;
-      const end=Math.min((page+1)*pageSize,filtered.length);
-      pager.append(el('span','Записи '+start+'–'+end+' із '+filtered.length));
+      const end=Math.min((page+1)*pageSize,aiFiltered.length);
+      pager.append(el('span','Записи '+start+'–'+end+' із '+aiFiltered.length));
       for(let i=0;i<=maxPage;i++){
         if (maxPage>9 && Math.abs(i-page)>2 && i!==0 && i!==maxPage) continue;
         const number=el('button',String(i+1),'btn'+(i===page?' primary':''));

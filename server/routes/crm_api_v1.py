@@ -169,6 +169,171 @@ def telegram_registry_status(_: None = Depends(admin_auth)):
         db.close()
 
 
+
+# crm-contact-delete-v1: manual, authenticated, fail-closed deletion.
+class ContactDeleteConfirm(BaseModel):
+    confirm: str
+    expected_name: str
+
+
+@router.post("/contacts/{contact_id}/delete-permanently")
+def delete_contact_permanently(contact_id: str, item: ContactDeleteConfirm,
+                               _: None = Depends(admin_auth)):
+    if item.confirm != "DELETE":
+        raise HTTPException(422, "confirmation_required")
+    db = db_connect()
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        contact = db.execute("SELECT display_name FROM crm_contacts WHERE id=?", (contact_id,)).fetchone()
+        if contact is None:
+            raise HTTPException(404, "contact_not_found")
+        if contact["display_name"] != item.expected_name:
+            raise HTTPException(409, "contact_name_changed_reload")
+        identities = [tuple(r) for r in db.execute(
+            "SELECT platform,external_id FROM crm_identities WHERE contact_id=?", (contact_id,))]
+        orders = [r[0] for r in db.execute("SELECT id FROM crm_orders WHERE contact_id=?", (contact_id,))]
+        # Financial settlement records require separate reconciliation, never silently erase.
+        if orders:
+            placeholders = ','.join('?' for _ in orders)
+            if db.execute(f"SELECT 1 FROM crm_payments WHERE order_id IN ({placeholders}) LIMIT 1", orders).fetchone():
+                raise HTTPException(409, "verified_payment_present_manual_review_required")
+        # Preserve a minimal exclusion identity; no contact data is kept.
+        db.execute("""CREATE TABLE IF NOT EXISTS crm_deleted_identity_blocks (
+            platform TEXT NOT NULL, external_id TEXT NOT NULL,
+            PRIMARY KEY(platform,external_id))""")
+        for platform, external_id in identities:
+            db.execute("INSERT OR IGNORE INTO crm_deleted_identity_blocks(platform,external_id) VALUES (?,?)",
+                       (platform, external_id))
+        # Discover actual schema, not guessed table names. Delete contact-owned rows.
+        tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+        owned = {}
+        for table in tables:
+            if table in ('crm_contacts', 'crm_deleted_identity_blocks'):
+                continue
+            cols = {r[1] for r in db.execute('PRAGMA table_info("' + table.replace('"','""') + '")')}
+            if 'contact_id' in cols:
+                owned[table] = ('contact_id', contact_id)
+        # Handle order-owned rows, but refuse unknown foreign-key chains.
+        if orders:
+            for table in tables:
+                if table in owned or table in ('crm_contacts', 'crm_orders', 'crm_deleted_identity_blocks'):
+                    continue
+                cols = {r[1] for r in db.execute('PRAGMA table_info("' + table.replace('"','""') + '")')}
+                if 'order_id' in cols:
+                    # Other data may share an order; require explicit audit for those schemas.
+                    raise HTTPException(409, 'order_dependent_table_requires_review:' + table)
+        # Delete child tables in dependency order using FK graph; abort if cycles or unknown links.
+        remaining = set(owned)
+        deleted = {}
+        while remaining:
+            ready = []
+            for table in sorted(remaining):
+                children = []
+                for other in remaining:
+                    if other == table: continue
+                    fks = db.execute('PRAGMA foreign_key_list("' + other.replace('"','""') + '")').fetchall()
+                    if any(f[2] == table for f in fks): children.append(other)
+                if not children: ready.append(table)
+            if not ready:
+                raise HTTPException(409, 'contact_fk_cycle_requires_review')
+            for table in ready:
+                column, value = owned[table]
+                count = db.execute('DELETE FROM "' + table.replace('"','""') + '" WHERE "' + column + '"=?', (value,)).rowcount
+                deleted[table] = count
+                remaining.remove(table)
+        count = db.execute("DELETE FROM crm_contacts WHERE id=?", (contact_id,)).rowcount
+        if count != 1:
+            raise HTTPException(409, 'contact_changed')
+        # If any unrecognized relation remains, foreign-key enforcement rolls back.
+        if db.execute('PRAGMA foreign_key_check').fetchone():
+            raise HTTPException(409, 'foreign_key_check_failed')
+        db.commit()
+        return {'ok': True, 'deleted_contact_id': contact_id, 'deleted_rows': deleted,
+                'identity_blocks': len(identities), 'outbound_messages_sent': 0}
+    except sqlite3.IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, 'related_records_require_review') from exc
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+# crm-contact-edit-profiles-v1: contact-only metadata; identity keys are never editable here.
+class CRMContactEditV1(BaseModel):
+    display_name: str = Field(max_length=200)
+    lifecycle: str
+    birthday: Optional[str] = None
+    notes: str = Field(default='', max_length=5000)
+    tags: str = Field(default='', max_length=1000)
+    expected_updated_at: str
+
+
+def _crm_contact_details_schema(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS crm_contact_details_v1 (
+      contact_id TEXT PRIMARY KEY REFERENCES crm_contacts(id),
+      notes TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '')""")
+
+
+@router.get('/contacts/{contact_id}/edit-data')
+def crm_contact_edit_data_v1(contact_id: str, _: None = Depends(admin_auth)):
+    db=db_connect()
+    try:
+        row=db.execute('SELECT id,display_name,lifecycle,birthday,updated_at FROM crm_contacts WHERE id=?',(contact_id,)).fetchone()
+        if not row: raise HTTPException(404,'contact_not_found')
+        # Avoid creating a table on read; older databases may lack the details table.
+        has_details=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='crm_contact_details_v1'").fetchone()
+        details=db.execute('SELECT notes,tags FROM crm_contact_details_v1 WHERE contact_id=?',(contact_id,)).fetchone() if has_details else None
+        identities=db.execute('SELECT platform,external_id FROM crm_identities WHERE contact_id=? ORDER BY platform',(contact_id,)).fetchall()
+        links=[]
+        import re
+        for identity in identities:
+            platform=str(identity['platform']).lower()
+            external=str(identity['external_id']).strip()
+            # Numeric IDs cannot be reliably opened as public profiles.
+            if platform.startswith('instagram') and re.fullmatch(r'@?[A-Za-z][A-Za-z0-9._]{0,29}',external):
+                links.append({'platform':'instagram','url':'https://www.instagram.com/'+external.lstrip('@')+'/'})
+            elif platform.startswith('telegram') and re.fullmatch(r'@?[A-Za-z][A-Za-z0-9_]{4,31}',external):
+                links.append({'platform':'telegram','url':'https://t.me/'+external.lstrip('@')})
+        return {'contact':dict(row),'notes':details['notes'] if details else '',
+                'tags':details['tags'] if details else '', 'links':links,
+                'identity_count':len(identities)}
+    finally: db.close()
+
+
+@router.post('/contacts/{contact_id}/edit-data')
+def crm_contact_update_v1(contact_id: str, item: CRMContactEditV1, _: None = Depends(admin_auth)):
+    from datetime import datetime, timezone
+    if item.lifecycle not in ('cold','warm'): raise HTTPException(422,'invalid_lifecycle')
+    birthday=(item.birthday or '').strip() or None
+    if birthday:
+        try:
+            parsed=datetime.strptime(birthday,'%Y-%m-%d')
+            if parsed.strftime('%Y-%m-%d')!=birthday: raise ValueError()
+        except ValueError: raise HTTPException(422,'invalid_birthday')
+    if item.lifecycle=='cold' and birthday: raise HTTPException(422,'birthday_requires_warm_contact')
+    db=db_connect()
+    try:
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            old=db.execute('SELECT lifecycle,updated_at FROM crm_contacts WHERE id=?',(contact_id,)).fetchone()
+            if old is None: raise HTTPException(404,'contact_not_found')
+            if old['updated_at']!=item.expected_updated_at: raise HTTPException(409,'contact_changed_reload')
+            _crm_contact_details_schema(db)
+            now=datetime.now(timezone.utc).isoformat()
+            db.execute('UPDATE crm_contacts SET display_name=?,lifecycle=?,birthday=?,updated_at=? WHERE id=?',
+                       (item.display_name.strip(),item.lifecycle,birthday,now,contact_id))
+            db.execute('INSERT INTO crm_contact_details_v1(contact_id,notes,tags) VALUES(?,?,?) '
+                       'ON CONFLICT(contact_id) DO UPDATE SET notes=excluded.notes,tags=excluded.tags',
+                       (contact_id,item.notes.strip(),item.tags.strip()))
+            if old['lifecycle']!=item.lifecycle:
+                from uuid import uuid4
+                db.execute('INSERT INTO crm_status_history(id,contact_id,old_status,new_status,reason,changed_at) VALUES(?,?,?,?,?,?)',
+                           (uuid4().hex,contact_id,old['lifecycle'],item.lifecycle,'manual_operator: contact edit',now))
+        return {'ok':True,'contact_id':contact_id,'updated_at':now}
+    finally: db.close()
+
+
 @router.get("/contacts")
 def contacts(lifecycle: str = "cold", _: None = Depends(admin_auth)):
     if lifecycle not in ("cold", "warm"):
@@ -176,6 +341,56 @@ def contacts(lifecycle: str = "cold", _: None = Depends(admin_auth)):
     db = db_connect()
     try:
         return {"items": list_contacts(db, lifecycle)}
+    finally:
+        db.close()
+
+
+class ContactLifecycleChange(BaseModel):
+    lifecycle: str
+    reason: str = Field(min_length=3, max_length=500)
+    expected_lifecycle: str
+
+
+@router.post("/contacts/{contact_id}/lifecycle")
+def change_contact_lifecycle(contact_id: str, item: ContactLifecycleChange,
+                             _: None = Depends(admin_auth)):
+    """Explicit operator-only status change, audited; no messages or automation."""
+    if item.lifecycle not in ("cold", "warm") or item.expected_lifecycle not in ("cold", "warm"):
+        raise HTTPException(422, "lifecycle must be cold or warm")
+    db = db_connect()
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT lifecycle,birthday FROM crm_contacts WHERE id=?", (contact_id,)
+            ).fetchone()
+            if row is None:
+                raise HTTPException(404, "contact_not_found")
+            current = row["lifecycle"]
+            if current != item.expected_lifecycle:
+                raise HTTPException(409, "contact_lifecycle_changed_reload")
+            if current == item.lifecycle:
+                raise HTTPException(409, "contact_already_in_requested_lifecycle")
+            # The existing DB constraint prohibits birthdays on cold contacts.
+            # Never silently delete a birthday to satisfy that constraint.
+            if item.lifecycle == "cold" and row["birthday"]:
+                raise HTTPException(409, "birthday_present_cannot_move_to_cold_without_data_loss")
+            from datetime import datetime, timezone
+            from uuid import uuid4
+            now = datetime.now(timezone.utc).isoformat()
+            db.execute(
+                "UPDATE crm_contacts SET lifecycle=?,updated_at=? WHERE id=?",
+                (item.lifecycle, now, contact_id)
+            )
+            db.execute(
+                "INSERT INTO crm_status_history(id,contact_id,old_status,new_status,reason,changed_at) "
+                "VALUES(?,?,?,?,?,?)",
+                (uuid4().hex, contact_id, current, item.lifecycle,
+                 "manual_operator: " + item.reason.strip(), now)
+            )
+        return {"contact_id":contact_id, "old_lifecycle":current,
+                "lifecycle":item.lifecycle, "manual":True,
+                "outbound_messages_sent":0}
     finally:
         db.close()
 
@@ -799,21 +1014,6 @@ def telegram_existing_chats(_: None = Depends(admin_auth)):
     except (OSError, ValueError, __import__("sqlite3").DatabaseError) as exc:
         raise HTTPException(503, "Existing Telegram registry is unavailable") from exc
 
-
-# === CRM BIRTHDAY REGISTRY READ-ONLY API ===
-
-@router.get("/birthday/registry")
-def crm_birthday_registry(
-    _: None = Depends(admin_auth)
-):
-    from crm_birthday_registry_api_v1 import birthday_crm_contacts
-
-    result = birthday_crm_contacts(with_birthday=True)
-
-    return {
-        "ok": True,
-        "total": result["total"],
-        "contacts": result["contacts"]
-    }
-
-# === END CRM BIRTHDAY REGISTRY API ===
+# CRM_CAMPAIGN_WIZARD_V2
+from crm_campaign_wizard_v2 import register as _register_marketing_wizard_v2
+_register_marketing_wizard_v2(router, admin_auth, db_connect)

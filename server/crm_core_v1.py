@@ -79,6 +79,10 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
         CREATE INDEX IF NOT EXISTS crm_orders_contact_idx
             ON crm_orders(contact_id);
     """)
+    # crm-contact-delete-v1: block explicitly excluded external identities.
+    db.execute("""CREATE TABLE IF NOT EXISTS crm_deleted_identity_blocks (
+        platform TEXT NOT NULL, external_id TEXT NOT NULL,
+        PRIMARY KEY(platform, external_id))""")
     return db
 
 
@@ -87,6 +91,9 @@ def ingest_lead(db, *, platform: str, external_id: str, event_id: str,
     """Idempotent intake; never merges identities based on name alone."""
     if not platform or not external_id or not event_id:
         raise ValueError("platform, external_id and event_id are required")
+    # crm-contact-delete-v1: never recreate a manually removed identity.
+    if db.execute("SELECT 1 FROM crm_deleted_identity_blocks WHERE platform=? AND external_id=?", (platform, external_id)).fetchone():
+        raise ValueError("contact_identity_excluded")
     with db:
         row = db.execute(
             "SELECT contact_id FROM crm_identities WHERE platform=? AND external_id=?",

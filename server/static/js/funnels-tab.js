@@ -142,7 +142,8 @@
       </div>
 
       <div class="fu-row">
-        <button class="primary" id="fu-new">➕ Нова воронка</button>
+        <button type="button" id="fu-ai-campaign" onclick="window.crmCampaignStudioOpen && window.crmCampaignStudioOpen()">✨ AI-розробка кампаній</button> <!-- crm-ai-campaign-button-v2 -->
+          <button class="primary" id="fu-new">➕ Нова воронка</button>
         <button id="fu-list">📋 Всі воронки</button>
         <button id="fu-leads">👥 Ліди</button>
         <button id="fu-sessions">🧾 Sessions</button>
