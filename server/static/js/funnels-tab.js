@@ -555,10 +555,52 @@
           const result=await r.json();
           note.textContent="🧪 Симуляція створена: "+result.simulation_id+
             " · "+result.steps.length+" кроків · повідомлень відправлено: 0.";
-          const details=document.createElement("pre");
-          details.style.cssText="white-space:pre-wrap;max-height:360px;overflow:auto";
-          details.textContent=result.steps.map(x=>x.key+" → "+(x.next||"кінець")+
-            (x.content?"\n"+x.content:"")).join("\n\n");
+          // crm-test-report-readable-v1: readable step cards, safe text only.
+          const previous=slot.querySelector('[data-crm-test-report="1"]');
+          if(previous)previous.remove();
+          const details=document.createElement("section");
+          details.dataset.crmTestReport="1";
+          details.setAttribute("aria-label","Звіт тестування воронки");
+          details.style.cssText="margin:14px 0;padding:16px;border:1px solid #cbd5e1;border-radius:12px;background:#fff;color:#172033;font-family:system-ui,-apple-system,sans-serif;font-size:14px;line-height:1.55;max-height:600px;overflow:auto";
+          const title=document.createElement("h3");
+          title.textContent="🧪 Звіт симуляції воронки";
+          title.style.cssText="margin:0 0 10px;color:#0f172a;font-size:18px";
+          const summary=document.createElement("p");
+          summary.textContent="Кампанія: "+selected.title+" · Контакт: "+person.selectedOptions[0].textContent+" · Кроків: "+result.steps.length+" · Реальних відправлень: 0";
+          summary.style.cssText="margin:0 0 12px;color:#334155";
+          const copy=document.createElement("button");
+          copy.type="button";
+          copy.textContent="📋 Скопіювати текст воронки";
+          copy.style.cssText="margin:0 0 14px;padding:9px 12px;border:1px solid #94a3b8;border-radius:8px;background:#f8fafc;color:#0f172a;cursor:pointer";
+          const exportText=result.steps.map((step,index)=>
+            (index+1)+". "+(step.key||"Крок")+" → "+(step.next||"кінець")+
+            (step.content?"\n"+step.content:"")).join("\n\n");
+          copy.addEventListener("click",async()=>{
+            try{
+              await navigator.clipboard.writeText(exportText);
+              copy.textContent="✓ Скопійовано";
+            }catch(error){
+              const selection=document.createElement("textarea");
+              selection.value=exportText;
+              details.append(selection);selection.select();
+              copy.textContent="Виділено текст — натисни Cmd+C";
+            }
+          });
+          details.append(title,summary,copy);
+          for(const [index,step] of result.steps.entries()){
+            const card=document.createElement("article");
+            card.style.cssText="padding:13px;margin:0 0 10px;border:1px solid #e2e8f0;border-radius:9px;background:#f8fafc;color:#172033";
+            const heading=document.createElement("h4");
+            heading.textContent="Крок "+(index+1)+" · "+(step.key||"Без назви");
+            heading.style.cssText="margin:0 0 6px;color:#0f172a;font-size:15px;font-weight:700";
+            const transition=document.createElement("p");
+            transition.textContent="Перехід: "+(step.next||"кінець");
+            transition.style.cssText="margin:0 0 8px;color:#475569;font-size:12px";
+            const content=document.createElement("div");
+            content.textContent=step.content||"Текст повідомлення для цього кроку відсутній.";
+            content.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere;color:#172033;font-size:14px;line-height:1.65";
+            card.append(heading,transition,content);details.append(card);
+          }
           note.after(details);
         }catch(e){note.textContent="Помилка тесту: "+e.message}
         finally{simulate.disabled=false}
