@@ -93,6 +93,10 @@ const renderDraft=(d)=>{
   dashboard.hidden=true;
   root.append(dashboard);
  }
+ if(dashboard._crmAudienceObserver){
+  dashboard._crmAudienceObserver.disconnect();
+  dashboard._crmAudienceObserver=null;
+ }
  dashboard.replaceChildren();
  const header=E('div');header.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap';
  header.append(E('h3','✏️ Редактор кампанії — '+d.title));
@@ -108,6 +112,43 @@ const renderDraft=(d)=>{
  audienceHint.style.cssText='font-size:13px;color:#475569;margin:8px 0 0';
  audienceBox.append(audienceHint);
  dashboard.append(audienceBox);
+ // crm-canvas-audience-sync-v1: synchronize cold/warm/all across both editors.
+ const syncedCanvasSelects=new WeakSet();
+ const canvasAudienceSelect=()=>{
+  const host=dashboard.querySelector('#crm-campaign-technical-host-v3');
+  if(!host)return null;
+  for(const label of host.querySelectorAll('label')){
+   const heading=label.querySelector('span'),dropdown=label.querySelector('select');
+   if(heading&&dropdown&&heading.textContent.trim()==='Аудиторія')return dropdown;
+  }
+  return null;
+ };
+ const syncCanvasAudience=()=>{
+  const dropdown=canvasAudienceSelect();
+  if(!dropdown)return;
+  if(![...dropdown.options].some(option=>option.value==='all')){
+   const option=document.createElement('option');
+   option.value='all';option.textContent='Усі контакти CRM — холодні + теплі';
+   dropdown.insertBefore(option,dropdown.firstChild);
+  }
+  if(!syncedCanvasSelects.has(dropdown)){
+   syncedCanvasSelects.add(dropdown);
+   dropdown.addEventListener('change',()=>{
+    if(['cold','warm','all'].includes(dropdown.value)){
+     audiencePicker.value=dropdown.value;
+     audienceHint.textContent='Аудиторію вибрано. Натисни «💾 Зберегти редакцію», щоб записати її в CRM.';
+    }
+   });
+  }
+  if(['cold','warm','all'].includes(audiencePicker.value)&&dropdown.value!==audiencePicker.value){
+   dropdown.value=audiencePicker.value;
+   dropdown.dispatchEvent(new Event('change',{bubbles:true}));
+  }
+ };
+ audiencePicker.addEventListener('change',()=>{
+  audienceHint.textContent='Аудиторію вибрано. Натисни «💾 Зберегти редакцію», щоб записати її в CRM.';
+  syncCanvasAudience();
+ });
  const blocks=[];
  const grid=E('div');grid.style.cssText='display:grid!important;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:12px';
  d.blocks.forEach((block,i)=>{
@@ -175,6 +216,10 @@ const renderDraft=(d)=>{
  };
  dashboard.append(tabs,strategyView,technicalView);
  switchEditor('technical');
+ syncCanvasAudience();
+ const audienceObserver=new MutationObserver(()=>syncCanvasAudience());
+ audienceObserver.observe(technicalHost,{childList:true,subtree:true});
+ dashboard._crmAudienceObserver=audienceObserver;
  const report=E('div');report.style.cssText='display:block!important;margin:18px 0';report.append(E('h4','📊 Звіт AI'));
  for(const [key,label] of [['strategy','Стратегія'],['risks','Ризики'],['next_steps','Наступні кроки']]){
   report.append(E('h5',label),E('p',String(d.report?.[key]||'—')));
