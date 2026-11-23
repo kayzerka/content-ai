@@ -193,6 +193,8 @@
 
   // The funnels view is re-rendered with innerHTML. Fetch and render the campaign
   // registry here so it does not depend on the separate wizard being initialized.
+  // crm-multiselect-v1 — selections persist during in-page refresh, no outbound.
+  const crmCampaignMultiSelections=new Map();
   async function loadCampaignRegistryV3(){
     const slot = document.getElementById("crm-campaign-registry-slot-v3");
     if(!slot)return;
@@ -229,7 +231,7 @@
         option.value=item.id;option.textContent=item.title;campaignSelect.append(option);
       }
       const target=document.createElement("select");
-      for(const [value,label] of [["group","Група кампанії"],["single","Окремий контакт CRM"]]){
+      for(const [value,label] of [["group","Група кампанії"],["single","Окремий контакт CRM"],["multiple","Вибрані контакти CRM ✓"]]){
         const option=document.createElement("option");option.value=value;option.textContent=label;target.append(option);
       }
       const person=document.createElement("select");
@@ -276,6 +278,66 @@
       simulate.title="Створює симуляцію в CRM без повідомлень в Instagram";
       const note=document.createElement("p");note.className="fu-muted";
       note.textContent="Вибір одержувачів — попередній перегляд. Автоматичний запуск кампанії не підключено.";
+
+      // crm-multiselect-v1: safe recipient basket and explicit inclusion controls.
+      const addMulti=document.createElement("button");
+      addMulti.type="button";
+      addMulti.textContent="＋ Додати контакт";
+      addMulti.style.display="none";
+      const multiPanel=document.createElement("section");
+      multiPanel.style.cssText="display:none;flex-basis:100%;width:100%;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:12px;box-sizing:border-box";
+      const multiCount=document.createElement("strong");
+      const multiHint=document.createElement("p");
+      multiHint.style.cssText="font-size:13px;color:#475569;margin:8px 0";
+      const multiRows=document.createElement("div");
+      multiRows.style.cssText="display:grid;gap:8px;margin-top:10px";
+      multiPanel.append(multiCount,multiHint,multiRows);
+      const multiStore=()=>{
+        const id=campaignSelect.value;
+        if(!crmCampaignMultiSelections.has(id))crmCampaignMultiSelections.set(id,new Map());
+        return crmCampaignMultiSelections.get(id);
+      };
+      const multiActive=()=>[...multiStore().values()].filter(c=>c.enabled);
+      const renderMulti=()=>{
+        const store=multiStore(),active=multiActive();
+        const cold=active.filter(c=>c.lifecycle==="cold").length;
+        const warm=active.filter(c=>c.lifecycle==="warm").length;
+        multiCount.textContent="✓ Активних: "+active.length+" · холодних: "+cold+" · теплих: "+warm+" · всього в списку: "+store.size;
+        const campaign=data.items.find(c=>c.id===campaignSelect.value);
+        const wrong=active.filter(c=>campaign&&campaign.audience!=="all"&&campaign.audience!==c.lifecycle);
+        multiHint.textContent=wrong.length
+          ?"⚠ "+wrong.length+" контактів не відповідають аудиторії кампанії ("+campaign.audience+"). Для обох баз збережена кампанія має бути з аудиторією all."
+          :"Зелена галочка — бере участь. Натисни ще раз — виключений, але залишається у списку. Хрестик — видалити зі списку. Пакетне відправлення вимкнено.";
+        multiRows.replaceChildren();
+        if(!store.size){const p=document.createElement("p");p.textContent="Немає вибраних контактів. Знайди контакт і натисни «＋ Додати контакт».";multiRows.append(p);}
+        for(const c of store.values()){
+          const row=document.createElement("div");
+          row.style.cssText="display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:8px;flex-wrap:wrap";
+          const check=document.createElement("button");
+          check.type="button";check.textContent=c.enabled?"✓":"○";
+          check.setAttribute("aria-label",(c.enabled?"Виключити ":"Включити ")+c.label);
+          check.style.cssText="width:34px;height:34px;font-size:20px;font-weight:bold;border-radius:8px;cursor:pointer;"+(c.enabled?"background:#16a34a;color:white;border:1px solid #15803d":"background:white;color:#64748b;border:1px solid #94a3b8");
+          check.addEventListener("click",()=>{c.enabled=!c.enabled;renderMulti();});
+          const name=document.createElement("span");
+          name.textContent=c.label;name.style.cssText="flex:1;min-width:160px;"+(c.enabled?"":"opacity:.5");
+          const del=document.createElement("button");del.type="button";del.textContent="✕ Видалити";
+          del.addEventListener("click",()=>{store.delete(c.value);renderMulti();});
+          row.append(check,name,del);multiRows.append(row);
+        }
+        const chosen=contactOptions.find(c=>c.value===person.value);
+        addMulti.disabled=!chosen;
+        addMulti.textContent=chosen&&store.has(chosen.value)?"✓ Уже доданий":"＋ Додати контакт";
+      };
+      addMulti.addEventListener("click",()=>{
+        const chosen=contactOptions.find(c=>c.value===person.value);
+        if(!chosen)return;
+        const store=multiStore();
+        if(store.has(chosen.value))store.get(chosen.value).enabled=true;
+        else store.set(chosen.value,{...chosen,enabled:true});
+        personSearch.value="";filterContacts();renderMulti();
+      });
+      person.addEventListener("change",renderMulti);
+      personSearch.addEventListener("input",renderMulti);
 
         // crm-campaign-action-report-v1
         const report=document.createElement("section");
@@ -402,7 +464,8 @@
             option.textContent=(contact.display_name||contact.name||contact.id)+" · "+lifecycle;
             contactOptions.push({
                 value:String(option.value),
-                label:option.textContent
+                label:option.textContent,
+                lifecycle
               });
           }
         }
@@ -417,8 +480,39 @@
       campaignSelect.addEventListener("change",async()=>{
         if(target.value==="single")try{await loadContacts()}catch(e){note.textContent=e.message}
       });
+      // crm-multiselect-v1: preserve legacy single/group flows, never batch-send.
+      target.addEventListener("change",async()=>{
+        const multi=target.value==="multiple";
+        person.style.display=target.value==="group"?"none":"";
+        personSearch.style.display=target.value==="group"?"none":"block";
+        addMulti.style.display=multi?"":"none";
+        multiPanel.style.display=multi?"block":"none";
+        simulate.disabled=multi;prepare.disabled=multi;
+        if(multi){
+          note.textContent="Мультивибір — лише перегляд. Пакетний тест і відправлення поки вимкнені.";
+          try{await loadContacts()}catch(e){note.textContent="Помилка контактів: "+e.message;}
+        }
+        renderMulti();
+      });
+      campaignSelect.addEventListener("change",async()=>{
+        if(target.value==="multiple"){
+          try{await loadContacts()}catch(e){note.textContent="Помилка контактів: "+e.message;}
+        }
+        renderMulti();
+      });
       preview.addEventListener("click",async()=>{
         const selected=getSelected();if(!selected)return;
+        if(target.value==="multiple"){
+          const active=multiActive();
+          const cold=active.filter(c=>c.lifecycle==="cold").length;
+          const warm=active.filter(c=>c.lifecycle==="warm").length;
+          const invalid=active.filter(c=>selected.audience!=="all"&&selected.audience!==c.lifecycle);
+          note.textContent=!active.length?"Спочатку додай контакт і познач його зеленою галочкою."
+            :"Кампанія «"+selected.title+"»: вибрано "+active.length+" контактів (холодні: "+cold+", теплі: "+warm+"). "+
+            (invalid.length?"⚠ "+invalid.length+" поза аудиторією збереженої кампанії "+selected.audience+". Для обох баз потрібна аудиторія all.":"Вибір перевірено.")+
+            " Повідомлень відправлено: 0. Пакетний запуск вимкнено.";
+          return;
+        }
         if(target.value==="single"){
           note.textContent=person.value?
             "Обрано кампанію «"+selected.title+"» та контакт CRM "+person.selectedOptions[0].textContent+". Запуск вимкнено.":
@@ -503,7 +597,7 @@
         }catch(e){note.textContent="Не підготовлено: "+e.message}
       });
       if(data.items.length){
-        chooser.append("Кампанія:",campaignSelect,"Кому:",target,person,preview,prepare,simulate);
+        chooser.append("Кампанія:",campaignSelect,"Кому:",target,person,addMulti,multiPanel,preview,prepare,simulate);
         slot.append(chooser,note);
         if(window.crmCampaignPendingContactId){
           const contactId=window.crmCampaignPendingContactId;
