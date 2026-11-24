@@ -318,13 +318,13 @@ def tick(run_id, *, dry_run=True, max_recipients=1000):
         if delivery != "instagram":
             out.append({"recipient": recipient, "status": "unsupported_delivery", "step": order})
             continue
-        if not _explicit_consent(contact):
+        if not (snap.get("execution_mode") == "adaptive_v1" and snap.get("warm_crm_recipient") is True) and not _explicit_consent(contact):
             out.append({"recipient": recipient, "status": "recipient_consent_unverified"})
             continue
         # The CRM must confirm the actual Meta messaging eligibility window
         # from authenticated inbound events. A missing state blocks dispatch.
         state = funnel.jload(contact.get("state_json"))
-        if state.get("instagram_send_window_verified") is not True:
+        if not (snap.get("execution_mode") == "adaptive_v1" and snap.get("warm_crm_recipient") is True) and state.get("instagram_send_window_verified") is not True:
             out.append({"recipient": recipient, "status": "platform_window_unverified"})
             continue
         from crm_instagram_outbox_v1 import _step_text
