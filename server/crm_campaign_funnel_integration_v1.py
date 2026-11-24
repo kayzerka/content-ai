@@ -620,7 +620,14 @@ def register(router, auth, connect):
         finally:
             c.close()
         status = approval
-        if approval == "approved":
+        with _run_db() as approvals:
+            from crm_campaign_run_approval_v1 import reconcile_adaptive_completion
+            reconcile_adaptive_completion(approvals, rid)
+            approvals.execute("CREATE TABLE IF NOT EXISTS crm_campaign_run_completion_v1 (run_id TEXT PRIMARY KEY, outcome TEXT NOT NULL, completed_at TEXT NOT NULL)")
+            terminal = approvals.execute("SELECT outcome FROM crm_campaign_run_completion_v1 WHERE run_id=?",(rid,)).fetchone()
+        if terminal:
+            status = terminal[0]
+        elif approval == "approved":
             if errors:
                 status = "error"
             elif any(x[0] == "active" for x in sessions):
@@ -1345,8 +1352,10 @@ def register(router, auth, connect):
                 raise HTTPException(422, "adaptive_opening_text_invalid")
             # Never rewrite transport steps underneath a pending or approved run.
             with _run_db() as approvals:
-                from crm_campaign_run_approval_v1 import ensure_schema
+                from crm_campaign_run_approval_v1 import ensure_schema, reconcile_adaptive_completion
                 ensure_schema(approvals)
+                for old in approvals.execute("SELECT run_id FROM crm_campaign_run_approvals_v1 WHERE campaign_id=? AND status='approved'",(str(fid),)).fetchall():
+                    reconcile_adaptive_completion(approvals, old[0])
                 if approvals.execute(
                     "SELECT 1 FROM crm_campaign_run_approvals_v1 WHERE campaign_id=? "
                     "AND status IN ('pending','approved','paused') LIMIT 1", (str(fid),)
