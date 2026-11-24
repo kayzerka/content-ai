@@ -91,6 +91,7 @@ def extract_events(payload):
                 ),
                 "external_event_id": str(event_id),
                 "event_type": "message",
+                "_timestamp": message_event.get("timestamp"),
                 "text": str(message.get("text") or ""),
                 "username": "",
                 "is_echo": bool(
@@ -98,6 +99,56 @@ def extract_events(payload):
                     or message.get("is_echo")
                 ),
             }
+
+
+def process_adaptive_dm(event, result, timestamp):
+    """Only fresh, authenticated queue DMs for a single approved active session."""
+    import time
+    import sqlite3
+    from pathlib import Path
+    from crm_adaptive_live_state_v1 import connect, draft, dispatch_drafted, authorize_turn
+    from crm_outbox_telegram_bridge_v1 import _run_db
+    from crm_campaign_run_approval_v1 import get_run
+    from datetime import datetime
+    if os.getenv("CRM_ADAPTIVE_INSTAGRAM_ENABLED") != "1" or os.getenv("CRM_CAMPAIGN_AUTORUN_ENABLED") != "1":
+        return
+    if event["event_type"] != "message" or not event["text"].strip() or not timestamp:
+        return
+    ts = float(timestamp) / 1000
+    if not 0 <= time.time() - ts < 86400:
+        return
+    recipient = event["external_user_id"]
+    inbound_id = event["external_event_id"]
+    c = connect()
+    try:
+        matches = []
+        for row in c.execute("SELECT run_id FROM sessions WHERE recipient=? AND status='active'", (recipient,)):
+            with _run_db() as approvals:
+                run = get_run(approvals, row["run_id"])
+            if run and run["status"] == "approved" and run["snapshot"].get("execution_mode") == "adaptive_v1":
+                if ts > datetime.fromisoformat(run["approved_at"]).timestamp():
+                    matches.append(run)
+        if len(matches) != 1:
+            return
+        run = matches[0]
+        rid = run["run_id"]
+        cid = run["snapshot"]["generated_campaign_id"]
+        authorize_turn(rid, recipient, cid)
+        prior = c.execute("SELECT status FROM turns WHERE run_id=? AND recipient=? AND inbound_id=?", (rid, recipient, inbound_id)).fetchone()
+        db = sqlite3.connect(os.getenv("CRM_DB_PATH", str(Path(__file__).resolve().parent / "data/crm_v1.sqlite")), timeout=30)
+        db.row_factory = sqlite3.Row
+        try:
+            if not prior:
+                if draft(c, db, cid, rid, recipient, inbound_id, event["text"]) is None:
+                    raise RuntimeError("adaptive_session_busy")
+            elif prior["status"] != "drafted":
+                return
+            outcome = dispatch_drafted(c, cid, rid, recipient, inbound_id)
+            print("ADAPTIVE DM:", outcome["status"], flush=True)
+        finally:
+            db.close()
+    finally:
+        c.close()
 
 
 def sync_once():
@@ -113,6 +164,7 @@ def sync_once():
                 if event.pop("is_echo"):
                     continue
 
+                timestamp = event.pop("_timestamp", None)
                 result = ingest_instagram_event(**event)
 
                 if result["status"] not in (
@@ -124,6 +176,9 @@ def sync_once():
                     raise RuntimeError(
                         "Unexpected CRM result: " + repr(result)
                     )
+
+                if result["status"] in ("created", "updated", "duplicate"):
+                    process_adaptive_dm(event, result, timestamp)
 
             api_call("ack", {
                 "event_id": event_id,
