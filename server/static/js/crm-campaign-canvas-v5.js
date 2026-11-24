@@ -283,8 +283,22 @@ const select=(options,value,onchange)=>{const e=$('select');e.style.cssText='wid
 const btn=(text,fn)=>{const b=$('button',text);b.type='button';b.style.cssText='padding:8px 11px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;cursor:pointer';b.addEventListener('click',fn);return b};
 const renderEditor=()=>{editor.replaceChildren();const n=nodes.find(x=>x.id===chosen);if(!n){editor.append($('p','Виберіть блок на карті.'));return}
  editor.append($('h4','Редагування '+n.id));
- editor.append(field('Тип блока',select(kinds,n.kind,v=>{n.kind=v;draw()})));
+ editor.append(field('Тип блока',select(kinds,n.kind,v=>{n.kind=v;dirty=true;renderEditor();draw()})));
  const ta=$('textarea');ta.rows=5;ta.value=n.text;ta.style.cssText='width:100%;box-sizing:border-box;padding:8px;border:1px solid #cbd5e1;border-radius:8px';ta.addEventListener('input',()=>{n.text=ta.value;dirty=true;draw()});editor.append(field('Текст / інструкція',ta));
+ if(['message','question','wait'].includes(n.kind)){
+  const key=n.kind==='wait'?'response_timeout_seconds':'delay_seconds';
+  const timing=$('div');timing.style.cssText='display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px';
+  const total=Number(n[key]||0);
+  const fields=[Math.floor(total/3600),Math.floor(total%3600/60),total%60].map((v,i)=>{
+   const el=$('input');el.type='number';el.min='0';el.max=i===0?'8760':'59';el.step='1';el.value=v;el.style.width='100%';return el;
+  });
+  fields.forEach((el,i)=>{timing.append(field(['Год','Хв','Сек'][i],el));el.addEventListener('change',()=>{
+   const values=fields.map((f,j)=>Math.max(0,Math.min(j===0?8760:59,Math.floor(Number(f.value)||0))));
+   fields.forEach((f,j)=>f.value=values[j]);n[key]=values[0]*3600+values[1]*60+values[2];dirty=true;
+  })});
+  editor.append($('strong',n.kind==='wait'?'Ліміт очікування відповіді (0 = без ліміту)':'Затримка перед повідомленням'),timing);
+  editor.append($('small','Таймінг зберігається у графі; поки застосовується лише у симуляції.'));
+ }
  if(n.kind==='message'){
   const media=ccMedia.get(n.id);
   editor.append(style($('p','Вкладення цього блока: '+(media?media.file.name+' (локально)':n.attachment||'немає')+' · Кнопки редактора і файлу розміщені безпосередньо на блоці карти.'),'font-size:12px;color:#475569'));
@@ -309,7 +323,7 @@ const loadFile=async(file)=>{if(!file)return;try{if(file.size>200000)throw Error
 const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1')||document.getElementById('funnels')||document.body;if(document.getElementById(rootId))return false;
  const panel=style($('section'),'margin:16px 0;padding:16px;border:1px solid #cbd5e1;border-radius:12px;background:#fff');panel.id=rootId;panel.hidden=true;
  panel.append($('h3','🗺 Візуальна карта кампанії · чернетка'));
- panel.append(style($('p','Перетягуйте блоки, створюйте зв’язки та гілки A/B. Це редактор структури: AI-класифікація відповідей, серверне збереження та надсилання ще НЕ підключені.'),'font-size:13px;color:#475569'));
+ panel.append(style($('p','Перетягуйте блоки, створюйте зв’язки та гілки A/B. Це редактор структури: Граф зберігається в CRM. Автоматична класифікація та реальна розсилка вимкнені.'),'font-size:13px;color:#475569'));
  const meta=style($('div'),'display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px');flowTitle=input('Нова кампанія',()=>{});segment=select([['all','Усі контакти CRM — холодні + теплі'],['cold','Усі холодні'],['warm','Усі теплі']],'cold',()=>{ccImportedCohort=null;dirty=true;ccAudienceMessage()});channel=select([['all','Instagram + Telegram'],['instagram','Instagram'],['telegram','Telegram']],'all',()=>{});product=input('',()=>{});meta.append(field('Назва',flowTitle),field('Аудиторія',segment),field('Канал',channel),field('Продукт із каталогу (назва)',product));panel.append(meta);ccAudienceNote=style($('p','Завантаження груп CRM…'),'font-size:13px;color:#475569;margin:6px 0');panel.append(ccAudienceNote);panel.append(btn('↻ Оновити групи інтересів',()=>void ccFetchGroups()));ccSetGroupOptions();void ccFetchGroups();
  const tools=style($('div'),'display:flex;gap:7px;flex-wrap:wrap;margin:12px 0');kinds.forEach(([k,name])=>tools.append(btn('＋ '+name,()=>{
  if(k!=='message'){
@@ -337,6 +351,39 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  }));dialog.append(actions);overlay.append(dialog);document.body.append(overlay);
  })));
  panel.append(tools);
+ const testBox=style($('section'),'border:1px solid #cbd5e1;border-radius:9px;padding:12px;margin:10px 0');
+ const testSeconds=$('input');testSeconds.type='number';testSeconds.min='0';testSeconds.max='180';testSeconds.value='180';
+ const testLog=$('div');testLog.style.cssText='white-space:pre-wrap;font-size:13px';
+ const choices=$('div');let run=0,timer=null;
+ const stop=()=>{run++;clearTimeout(timer);choices.replaceChildren();};
+ const start=()=>{
+  stop();const token=run;const snapshot=JSON.parse(JSON.stringify({nodes,edges}));
+  const byId=new Map(snapshot.nodes.map(n=>[n.id,n]));
+  const cap=Math.max(0,Math.min(180,Number(testSeconds.value)||0));
+  let steps=0;
+  testLog.textContent='Локальна симуляція. Жодних повідомлень клієнтам.\n';
+  const log=t=>testLog.textContent+=t+'\n';
+  const visit=id=>{
+   if(token!==run||!panel.isConnected)return;
+   choices.replaceChildren();const n=byId.get(id);
+   if(!n||++steps>100){log('Зупинено: відсутній блок або ліміт переходів.');return;}
+   const links=snapshot.edges.filter(e=>e.from===id);
+   log(id+' · '+n.kind+' · '+(n.text||''));
+   if(n.kind==='end'){log('Тест завершено.');return;}
+   if(n.kind==='branch'){links.forEach(e=>choices.append(btn(e.label,()=>visit(e.to))));return;}
+   if(links.length!==1){log('Помилка: потрібен один наступний блок.');return;}
+   if(n.kind==='wait'){
+    choices.append(btn('Імітувати відповідь',()=>{clearTimeout(timer);visit(links[0].to)}));
+    if(n.response_timeout_seconds>0){const seconds=Math.min(cap,n.response_timeout_seconds);log('Тестовий ліміт: '+seconds+' сек');timer=setTimeout(()=>{if(token===run){choices.replaceChildren();log('Час вичерпано. Тест зупинено без відповіді.');}},seconds*1000);}
+    return;
+   }
+   const seconds=Math.min(cap,Number(n.delay_seconds||0));log('Тестова затримка: '+seconds+' сек');
+   timer=setTimeout(()=>{if(token!==run)return;choices.append(btn('Імітувати погоджену відправку',()=>visit(links[0].to)));},seconds*1000);
+  };
+  visit('campaign_0');
+ };
+ testBox.append($('h4','⏱ Тестування воронки без розсилки'),field('Максимальна тестова пауза, секунд (180 = 3 хв)',testSeconds),btn('▶ Почати тест',start),btn('■ Зупинити тест',()=>{stop();testLog.textContent+='\nТест зупинено.'}),choices,testLog);panel.append(testBox);
+
  const linkTools=style($('div'),'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0');connectTo=select([], '',()=>{});edgeLabel=select([['далі','далі'],['A','A / позитивна'],['B','B / негативна'],['інше','інше / невідомо'],['відповідь','відповідь']], 'далі',()=>{});
  const refreshLink=()=>{connectTo.replaceChildren();nodes.forEach(n=>{const o=$('option',n.id+' · '+n.kind);o.value=n.id;connectTo.append(o)})};
  linkTools.append($('span','З вибраного блока →'),connectTo,edgeLabel,btn('З’єднати',()=>{if(!chosen||chosen===connectTo.value){notify('Оберіть два різні блоки.');return}if(edges.some(e=>e.from===chosen&&e.to===connectTo.value&&e.label===edgeLabel.value)){notify('Такий зв’язок уже є.');return}edges.push({from:chosen,to:connectTo.value,label:edgeLabel.value});dirty=true;draw()}));panel.append(linkTools);
