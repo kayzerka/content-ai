@@ -858,7 +858,7 @@
               header.textContent="День "+task.day+" · "+task.format+
                 " · Чернетка (не заплановано)";
               const body=document.createElement("div");
-              body.textContent=String(task.text||"").replace(/\\\\n/g,"\\n");
+              body.textContent=String(task.text||"").replace(/\\n/g,"\n");
               card.append(header,body);
               generatedFunnelView.append(card);
             }
