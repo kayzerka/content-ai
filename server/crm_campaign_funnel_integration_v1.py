@@ -43,6 +43,14 @@ def _channel(campaign, channel):
         raise HTTPException(422, "campaign_channel_mismatch")
 
 
+def _is_publication_plan(text):
+    """Publication calendar is editorial metadata, never a customer DM."""
+    import re
+    days = re.findall(r"(?im)^\\s*(?:день|day)\\s*[1-9]\\d*\\s*[:.\\-]", text)
+    publishing = re.search(r"(?i)\\b(?:reels|stories|story|пост|публікац|контент.план)\\b", text)
+    return len(days) >= 2 and bool(publishing)
+
+
 def _messages(campaign, channel):
     blocks = campaign["blocks"]
     messages = []
@@ -51,6 +59,9 @@ def _messages(campaign, channel):
                    if index < len(blocks) else "")
         if not message:
             raise HTTPException(422, "campaign_missing_step_" + str(index))
+        if index == 4 and _is_publication_plan(message):
+            # Keep the entire calendar for operator review, but never send it.
+            continue
         limit = 1000 if channel == "instagram" else 4000
         if len(message) > limit:
             raise HTTPException(422, "campaign_step_" + str(index) + "_exceeds_channel_limit")
@@ -101,6 +112,11 @@ def register(router, auth, connect):
             crm_db.close()
         _channel(campaign, body.channel)
         messages = _messages(campaign, body.channel)
+        editorial_plan = ""
+        if len(campaign["blocks"]) > 4:
+            candidate = str(campaign["blocks"][4].get("text") or "").strip()
+            if _is_publication_plan(candidate):
+                editorial_plan = candidate
         steps = _step_configs(messages, body.channel, body.delay_seconds, cid)
         funnel.init_funnel_db()
         conn = funnel.db()
@@ -112,6 +128,8 @@ def register(router, auth, connect):
                 "channel": body.channel, "delay_seconds": body.delay_seconds,
                 "manual_recipient_selection": True,
                 "objection_handling": "operator_review_only",
+                "editorial_publication_plan": editorial_plan,
+                "publication_plan_outbound": False,
             }, ensure_ascii=False)
             if existing:
                 fid = int(existing["funnel_id"])
@@ -120,7 +138,8 @@ def register(router, auth, connect):
                     raise HTTPException(409, "generated_funnel_missing")
                 old_cfg = json.loads(row["config_json"] or "{}")
                 if (existing["campaign_updated_at"] == campaign["updated_at"]
-                        and old_cfg.get("delay_seconds") == body.delay_seconds):
+                        and old_cfg.get("delay_seconds") == body.delay_seconds
+                        and old_cfg.get("editorial_publication_plan", "") == editorial_plan):
                     count = conn.execute(
                         "SELECT COUNT(*) FROM funnel_steps WHERE funnel_id=?", (fid,)
                     ).fetchone()[0]
