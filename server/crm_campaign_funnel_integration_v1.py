@@ -1234,7 +1234,10 @@ def register(router, auth, connect):
         crm_db = connect()
         try:
             campaign = _load_campaign(crm_db, cid)
-            _channel(campaign, body.channel)
+            # Explicit operator-selected single-contact Instagram adaptive test.
+            # The transport identity and allowlist are still verified below.
+            if not (adaptive_graph is not None and body.channel == "instagram" and len(body.contact_ids) == 1):
+                _channel(campaign, body.channel)
             if campaign["updated_at"] != body.expected_updated_at:
                 raise HTTPException(409, "campaign_changed_reload")
             verified = []
