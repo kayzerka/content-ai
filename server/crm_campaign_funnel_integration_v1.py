@@ -1217,13 +1217,50 @@ def register(router, auth, connect):
         finally:
             fc.close()
 
+        if adaptive_graph is not None:
+            opening = next((n for n in adaptive_graph["nodes"] if n["id"] == "campaign_0"), None)
+            links = [e for e in adaptive_graph["edges"] if e["from"] == "campaign_0"]
+            if not opening or opening.get("kind") != "message" or len(links) != 1:
+                raise HTTPException(409, "adaptive_opening_invalid")
+            opening_text = str(opening.get("text") or "")
+            if not opening_text.strip() or opening_text != opening_text.strip() or len(opening_text) > 1000:
+                raise HTTPException(422, "adaptive_opening_text_invalid")
+            # Never rewrite transport steps underneath a pending or approved run.
+            with _run_db() as approvals:
+                from crm_campaign_run_approval_v1 import ensure_schema
+                ensure_schema(approvals)
+                if approvals.execute(
+                    "SELECT 1 FROM crm_campaign_run_approvals_v1 WHERE campaign_id=? "
+                    "AND status IN ('pending','approved','paused') LIMIT 1", (str(fid),)
+                ).fetchone():
+                    raise HTTPException(409, "adaptive_transport_has_existing_run")
+            fc = funnel.db()
+            try:
+                fc.execute("BEGIN IMMEDIATE")
+                first = fc.execute("SELECT step_type,config_json FROM funnel_steps WHERE funnel_id=? AND step_order=1", (fid,)).fetchone()
+                cfg = {"text": opening_text, "delivery": "instagram", "campaign_id": cid, "approval_required": True}
+                if first is None:
+                    fc.execute("INSERT INTO funnel_steps(funnel_id,step_order,step_type,step_name,config_json,created_ts) VALUES (?,1,'send_message',?,?,?)",
+                               (fid, "Adaptive opening", json.dumps(cfg, ensure_ascii=False), int(time.time())))
+                else:
+                    fc.execute("UPDATE funnel_steps SET step_type='send_message',step_name=?,config_json=? WHERE funnel_id=? AND step_order=1",
+                               ("Adaptive opening", json.dumps(cfg, ensure_ascii=False), fid))
+                fc.execute("UPDATE crm_generated_campaign_funnels_v1 SET campaign_updated_at=? WHERE campaign_id=? AND channel=?",
+                           (campaign["updated_at"], cid, body.channel))
+                fc.commit()
+            except Exception:
+                fc.rollback()
+                raise
+            finally:
+                fc.close()
+
         current = funnel.get_funnel(fid)
         if not current or not current["steps"]:
             raise HTTPException(409, "generated_funnel_missing_steps")
         if current["status"] not in {"paused", "active"}:
             raise HTTPException(409, "funnel_not_ready")
         snapshot_steps = []
-        for step in current["steps"]:
+        for step in (current["steps"][:1] if adaptive_graph is not None else current["steps"]):
             cfg = step["config"]
             if step["step_type"] == "wait_delay":
                 snapshot_steps.append({
