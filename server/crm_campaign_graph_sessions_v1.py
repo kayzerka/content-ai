@@ -192,6 +192,7 @@ def register_graph_sessions(router, auth, connect):
             next_kind = compiled["nodes"][next_id]["kind"]
             status = {
                 "message": "awaiting_operator_approval",
+                "question": "awaiting_operator_approval",
                 "wait": "waiting_for_verified_inbound",
                 "branch": "awaiting_operator_classification",
                 "end": "completed"
