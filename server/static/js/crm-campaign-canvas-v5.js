@@ -282,9 +282,10 @@ const input=(value,onchange)=>{const e=$('input');e.value=value;e.style.cssText=
 const select=(options,value,onchange)=>{const e=$('select');e.style.cssText='width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:7px';options.forEach(([v,t])=>{const o=$('option',t);o.value=v;e.append(o)});e.value=value;e.addEventListener('change',()=>{onchange(e.value);dirty=true});return e};
 const btn=(text,fn)=>{const b=$('button',text);b.type='button';b.style.cssText='padding:8px 11px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;cursor:pointer';b.addEventListener('click',fn);return b};
 const renderEditor=()=>{editor.replaceChildren();const n=nodes.find(x=>x.id===chosen);if(!n){editor.append($('p','Виберіть блок на карті.'));return}
- editor.append($('h4','Редагування '+n.id));
+ editor.append($('h4','Редагування цілі діалогу · '+n.id));
+ const goal=$('textarea');goal.rows=3;goal.value=n.goal||'';goal.placeholder='Що AI має досягти на цьому етапі, з урахуванням відповіді клієнта?';goal.style.cssText='width:100%;box-sizing:border-box;padding:8px';goal.addEventListener('input',()=>{n.goal=goal.value;dirty=true;draw()});editor.append(field('Мета AI на цьому етапі (головна інструкція)',goal));
  editor.append(field('Тип блока',select(kinds,n.kind,v=>{n.kind=v;dirty=true;renderEditor();draw()})));
- const ta=$('textarea');ta.rows=5;ta.value=n.text;ta.style.cssText='width:100%;box-sizing:border-box;padding:8px;border:1px solid #cbd5e1;border-radius:8px';ta.addEventListener('input',()=>{n.text=ta.value;dirty=true;draw()});editor.append(field('Текст / інструкція',ta));
+ const ta=$('textarea');ta.rows=5;ta.value=n.text;ta.style.cssText='width:100%;box-sizing:border-box;padding:8px;border:1px solid #cbd5e1;border-radius:8px';ta.addEventListener('input',()=>{n.text=ta.value;dirty=true;draw()});editor.append(field(['message','question'].includes(n.kind)?'Приклад формулювання (AI адаптує його до діалогу)':'Опис умови / внутрішня інструкція',ta));
  if(['message','question','wait'].includes(n.kind)){
   const key=n.kind==='wait'?'response_timeout_seconds':'delay_seconds';
   const timing=$('div');timing.style.cssText='display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px';
@@ -322,8 +323,8 @@ const loadFile=async(file)=>{if(!file)return;try{if(file.size>200000)throw Error
  }catch(e){notify('Помилка імпорту: '+e.message)}};
 const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1')||document.getElementById('funnels')||document.body;if(document.getElementById(rootId))return false;
  const panel=style($('section'),'margin:16px 0;padding:16px;border:1px solid #cbd5e1;border-radius:12px;background:#fff');panel.id=rootId;panel.hidden=true;
- panel.append($('h3','🗺 Візуальна карта кампанії · чернетка'));
- panel.append(style($('p','Перетягуйте блоки, створюйте зв’язки та гілки A/B. Це редактор структури: Граф зберігається в CRM. Автоматична класифікація та реальна розсилка вимкнені.'),'font-size:13px;color:#475569'));
+ panel.append($('h3','🗺 Адаптивна карта діалогу · чернетка'));
+ panel.append(style($('p','Перетягуйте етапи діалогу, описуйте ціль кожного вузла та розгалуження за відповідями клієнта. Текст вузла — приклад, а не обов’язковий скрипт: AI відповідає за змістом повідомлення й зважає на історію. Один граф для редактора та AI Sandbox; LIVE потребує окремого погодження.'),'font-size:13px;color:#475569'));
  const meta=style($('div'),'display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px');flowTitle=input('Нова кампанія',()=>{});segment=select([['all','Усі контакти CRM — холодні + теплі'],['cold','Усі холодні'],['warm','Усі теплі']],'cold',()=>{ccImportedCohort=null;dirty=true;ccAudienceMessage()});channel=select([['all','Instagram + Telegram'],['instagram','Instagram'],['telegram','Telegram']],'all',()=>{});product=input('',()=>{});meta.append(field('Назва',flowTitle),field('Аудиторія',segment),field('Канал',channel),field('Продукт із каталогу (назва)',product));panel.append(meta);ccAudienceNote=style($('p','Завантаження груп CRM…'),'font-size:13px;color:#475569;margin:6px 0');panel.append(ccAudienceNote);panel.append(btn('↻ Оновити групи інтересів',()=>void ccFetchGroups()));ccSetGroupOptions();void ccFetchGroups();
  const tools=style($('div'),'display:flex;gap:7px;flex-wrap:wrap;margin:12px 0');kinds.forEach(([k,name])=>tools.append(btn('＋ '+name,()=>{
  if(k!=='message'){
@@ -542,7 +543,16 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
     ['message','Заклик до дії',texts[3]],
     ['end','Завершення','Зупинити сценарій або передати спеціалісту']
    ];
-   nodes=specs.map(([kind,title,body],i)=>({...makeNode('campaign_'+i,kind,40+(i%3)*310,55+Math.floor(i/3)*175),title,text:String(body||title)}));
+   const stageGoals=[
+    'Почати природну розмову зі знайомим CRM-контактом, без зайвого представлення.',
+    'Дочекатися реальної відповіді, не надсилати повторного повідомлення без підстав.',
+    'Визначити намір і питання клієнта, відповісти на останнє питання та вибрати доречний напрям.',
+    'Зрозуміти сумнів клієнта, відповісти конкретно за базою знань, не повторювати раніше пояснене.',
+    'Пояснити користь і межі продукту відповідно до потреби, ненав’язливо запропонувати консультацію.',
+    'Якщо клієнт готовий, пояснити мету консультації та запитати зручну дату; при прямій готовності купити перейти до перевірених умов оплати.',
+    'Поважати відмову або завершити після узгодженого наступного кроку.'
+   ];
+   nodes=specs.map(([kind,title,body],i)=>({...makeNode('campaign_'+i,kind,40+(i%3)*310,55+Math.floor(i/3)*175),title,text:String(body||title),goal:stageGoals[i]}));
    edges=[
     {from:'campaign_0',to:'campaign_1',label:'відправлено'},
     {from:'campaign_1',to:'campaign_2',label:'отримано відповідь'},
@@ -591,7 +601,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
         if(!previewResponse.ok){
           notify('Граф збережено, але перевірка не пройдена: '+(preview.detail||('HTTP '+previewResponse.status))+'. Запуск заблоковано.');
         }else{
-          notify('Граф кампанії збережено: '+preview.node_count+' блоків, '+preview.edge_count+' зв’язків. Це основний сценарій. Стара лінійна воронка — застаріла копія; розсилка вимкнена.');
+          notify('Єдиний адаптивний граф збережено і перевірено: '+preview.node_count+' етапів, '+preview.edge_count+' переходів. AI Sandbox читає ці цілі й переходи; LIVE окремо погоджується.');
         }
       }catch(err){notify('Помилка збереження: '+err.message)}
       finally{save.disabled=false}
@@ -617,8 +627,8 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
       }catch(e){notify('Помилка генерації: '+e.message)}
       finally{regenerate.disabled=false}
     };
-    const regenerate=btn('✨ Сформувати DM-тексти за стратегією',()=>generate(false,regenerate));
-    const rebuild=btn('✨ AI: перебудувати всю воронку та таймінг',()=>generate(true,rebuild));
+    const regenerate=btn('✨ Узгодити цілі та приклади відповідей зі стратегією',()=>generate(false,regenerate));
+    const rebuild=btn('✨ AI: перебудувати адаптивний граф та переходи',()=>generate(true,rebuild));
     save.before(rebuild);
     regenerate.id='crm-regenerate-graph-copy';save.before(regenerate);
   }
