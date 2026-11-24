@@ -371,6 +371,12 @@ def _sandbox_booking(db, campaign, body, result, *, live_contact_id=None, live_r
         return result
     if result.get("action") == "stop":
         return result
+    if live_contact_id is not None and os.getenv("CRM_GOOGLE_CALENDAR_RESERVATION_ENABLED") != "1":
+        if intent in {"request_slots", "select", "confirm"} or phase in {"awaiting_date", "offered", "selected"}:
+            state["booking"] = {"phase":"unavailable"}
+            result.update(action="reply", next_node_id=None, confidence=1.0,
+                          response_draft="Зараз запис через календар недоступний. Я уточню доступний час особисто; зустріч не заброньована.")
+        return result
     from crm_consultation_booking_v1 import product_intro_kind
     kind = product_intro_kind(campaign.get("product_id"))
     def reply(text, booking):
