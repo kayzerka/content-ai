@@ -16,6 +16,7 @@ import funnel_core
 from crm_campaign_funnel_integration_v1 import (
     GenerateFunnelInput, StageFunnelInput, register,
 )
+from crm_campaign_graph_sessions_v1 import StartSession, OperatorEvent
 
 
 class GeneratedCampaignTests(unittest.TestCase):
@@ -266,6 +267,60 @@ class GeneratedCampaignTests(unittest.TestCase):
         self.assertEqual(error.exception.status_code, 409)
         self.assertEqual(error.exception.detail,
                          "visual_graph_edges_not_supported_by_linear_worker")
+
+    def test_graph_session_persists_and_deduplicates_approved_transition(self):
+        db = self.db()
+        db.execute(
+            "CREATE TABLE crm_campaign_technical_graph_v3 "
+            "(campaign_id TEXT PRIMARY KEY, graph_json TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        graph = {
+            "nodes": [
+                {"id": "campaign_0", "kind": "message", "text": "Hello"},
+                {"id": "campaign_1", "kind": "wait", "text": "Await reply"},
+                {"id": "campaign_2", "kind": "end", "text": "Stop"}
+            ],
+            "edges": [
+                {"from": "campaign_0", "to": "campaign_1", "label": "sent"},
+                {"from": "campaign_1", "to": "campaign_2", "label": "inbound"}
+            ]
+        }
+        db.execute("INSERT INTO crm_campaign_technical_graph_v3 VALUES (?,?,?)",
+                   ("campaign1", json.dumps(graph), "2026-11-24"))
+        db.commit()
+        db.close()
+        router = APIRouter()
+        register(router, lambda: None, self.db)
+        start = next(r.endpoint for r in router.routes
+                     if r.path.endswith("/graph-sessions") and "POST" in r.methods)
+        apply = next(r.endpoint for r in router.routes
+                     if r.path.endswith("/graph-events"))
+        read = next(r.endpoint for r in router.routes
+                    if r.path.endswith("/graph-sessions/{contact_id}"))
+        created = start("campaign1", StartSession(
+            contact_id="contact1", channel="telegram", confirm=True))
+        self.assertEqual(created["status"], "awaiting_operator_approval")
+        with self.assertRaises(HTTPException) as error:
+            apply("campaign1", OperatorEvent(
+                contact_id="contact1", channel="telegram", event_id="inbound1",
+                event_type="verified_inbound", expected_revision=0, approved=True))
+        self.assertEqual(error.exception.status_code, 409)
+        with self.assertRaises(HTTPException):
+            apply("campaign1", OperatorEvent(
+                contact_id="contact1", channel="telegram", event_id="approval1",
+                event_type="approved_delivery", expected_revision=0, approved=False))
+        advanced = apply("campaign1", OperatorEvent(
+            contact_id="contact1", channel="telegram", event_id="approval1",
+            event_type="approved_delivery", expected_revision=0, approved=True))
+        self.assertEqual(advanced["node_id"], "campaign_1")
+        self.assertEqual(advanced["revision"], 1)
+        duplicate = apply("campaign1", OperatorEvent(
+            contact_id="contact1", channel="telegram", event_id="approval1",
+            event_type="approved_delivery", expected_revision=0, approved=True))
+        self.assertTrue(duplicate["duplicate"])
+        persisted = read("campaign1", "contact1", "telegram")
+        self.assertEqual(persisted["node_id"], "campaign_1")
+        self.assertEqual(persisted["revision"], 1)
 
     def test_instagram_never_manufactures_consent(self):
         self.build("campaign1", GenerateFunnelInput(channel="instagram", delay_seconds=90))
