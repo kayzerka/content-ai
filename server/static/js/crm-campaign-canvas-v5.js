@@ -359,6 +359,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  });
  const jumpTest=btn('▶ Тестувати воронку',()=>{
    testBox.hidden=!testBox.hidden;
+   testBox.style.setProperty('display',testBox.hidden?'none':'block','important');
    jumpTest.textContent=testBox.hidden?'▶ Тестувати воронку':'▼ Закрити AI Sandbox';
    if(testBox.hidden){stop();return;}
    testBox.scrollIntoView({behavior:'auto',block:'nearest'});
@@ -367,7 +368,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  timingQuick.append(jumpTiming,jumpTest,$('span','Таймінг — у правій панелі вибраного блока; тест — нижче, без розсилки.'));
  panel.append(timingQuick);
  panel.append(tools);
- const testBox=style($('section'),'border:1px solid #cbd5e1;border-radius:9px;padding:12px;margin:10px 0');
+ const testBox=style($('div'),'border:1px solid #cbd5e1;border-radius:9px;padding:12px;margin:10px 0');
  const testSeconds=$('input');testSeconds.type='number';testSeconds.min='0';testSeconds.max='180';testSeconds.value='180';
  const testLog=$('div');testLog.style.cssText='white-space:pre-wrap;font-size:13px';
  const choices=$('div');let run=0,timer=null,controller=null;
@@ -424,7 +425,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  };
  testBox.id='crm-campaign-test-panel-v1';
  testBox.style.cssText+='background:#eff6ff;border:2px solid #2563eb;scroll-margin-top:20px';
- testBox.append($('h4','AI Sandbox — тестування воронки без розсилки'),field('Стиль автора',authorStyle),field('Максимальна тестова пауза, секунд (180 = 3 хв)',testSeconds),btn('▶ Почати тест',start),btn('■ Зупинити тест',()=>{stop();testLog.textContent+='\nТест зупинено.'}),choices,testLog);testBox.hidden=true;timingQuick.after(testBox);
+ testBox.append($('h4','AI Sandbox — тестування воронки без розсилки'),field('Стиль автора',authorStyle),field('Максимальна тестова пауза, секунд (180 = 3 хв)',testSeconds),btn('▶ Почати тест',start),btn('■ Зупинити тест',()=>{stop();testLog.textContent+='\nТест зупинено.'}),choices,testLog);testBox.hidden=true;testBox.style.setProperty('display','none','important');timingQuick.after(testBox);
 
  const linkTools=style($('div'),'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0');connectTo=select([], '',()=>{});edgeLabel=select([['далі','далі'],['A','A / позитивна'],['B','B / негативна'],['інше','інше / невідомо'],['відповідь','відповідь']], 'далі',()=>{});
  const refreshLink=()=>{connectTo.replaceChildren();nodes.forEach(n=>{const o=$('option',n.id+' · '+n.kind);o.value=n.id;connectTo.append(o)})};
