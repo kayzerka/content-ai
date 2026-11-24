@@ -1,0 +1,43 @@
+name: CRM campaign funnel integration
+on:
+  push:
+    branches:
+      - crm-local-full-sync-20261124-094358
+    paths:
+      - server/crm_campaign_*.py
+      - server/crm_instagram_outbox_v1.py
+      - server/crm_outbox_telegram_bridge_v1.py
+      - server/routes/crm_api_v1.py
+      - server/static/js/funnels-tab.js
+      - tests/test_crm_campaign_generated_funnel_v1.py
+      - .github/workflows/crm-campaign-funnel.yml
+  workflow_dispatch:
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install minimal contract dependencies
+        run: python -m pip install fastapi pydantic requests certifi python-dotenv
+      - name: Compile campaign Python sources
+        run: |
+          python -m py_compile server/crm_campaign_funnel_integration_v1.py
+          python -m py_compile server/crm_campaign_autorun_v1.py
+          python -m py_compile server/crm_campaign_runner_v1.py
+          python -m py_compile server/crm_campaign_wizard_v3.py
+          python -m py_compile server/routes/crm_api_v1.py
+      - name: Parse campaign UI JavaScript
+        run: node --check server/static/js/funnels-tab.js
+      - name: Verify isolated campaign contract without network
+        env:
+          CRM_CAMPAIGN_AUTORUN_ENABLED: "0"
+        run: PYTHONPATH=server python -m unittest discover -s tests -p 'test_crm_campaign_generated_funnel_v1.py' -v
