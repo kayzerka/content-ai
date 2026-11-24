@@ -130,6 +130,62 @@ def _messages(campaign, channel):
     return messages
 
 
+
+def _saved_canvas_graph(crm_db, cid):
+    """Optional graph in the CRM database, not the funnel runtime database."""
+    exists = crm_db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' "
+        "AND name='crm_campaign_technical_graph_v3'"
+    ).fetchone()
+    if not exists:
+        return None
+    row = crm_db.execute(
+        "SELECT graph_json FROM crm_campaign_technical_graph_v3 WHERE campaign_id=?",
+        (cid,)
+    ).fetchone()
+    if not row:
+        return None
+    try:
+        graph = json.loads(row["graph_json"])
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, "invalid_saved_canvas_graph") from exc
+    if not isinstance(graph, dict):
+        raise HTTPException(422, "invalid_saved_canvas_graph")
+    return graph
+
+
+def _canvas_projection(graph, messages, channel):
+    """Use edited canvas copy when generating a paused linear projection.
+
+    This does NOT compile conditional routes. Preserve the original linear
+    projection only as an explicitly non-executable review artifact.
+    """
+    if graph is None:
+        return messages, False
+    nodes = graph.get("nodes") or []
+    if not isinstance(nodes, list) or not isinstance(graph.get("edges") or [], list):
+        raise HTTPException(422, "invalid_saved_canvas_graph")
+    ids = [str(n.get("id") or "") for n in nodes if isinstance(n, dict)]
+    if len(ids) != len(nodes) or len(ids) != len(set(ids)):
+        raise HTTPException(422, "invalid_canvas_node_ids")
+    lookup = {str(n["id"]): n for n in nodes}
+    projected = list(messages)
+    for node_id, pos in (("campaign_0", 0), ("campaign_5", -1)):
+        node = lookup.get(node_id)
+        if not node:
+            continue
+        if node.get("kind") != "message":
+            raise HTTPException(422, "invalid_canvas_message_node")
+        message = str(node.get("text") or "").strip()
+        if not message or len(message) > (1000 if channel == "instagram" else 4000):
+            raise HTTPException(422, "invalid_canvas_message_copy")
+        if _is_publication_plan(message):
+            raise HTTPException(422, "editorial_plan_cannot_be_dm")
+        label, _ = projected[pos]
+        projected[pos] = (label, message)
+    return projected, True
+
+
 def _funnel_schema(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS crm_generated_campaign_funnels_v1(
         campaign_id TEXT NOT NULL,
@@ -169,10 +225,13 @@ def register(router, auth, connect):
         crm_db = connect()
         try:
             campaign = _load_campaign(crm_db, cid)
+            saved_graph = _saved_canvas_graph(crm_db, cid)
         finally:
             crm_db.close()
         _channel(campaign, body.channel)
-        messages = _messages(campaign, body.channel)
+        messages, canvas_copy_used = _canvas_projection(
+            saved_graph, _messages(campaign, body.channel), body.channel
+        )
         editorial_plan = ""
         if len(campaign["blocks"]) > 4:
             candidate = str(campaign["blocks"][4].get("text") or "").strip()
@@ -192,7 +251,13 @@ def register(router, auth, connect):
                 "editorial_publication_plan": editorial_plan,
                 "publication_tasks": _publication_tasks(editorial_plan),
                 "publication_plan_outbound": False,
-                "copy_policy_version": 3,
+                "copy_policy_version": 4,
+                "canvas_copy_used": canvas_copy_used,
+                "canvas_graph_requires_branch_worker": bool(
+                    saved_graph and (saved_graph.get("edges") or
+                    any(n.get("kind") in ("branch", "wait")
+                        for n in saved_graph.get("nodes", [])))
+                ),
             }, ensure_ascii=False)
             if existing:
                 fid = int(existing["funnel_id"])
@@ -203,7 +268,8 @@ def register(router, auth, connect):
                 if (existing["campaign_updated_at"] == campaign["updated_at"]
                         and old_cfg.get("delay_seconds") == body.delay_seconds
                         and old_cfg.get("editorial_publication_plan", "") == editorial_plan
-                        and old_cfg.get("copy_policy_version") == 3):
+                        and old_cfg.get("copy_policy_version") == 4
+                        and old_cfg.get("canvas_copy_used") == canvas_copy_used):
                     count = conn.execute(
                         "SELECT COUNT(*) FROM funnel_steps WHERE funnel_id=?", (fid,)
                     ).fetchone()[0]
