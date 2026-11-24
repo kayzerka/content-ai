@@ -358,8 +358,11 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
    renderEditor();editor.scrollIntoView({behavior:'smooth',block:'center'});
  });
  const jumpTest=btn('▶ Тестувати воронку',()=>{
-   const p=document.getElementById('crm-campaign-test-panel-v1');
-   if(p)p.scrollIntoView({behavior:'smooth',block:'center'});
+   testBox.hidden=!testBox.hidden;
+   jumpTest.textContent=testBox.hidden?'▶ Тестувати воронку':'▼ Закрити AI Sandbox';
+   if(testBox.hidden){stop();return;}
+   testBox.scrollIntoView({behavior:'auto',block:'nearest'});
+   authorStyle.focus({preventScroll:true});
  });
  timingQuick.append(jumpTiming,jumpTest,$('span','Таймінг — у правій панелі вибраного блока; тест — нижче, без розсилки.'));
  panel.append(timingQuick);
@@ -421,7 +424,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  };
  testBox.id='crm-campaign-test-panel-v1';
  testBox.style.cssText+='background:#eff6ff;border:2px solid #2563eb;scroll-margin-top:20px';
- testBox.append($('h4','AI Sandbox — тестування воронки без розсилки'),field('Стиль автора',authorStyle),field('Максимальна тестова пауза, секунд (180 = 3 хв)',testSeconds),btn('▶ Почати тест',start),btn('■ Зупинити тест',()=>{stop();testLog.textContent+='\nТест зупинено.'}),choices,testLog);panel.append(testBox);
+ testBox.append($('h4','AI Sandbox — тестування воронки без розсилки'),field('Стиль автора',authorStyle),field('Максимальна тестова пауза, секунд (180 = 3 хв)',testSeconds),btn('▶ Почати тест',start),btn('■ Зупинити тест',()=>{stop();testLog.textContent+='\nТест зупинено.'}),choices,testLog);testBox.hidden=true;timingQuick.after(testBox);
 
  const linkTools=style($('div'),'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0');connectTo=select([], '',()=>{});edgeLabel=select([['далі','далі'],['A','A / позитивна'],['B','B / негативна'],['інше','інше / невідомо'],['відповідь','відповідь']], 'далі',()=>{});
  const refreshLink=()=>{connectTo.replaceChildren();nodes.forEach(n=>{const o=$('option',n.id+' · '+n.kind);o.value=n.id;connectTo.append(o)})};
