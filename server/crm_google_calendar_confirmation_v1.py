@@ -53,6 +53,45 @@ def _validate_event(event: dict, *, event_id: str, booking_id: str, start: datet
         raise BookingError("google_event_time_mismatch")
 
 
+
+def _notify_confirmed(connection, booking_id, contact_id, kind, start_utc):
+    """Best-effort admin notification; never undo a confirmed booking."""
+    import os
+    import logging
+    from zoneinfo import ZoneInfo
+    try:
+        import requests
+        chat = os.getenv("CRM_OUTBOX_ADMIN_CHAT_ID", "").strip()
+        token = (os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN") or os.getenv("TG_BOT_TOKEN") or "").strip()
+        if not chat or not token or not os.getenv("CRM_OUTBOX_ADMIN_USER_IDS"):
+            return {"notification_status": "not_configured"}
+        connection.execute("CREATE TABLE IF NOT EXISTS crm_booking_admin_notifications_v1 (booking_id TEXT PRIMARY KEY, sent_at TEXT NOT NULL)")
+        connection.commit()
+        connection.execute("BEGIN IMMEDIATE")
+        if connection.execute("SELECT 1 FROM crm_booking_admin_notifications_v1 WHERE booking_id=?", (booking_id,)).fetchone():
+            connection.commit()
+            return {"notification_status": "already_sent"}
+        start = datetime.fromisoformat(start_utc.replace("Z", "+00:00")).astimezone(ZoneInfo("Europe/Berlin"))
+        test = booking_id.startswith("sandbox-") and contact_id == "sandbox"
+        message = ("📅 Нова консультація" + (" [TEST]" if test else "") +
+                   "\nКлієнт: " + ("AI Sandbox" if test else str(contact_id)) +
+                   "\nТип: " + ("БВ — 20 хв" if kind == "bv_training_intro" else "Консультація — 60 хв") +
+                   "\nДата і час: " + start.strftime("%d.%m.%Y о %H:%M") +
+                   " (Німеччина)\n✅ Google Calendar підтверджено")
+        response = requests.post("https://api.telegram.org/bot" + token + "/sendMessage",
+                                 json={"chat_id": chat, "text": message}, timeout=10)
+        if not response.ok or not response.json().get("ok"):
+            raise RuntimeError("telegram_send_failed")
+        connection.execute("INSERT INTO crm_booking_admin_notifications_v1 VALUES (?, ?)",
+                           (booking_id, datetime.now(timezone.utc).isoformat()))
+        connection.commit()
+        return {"notification_status": "sent"}
+    except Exception:
+        connection.rollback()
+        logging.getLogger(__name__).warning("Booking admin notification failed")
+        return {"notification_status": "failed"}
+
+
 def confirm_google_booking(
     connection: sqlite3.Connection,
     *,
@@ -98,7 +137,7 @@ def confirm_google_booking(
             if recorded_id != event_id:
                 raise BookingError("confirmed_without_matching_event")
             connection.commit()
-            return {"booking_id": booking_id, "status": "confirmed", "google_event_id": event_id, "duplicate": True}
+            return {"booking_id": booking_id, "status": "confirmed", "google_event_id": event_id, "duplicate": True, **_notify_confirmed(connection, booking_id, contact_id, kind, start_utc)}
         if status != "pending":
             raise BookingError("unexpected_booking_status")
         if kind == "bv_training_intro" and learning_interest_verified is not True:
@@ -149,7 +188,7 @@ def confirm_google_booking(
             WHERE booking_id=? AND status='pending'
         """, (event_id, booking_id))
         connection.commit()
-        return {"booking_id": booking_id, "status": "confirmed", "google_event_id": event_id, "duplicate": False}
+        return {"booking_id": booking_id, "status": "confirmed", "google_event_id": event_id, "duplicate": False, **_notify_confirmed(connection, booking_id, contact_id, kind, start_utc)}
     except Exception:
         connection.rollback()
         raise
