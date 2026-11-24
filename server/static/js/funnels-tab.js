@@ -847,13 +847,21 @@
           }
           const publicationTasks=funnel.config?.publication_tasks||[];
           if(publicationTasks.length){
-            const tasks=document.createElement("div");
-            tasks.style.cssText="padding:10px;margin-top:8px;border:1px solid #e2e8f0;border-radius:8px;white-space:pre-wrap";
-            tasks.textContent="🗓️ Чернетки публікацій для ручного погодження ("+
-              publicationTasks.length+"):\\n"+
-              publicationTasks.map(t=>"День "+t.day+" · "+t.format+
-                " · НЕ заплановано до публікації: "+t.text).join("\\n");
-            generatedFunnelView.append(tasks);
+            const title=document.createElement("strong");
+            title.textContent="🗓️ Чернетки публікацій для ручного погодження ("+
+              publicationTasks.length+")";
+            generatedFunnelView.append(title);
+            for(const task of publicationTasks){
+              const card=document.createElement("div");
+              card.style.cssText="padding:10px;margin-top:8px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;white-space:pre-wrap";
+              const header=document.createElement("strong");
+              header.textContent="День "+task.day+" · "+task.format+
+                " · Чернетка (не заплановано)";
+              const body=document.createElement("div");
+              body.textContent=String(task.text||"").replace(/\\\\n/g,"\\n");
+              card.append(header,body);
+              generatedFunnelView.append(card);
+            }
           }
           for(const step of funnel.steps||[]){
             const row=document.createElement("div");
