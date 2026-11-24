@@ -460,33 +460,14 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
         });
         if(!response.ok)throw Error('HTTP '+response.status+' '+(await response.text()).slice(0,250));
         dirty=false;
-        const selectedChannel=channel&&['instagram','telegram'].includes(channel.value)?channel.value:'instagram';
-        try{
-          const syncResponse=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(campaignId)+'/sync-technical-copy?channel='+encodeURIComponent(selectedChannel),{
-            method:'POST',credentials:'same-origin',headers:{'X-CRM-Local-Session':'1'}
-          });
-          const syncResult=await syncResponse.json().catch(()=>({}));
-          if(!syncResponse.ok){
-            const detail=syncResult.detail||('HTTP '+syncResponse.status);
-            notify('Схему збережено. Автосинхронізація не виконана: '+detail+'. За потреби скористайтеся ручною кнопкою.');
-          }else{
-            notify('Схему збережено. Автоматично оновлено '+syncResult.updated_messages+' повідомлення у paused-воронці #'+syncResult.funnel_id+'. Умовні переходи не виконуються; розсилок немає.');
-          }
-        }catch(syncError){
-          notify('Схему збережено. Автосинхронізація недоступна: '+syncError.message);
-        }
-        try{
-          const auditResponse=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(campaignId)+'/sync-audit?channel='+encodeURIComponent(selectedChannel),{
-            credentials:'same-origin',headers:{'X-CRM-Local-Session':'1'}
-          });
-          if(!auditResponse.ok)throw Error('HTTP '+auditResponse.status);
-          const audit=await auditResponse.json();
-          const auditLine=audit.fully_executable
-            ? 'Перевірка графа та воронки: PASS.'
-            : 'Перевірка графа та воронки: НЕ ГОТОВО ('+(audit.issues||[]).join(', ')+').';
-          notify(status.textContent+' '+auditLine);
-        }catch(auditError){
-          notify(status.textContent+' Перевірка схеми недоступна: '+auditError.message);
+        const previewResponse=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(campaignId)+'/graph-compile-preview',{
+          credentials:'same-origin',headers:{'X-CRM-Local-Session':'1'}
+        });
+        const preview=await previewResponse.json().catch(()=>({}));
+        if(!previewResponse.ok){
+          notify('Граф збережено, але перевірка не пройдена: '+(preview.detail||('HTTP '+previewResponse.status))+'. Запуск заблоковано.');
+        }else{
+          notify('Граф кампанії збережено: '+preview.node_count+' блоків, '+preview.edge_count+' зв’язків. Це основний сценарій. Стара лінійна воронка — застаріла копія; розсилка вимкнена.');
         }
       }catch(err){notify('Помилка збереження: '+err.message)}
       finally{save.disabled=false}
@@ -494,28 +475,10 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
     save.id='crm-campaign-technical-save-v3';
     panel.append(save);
   }
-  let sync=panel.querySelector('#crm-campaign-sync-copy-v1');
-  if(!sync){
-    sync=btn('🔄 Синхронізувати тексти з виконуваною воронкою',async()=>{
-      const campaignId=panel.dataset.campaignId;
-      if(!campaignId)return alert('Спочатку оберіть кампанію');
-      if(dirty)return alert('Спочатку збережіть технічну воронку в CRM');
-      const selectedChannel=channel&&['instagram','telegram'].includes(channel.value)?channel.value:'instagram';
-      if(!confirm('Оновити лише перше повідомлення і CTA у paused-воронці '+selectedChannel+'? Розгалуження схеми не виконуватимуться.'))return;
-      sync.disabled=true;
-      try{
-        const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(campaignId)+'/sync-technical-copy?channel='+encodeURIComponent(selectedChannel),{
-          method:'POST',credentials:'same-origin',headers:{'X-CRM-Local-Session':'1'}
-        });
-        const result=await response.json().catch(()=>({}));
-        if(!response.ok)throw Error(result.detail||('HTTP '+response.status));
-        notify('Синхронізовано '+result.updated_messages+' повідомлення у воронку #'+result.funnel_id+'. Розгалуження НЕ синхронізовані. Відправлень немає.');
-      }catch(err){notify('Помилка синхронізації: '+err.message)}
-      finally{sync.disabled=false}
-    });
-    sync.id='crm-campaign-sync-copy-v1';
-    panel.append(sync);
-  }
+  // Do not offer partial text sync: it overwrites legacy copy without
+  // synchronizing graph edges and creates the false impression of execution.
+  const obsoleteSync=panel.querySelector('#crm-campaign-sync-copy-v1');
+  if(obsoleteSync)obsoleteSync.remove();
   // Autosave after edits settle; manual buttons remain recovery controls.
   // The interval belongs to the singleton panel, not to each editor opening.
   if(!panel.dataset.autoSyncInstalled){
