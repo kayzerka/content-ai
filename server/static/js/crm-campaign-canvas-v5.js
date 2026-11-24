@@ -373,7 +373,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  const testSeconds=$('input');testSeconds.type='number';testSeconds.min='0';testSeconds.max='180';testSeconds.value='180';
  const testLog=$('div');testLog.style.cssText='white-space:pre-wrap;font-size:13px';
  const chat=style($('div'),'display:flex;flex-direction:column;gap:10px;min-height:120px;max-height:420px;overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:12px;padding:12px;margin:12px 0');
- const status=$('div');status.setAttribute('role','status');
+ const sandboxStatus=$('div');sandboxStatus.setAttribute('role','status');
  const bubble=(role,value)=>{const b=style($('div'),'max-width:85%;padding:10px 14px;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere;align-self:'+(role==='client'?'flex-end;background:#dbeafe':'flex-start;background:#f1f5f9'));b.append($('strong',role==='client'?'Клієнт':'Спеціаліст'),$('div',String(value||'').replace(/^\s*Скрипт:\s*/i,'')));chat.append(b);chat.scrollTop=chat.scrollHeight;};
  const choices=$('div');let run=0,timer=null,controller=null;
  const additionalTask=$('textarea');additionalTask.placeholder='Необов’язково: відпрацюй заперечення, з’ясуй потребу клієнта…';
@@ -383,7 +383,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
   currentTask.textContent=n?('Поточна задача · '+n.id+'\n'+(n.goal||n.ai_goal||goals[n.kind]||'Виконати крок графа.')+'\nЗміст блока: '+(n.text||'—')+(links.length?'\nДоступні переходи: '+links.map(e=>(e.label||'далі')+' → '+e.to).join('; '):'')):'Поточна задача: відкрийте кампанію та почніть тест.';
  };
  const previewTask=()=>{const n=nodes.find(x=>x.id==='campaign_0');showTask(n,edges.filter(e=>n&&e.from===n.id));};
- const stop=()=>{run++;clearTimeout(timer);if(controller)controller.abort();choices.replaceChildren();status.textContent='Тест зупинено.';};
+ const stop=()=>{run++;clearTimeout(timer);if(controller)controller.abort();choices.replaceChildren();sandboxStatus.textContent='Тест зупинено.';};
  const start=()=>{
   stop();const token=run,cid=panel.dataset.campaignId;
   if(!cid||dirty){testLog.textContent='Спочатку збережіть граф кампанії.';return;}
@@ -391,7 +391,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
   const fingerprint=JSON.stringify({nodes,edges});
   const byId=new Map(snapshot.nodes.map(n=>[n.id,n]));
   const cap=Math.max(0,Math.min(180,Number(testSeconds.value)||0));
-  const history=[];let steps=0;chat.replaceChildren();status.textContent='Тест розпочато.';
+  const history=[];let steps=0;chat.replaceChildren();sandboxStatus.textContent='Тест розпочато.';
   const active=()=>token===run&&panel.isConnected&&panel.dataset.campaignId===cid&&!dirty&&JSON.stringify({nodes,edges})===fingerprint;
   testLog.textContent='AI Sandbox. Жодних реальних відправлень.\n';
   const log=t=>testLog.textContent+=t+'\n';
@@ -403,31 +403,31 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
    chosen=id;draw();log('Вузол: '+id+' · '+n.kind);
    const links=snapshot.edges.filter(e=>e.from===id);
    showTask(n,links);
-   if(n.kind==='end'){status.textContent='Діалог завершено.';log('Тест завершено.');return;}
+   if(n.kind==='end'){sandboxStatus.textContent='Діалог завершено.';log('Тест завершено.');return;}
    if(n.kind==='wait'||n.kind==='branch'){
-    status.textContent='Очікуємо відповідь клієнта…';
+    sandboxStatus.textContent='Очікуємо відповідь клієнта…';
     const input=$('textarea');input.placeholder='Довільна відповідь клієнта';
     const send=btn('Надіслати відповідь AI',async()=>{
      if(!active()||send.disabled||!input.value.trim())return;
      clearTimeout(timer);send.disabled=true;input.disabled=true;
-     const message=input.value.trim();status.textContent='AI аналізує відповідь та готує повідомлення…';
+     const message=input.value.trim();sandboxStatus.textContent='AI аналізує відповідь та готує повідомлення…';
      controller=new AbortController();
      try{
       const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid)+'/adaptive-sandbox',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CRM-Local-Session':'1'},signal:controller.signal,body:JSON.stringify({node_id:id,message,history,task:additionalTask.value})});
-      if(!response.ok)throw Error('HTTP '+response.status);
+      if(!response.ok)throw Error('HTTP '+response.sandboxStatus);
       const result=await response.json();if(!active())return;
       if(result.sandbox!==true||result.outbound!==false)throw Error('Invalid sandbox response');
       additionalTask.value='';
       bubble('client',message);remember('client',message);
       log('AI: '+result.intent+' · '+Math.round(result.confidence*100)+'% · '+result.action+'\n'+result.summary);
       if(result.response_draft){bubble('assistant',result.response_draft);remember('assistant',result.response_draft);}
-      if(result.action==='stop'||result.action==='handoff'){choices.replaceChildren();status.textContent='Діалог зупинено: '+result.action;log('Діалог зупинено: '+result.action);return;}
+      if(result.action==='stop'||result.action==='handoff'){choices.replaceChildren();sandboxStatus.textContent='Діалог зупинено: '+result.action;log('Діалог зупинено: '+result.action);return;}
       if(result.action==='transition'){visit(result.next_node_id);return;}
       visit(id);
-     }catch(e){if(active()){status.textContent='Помилка AI: '+e.message;log('Помилка AI: '+e.message);send.disabled=false;input.disabled=false;}}
+     }catch(e){if(active()){sandboxStatus.textContent='Помилка AI: '+e.message;log('Помилка AI: '+e.message);send.disabled=false;input.disabled=false;}}
     });
     choices.append(input,send);
-    if(n.kind==='wait'&&n.response_timeout_seconds>0){const seconds=Math.min(cap,n.response_timeout_seconds);log('Очікування: '+seconds+' сек');timer=setTimeout(()=>{if(active()){choices.replaceChildren();status.textContent='Час очікування вичерпано.';log('Час вичерпано. Тест зупинено.');}},seconds*1000);}
+    if(n.kind==='wait'&&n.response_timeout_seconds>0){const seconds=Math.min(cap,n.response_timeout_seconds);log('Очікування: '+seconds+' сек');timer=setTimeout(()=>{if(active()){choices.replaceChildren();sandboxStatus.textContent='Час очікування вичерпано.';log('Час вичерпано. Тест зупинено.');}},seconds*1000);}
     return;
    }
    if(links.length!==1){log('Помилка: потрібен один наступний блок.');return;}
@@ -438,7 +438,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  };
  testBox.id='crm-campaign-test-panel-v1';
  testBox.style.cssText+='background:#eff6ff;border:2px solid #2563eb;scroll-margin-top:20px';
- testBox.append($('h4','AI Sandbox — тестування воронки без розсилки'),$('p','Авторський стиль підключається автоматично. AI визначає задачу за графом кампанії.'),currentTask,field('Додаткова задача для поточного AI-кроку (необов’язково)',additionalTask),field('Максимальна тестова пауза, секунд (180 = 3 хв)',testSeconds),btn('▶ Почати тест',start),btn('■ Зупинити тест',()=>{stop();testLog.textContent+='\nТест зупинено.'}),chat,status,choices);const diagnostics=$('details');diagnostics.append($('summary','Технічний журнал переходів'),testLog);testBox.append(diagnostics);testBox.hidden=true;testBox.style.setProperty('display','none','important');timingQuick.after(testBox);
+ testBox.append($('h4','AI Sandbox — тестування воронки без розсилки'),$('p','Авторський стиль підключається автоматично. AI визначає задачу за графом кампанії.'),currentTask,field('Додаткова задача для поточного AI-кроку (необов’язково)',additionalTask),field('Максимальна тестова пауза, секунд (180 = 3 хв)',testSeconds),btn('▶ Почати тест',start),btn('■ Зупинити тест',()=>{stop();testLog.textContent+='\nТест зупинено.'}),chat,sandboxStatus,choices);const diagnostics=$('details');diagnostics.append($('summary','Технічний журнал переходів'),testLog);testBox.append(diagnostics);testBox.hidden=true;testBox.style.setProperty('display','none','important');
 
  const linkTools=style($('div'),'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0');connectTo=select([], '',()=>{});edgeLabel=select([['далі','далі'],['A','A / позитивна'],['B','B / негативна'],['інше','інше / невідомо'],['відповідь','відповідь']], 'далі',()=>{});
  const refreshLink=()=>{connectTo.replaceChildren();nodes.forEach(n=>{const o=$('option',n.id+' · '+n.kind);o.value=n.id;connectTo.append(o)})};
@@ -488,7 +488,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  viewport.addEventListener('pointerup',stopPan);viewport.addEventListener('pointercancel',stopPan);
  viewport.addEventListener('auxclick',ev=>{if(ev.button===1)ev.preventDefault()});
 
- editor=style($('aside'),'display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid #cbd5e1;border-radius:10px');layout.append(viewport,editor);panel.append(layout);
+ editor=style($('aside'),'display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid #cbd5e1;border-radius:10px');layout.append(viewport,editor);panel.append(layout);panel.append(testBox);
  table=$('div');panel.append(table);const bottom=style($('div'),'display:flex;gap:10px;flex-wrap:wrap;margin-top:12px');const pick=$('input');pick.type='file';pick.accept='.json,application/json';pick.style.display='none';pick.addEventListener('change',()=>{loadFile(pick.files[0]);pick.value=''});
  bottom.append(btn('💾 Експорт JSON',download),btn('📂 Імпорт JSON',()=>pick.click()),btn('Очистити карту',()=>{if(!confirm('Очистити всю карту?'))return;nodes=[];edges=[];chosen='';dirty=true;renderEditor();draw()}),pick);panel.append(bottom);status=style($('p','Локальна чернетка. Не збережено на сервері. Без запуску та розсилок.'),'font-size:13px;color:#475569');panel.append(status);
  studio.append(panel);const observer=new MutationObserver(()=>{if(panel.isConnected)refreshLink()});observer.observe(canvas,{childList:true});refreshLink();renderEditor();draw();
