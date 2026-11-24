@@ -815,6 +815,22 @@
       });
       const launch=document.createElement("button");
       launch.type="button";launch.className="btn";launch.textContent="🚀 Запустити кампанію";
+      const runtime=document.createElement("div");
+      runtime.style.cssText="padding:10px;border:1px solid #94a3b8;border-radius:8px;font-weight:600";
+      let runtimeVersion=0;
+      const refreshRuntime=async()=>{
+        const chosen=getSelected(), version=++runtimeVersion;
+        if(!chosen)return;
+        try{
+          const response=await fetch("/api/crm/marketing-wizard/v3/drafts/"+encodeURIComponent(chosen.id)+"/runtime-status",{credentials:"same-origin",headers:{"X-CRM-Local-Session":"1"},cache:"no-store"});
+          if(!response.ok)throw Error("HTTP "+response.status);
+          const r=await response.json();if(version!==runtimeVersion)return;
+          const labels={draft:"Чернетка",pending:"Очікує погодження",starting:"Запускається",active:"Активний діалог",converted:"Завершено — успішна конверсія",completed:"Завершено без конверсії",error:"Помилка доставки",paused:"Призупинено",revoked:"Відкликано",rejected:"Відхилено"};
+          runtime.textContent="Стан кампанії: "+(labels[r.status]||r.status)+" · Бронювань: "+r.conversions;
+        }catch(e){if(version===runtimeVersion)runtime.textContent="Стан кампанії недоступний: "+e.message;}
+      };
+      campaignSelect.addEventListener("change",refreshRuntime);
+      const runtimeTimer=setInterval(()=>{if(!runtime.isConnected){clearInterval(runtimeTimer);return;}void refreshRuntime();},5000);
       const syncLaunch=()=>{launch.disabled=target.value!=="single"||!person.value||!getSelected();};
       launch.onclick=async()=>{
         const chosen=getSelected(),contactId=person.value;
@@ -841,7 +857,7 @@
             throw Error((reasons[detail]||detail)+" ["+detail+"]");
           }
           const result=await response.json();
-          note.textContent="Запит запуску: "+JSON.stringify(result);
+          note.textContent="Запит запуску: "+JSON.stringify(result);void refreshRuntime();
         }catch(e){note.textContent="Запуск не виконано: "+e.message;}
         finally{syncLaunch();}
       };
@@ -849,9 +865,10 @@
       personSearch.addEventListener("input",syncLaunch);
       new MutationObserver(syncLaunch).observe(person,{childList:true});
       if(data.items.length){
-        chooser.append("Кампанія:",campaignSelect,"Кому:",target,person,addMulti,multiPanel,openGraph,refreshButton,generatedFunnelView,preview,launch);
+        chooser.append("Кампанія:",campaignSelect,runtime,"Кому:",target,person,addMulti,multiPanel,openGraph,refreshButton,generatedFunnelView,preview,launch);
         syncLaunch();
         void refreshGraph();
+        void refreshRuntime();
         slot.append(chooser,note,testReportHost);
         if(window.crmCampaignPendingContactId){
           const contactId=window.crmCampaignPendingContactId;
