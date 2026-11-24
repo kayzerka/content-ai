@@ -333,7 +333,7 @@ def adaptive_sandbox_decision(campaign, graph, body):
 
 
 
-def _sandbox_booking(db, campaign, body, result):
+def _sandbox_booking(db, campaign, body, result, *, live_contact_id=None, live_run_id=None):
     """Read real availability; explicitly enabled test writes only."""
     import re
     import sqlite3
@@ -378,7 +378,7 @@ def _sandbox_booking(db, campaign, body, result):
         result.update(action="reply", next_node_id=None, response_draft=text,
                       intent="consultation_booking", confidence=1.0)
         return result
-    if phase == "confirmed":
+    if phase in ("confirmed", "awaiting_owner_approval"):
         state["booking"] = previous
         return result
     if intent == "decline":
@@ -400,6 +400,8 @@ def _sandbox_booking(db, campaign, body, result):
             return free(start, end)
         if phase == "selected" and intent == "confirm":
             start, end = normalize_slot(previous["start"], kind)
+            if live_contact_id is not None:
+                return reply("Дякую за підтвердження. Передам обраний час на остаточне погодження. Зустріч ще не заброньована.", {**previous, "phase":"awaiting_owner_approval"})
             if os.getenv("CRM_SANDBOX_CALENDAR_WRITE_ENABLED") != "1":
                 return reply("Тестовий запис у Google Calendar вимкнено.", previous)
             if not re.fullmatch(r"(?:так[, ]*)?(?:підтверджую(?: зустріч(?: на обрану дату й час)?)?|подтверждаю|так|да)[.! ]*", message):
@@ -469,12 +471,15 @@ def load_adaptive_campaign(db, cid):
     return campaign, graph
 
 
-def adaptive_live_draft(db, cid, body):
+def adaptive_live_draft(db, cid, body, *, live_contact_id=None, live_run_id=None):
     """Generate a live-channel draft only; no sandbox booking or dispatch."""
     if body.simulate_client or body.render_node:
         raise HTTPException(422, "live_turn_requires_customer_message")
     campaign, graph = load_adaptive_campaign(db, cid)
-    return adaptive_sandbox_decision(campaign, graph, body)
+    result = adaptive_sandbox_decision(campaign, graph, body)
+    if live_contact_id is not None:
+        result = _sandbox_booking(db, campaign, body, result, live_contact_id=live_contact_id, live_run_id=live_run_id)
+    return result
 
 
 def register(router, auth, connect):
