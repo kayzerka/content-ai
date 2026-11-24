@@ -46,8 +46,8 @@ def _channel(campaign, channel):
 def _is_publication_plan(text):
     """Publication calendar is editorial metadata, never a customer DM."""
     import re
-    days = re.findall(r"(?im)^\\s*(?:день|day)\\s*[1-9]\\d*\\s*[:.\\-]", text)
-    publishing = re.search(r"(?i)\\b(?:reels|stories|story|пост|публікац|контент.план)\\b", text)
+    days = re.findall(r"(?im)^\s*(?:день|day)\s*[1-9]\d*\s*[:.\\-]", text)
+    publishing = re.search(r"(?i)\b(?:reels|stories|story|пост|публікац|контент.план)\b", text)
     return len(days) >= 2 and bool(publishing)
 
 
