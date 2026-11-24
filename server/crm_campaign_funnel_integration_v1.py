@@ -308,11 +308,27 @@ def register(router, auth, connect):
             else:
                 raise HTTPException(409, "unsupported_generated_step")
 
+        # Preflight all contacts before mutating the funnel database.
+        # Instagram must have a real consent-bearing contact created by an
+        # authenticated funnel event; never manufacture that permission here.
+        for _contact_id, recipient, _chat in verified:
+            prior = funnel.get_contact_by_external(fid, body.channel, recipient)
+            if prior and (_blocked(prior) or int(prior["current_step"]) != 1):
+                raise HTTPException(409, "selected_recipient_blocked_or_already_started")
+            if body.channel == "instagram":
+                if not prior or not _explicit_consent(prior):
+                    raise HTTPException(409, "instagram_consent_not_verified_for_funnel")
+                state = funnel.jload(prior.get("state_json"))
+                if state.get("instagram_send_window_verified") is not True:
+                    raise HTTPException(409, "instagram_message_window_not_verified")
+
         # Enrollment is isolated to the generated funnel. Existing consent
         # is never fabricated or copied from an unrelated funnel.
         recipients = []
         for contact_id, recipient, chat in verified:
-            contact = funnel.create_or_get_contact(fid, body.channel, recipient)
+            contact = (funnel.get_contact_by_external(fid, body.channel, recipient)
+                       if body.channel == "instagram" else
+                       funnel.create_or_get_contact(fid, body.channel, recipient))
             if _blocked(contact):
                 raise HTTPException(409, "recipient_opted_out")
             if body.channel == "instagram":
