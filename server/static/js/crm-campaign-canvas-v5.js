@@ -460,6 +460,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
         });
         if(!response.ok)throw Error('HTTP '+response.status+' '+(await response.text()).slice(0,250));
         dirty=false;
+        panel.dispatchEvent(new CustomEvent('crm-scenario-graph-saved',{bubbles:true,detail:{campaignId}}));
         const previewResponse=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(campaignId)+'/graph-compile-preview',{
           credentials:'same-origin',headers:{'X-CRM-Local-Session':'1'}
         });
