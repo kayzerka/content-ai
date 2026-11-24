@@ -1208,7 +1208,9 @@ def register(router, auth, connect):
             if mapping is None:
                 raise HTTPException(409, "generate_funnel_first")
             fid = int(mapping["funnel_id"])
-            if mapping["campaign_updated_at"] != campaign["updated_at"]:
+            # Adaptive runs are bound to the current graph hash and exact opening copy below.
+            # Legacy mapping remains the consent-bearing transport, not the strategy revision.
+            if adaptive_graph is None and mapping["campaign_updated_at"] != campaign["updated_at"]:
                 raise HTTPException(409, "regenerate_changed_campaign")
         finally:
             fc.close()
