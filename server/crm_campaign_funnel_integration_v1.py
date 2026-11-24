@@ -247,6 +247,99 @@ def register(router, auth, connect):
             "status": "validated_preview_only",
         }
 
+    @router.get("/marketing-wizard/v3/drafts/{cid}/scenario-overview",
+                dependencies=[Depends(auth)])
+    def scenario_overview(cid: str):
+        """One authoritative campaign scenario and separately identified legacy artifacts.
+
+        Read-only: never enroll, dispatch, activate, or rewrite a funnel.
+        """
+        import hashlib
+        import funnel_core as funnel
+        from crm_campaign_graph_engine_v1 import compile_graph, GraphContractError
+
+        crm_db = connect()
+        try:
+            campaign = _load_campaign(crm_db, cid)
+            graph = _saved_canvas_graph(crm_db, cid)
+            graph_row = crm_db.execute(
+                "SELECT updated_at FROM crm_campaign_technical_graph_v3 WHERE campaign_id=?",
+                (cid,)
+            ).fetchone() if graph is not None else None
+        finally:
+            crm_db.close()
+
+        editorial_plan = ""
+        if len(campaign["blocks"]) > 4:
+            value = str(campaign["blocks"][4].get("text") or "").strip()
+            if _is_publication_plan(value):
+                editorial_plan = value
+
+        result = {
+            "campaign_id": cid,
+            "campaign_title": campaign["title"],
+            "product_id": campaign["product_id"],
+            "audience": campaign["audience"],
+            "goal": campaign["goal"],
+            "channel": campaign["channel"],
+            "graph_source": "saved" if graph is not None else "missing",
+            "graph": None,
+            "graph_validation": "missing",
+            "graph_issues": [],
+            "editorial_publication_tasks": _publication_tasks(editorial_plan),
+            "legacy_funnels": [],
+            "outbound": False,
+            "execution_enabled": False,
+        }
+        if graph is not None:
+            nodes = graph.get("nodes") if isinstance(graph, dict) else None
+            edges = graph.get("edges") if isinstance(graph, dict) else None
+            result["graph"] = {
+                "nodes": nodes if isinstance(nodes, list) else [],
+                "edges": edges if isinstance(edges, list) else [],
+                "updated_at": graph_row["updated_at"] if graph_row else None,
+            }
+            try:
+                compiled = compile_graph(graph)
+                result["graph_validation"] = "valid"
+                result["graph"]["node_count"] = len(compiled["nodes"])
+                result["graph"]["edge_count"] = sum(len(x) for x in compiled["outgoing"].values())
+            except (GraphContractError, ValueError, TypeError) as exc:
+                result["graph_validation"] = "invalid"
+                result["graph_issues"].append(str(exc))
+
+        funnel.init_funnel_db()
+        fc = funnel.db()
+        try:
+            rows = fc.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name='crm_generated_campaign_funnels_v1'"
+            ).fetchall()
+            if rows:
+                mappings = fc.execute(
+                    "SELECT channel,funnel_id,campaign_updated_at "
+                    "FROM crm_generated_campaign_funnels_v1 WHERE campaign_id=? "
+                    "ORDER BY channel", (cid,)
+                ).fetchall()
+                for item in mappings:
+                    fid = int(item["funnel_id"])
+                    row = fc.execute("SELECT status FROM funnels WHERE id=?", (fid,)).fetchone()
+                    if not row:
+                        continue
+                    count = fc.execute(
+                        "SELECT COUNT(*) FROM funnel_steps WHERE funnel_id=?", (fid,)
+                    ).fetchone()[0]
+                    result["legacy_funnels"].append({
+                        "funnel_id": fid, "channel": item["channel"],
+                        "status": row["status"], "step_count": int(count),
+                        "role": "legacy_linear_projection",
+                        "authoritative": False,
+                        "outdated_for_saved_graph": graph is not None,
+                    })
+        finally:
+            fc.close()
+        return result
+
     @router.post("/marketing-wizard/v3/drafts/{cid}/generate-funnel",
                  dependencies=[Depends(auth)])
     def generate_funnel(cid: str, body: GenerateFunnelInput):
