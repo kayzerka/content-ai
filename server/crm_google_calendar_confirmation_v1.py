@@ -119,6 +119,8 @@ def confirm_google_booking(
 
             title = ("Консультація БВ — 20 хв" if kind == "bv_training_intro"
                      else "Консультація — 60 хв")
+            if booking_id.startswith("sandbox-") and contact_id == "sandbox":
+                title = "[TEST] " + title
             payload = {
                 "id": event_id,
                 "summary": title,
