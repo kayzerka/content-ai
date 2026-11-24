@@ -277,6 +277,85 @@ def register(router, auth, connect):
         finally:
             conn.close()
 
+    @router.post("/marketing-wizard/v3/drafts/{cid}/sync-technical-copy",
+                 dependencies=[Depends(auth)])
+    def sync_technical_copy(cid: str, channel: str = "instagram"):
+        """Synchronize supported message copy only; graph branching is NOT executable.
+
+        Requires a paused, empty generated funnel. Never creates or sends jobs.
+        """
+        import funnel_core as funnel
+        if channel not in ("instagram", "telegram"):
+            raise HTTPException(422, "unsupported_channel")
+        crm_db = connect()
+        try:
+            _load_campaign(crm_db, cid)
+            row = crm_db.execute(
+                "SELECT graph_json FROM crm_campaign_technical_graph_v3 WHERE campaign_id=?",
+                (cid,)
+            ).fetchone()
+            if not row:
+                raise HTTPException(409, "save_technical_graph_first")
+            graph = json.loads(row["graph_json"])
+        finally:
+            crm_db.close()
+        nodes = {str(n.get("id")): n for n in graph.get("nodes", [])}
+        if len(nodes) != len(graph.get("nodes", [])):
+            raise HTTPException(422, "duplicate_graph_nodes")
+        copy = []
+        for node_id, kind in (("campaign_0", "send_message"),
+                              ("campaign_5", "send_cta")):
+            node = nodes.get(node_id)
+            if not node or node.get("kind") != "message":
+                raise HTTPException(422, "required_message_node_missing_" + node_id)
+            message = str(node.get("text") or "").strip()
+            if not message or len(message) > (1000 if channel == "instagram" else 4000):
+                raise HTTPException(422, "invalid_message_" + node_id)
+            if "[AI TEST" in message or _is_publication_plan(message):
+                raise HTTPException(422, "operator_or_editorial_copy_not_allowed")
+            copy.append((kind, message))
+        funnel.init_funnel_db()
+        fc = funnel.db()
+        try:
+            fc.execute("BEGIN IMMEDIATE")
+            mapping = _mapping(fc, cid, channel)
+            if not mapping:
+                raise HTTPException(409, "generate_funnel_first")
+            fid = int(mapping["funnel_id"])
+            f = fc.execute("SELECT status,config_json FROM funnels WHERE id=?", (fid,)).fetchone()
+            if not f or f["status"] != "paused":
+                raise HTTPException(409, "funnel_must_be_paused")
+            if fc.execute("SELECT 1 FROM funnel_contacts WHERE funnel_id=? LIMIT 1", (fid,)).fetchone() or fc.execute(
+                "SELECT 1 FROM funnel_jobs WHERE funnel_id=? LIMIT 1", (fid,)).fetchone():
+                raise HTTPException(409, "funnel_has_enrolled_contacts_or_jobs")
+            steps = fc.execute(
+                "SELECT id,step_type,config_json FROM funnel_steps WHERE funnel_id=? ORDER BY step_order",
+                (fid,)
+            ).fetchall()
+            outbound = [step for step in steps if step["step_type"] in ("send_message", "send_cta")]
+            if len(outbound) != 2 or [s["step_type"] for s in outbound] != [x[0] for x in copy]:
+                raise HTTPException(409, "funnel_step_layout_not_supported")
+            for step, (_, message) in zip(outbound, copy):
+                cfg = json.loads(step["config_json"] or "{}")
+                cfg["text"] = message
+                cfg["technical_copy_sync"] = True
+                fc.execute("UPDATE funnel_steps SET config_json=? WHERE id=?",
+                           (json.dumps(cfg, ensure_ascii=False), step["id"]))
+            config = json.loads(f["config_json"] or "{}")
+            config["technical_copy_synced"] = True
+            config["technical_graph_execution_enabled"] = False
+            fc.execute("UPDATE funnels SET config_json=? WHERE id=?",
+                       (json.dumps(config, ensure_ascii=False), fid))
+            fc.commit()
+            return {"campaign_id": cid, "funnel_id": fid, "updated_messages": 2,
+                    "graph_branches_executable": False, "status": "paused",
+                    "outbound": False}
+        except Exception:
+            fc.rollback()
+            raise
+        finally:
+            fc.close()
+
     @router.post("/marketing-wizard/v3/drafts/{cid}/stage-funnel",
                  dependencies=[Depends(auth)])
     def stage_funnel(cid: str, body: StageFunnelInput):
