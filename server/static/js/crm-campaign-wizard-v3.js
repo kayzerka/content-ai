@@ -276,6 +276,31 @@ const renderDraft=(d)=>{
   }catch(err){scenarioBody.textContent='Помилка завантаження сценарію: '+err.message}
  };
  dashboard.append(scenarioPanel);
+ const launchPanel=E('section');launchPanel.id='crm-campaign-single-launch-v1';
+ launchPanel.style.cssText='margin:16px 0;padding:14px;border:1px solid #cbd5e1;border-radius:12px;display:grid;gap:8px';
+ launchPanel.append(E('h4','🚀 Запуск кампанії — один контакт'));
+ const launchContact=E('input');launchContact.placeholder='ID контакту CRM (не Instagram username)';
+ launchPanel.append(field('Один тестовий контакт CRM',launchContact));
+ const launchFeedback=E('p','Запуск потребує серверної перевірки та погодження в Telegram.');
+ launchFeedback.setAttribute('role','status');
+ const launch=btn('🚀 Запустити кампанію',async()=>{
+  const contactId=launchContact.value.trim();
+  if(!contactId){launchFeedback.textContent='Вкажіть ID одного контакту CRM.';return}
+  if(!confirm('Подати кампанію «'+d.title+'» на погодження для одного контакту '+contactId+'?'))return;
+  launch.disabled=true;
+  try{
+   const fresh=await api('/drafts/'+encodeURIComponent(d.id));
+   const result=await api('/drafts/'+encodeURIComponent(d.id)+'/stage-funnel',{
+    channel:'instagram',contact_ids:[contactId],expected_updated_at:fresh.updated_at,confirm:true
+   });
+   launchFeedback.textContent='Статус: '+result.status+' · Telegram: '+(result.operator_notified?'запит надіслано':'не підтверджено')+' · Run: '+result.run_id;
+  }catch(e){
+   launchFeedback.textContent=e.message.includes('visual_graph_requires_branch_aware_worker')||e.message.includes('visual_graph_edges_not_supported')
+    ?'LIVE-запуск заблоковано сервером: адаптивний виконавець ще не підключено.'
+    :'Запуск не виконано: '+e.message;
+  }finally{launch.disabled=false}
+ });
+ launchPanel.append(launch,launchFeedback);dashboard.append(launchPanel);
  void refreshScenario();
  dashboard.addEventListener('crm-scenario-graph-saved',()=>{void refreshScenario()});
  const report=E('div');report.style.cssText='display:block!important;margin:18px 0';report.append(E('h4','📊 Звіт AI'));
