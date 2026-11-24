@@ -1,6 +1,7 @@
 """Campaign integration contract: isolated temporary SQLite, no client messages."""
 import json
 import os
+from contextlib import contextmanager
 import sqlite3
 import sys
 import tempfile
@@ -23,6 +24,7 @@ class GeneratedCampaignTests(unittest.TestCase):
         self.old_db = funnel_core.DB_PATH
         funnel_core.DB_PATH = str(Path(self.tmp.name) / "funnels.sqlite3")
         self.crm_path = str(Path(self.tmp.name) / "crm.sqlite3")
+        self.approval_path = str(Path(self.tmp.name) / "approvals.sqlite3")
         db = self.db()
         db.executescript("""
             CREATE TABLE crm_marketing_campaign_drafts_v3 (
@@ -56,6 +58,15 @@ class GeneratedCampaignTests(unittest.TestCase):
         con.row_factory = sqlite3.Row
         return con
 
+    @contextmanager
+    def temp_approvals(self):
+        db = sqlite3.connect(self.approval_path)
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
     def tearDown(self):
         funnel_core.DB_PATH = self.old_db
         self.tmp.cleanup()
@@ -81,6 +92,7 @@ class GeneratedCampaignTests(unittest.TestCase):
             captured.append(snapshot)
             return {"status": "pending", "notified": True}
         with patch("crm_outbox_telegram_bridge_v1.stage_campaign_and_notify", side_effect=no_network), \
+             patch("crm_outbox_telegram_bridge_v1._run_db", side_effect=self.temp_approvals), \
              patch("funnel_core.send_telegram_message", side_effect=AssertionError("must not send")):
             result = self.stage("campaign1", StageFunnelInput(
                 channel="telegram", contact_ids=["contact1"],
