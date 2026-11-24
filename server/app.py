@@ -499,6 +499,37 @@ async def webhook(req: Request):
             print("[IG_AUTO_FUNNEL_DISPATCH_ERROR]", repr(auto_err), flush=True)
 
 
+        # CRM_GRAPH_VERIFIED_INSTAGRAM_INBOUND_V1
+        # This hook runs only after HMAC verification and successful webhook
+        # persistence. A provider message ID must be newly persisted; echoes,
+        # replayed messages and untracked events are never graph transitions.
+        try:
+            from crm_campaign_graph_inbound_v1 import accept_verified_inbound
+            from routes.crm_api_v1 import db_connect as _crm_graph_connect
+            _new_mids = _ig_new_webhook_mids.get()
+            for _entry in payload.get("entry") or []:
+                for _event in _entry.get("messaging") or []:
+                    _message = _event.get("message") or {}
+                    _mid = str(_message.get("mid") or "")
+                    _sender = str((_event.get("sender") or {}).get("id") or "")
+                    if (not _mid or _mid not in _new_mids or
+                            not _sender or _message.get("is_echo") or
+                            not isinstance(_message.get("text"), str) or
+                            not _message["text"].strip()):
+                        continue
+                    _result = accept_verified_inbound(
+                        _crm_graph_connect, channel="instagram",
+                        provider_sender_id=_sender,
+                        provider_event_id="meta:" + _mid,
+                        verified_by_adapter=True,
+                    )
+                    print("[CRM_GRAPH_INSTAGRAM_INBOUND]", _result, flush=True)
+        except Exception as _graph_inbound_error:
+            # Preserve the verified webhook's existing behavior. Never trigger
+            # outbound or silently mark an unprocessed graph event as handled.
+            print("[CRM_GRAPH_INSTAGRAM_INBOUND_ERROR]",
+                  repr(_graph_inbound_error), flush=True)
+
         # WEBHOOK_HUMAN_NOTIFY_V2
         try:
             from telegram_safe_router import send_safe
