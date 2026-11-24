@@ -234,6 +234,9 @@ def tick(run_id, *, dry_run=True, max_recipients=1000):
         return {"run_id": run_id, "status": run["status"], "processed": []}
     if not dry_run and os.getenv("CRM_CAMPAIGN_AUTORUN_ENABLED") != "1":
         raise PermissionError("campaign auto-run explicitly disabled")
+    live_funnel = funnel.get_funnel(int(run["campaign_id"]))
+    if not live_funnel or live_funnel.get("status") != "active":
+        return {"run_id": run_id, "status": "funnel_paused_or_missing", "processed": []}
     snap = run["snapshot"]
     platform = str(snap["channel"]).lower()
     if platform not in {"instagram", "telegram"}:
