@@ -21,4 +21,32 @@ def product_defaults(product_id, description):
         result["external_sources"] = _SOURCES_V2.get(product_id, [])
         result["source_policy"] = "Catalog description and confirmed format terms control commercial facts. External references explain general traditions or evidence limits, not the author's curriculum. Reiki research is related context only, not evidence about BV."
         result["sales_rules"] = ["Answer the latest question first.", "Ask only for missing information.", "Do not repeat explanations.", "Offer the next purchase step when appropriate.", "Do not invent duration, credentials, availability, discounts or payment links."]
+    if product_id == "horary_five":
+        result.update(
+            method="Хорар — напрям прогностичної астрології, зосереджений на конкретному запитанні. Карту будують на момент отримання й розуміння питання астрологом; дата народження не потрібна. Астролог визначає відповідні доми, їх управителів (сигніфікатори), аналізує аспекти, стан планет і Місяця.",
+            scope="У традиції хорару розглядають можливий перебіг і результат події, перешкоди, взаємодію сторін, альтернативи та орієнтовні терміни. Теми: робота, стосунки, майно, переїзд, проєкти, фінанси, пошук речей.",
+            limitations="Астрологічні судження не є науково підтвердженим прогнозом. Не гарантувати результат, не вигадувати карту або фактичну відповідь без розбору. Для фінансових, медичних і безпекових рішень не підміняти перевірені дані.",
+            purchase_steps="Пояснити формат п'яти питань, допомогти конкретизувати запит, запропонувати зустріч за чинною consultation-first політикою."
+        )
+        result["faq"].update({
+            "what_is_included": result["method"] + " Пакет охоплює п'ять питань.",
+            "what_questions_fit": result["scope"],
+            "guarantees": result["limitations"],
+            "how_to_buy": result["purchase_steps"],
+            "Що таке хорар?": result["method"],
+            "Чим відрізняється від натальної астрології?": "Натальна карта стосується моменту народження; хорарна — конкретного питання. Елективна астрологія добирає час для майбутньої дії.",
+            "Що можна запитати?": "Наприклад: чи відбудеться переїзд, як може розвиватися новий проєкт, чи вдасться продати автомобіль, які перешкоди можливі.",
+            "Чи можна визначити терміни?": "Традиційний хорар містить прийоми оцінки часу подій; це не встановлення достовірної календарної дати."
+        })
+        result["external_sources"] = [
+            "https://www.skyscript.co.uk/horary_intro.html",
+            "https://www.skyscript.co.uk/horary1a.html",
+            "https://www.skyscript.co.uk/frawley.html",
+            "https://www.astro.com/astrowiki/en/Horary"
+        ]
+        result["presentation_rules"] = [
+            "На запит що це спочатку назви напрям прогностичної астрології, поясни карту моменту питання, наведи 1–2 доречні приклади. Не зводь визначення до додаткового погляду чи психологічного аналізу.",
+            "Використовуй природну мову Дарії, без лекції. Не вставляй шаблонне застереження у кожну репліку; пояснюй межі достовірності коли питають про точність або коли ставки високі.",
+            "Не проводь сам розбір у продажному чаті без отриманої карти та підтвердженого результату розрахунку."
+        ]
     return result
