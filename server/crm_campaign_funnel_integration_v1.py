@@ -536,7 +536,7 @@ def adaptive_live_draft(db, cid, body, *, live_contact_id=None, live_run_id=None
     campaign, graph = load_adaptive_campaign(db, cid)
     result = adaptive_sandbox_decision(campaign, graph, body)
     # Owner-authorized trial: enforce once per conversation, not per model turn.
-    if str(campaign.get("product_id")) == "horary_five":
+    if str(campaign.get("product_id")) == "horary_five" or "хорар" in str(campaign.get("product_name", "")).casefold():
         import re
         previous = body.conversation_state or {}
         state = result.setdefault("conversation_state", {})
@@ -548,12 +548,14 @@ def adaptive_live_draft(db, cid, body, *, live_contact_id=None, live_run_id=None
         state["horary_trial_offered"] = offered
         msg = body.message.casefold()
         financial = re.search(r"(?:нема(?:є)?|не маю|не вистачає|відсутні)\s+(?:(?:зараз|взагалі|наразі|поки|на жаль)\s+){0,4}(?:грош|кошт|бюджет)|не можу (?:собі дозволити|оплатити)", msg) or result.get("intent") in {"client_reiterates_no_funds", "repeat_financial_objection", "repeat_financial_refusal", "interested_but_price_objection"}
-        refusal = re.search(r"не хочу|не цікавить|не пишіть|не пиши|не треба|відмовляюсь|не бажаю|не буду зустріч|не хочу зустріч", msg)
+        financial = financial or (bool(re.search(r"грош|кошт|бюджет|оплат", msg)) and bool(re.search(r"\bне\b|нема|відсут|без", msg)))
+        refusal = re.search(r"не хочу|не цікавить|не пишіть|не пиши|не треба|відмовляюсь|не бажаю|не буду зустріч", msg)
         if financial and not refusal and not offered and result.get("action") != "handoff":
             result.update(action="reply", next_node_id=None,
                 response_draft="Давайте тоді зустрінемося в Telegram 🙌 Я розповім вам, як працює хорарна астрологія, і безкоштовно візьму в роботу одне ваше запитання. Ви зможете оцінити, як це працює, і вже потім вирішити, чи звертатися за платною послугою. Як вам така пропозиція?")
             state.update(horary_trial_offered=True, booking_intent="none",
-                         next_goal="await voluntary response to one-question trial")
+                         next_goal="await voluntary response to one-question trial", stage="trial_offered")
+            return result
     if live_contact_id is not None:
         result = _sandbox_booking(db, campaign, body, result, live_contact_id=live_contact_id, live_run_id=live_run_id)
     return result
