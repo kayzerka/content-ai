@@ -164,6 +164,10 @@ def _send_telegram_step(run_id, recipient, contact, step, approved, snapshot, *,
         return {"recipient": recipient, "status": prior, "step": order}
     if dry_run:
         return {"recipient": recipient, "status": "telegram_ready", "step": order}
+    # The shared legacy Telegram transport defaults to unverified TLS. Never
+    # dispatch approved campaigns through it unless verification is enabled.
+    if os.getenv("TELEGRAM_SSL_VERIFY") != "1":
+        return {"recipient": recipient, "status": "telegram_verified_tls_required", "step": order}
     # Recheck contact and approval immediately before irreversible claim.
     with _run_db() as db:
         if not is_authorized(db, run_id, snapshot, recipient):
