@@ -604,6 +604,11 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
   return true;
  }catch(err){console.error('[CRM campaign technical editor]',err);alert('Помилка технічного редактора: '+err.message);return false}
 };
+window.crmCampaignFocusNode=async(draft,host,id)=>{
+ const ok=await window.crmCampaignCanvasForDraft(draft,host);
+ if(!ok||!nodes.some(n=>n.id===id))return false;
+ chosen=id;renderEditor();draw();editor.scrollIntoView({behavior:'smooth',block:'center'});return true;
+};
 window.crmCampaignCanvasOpen=()=>{
   try {
     let panel=document.getElementById(rootId);
