@@ -47,7 +47,18 @@ def draft(c, crm_db, campaign_id, run_id, recipient, inbound_id, message):
     try:
         body = AdaptiveSandboxInput(node_id=session["node_id"], message=message,
             history=json.loads(session["history"])[-40:], conversation_state=json.loads(session["state"]))
-        result = adaptive_live_draft(crm_db, campaign_id, body)
+        # The CRM identity is verified by the approved, single-recipient run.
+        # Pass it to the live calendar workflow; sandbox writes stay disabled.
+        identity = crm_db.execute(
+            "SELECT contact_id FROM crm_identities WHERE platform='instagram' AND external_id=?",
+            (str(recipient),)
+        ).fetchone()
+        if not identity:
+            raise PermissionError("instagram_crm_identity_missing")
+        result = adaptive_live_draft(
+            crm_db, campaign_id, body,
+            live_contact_id=str(identity[0]), live_run_id=run_id
+        )
         result["inbound_text"] = message
         with c:
             c.execute("UPDATE turns SET status='drafted',result=? WHERE run_id=? AND recipient=? AND inbound_id=? AND status='claimed'",
@@ -167,8 +178,11 @@ def dispatch_drafted(c, campaign_id, run_id, recipient, inbound_id):
         return {"status":result["action"]}
     if not message or len(message)>1000:
         raise ValueError("invalid_instagram_draft")
-    if result.get("conversation_state",{}).get("booking_intent") in {"request_slots","select","confirm"}:
-        return {"status":"booking_requires_live_handler"}
+    # Calendar availability/selection is handled by the live booking adapter
+    # during draft().  A pending owner approval is not a confirmed event.
+    booking = result.get("conversation_state", {}).get("booking", {})
+    if booking.get("phase") == "unavailable":
+        return {"status":"calendar_unavailable_manual_review"}
     with c:
         n = c.execute("UPDATE turns SET status='sending' WHERE run_id=? AND recipient=? AND inbound_id=? AND status='drafted'",(run_id,recipient,inbound_id)).rowcount
         if not n:
