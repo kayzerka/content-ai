@@ -125,7 +125,20 @@ const renderDraft=(d)=>{
   }
   return null;
  };
+ const canvasChannelSelect=()=>{
+  const host=dashboard.querySelector('#crm-campaign-technical-host-v3');
+  return host ? [...host.querySelectorAll('select')].find(el=>['all','instagram','telegram'].every(v=>[...el.options].some(o=>o.value===v))) : null;
+ };
+ const syncCanvasChannel=()=>{
+  const dropdown=canvasChannelSelect();if(!dropdown)return;
+  if(!syncedCanvasSelects.has(dropdown)){
+   syncedCanvasSelects.add(dropdown);
+   dropdown.addEventListener('change',()=>{channelPicker.value=dropdown.value;});
+  }
+ };
+ channelPicker.addEventListener('change',()=>{const dropdown=canvasChannelSelect();if(dropdown)dropdown.value=channelPicker.value;});
  const syncCanvasAudience=()=>{
+  syncCanvasChannel();
   const dropdown=canvasAudienceSelect();
   if(!dropdown)return;
   if(![...dropdown.options].some(option=>option.value==='all')){
@@ -144,7 +157,7 @@ const renderDraft=(d)=>{
   }
   if(['cold','warm','all'].includes(audiencePicker.value)&&dropdown.value!==audiencePicker.value){
    dropdown.value=audiencePicker.value;
-   dropdown.dispatchEvent(new Event('change',{bubbles:true}));
+
   }
  };
  audiencePicker.addEventListener('change',()=>{
@@ -293,7 +306,7 @@ const renderDraft=(d)=>{
   saveFeedback.textContent='Зберігаємо налаштування в CRM…';
   try{
    const requestedAudience=audiencePicker.value;
-   const requestedChannel=channelPicker.value;
+   const requestedChannel=canvasChannelSelect()?.value||channelPicker.value;
    const fresh=await api('/drafts/'+encodeURIComponent(current.id));
    if(JSON.stringify(fresh.blocks)!==JSON.stringify(current.blocks))throw Error("draft_changed_reload");
    const updated=await api('/drafts/'+encodeURIComponent(current.id)+'/blocks',{
@@ -308,7 +321,7 @@ const renderDraft=(d)=>{
    if(verified.audience!==requestedAudience)throw Error('audience_not_persisted_reload_required');
    if(fields)fields.audience.value=verified.audience;
    renderDraft(verified);
-   const message='✓ Збережено в CRM: '+({cold:'тільки холодні',warm:'тільки теплі',all:'усі контакти (холодні + теплі)'}[verified.audience]||verified.audience)+' · Канал: '+verified.channel+'.';
+   const message='✓ Редакцію збережено. Поточна аудиторія: '+verified.audience+' · Канал: '+verified.channel+'.';
    say(message);
    const liveFeedback=dashboard.querySelector('[data-campaign-save-feedback="1"]');
    if(liveFeedback)liveFeedback.textContent=message;
