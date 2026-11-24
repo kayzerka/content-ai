@@ -19,7 +19,12 @@ _CRM_DIALOGUE = """
 def apply_author_style(system_prompt: str, *, content_type: str = "text") -> str:
     base = str(system_prompt or "")
     if content_type == "crm_dialogue":
-        base += _CRM_DIALOGUE
+        profile = _STYLE_FILE.with_name("DASHA_CRM_DIALOGUE_STYLE_V1.md")
+        try:
+            crm_style = profile.read_text(encoding="utf-8").strip()
+        except OSError:
+            crm_style = ""
+        return base + "\n\n" + _CRM_DIALOGUE + "\n\n" + crm_style
     try:
         style = _STYLE_FILE.read_text(encoding="utf-8").strip()
     except OSError:
