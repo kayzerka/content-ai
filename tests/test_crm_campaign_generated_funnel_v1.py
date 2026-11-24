@@ -180,6 +180,66 @@ class GeneratedCampaignTests(unittest.TestCase):
         self.assertIsNotNone(contact)
         self.assertEqual(contact["current_step"], 1)
 
+    def test_saved_branching_graph_blocks_linear_staging(self):
+        self.build("campaign1", GenerateFunnelInput(channel="telegram", delay_seconds=0))
+        graph = {
+            "nodes": [
+                {"id": "campaign_0", "kind": "message", "text": "Hello"},
+                {"id": "campaign_1", "kind": "wait", "text": "Await reply"},
+                {"id": "campaign_2", "kind": "branch", "text": "Interested?"}
+            ],
+            "edges": [
+                {"from": "campaign_0", "to": "campaign_1"},
+                {"from": "campaign_1", "to": "campaign_2"}
+            ]
+        }
+        db = self.db()
+        db.execute(
+            "CREATE TABLE crm_campaign_technical_graph_v3 "
+            "(campaign_id TEXT PRIMARY KEY, graph_json TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        db.execute(
+            "INSERT INTO crm_campaign_technical_graph_v3 VALUES (?, ?, ?)",
+            ("campaign1", json.dumps(graph), "2026-11-24")
+        )
+        db.commit()
+        db.close()
+        with self.assertRaises(HTTPException) as error, \
+             patch("funnel_core.send_telegram_message",
+                   side_effect=AssertionError("must not send")):
+            self.stage("campaign1", StageFunnelInput(
+                channel="telegram", contact_ids=["contact1"],
+                expected_updated_at="version1", confirm=True))
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(error.exception.detail,
+                         "visual_graph_requires_branch_aware_worker_before_staging")
+
+    def test_saved_edge_only_graph_blocks_linear_staging(self):
+        self.build("campaign1", GenerateFunnelInput(channel="telegram", delay_seconds=0))
+        db = self.db()
+        db.execute(
+            "CREATE TABLE crm_campaign_technical_graph_v3 "
+            "(campaign_id TEXT PRIMARY KEY, graph_json TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        graph = {
+            "nodes": [
+                {"id": "campaign_0", "kind": "message", "text": "Hello"},
+                {"id": "campaign_5", "kind": "message", "text": "CTA"}
+            ],
+            "edges": [{"from": "campaign_0", "to": "campaign_5"}]
+        }
+        db.execute("INSERT INTO crm_campaign_technical_graph_v3 VALUES (?,?,?)",
+                   ("campaign1", json.dumps(graph), "2026-11-24"))
+        db.commit()
+        db.close()
+        with self.assertRaises(HTTPException) as error:
+            self.stage("campaign1", StageFunnelInput(
+                channel="telegram", contact_ids=["contact1"],
+                expected_updated_at="version1", confirm=True))
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(error.exception.detail,
+                         "visual_graph_edges_not_supported_by_linear_worker")
+
     def test_instagram_never_manufactures_consent(self):
         self.build("campaign1", GenerateFunnelInput(channel="instagram", delay_seconds=90))
         with patch.dict(os.environ, {"META_OUTBOUND_ALLOWED_RECIPIENTS": "123456"}):
