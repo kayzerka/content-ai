@@ -1246,10 +1246,13 @@ def register(router, auth, connect):
                 if not contact:
                     raise HTTPException(422, "selected_crm_contact_missing")
                 warm_adaptive = warm_adaptive and contact["lifecycle"] in {"cold", "warm"}
-                if (campaign["audience"] != "all" and
+                # Explicit single-recipient adaptive runs still require verified identity,
+                # allowlist, operator approval and opt-out checks below.
+                manual_adaptive = adaptive_graph is not None and body.channel == "instagram" and len(body.contact_ids) == 1
+                if (not manual_adaptive and campaign["audience"] != "all" and
                         contact["lifecycle"] != campaign["audience"]):
                     raise HTTPException(422, "selected_contact_outside_audience")
-                if campaign["interest_product_id"]:
+                if not manual_adaptive and campaign["interest_product_id"]:
                     interest = crm_db.execute(
                         "SELECT 1 FROM crm_v2_product_interests WHERE contact_id=? AND product_id=?",
                         (contact_id, campaign["interest_product_id"])
