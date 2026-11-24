@@ -377,7 +377,7 @@ def register(router, auth, connect):
             compiled=compile_graph(graph)
             if not any(node["kind"]=="end" for node in compiled["nodes"].values()):
                 raise GraphContractError("terminal_required")
-        except GraphContractError as exc:
+        except (GraphContractError, ValueError, TypeError) as exc:
             raise HTTPException(422, "adaptive_graph_invalid:"+str(exc)) from exc
         db=connect()
         try:
