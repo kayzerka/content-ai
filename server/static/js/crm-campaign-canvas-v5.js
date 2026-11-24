@@ -572,6 +572,23 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
    panel.dataset.campaignId=String(draft.id);
    dirty=false;
   }
+  if(!channel.dataset.persistInstalled){
+    channel.dataset.persistInstalled='1';
+    channel.addEventListener('change',async()=>{
+      const cid=panel.dataset.campaignId, selected=channel.value;
+      if(!cid)return;
+      channel.disabled=true;
+      try{
+        const url='/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid);
+        const response=await fetch(url+'/channel',{method:'PUT',credentials:'same-origin',headers:{'X-CRM-Local-Session':'1','Content-Type':'application/json'},body:JSON.stringify({channel:selected})});
+        if(!response.ok)throw Error('HTTP '+response.status+' '+await response.text());
+        const verified=await ccFetchJson(url+'/technical-graph');
+        if(verified.channel!==selected)throw Error('Канал не підтверджено сервером');
+        notify('Канал збережено в CRM: '+verified.channel);
+      }catch(e){notify('Помилка збереження каналу: '+e.message);}
+      finally{channel.disabled=false;}
+    });
+  }
   host.append(panel);panel.hidden=false;
   panel.style.setProperty('display','block','important');
   if(flowTitle)flowTitle.value=draft.title||'';
@@ -644,7 +661,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
     let lastFingerprint='',lastChanged=0;
     window.setInterval(()=>{
       if(!panel.isConnected||!panel.dataset.campaignId||!dirty)return;
-      const fingerprint=JSON.stringify({campaign:panel.dataset.campaignId,nodes,edges});
+      const fingerprint=JSON.stringify({campaign:panel.dataset.campaignId,nodes,edges,channel:channel.value});
       if(fingerprint!==lastFingerprint){
         lastFingerprint=fingerprint;
         lastChanged=Date.now();
