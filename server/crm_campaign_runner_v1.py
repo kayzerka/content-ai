@@ -32,8 +32,8 @@ def approved_run_ids():
         if not found:
             return []
         allowed = {
-            str(row[0]) for row in fc.execute(
-                "SELECT funnel_id FROM crm_generated_campaign_funnels_v1"
+            str(row[0]): str(row[1]) for row in fc.execute(
+                "SELECT funnel_id,campaign_id FROM crm_generated_campaign_funnels_v1"
             ).fetchall()
         }
     if not allowed:
@@ -41,10 +41,21 @@ def approved_run_ids():
     with _run_db() as db:
         ensure_schema(db)
         rows = db.execute(
-            "SELECT run_id,campaign_id FROM crm_campaign_run_approvals_v1 "
+            "SELECT run_id,campaign_id,snapshot_json FROM crm_campaign_run_approvals_v1 "
             "WHERE status='approved' ORDER BY approved_at ASC"
         ).fetchall()
-    return [row[0] for row in rows if str(row[1]) in allowed]
+    verified = []
+    for run_id, funnel_id, raw in rows:
+        if str(funnel_id) not in allowed:
+            continue
+        try:
+            snapshot = json.loads(raw)
+        except (ValueError, TypeError):
+            continue
+        if (snapshot.get("source") == "generated_campaign_v1"
+                and snapshot.get("generated_campaign_id") == allowed[str(funnel_id)]):
+            verified.append(run_id)
+    return verified
 
 
 def execute_cycle(*, dry_run=True):
