@@ -37,6 +37,7 @@ class UpdateV3(BaseModel):
 class CampaignTechnicalGraphV3(BaseModel):
     nodes: list[dict]
     edges: list[dict]
+    channel: str | None = None
 
 
 class CampaignDeliveryV3(BaseModel):
@@ -376,13 +377,15 @@ def register(router, auth, connect):
                 updated_at TEXT NOT NULL)""")
             row = db.execute("SELECT graph_json FROM crm_campaign_technical_graph_v3 WHERE campaign_id=?", (cid,)).fetchone()
             return {"campaign_id": cid, "graph": json.loads(row["graph_json"]) if row else None,
-                    "source": "saved" if row else "generated_from_campaign"}
+                    "channel": draft["channel"], "source": "saved" if row else "generated_from_campaign"}
         finally:
             db.close()
 
     @router.put("/marketing-wizard/v3/drafts/{cid}/technical-graph",
                 dependencies=[Depends(auth)])
     def save_technical_graph(cid: str, payload: CampaignTechnicalGraphV3):
+        if payload.channel is not None and payload.channel not in {"all","instagram","telegram"}:
+            raise HTTPException(422, "invalid_channel")
         if len(payload.nodes)>100 or len(payload.edges)>300:
             raise HTTPException(422, "graph_too_large")
         ids=[str(n.get("id","")) for n in payload.nodes]
@@ -409,6 +412,8 @@ def register(router, auth, connect):
                 campaign_id TEXT PRIMARY KEY, graph_json TEXT NOT NULL,
                 updated_at TEXT NOT NULL)""")
             with db:
+                if payload.channel is not None:
+                    db.execute("UPDATE crm_marketing_campaign_drafts_v3 SET channel=?,updated_at=? WHERE id=? AND channel<>?", (payload.channel,datetime.now(timezone.utc).isoformat(),cid,payload.channel))
                 db.execute("""INSERT INTO crm_campaign_technical_graph_v3
                     (campaign_id,graph_json,updated_at) VALUES (?,?,?)
                     ON CONFLICT(campaign_id) DO UPDATE SET
