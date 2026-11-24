@@ -524,7 +524,31 @@ def register(router, auth, connect):
         }
         context["nodes"] = [{k:n.get(k) for k in ("id","kind","title")} for n in graph["nodes"]]
         context["edges"] = graph["edges"]
-        instruction = ("Build an adaptive, goal-driven dialogue map, NOT a fixed sequence of messages. Nodes define conversation goals and example natural wording, with client intent deciding the branch. The adaptive AI must answer the latest client question before progressing, use history to avoid repeats, and invite consultation naturally for cold or warm interest, except explicit ready-to-buy intent. Every stage has a distinct goal and branches model actual intents including disagreement, request for details, ready for consultation and opt-out. The map is executable only after separate approval; it must never contain invented prices, calendar slots, guarantees or payment links. " + "Design a complete new DM graph with nodes and edges arrays. Choose 3 to 30 nodes and appropriate timing in integer seconds. Every node has id campaign_N, kind message/question/wait/branch/end, title, text, goal, delay_seconds and response_timeout_seconds. Start campaign_0 is message. Each message/question/wait has exactly one successor; wait leads to branch. Branch has at least two distinct labelled edges including refusal to end. End has no outgoing edges. Edges have from,to,label. All nodes reachable and able to reach end. Zero wait timeout means unlimited; positive timeout stops sandbox, not automatic follow-up. Avoid repeated unsolicited messages. Choose realistic delays; no more than 7 days per delay. " if rebuild else "Preserve existing topology and return nodes with id,text,goal only. Refresh goals for adaptive replies: clear intent, question-answering, objections, consultation or purchase, and opt-out. Keep copy illustrative, not a mandatory scripted answer. ")
+        adaptive_guidance = (
+            "Build an adaptive, goal-driven dialogue map, not a fixed script. "
+            "Nodes define distinct goals and illustrative wording; branch labels represent client intents. "
+            "Answer the latest client question before progressing; use history to avoid repeated explanations. "
+            "Cold and warm interest leads naturally to a consultation; explicit ready-to-buy intent "
+            "may proceed to verified purchase steps. Do not invent prices, slots, payment links, or guarantees. "
+        )
+        if rebuild:
+            instruction = adaptive_guidance + (
+                "Design a complete new DM graph with nodes and edges arrays. Choose 3 to 30 nodes. "
+                "Each node must have id campaign_N, kind message/question/wait/branch/end, "
+                "title, text, goal, delay_seconds, response_timeout_seconds. "
+                "Start campaign_0 is a message. Every message/question/wait has exactly one successor; "
+                "wait leads to branch. Each branch has at least two labelled alternatives, "
+                "including refusal leading to end. All nodes must be reachable and lead to an end. "
+                "Use 0 wait timeout for unlimited wait and at most 604800 seconds for delays. "
+                "Avoid repeated unsolicited messages."
+            )
+        else:
+            instruction = adaptive_guidance + (
+                "Preserve the saved graph topology and all node IDs. Return JSON with nodes "
+                "containing id, text, and goal. Refresh each stage's goal for intent-aware "
+                "responses, objections, consultation or explicit purchase, and opt-out. "
+                "Keep copy illustrative rather than compulsory."
+            )
         try:
             response = OpenAI(api_key=key, base_url=os.getenv("DEEPSEEK_API_BASE") or os.getenv("DEEPSEEK_BASE_URL") or "https://api.deepseek.com", timeout=90, max_retries=0).chat.completions.create(
                 model=os.getenv("DEEPSEEK_MODEL","deepseek-chat"), response_format={"type":"json_object"},
