@@ -258,6 +258,23 @@ def tick(run_id, *, dry_run=True, max_recipients=1000):
         if not contact or _blocked(contact):
             out.append({"recipient": recipient, "status": "missing_or_opted_out"})
             continue
+        if snap.get("execution_mode") == "adaptive_v1":
+            if os.getenv("CRM_ADAPTIVE_INSTAGRAM_ENABLED") != "1":
+                out.append({"recipient": recipient, "status": "adaptive_disabled"})
+                continue
+            if _has_ledger(run_id, recipient, 1) == "accepted":
+                if not dry_run:
+                    from crm_adaptive_live_state_v1 import connect, open_session
+                    session_db = connect()
+                    try:
+                        open_session(session_db, run_id, recipient, snap["opening_next_node"], snap["steps"][0]["text"])
+                    finally:
+                        session_db.close()
+                out.append({"recipient": recipient, "status": "awaiting_inbound"})
+                continue
+            if int(contact.get("current_step") or 1) != 1:
+                out.append({"recipient": recipient, "status": "adaptive_opening_reconciliation_required"})
+                continue
         order = int(contact.get("current_step") or 1)
         step = funnel.get_step(int(run["campaign_id"]), order)
         if not step:
