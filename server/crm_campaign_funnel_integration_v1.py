@@ -442,6 +442,27 @@ def register(router, auth, connect):
         from crm_outbox_telegram_bridge_v1 import stage_campaign_and_notify, _run_db
         import uuid
 
+        # A linear worker must never stage a campaign whose saved graph
+        # contains inbound waits, conditional branches or unsupported nodes.
+        # Otherwise the displayed visual journey and delivered journey differ.
+        preflight_db = connect()
+        try:
+            graph_row = preflight_db.execute(
+                "SELECT graph_json FROM crm_campaign_technical_graph_v3 WHERE campaign_id=?",
+                (cid,)
+            ).fetchone()
+            if graph_row:
+                saved_graph = json.loads(graph_row["graph_json"])
+                if any(n.get("kind") in ("wait", "branch") for n in saved_graph.get("nodes", [])):
+                    raise HTTPException(
+                        409, "visual_graph_requires_branch_aware_worker_before_staging"
+                    )
+                if saved_graph.get("edges"):
+                    raise HTTPException(
+                        409, "visual_graph_edges_not_supported_by_linear_worker"
+                    )
+        finally:
+            preflight_db.close()
         if not body.confirm:
             raise HTTPException(422, "explicit_confirmation_required")
         if len(set(body.contact_ids)) != len(body.contact_ids):
