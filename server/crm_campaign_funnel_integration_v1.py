@@ -547,7 +547,7 @@ def adaptive_live_draft(db, cid, body, *, live_contact_id=None, live_run_id=None
         )
         state["horary_trial_offered"] = offered
         msg = body.message.casefold()
-        financial = re.search(r"(?:нема(?:є)?|не маю|не вистачає|відсутні)\s+(?:взагалі\s+)?(?:грош|кошт|бюджет)|не можу (?:собі дозволити|оплатити)", msg)
+        financial = re.search(r"(?:нема(?:є)?|не маю|не вистачає|відсутні)\s+(?:(?:зараз|взагалі|наразі|поки|на жаль)\s+){0,4}(?:грош|кошт|бюджет)|не можу (?:собі дозволити|оплатити)", msg) or result.get("intent") in {"client_reiterates_no_funds", "repeat_financial_objection", "repeat_financial_refusal", "interested_but_price_objection"}
         refusal = re.search(r"не хочу|не цікавить|не пишіть|не пиши|не треба|відмовляюсь|не бажаю|не буду зустріч|не хочу зустріч", msg)
         if financial and not refusal and not offered and result.get("action") != "handoff":
             result.update(action="reply", next_node_id=None,
