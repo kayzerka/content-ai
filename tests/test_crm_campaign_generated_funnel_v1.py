@@ -32,6 +32,7 @@ class GeneratedCampaignTests(unittest.TestCase):
                 scenario TEXT,audience TEXT,goal TEXT,interest_product_id TEXT,
                 channel TEXT,status TEXT,blocks_json TEXT,report_json TEXT,
                 created_at TEXT,updated_at TEXT);
+            CREATE TABLE crm_products(id TEXT PRIMARY KEY,name TEXT);
             CREATE TABLE crm_contacts(id TEXT PRIMARY KEY,lifecycle TEXT);
             CREATE TABLE crm_identities(platform TEXT,external_id TEXT,contact_id TEXT);
             CREATE TABLE crm_telegram_bindings(
@@ -43,6 +44,7 @@ class GeneratedCampaignTests(unittest.TestCase):
             ("campaign1", "Тест Хорар", "horar", "first_sale", "all",
              "purchase", None, "all", "draft",
              json.dumps(blocks, ensure_ascii=False), "{}", "2026-11-24", "version1"))
+        db.execute("INSERT INTO crm_products VALUES ('horar','Хорар — 5 питань')")
         db.execute("INSERT INTO crm_contacts VALUES ('contact1','cold')")
         db.execute("INSERT INTO crm_identities VALUES ('instagram','123456','contact1')")
         db.execute("INSERT INTO crm_telegram_bindings VALUES ('contact1','bot','123456','')")
@@ -148,8 +150,11 @@ class GeneratedCampaignTests(unittest.TestCase):
                             for t in funnel["config"]["publication_tasks"]))
         texts = [step["config"].get("text", "") for step in funnel["steps"]]
         self.assertNotIn("Наш спеціаліст", texts[0])
+        self.assertIn("Хорар — 5 питань", texts[0])
+        self.assertNotIn("[AI TEST V3]", texts[0])
         self.assertNotIn("Запросіть", texts[-1])
         self.assertIn("напишіть мені", texts[-1])
+        self.assertNotIn("[AI TEST V3]", texts[-1])
 
     def test_selected_verified_telegram_contact_stages_only(self):
         built = self.build("campaign1", GenerateFunnelInput(channel="telegram", delay_seconds=0))
