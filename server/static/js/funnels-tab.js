@@ -838,6 +838,13 @@
           heading.textContent="Воронка #"+item.funnel_id+" · "+funnel.status+
             " · "+(funnel.steps||[]).length+" кроків";
           generatedFunnelView.append(heading);
+          const editorial=funnel.config?.editorial_publication_plan;
+          if(editorial){
+            const notice=document.createElement("div");
+            notice.style.cssText="padding:10px;margin-top:8px;border:1px solid #e2e8f0;border-radius:8px;white-space:pre-wrap";
+            notice.textContent="📋 Контент-план (НЕ відправляється клієнтам):\\n"+editorial;
+            generatedFunnelView.append(notice);
+          }
           for(const step of funnel.steps||[]){
             const row=document.createElement("div");
             row.style.cssText="padding:10px;margin-top:8px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;white-space:pre-wrap";
