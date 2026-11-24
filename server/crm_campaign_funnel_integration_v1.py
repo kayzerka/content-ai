@@ -442,6 +442,15 @@ def _sandbox_booking(db, campaign, body, result, *, live_contact_id=None, live_r
                     raise
                 # The slot is held in the CRM but NO Google event is created.
                 # The owner must approve via /consultations/{booking_id}/confirm.
+                # Notification is best effort: booking remains pending if Telegram
+                # is unavailable, and no client-visible confirmation is fabricated.
+                try:
+                    from crm_live_booking_owner_notification_v1 import notify_pending_booking
+                    notify_pending_booking(db, booking_id, live_contact_id, campaign,
+                                           start, end, kind, live_run_id)
+                except Exception:
+                    import logging
+                    logging.getLogger(__name__).exception("live_booking_owner_notification_failed")
                 return reply(
                     "Дякую! Час " + start.strftime("%d.%m.%Y о %H:%M") +
                     " за німецьким часом попередньо зарезервовано. Остаточне підтвердження зустрічі я надішлю після погодження.",
