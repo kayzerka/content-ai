@@ -55,9 +55,23 @@ def draft(c, crm_db, campaign_id, run_id, recipient, inbound_id, message):
         ).fetchone()
         if not identity:
             raise PermissionError("instagram_crm_identity_missing")
+        def before_calendar_lookup():
+            import os, ssl, certifi, urllib.request
+            from crm_instagram_outbox_v1 import RENDER_URL
+            authorize_turn(run_id, recipient, campaign_id)
+            token = os.getenv('META_OUTBOUND_TOKEN', '').strip()
+            if not token or os.getenv('CRM_INSTAGRAM_OUTBOX_ENABLED') != '1' or os.getenv('CRM_CAMPAIGN_AUTORUN_ENABLED') != '1':
+                raise PermissionError('live_transport_disabled')
+            request_id = 'adaptive_wait_' + hashlib.sha256(json.dumps([run_id,recipient,inbound_id]).encode()).hexdigest()
+            payload = json.dumps({'recipient_id':recipient,'text':'Одну хвилинку, будь ласка 🙌 Я перевірю свій графік.','request_id':request_id,'confirmed':True},ensure_ascii=False).encode()
+            req = urllib.request.Request(RENDER_URL,data=payload,method='POST',headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
+            with urllib.request.urlopen(req,timeout=35,context=ssl.create_default_context(cafile=certifi.where())) as response:
+                data = json.loads(response.read().decode())
+            if not (data.get('ok') and data.get('status') == 'accepted' and (data.get('result') or {}).get('message_id')):
+                raise RuntimeError('calendar_wait_message_unverified')
         result = adaptive_live_draft(
             crm_db, campaign_id, body,
-            live_contact_id=str(identity[0]), live_run_id=run_id
+            live_contact_id=str(identity[0]), live_run_id=run_id, before_calendar_lookup=before_calendar_lookup
         )
         result["inbound_text"] = message
         with c:
