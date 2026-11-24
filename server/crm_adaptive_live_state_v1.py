@@ -170,6 +170,19 @@ def dispatch_drafted(c, campaign_id, run_id, recipient, inbound_id):
     if not row:
         return {"status":"not_drafted"}
     result = json.loads(row["result"])
+    # Revalidate the immutable approved graph immediately before transport.
+    from crm_campaign_funnel_integration_v1 import _saved_canvas_graph
+    from crm_outbox_telegram_bridge_v1 import _run_db
+    from crm_campaign_run_approval_v1 import get_run
+    import sqlite3
+    crm_path = os.getenv("CRM_DB_PATH", str(Path(__file__).resolve().parent / "data/crm_v1.sqlite"))
+    with sqlite3.connect(crm_path) as crm:
+        graph = _saved_canvas_graph(crm, campaign_id)
+    with _run_db() as approvals:
+        current_run = get_run(approvals, run_id)
+    digest = hashlib.sha256(json.dumps(graph, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    if not current_run or digest != current_run["snapshot"].get("graph_hash"):
+        raise PermissionError("approved_graph_changed_before_dispatch")
     message = result.get("response_draft", "").strip()
     if result.get("action") in {"stop","handoff"}:
         if message:
