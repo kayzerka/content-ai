@@ -130,3 +130,32 @@ def find_approved_run(db, campaign_id, recipient_id, snapshot=None):
         if str(recipient_id) in {str(item) for item in current["audience"]}:
             matches.append(run_id)
     return matches[0] if len(matches) == 1 else None
+
+def reconcile_adaptive_completion(db, run_id):
+    """Close only approved single-recipient adaptive runs with settled terminal sessions."""
+    from crm_adaptive_live_state_v1 import connect
+    run = get_run(db, run_id)
+    if not run or run["status"] != "approved":
+        return False
+    snap = run["snapshot"]
+    if snap.get("execution_mode") != "adaptive_v1" or len(snap["audience"]) != 1:
+        return False
+    c = connect()
+    try:
+        row = c.execute("SELECT status,state FROM sessions WHERE run_id=? AND recipient=?", (run_id,str(snap["audience"][0]))).fetchone()
+        if not row or row[0] not in ("stop","handoff"):
+            return False
+        if c.execute("SELECT 1 FROM turns WHERE run_id=? AND status IN ('claimed','drafted','sending','unknown') LIMIT 1",(run_id,)).fetchone():
+            return False
+        booking = json.loads(row[1]).get("booking") or {}
+        outcome = "converted" if booking.get("phase") == "confirmed" and booking.get("booking_id") and booking.get("google_event_id") else "completed"
+    finally:
+        c.close()
+    with db:
+        db.execute("""CREATE TABLE IF NOT EXISTS crm_campaign_run_completion_v1 (
+            run_id TEXT PRIMARY KEY, outcome TEXT NOT NULL, completed_at TEXT NOT NULL)""")
+        now = datetime.now(timezone.utc).isoformat()
+        changed = db.execute("UPDATE crm_campaign_run_approvals_v1 SET status='revoked',updated_at=? WHERE run_id=? AND status='approved'",(now,run_id)).rowcount
+        if changed:
+            db.execute("INSERT OR IGNORE INTO crm_campaign_run_completion_v1 VALUES (?,?,?)",(run_id,outcome,now))
+    return bool(changed)
