@@ -107,7 +107,9 @@ const renderDraft=(d)=>{
  audiencePicker.value=d.audience;
  const audienceBox=E('div');
  audienceBox.style.cssText='margin:12px 0;padding:12px;border:1px solid #a5b4fc;background:#eef2ff;border-radius:10px';
- audienceBox.append(field('🎯 Збережена аудиторія кампанії',audiencePicker));
+ const channelPicker=select([['all','Instagram + Telegram'],['instagram','Instagram'],['telegram','Telegram']]);
+ channelPicker.value=d.channel;
+ audienceBox.append(field('🎯 Збережена аудиторія кампанії',audiencePicker),field('Канал кампанії',channelPicker));
  const audienceHint=E('p','Це налаштування записується в CRM лише кнопкою «💾 Зберегти редакцію» нижче. Вибір у візуальній карті не змінює аудиторію кампанії автоматично.');
  audienceHint.style.cssText='font-size:13px;color:#475569;margin:8px 0 0';
  audienceBox.append(audienceHint);
@@ -291,17 +293,22 @@ const renderDraft=(d)=>{
   saveFeedback.textContent='Зберігаємо налаштування в CRM…';
   try{
    const requestedAudience=audiencePicker.value;
+   const requestedChannel=channelPicker.value;
+   const fresh=await api('/drafts/'+encodeURIComponent(current.id));
+   if(JSON.stringify(fresh.blocks)!==JSON.stringify(current.blocks))throw Error("draft_changed_reload");
    const updated=await api('/drafts/'+encodeURIComponent(current.id)+'/blocks',{
     blocks:blocks.map(x=>({title:x.name.value,text:x.text.value})),
     audience:requestedAudience,
-    expected_updated_at:current.updated_at
+    channel:requestedChannel,
+    expected_updated_at:fresh.updated_at
    });
    if(updated.audience!==requestedAudience)throw Error('server_returned_different_audience');
    const verified=await api('/drafts/'+encodeURIComponent(updated.id));
+   if(verified.channel!==requestedChannel)throw Error("channel_not_persisted");
    if(verified.audience!==requestedAudience)throw Error('audience_not_persisted_reload_required');
    if(fields)fields.audience.value=verified.audience;
    renderDraft(verified);
-   const message='✓ Збережено в CRM: '+({cold:'тільки холодні',warm:'тільки теплі',all:'усі контакти (холодні + теплі)'}[verified.audience]||verified.audience)+'.';
+   const message='✓ Збережено в CRM: '+({cold:'тільки холодні',warm:'тільки теплі',all:'усі контакти (холодні + теплі)'}[verified.audience]||verified.audience)+' · Канал: '+verified.channel+'.';
    say(message);
    const liveFeedback=dashboard.querySelector('[data-campaign-save-feedback="1"]');
    if(liveFeedback)liveFeedback.textContent=message;
