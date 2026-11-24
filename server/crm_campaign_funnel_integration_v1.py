@@ -1,0 +1,350 @@
+"""Campaign -> dedicated executable funnel -> manually selected CRM recipients.
+
+No automatic audience expansion. Creating a funnel cannot send messages.
+Staging requires exact contacts, verified identities, a fresh campaign revision,
+and the existing one-time Telegram operator approval. The worker is separate.
+"""
+import json
+import os
+import time
+from datetime import datetime, timezone
+
+from fastapi import Depends, HTTPException
+from pydantic import BaseModel, Field
+
+
+class GenerateFunnelInput(BaseModel):
+    channel: str
+    delay_seconds: int = Field(ge=0, le=30 * 86400)
+
+
+class StageFunnelInput(BaseModel):
+    channel: str
+    contact_ids: list[str] = Field(min_length=1, max_length=1000)
+    expected_updated_at: str
+    confirm: bool = False
+
+
+def _load_campaign(crm_db, cid):
+    row = crm_db.execute(
+        "SELECT * FROM crm_marketing_campaign_drafts_v3 WHERE id=?", (cid,)
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, "campaign_not_found")
+    campaign = dict(row)
+    campaign["blocks"] = json.loads(campaign["blocks_json"])
+    return campaign
+
+
+def _channel(campaign, channel):
+    if channel not in {"instagram", "telegram"}:
+        raise HTTPException(422, "choose_instagram_or_telegram")
+    if campaign["channel"] not in {"all", channel}:
+        raise HTTPException(422, "campaign_channel_mismatch")
+
+
+def _messages(campaign, channel):
+    blocks = campaign["blocks"]
+    messages = []
+    for index, label in ((3, "Перший контакт"), (4, "Прогрів"), (6, "Заклик до дії")):
+        message = (str(blocks[index].get("text") or "").strip()
+                   if index < len(blocks) else "")
+        if not message:
+            raise HTTPException(422, "campaign_missing_step_" + str(index))
+        limit = 1000 if channel == "instagram" else 4000
+        if len(message) > limit:
+            raise HTTPException(422, "campaign_step_" + str(index) + "_exceeds_channel_limit")
+        messages.append((label, message))
+    return messages
+
+
+def _funnel_schema(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS crm_generated_campaign_funnels_v1(
+        campaign_id TEXT NOT NULL,
+        channel TEXT NOT NULL,
+        funnel_id INTEGER NOT NULL UNIQUE,
+        campaign_updated_at TEXT NOT NULL,
+        PRIMARY KEY(campaign_id,channel)
+    )""")
+
+
+def _mapping(conn, cid, channel):
+    _funnel_schema(conn)
+    return conn.execute(
+        "SELECT funnel_id,campaign_updated_at FROM crm_generated_campaign_funnels_v1 "
+        "WHERE campaign_id=? AND channel=?", (cid, channel)
+    ).fetchone()
+
+
+def _step_configs(messages, channel, delay_seconds, cid):
+    steps = []
+    for index, (name, message) in enumerate(messages):
+        steps.append(("send_cta" if index == len(messages)-1 else "send_message",
+                      name, {"text": message, "delivery": channel,
+                             "campaign_id": cid, "approval_required": True}))
+        if index < len(messages)-1 and delay_seconds:
+            steps.append(("wait_delay", "Пауза перед наступним повідомленням",
+                          {"delay_seconds": delay_seconds, "campaign_id": cid}))
+    return steps
+
+
+def register(router, auth, connect):
+    @router.post("/marketing-wizard/v3/drafts/{cid}/generate-funnel",
+                 dependencies=[Depends(auth)])
+    def generate_funnel(cid: str, body: GenerateFunnelInput):
+        import funnel_core as funnel
+
+        crm_db = connect()
+        try:
+            campaign = _load_campaign(crm_db, cid)
+        finally:
+            crm_db.close()
+        _channel(campaign, body.channel)
+        messages = _messages(campaign, body.channel)
+        steps = _step_configs(messages, body.channel, body.delay_seconds, cid)
+        funnel.init_funnel_db()
+        conn = funnel.db()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = _mapping(conn, cid, body.channel)
+            config = json.dumps({
+                "campaign_id": cid, "campaign_updated_at": campaign["updated_at"],
+                "channel": body.channel, "delay_seconds": body.delay_seconds,
+                "manual_recipient_selection": True,
+                "objection_handling": "operator_review_only",
+            }, ensure_ascii=False)
+            if existing:
+                fid = int(existing["funnel_id"])
+                row = conn.execute("SELECT id,config_json FROM funnels WHERE id=?", (fid,)).fetchone()
+                if row is None:
+                    raise HTTPException(409, "generated_funnel_missing")
+                old_cfg = json.loads(row["config_json"] or "{}")
+                if (existing["campaign_updated_at"] == campaign["updated_at"]
+                        and old_cfg.get("delay_seconds") == body.delay_seconds):
+                    count = conn.execute(
+                        "SELECT COUNT(*) FROM funnel_steps WHERE funnel_id=?", (fid,)
+                    ).fetchone()[0]
+                    if count == len(steps):
+                        conn.commit()
+                        return {"campaign_id": cid, "funnel_id": fid,
+                                "channel": body.channel, "steps": count,
+                                "status": "existing", "outbound": False}
+                if conn.execute(
+                    "SELECT 1 FROM funnel_contacts WHERE funnel_id=? LIMIT 1", (fid,)
+                ).fetchone() or conn.execute(
+                    "SELECT 1 FROM funnel_jobs WHERE funnel_id=? LIMIT 1", (fid,)
+                ).fetchone():
+                    raise HTTPException(409, "funnel_has_enrolled_contacts_or_jobs")
+                conn.execute("DELETE FROM funnel_steps WHERE funnel_id=?", (fid,))
+                conn.execute(
+                    "UPDATE funnels SET name=?,status='paused',config_json=? WHERE id=?",
+                    (campaign["title"] + " · " + body.channel, config, fid))
+                conn.execute(
+                    "UPDATE crm_generated_campaign_funnels_v1 SET campaign_updated_at=? "
+                    "WHERE campaign_id=? AND channel=?",
+                    (campaign["updated_at"], cid, body.channel))
+            else:
+                cur = conn.execute(
+                    """INSERT INTO funnels(
+                        name,status,source_platform,source_type,goal,
+                        trigger_type,trigger_value,output_type,output_target,
+                        ai_enabled,config_json,created_ts
+                    ) VALUES (?,'paused',?,'campaign',?,'manual','','manual','',0,?,?)""",
+                    (campaign["title"] + " · " + body.channel, body.channel,
+                     campaign["goal"], config, int(time.time())))
+                fid = cur.lastrowid
+                conn.execute(
+                    "INSERT INTO crm_generated_campaign_funnels_v1 VALUES (?,?,?,?)",
+                    (cid, body.channel, fid, campaign["updated_at"]))
+            for order, (step_type, name, cfg) in enumerate(steps, 1):
+                conn.execute(
+                    """INSERT INTO funnel_steps(
+                        funnel_id,step_order,step_type,step_name,config_json,created_ts
+                    ) VALUES (?,?,?,?,?,?)""",
+                    (fid, order, step_type, name,
+                     json.dumps(cfg, ensure_ascii=False), int(time.time())))
+            conn.commit()
+            return {"campaign_id": cid, "funnel_id": fid, "channel": body.channel,
+                    "steps": len(steps), "status": "generated_paused",
+                    "outbound": False, "recipients": 0}
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    @router.get("/marketing-wizard/v3/drafts/{cid}/generated-funnels",
+                dependencies=[Depends(auth)])
+    def generated_funnels(cid: str):
+        import funnel_core as funnel
+        crm_db = connect()
+        try:
+            _load_campaign(crm_db, cid)
+        finally:
+            crm_db.close()
+        funnel.init_funnel_db()
+        conn = funnel.db()
+        try:
+            _funnel_schema(conn)
+            rows = conn.execute(
+                "SELECT channel,funnel_id,campaign_updated_at FROM crm_generated_campaign_funnels_v1 "
+                "WHERE campaign_id=? ORDER BY channel", (cid,)
+            ).fetchall()
+            return {"campaign_id": cid, "items": [dict(row) for row in rows]}
+        finally:
+            conn.close()
+
+    @router.post("/marketing-wizard/v3/drafts/{cid}/stage-funnel",
+                 dependencies=[Depends(auth)])
+    def stage_funnel(cid: str, body: StageFunnelInput):
+        """Stage a run only for selected, already verified CRM contacts.
+
+        Telegram sends one approval request to the administrator, not customers.
+        Missing consent/identity fails closed. Worker never runs from here.
+        """
+        import funnel_core as funnel
+        from crm_campaign_autorun_v1 import _telegram_chat, _explicit_consent, _blocked
+        from crm_instagram_outbox_v1 import _eligible, _step_text
+        from crm_outbox_telegram_bridge_v1 import stage_campaign_and_notify
+        import uuid
+
+        if not body.confirm:
+            raise HTTPException(422, "explicit_confirmation_required")
+        if len(set(body.contact_ids)) != len(body.contact_ids):
+            raise HTTPException(422, "duplicate_selected_contacts")
+        crm_db = connect()
+        try:
+            campaign = _load_campaign(crm_db, cid)
+            _channel(campaign, body.channel)
+            if campaign["updated_at"] != body.expected_updated_at:
+                raise HTTPException(409, "campaign_changed_reload")
+            verified = []
+            for contact_id in body.contact_ids:
+                contact = crm_db.execute(
+                    "SELECT id,lifecycle FROM crm_contacts WHERE id=?", (contact_id,)
+                ).fetchone()
+                if not contact:
+                    raise HTTPException(422, "selected_crm_contact_missing")
+                if (campaign["audience"] != "all" and
+                        contact["lifecycle"] != campaign["audience"]):
+                    raise HTTPException(422, "selected_contact_outside_audience")
+                if campaign["interest_product_id"]:
+                    interest = crm_db.execute(
+                        "SELECT 1 FROM crm_v2_product_interests WHERE contact_id=? AND product_id=?",
+                        (contact_id, campaign["interest_product_id"])
+                    ).fetchone()
+                    fact = crm_db.execute(
+                        "SELECT 1 FROM crm_memory_facts WHERE contact_id=? "
+                        "AND kind='interest' AND value=?",
+                        (contact_id, "product:" + campaign["interest_product_id"])
+                    ).fetchone()
+                    if not interest and not fact:
+                        raise HTTPException(422, "selected_contact_outside_interest_filter")
+                if body.channel == "instagram":
+                    identities = crm_db.execute(
+                        "SELECT external_id FROM crm_identities WHERE contact_id=? "
+                        "AND lower(platform) LIKE 'instagram%'",
+                        (contact_id,)
+                    ).fetchall()
+                    if len(identities) != 1:
+                        raise HTTPException(409, "instagram_identity_missing_or_ambiguous")
+                    recipient = str(identities[0]["external_id"])
+                    if not _eligible(recipient):
+                        raise HTTPException(409, "instagram_recipient_not_in_allowlist")
+                    verified.append((contact_id, recipient, None))
+                else:
+                    # Explicit, evidence-backed bot binding; never infer from a username.
+                    rows = crm_db.execute(
+                        "SELECT chat_id FROM crm_telegram_bindings WHERE contact_id=? "
+                        "AND destination_kind='bot' AND business_connection_id=''",
+                        (contact_id,)
+                    ).fetchall()
+                    if len(rows) != 1:
+                        raise HTTPException(409, "verified_telegram_bot_binding_required")
+                    chat = str(rows[0]["chat_id"])
+                    if not chat.lstrip("-").isdigit():
+                        raise HTTPException(409, "invalid_telegram_chat_id")
+                    verified.append((contact_id, chat, chat))
+        finally:
+            crm_db.close()
+
+        if len({item[1] for item in verified}) != len(verified):
+            raise HTTPException(409, "duplicate_platform_recipients")
+
+        funnel.init_funnel_db()
+        fc = funnel.db()
+        try:
+            mapping = _mapping(fc, cid, body.channel)
+            if mapping is None:
+                raise HTTPException(409, "generate_funnel_first")
+            fid = int(mapping["funnel_id"])
+            if mapping["campaign_updated_at"] != campaign["updated_at"]:
+                raise HTTPException(409, "regenerate_changed_campaign")
+        finally:
+            fc.close()
+
+        current = funnel.get_funnel(fid)
+        if not current or not current["steps"]:
+            raise HTTPException(409, "generated_funnel_missing_steps")
+        if current["status"] not in {"paused", "active"}:
+            raise HTTPException(409, "funnel_not_ready")
+        snapshot_steps = []
+        for step in current["steps"]:
+            cfg = step["config"]
+            if step["step_type"] == "wait_delay":
+                snapshot_steps.append({
+                    "step_order": step["step_order"], "step_type": "wait_delay",
+                    "delay_seconds": int(cfg["delay_seconds"])
+                })
+            elif step["step_type"] in {"send_message", "send_cta"}:
+                text = cfg.get("text", "")
+                if (not text or cfg.get("delivery") != body.channel or
+                        (body.channel == "instagram" and text != _step_text(step))):
+                    raise HTTPException(409, "funnel_content_changed")
+                snapshot_steps.append({
+                    "step_order": step["step_order"], "step_type": step["step_type"],
+                    "text": text, "delivery": body.channel
+                })
+            else:
+                raise HTTPException(409, "unsupported_generated_step")
+
+        # Enrollment is isolated to the generated funnel. Existing consent
+        # is never fabricated or copied from an unrelated funnel.
+        recipients = []
+        for contact_id, recipient, chat in verified:
+            contact = funnel.create_or_get_contact(fid, body.channel, recipient)
+            if _blocked(contact):
+                raise HTTPException(409, "recipient_opted_out")
+            if body.channel == "instagram":
+                if not _explicit_consent(contact):
+                    raise HTTPException(409, "instagram_consent_not_verified_for_funnel")
+                state = funnel.jload(contact.get("state_json"))
+                if state.get("instagram_send_window_verified") is not True:
+                    raise HTTPException(409, "instagram_message_window_not_verified")
+            else:
+                # CRM has an explicit bot binding; attach it to this isolated
+                # funnel, without overwriting opt-out or user preferences.
+                if _telegram_chat(contact) is None:
+                    funnel.update_contact_state(contact["id"], {
+                        "telegram_chat_id": chat,
+                        "telegram_bound_ts": funnel.now_ts()
+                    })
+                    contact = funnel.get_contact_by_external(fid, "telegram", recipient)
+                if not _telegram_chat(contact):
+                    raise HTTPException(409, "telegram_binding_not_verified_for_funnel")
+            if int(contact["current_step"]) != 1:
+                raise HTTPException(409, "contact_already_started_this_funnel")
+            recipients.append(recipient)
+
+        snapshot = {"campaign_id": str(fid), "channel": body.channel,
+                    "audience": recipients, "steps": snapshot_steps}
+        run_id = uuid.uuid4().hex
+        try:
+            staged = stage_campaign_and_notify(run_id, snapshot)
+        except (ValueError, PermissionError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        # The runner independently requires Telegram approval, consent and
+        # CRM_CAMPAIGN_AUTORUN_ENABLED=1. No customer send occurs on staging.
+        return {"campaign_id": cid, "funnel_id": fid, "run_id": run_id,
+                "status": staged["status"], "operator_notified": staged.get("notified", False),
+                "recipients": len(recipients), "outbound_to_customers": False}
