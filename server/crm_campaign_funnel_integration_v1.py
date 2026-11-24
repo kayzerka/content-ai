@@ -261,7 +261,8 @@ def adaptive_sandbox_decision(campaign, graph, body):
         target = links[0]["to"]
         if compiled["nodes"][target]["kind"] == "branch":
             links = compiled["outgoing"][target]
-    context = {"calendar_today": datetime.now(__import__("zoneinfo").ZoneInfo("Europe/Berlin")).date().isoformat(), k: campaign.get(k) for k in ("title", "product_name", "goal", "audience", "channel", "scenario", "blocks", "product_context")}
+    context = {k: campaign.get(k) for k in ("title", "product_name", "goal", "audience", "channel", "scenario", "blocks", "product_context")}
+    context["calendar_today"] = datetime.now(__import__("zoneinfo").ZoneInfo("Europe/Berlin")).date().isoformat()
     if body.render_node and node["kind"] not in {"message", "question"}:
         raise HTTPException(422, "invalid_render_node")
     context.update(node=node, allowed_transitions=links, additional_task=body.task, render_node=body.render_node,
