@@ -363,7 +363,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
    jumpTest.textContent=testBox.hidden?'▶ Тестувати воронку':'▼ Закрити AI Sandbox';
    if(testBox.hidden){stop();return;}
    testBox.scrollIntoView({behavior:'auto',block:'nearest'});
-   authorStyle.focus({preventScroll:true});
+   additionalTask.focus({preventScroll:true});
  });
  timingQuick.append(jumpTiming,jumpTest,$('span','Таймінг — у правій панелі вибраного блока; тест — нижче, без розсилки.'));
  panel.append(timingQuick);
@@ -372,7 +372,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  const testSeconds=$('input');testSeconds.type='number';testSeconds.min='0';testSeconds.max='180';testSeconds.value='180';
  const testLog=$('div');testLog.style.cssText='white-space:pre-wrap;font-size:13px';
  const choices=$('div');let run=0,timer=null,controller=null;
- const authorStyle=$('textarea');authorStyle.placeholder='Стиль автора, приклади формулювань (необов’язково)';
+ const additionalTask=$('textarea');additionalTask.placeholder='Необов’язково: відпрацюй заперечення, з’ясуй потребу клієнта…';
  const stop=()=>{run++;clearTimeout(timer);if(controller)controller.abort();choices.replaceChildren();};
  const start=()=>{
   stop();const token=run,cid=panel.dataset.campaignId;
@@ -401,7 +401,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
      const message=input.value.trim();log('Клієнт: '+message);
      controller=new AbortController();
      try{
-      const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid)+'/adaptive-sandbox',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CRM-Local-Session':'1'},signal:controller.signal,body:JSON.stringify({node_id:id,message,history,author_style:authorStyle.value})});
+      const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid)+'/adaptive-sandbox',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CRM-Local-Session':'1'},signal:controller.signal,body:JSON.stringify({node_id:id,message,history,task:additionalTask.value})});
       if(!response.ok)throw Error('HTTP '+response.status);
       const result=await response.json();if(!active())return;
       if(result.sandbox!==true||result.outbound!==false)throw Error('Invalid sandbox response');
@@ -425,7 +425,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  };
  testBox.id='crm-campaign-test-panel-v1';
  testBox.style.cssText+='background:#eff6ff;border:2px solid #2563eb;scroll-margin-top:20px';
- testBox.append($('h4','AI Sandbox — тестування воронки без розсилки'),field('Стиль автора',authorStyle),field('Максимальна тестова пауза, секунд (180 = 3 хв)',testSeconds),btn('▶ Почати тест',start),btn('■ Зупинити тест',()=>{stop();testLog.textContent+='\nТест зупинено.'}),choices,testLog);testBox.hidden=true;testBox.style.setProperty('display','none','important');timingQuick.after(testBox);
+ testBox.append($('h4','AI Sandbox — тестування воронки без розсилки'),$('p','Авторський стиль підключається автоматично. AI визначає задачу за графом кампанії.'),field('Додаткова задача для AI (необов’язково)',additionalTask),field('Максимальна тестова пауза, секунд (180 = 3 хв)',testSeconds),btn('▶ Почати тест',start),btn('■ Зупинити тест',()=>{stop();testLog.textContent+='\nТест зупинено.'}),choices,testLog);testBox.hidden=true;testBox.style.setProperty('display','none','important');timingQuick.after(testBox);
 
  const linkTools=style($('div'),'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0');connectTo=select([], '',()=>{});edgeLabel=select([['далі','далі'],['A','A / позитивна'],['B','B / негативна'],['інше','інше / невідомо'],['відповідь','відповідь']], 'далі',()=>{});
  const refreshLink=()=>{connectTo.replaceChildren();nodes.forEach(n=>{const o=$('option',n.id+' · '+n.kind);o.value=n.id;connectTo.append(o)})};
