@@ -325,7 +325,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  const panel=style($('section'),'margin:16px 0;padding:16px;border:1px solid #cbd5e1;border-radius:12px;background:#fff');panel.id=rootId;panel.hidden=true;
  panel.append($('h3','🗺 Адаптивна карта діалогу · чернетка'));
  panel.append(style($('p','Перетягуйте етапи діалогу, описуйте ціль кожного вузла та розгалуження за відповідями клієнта. Текст вузла — приклад, а не обов’язковий скрипт: AI відповідає за змістом повідомлення й зважає на історію. Один граф для редактора та AI Sandbox; LIVE потребує окремого погодження.'),'font-size:13px;color:#475569'));
- const meta=style($('div'),'display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px');flowTitle=input('Нова кампанія',()=>{});segment=select([['all','Усі контакти CRM — холодні + теплі'],['cold','Усі холодні'],['warm','Усі теплі']],'cold',()=>{ccImportedCohort=null;dirty=true;ccAudienceMessage()});channel=select([['all','Instagram + Telegram'],['instagram','Instagram'],['telegram','Telegram']],'all',()=>{});product=input('',()=>{});meta.append(field('Назва',flowTitle),field('Аудиторія',segment),field('Канал',channel),field('Продукт із каталогу (назва)',product));panel.append(meta);ccAudienceNote=style($('p','Завантаження груп CRM…'),'font-size:13px;color:#475569;margin:6px 0');panel.append(ccAudienceNote);panel.append(btn('↻ Оновити групи інтересів',()=>void ccFetchGroups()));ccSetGroupOptions();void ccFetchGroups();
+ const meta=style($('div'),'display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px');flowTitle=input('Нова кампанія',()=>{});segment=select([['all','Усі контакти CRM — холодні + теплі'],['cold','Усі холодні'],['warm','Усі теплі']],'cold',()=>{ccImportedCohort=null;dirty=true;ccAudienceMessage()});channel=select([['all','Instagram + Telegram'],['instagram','Instagram'],['telegram','Telegram']],'all',()=>{dirty=true;draw()});product=input('',()=>{});meta.append(field('Назва',flowTitle),field('Аудиторія',segment),field('Канал',channel),field('Продукт із каталогу (назва)',product));panel.append(meta);ccAudienceNote=style($('p','Завантаження груп CRM…'),'font-size:13px;color:#475569;margin:6px 0');panel.append(ccAudienceNote);panel.append(btn('↻ Оновити групи інтересів',()=>void ccFetchGroups()));ccSetGroupOptions();void ccFetchGroups();
  const tools=style($('div'),'display:flex;gap:7px;flex-wrap:wrap;margin:12px 0');kinds.forEach(([k,name])=>tools.append(btn('＋ '+name,()=>{
  if(k!=='message'){
   const n=makeNode('n'+next++,k,50+(nodes.length%4)*260,170+Math.floor(nodes.length/4)*145);
@@ -531,6 +531,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
    try{
      const response=await ccFetchJson('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(draft.id)+'/technical-graph');
      savedGraph=response.graph;
+     channel.value=response.channel||draft.channel||"all";
    }catch(err){console.warn('[CRM technical graph load]',err);throw Error('Не вдалося перевірити збережену воронку: '+err.message)}
    const blocks=Array.isArray(draft.blocks)?draft.blocks:[];
    const texts=[blocks[3]?.text,blocks[5]?.text,blocks[2]?.text,blocks[6]?.text];
@@ -574,7 +575,6 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
   host.append(panel);panel.hidden=false;
   panel.style.setProperty('display','block','important');
   if(flowTitle)flowTitle.value=draft.title||'';
-  if(channel&&['instagram','telegram'].includes(draft.channel))channel.value=draft.channel;
   if(product)product.value=draft.product_id||'';
   if(segment&&['cold','warm'].includes(draft.audience))segment.value=draft.audience;
   renderEditor();draw();
@@ -590,7 +590,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
         const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(campaignId)+'/technical-graph',{
           method:'PUT',credentials:'same-origin',
           headers:{'X-CRM-Local-Session':'1','Content-Type':'application/json'},
-          body:JSON.stringify({nodes,edges})
+          body:JSON.stringify({nodes,edges,channel:channel.value})
         });
         if(!response.ok)throw Error('HTTP '+response.status+' '+(await response.text()).slice(0,250));
         dirty=false;
