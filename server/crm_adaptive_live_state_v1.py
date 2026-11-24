@@ -27,7 +27,7 @@ def claim(c, run_id, recipient, inbound_id):
         session = c.execute("SELECT * FROM sessions WHERE run_id=? AND recipient=?", (run_id,recipient)).fetchone()
         if not session or session["status"] != "active":
             return None
-        if c.execute("SELECT 1 FROM turns WHERE run_id=? AND recipient=? AND status IN ('claimed','drafted','unknown')", (run_id,recipient)).fetchone():
+        if c.execute("SELECT 1 FROM turns WHERE run_id=? AND recipient=? AND status IN ('claimed','drafted','sending','unknown')", (run_id,recipient)).fetchone():
             return None
         n = c.execute("INSERT OR IGNORE INTO turns VALUES (?,?,?,'claimed',NULL)", (run_id,recipient,inbound_id)).rowcount
         return dict(session) if n else None
@@ -52,11 +52,11 @@ def draft(c, crm_db, campaign_id, run_id, recipient, inbound_id, message):
             c.execute("UPDATE turns SET status='unknown' WHERE run_id=? AND recipient=? AND inbound_id=?", (run_id,recipient,inbound_id))
         raise
 
-def settle(c, run_id, recipient, inbound_id, *, accepted):
+def settle(c, run_id, recipient, inbound_id, *, accepted, expected_status='drafted'):
     """Only call accepted after confirmed transport delivery or intentional stop."""
     with c:
         c.execute("BEGIN IMMEDIATE")
-        row = c.execute("SELECT result FROM turns WHERE run_id=? AND recipient=? AND inbound_id=? AND status='drafted'", (run_id,recipient,inbound_id)).fetchone()
+        row = c.execute("SELECT result FROM turns WHERE run_id=? AND recipient=? AND inbound_id=? AND status=?", (run_id,recipient,inbound_id,expected_status)).fetchone()
         if not row:
             return False
         if not accepted:
@@ -135,3 +135,47 @@ def authorize_turn(run_id, recipient, campaign_id):
     if funnel.jload(contact.get("state_json")).get("instagram_send_window_verified") is not True:
         raise PermissionError("instagram_window_unverified")
     return run
+
+
+def dispatch_drafted(c, campaign_id, run_id, recipient, inbound_id):
+    """Dispatch a persisted adaptive draft once through the existing Render transport."""
+    import os
+    import hashlib
+    import ssl
+    import certifi
+    import urllib.request
+    from crm_instagram_outbox_v1 import RENDER_URL
+    authorize_turn(run_id, recipient, campaign_id)
+    token = os.getenv("META_OUTBOUND_TOKEN", "").strip()
+    if os.getenv("CRM_INSTAGRAM_OUTBOX_ENABLED") != "1" or os.getenv("CRM_CAMPAIGN_AUTORUN_ENABLED") != "1" or not token:
+        raise PermissionError("live_transport_disabled")
+    row = c.execute("SELECT result FROM turns WHERE run_id=? AND recipient=? AND inbound_id=? AND status='drafted'", (run_id,recipient,inbound_id)).fetchone()
+    if not row:
+        return {"status":"not_drafted"}
+    result = json.loads(row["result"])
+    message = result.get("response_draft", "").strip()
+    if result.get("action") in {"stop","handoff"}:
+        if message:
+            raise ValueError("unexpected_terminal_message")
+        settle(c,run_id,recipient,inbound_id,accepted=True)
+        return {"status":result["action"]}
+    if not message or len(message)>1000:
+        raise ValueError("invalid_instagram_draft")
+    if result.get("conversation_state",{}).get("booking_intent") in {"request_slots","select","confirm"}:
+        return {"status":"booking_requires_live_handler"}
+    with c:
+        n = c.execute("UPDATE turns SET status='sending' WHERE run_id=? AND recipient=? AND inbound_id=? AND status='drafted'",(run_id,recipient,inbound_id)).rowcount
+        if not n:
+            return {"status":"already_claimed"}
+    request_id = "adaptive_" + hashlib.sha256(json.dumps([run_id,recipient,inbound_id]).encode()).hexdigest()
+    accepted = False
+    try:
+        authorize_turn(run_id, recipient, campaign_id)
+        body = json.dumps({"recipient_id":recipient,"text":message,"request_id":request_id,"confirmed":True},ensure_ascii=False).encode()
+        req = urllib.request.Request(RENDER_URL,data=body,method="POST",headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
+        with urllib.request.urlopen(req,timeout=35,context=ssl.create_default_context(cafile=certifi.where())) as response:
+            data = json.loads(response.read().decode())
+        accepted = bool(data.get("ok") and data.get("status")=="accepted" and (data.get("result") or {}).get("message_id"))
+    finally:
+        settle(c,run_id,recipient,inbound_id,accepted=accepted,expected_status="sending")
+    return {"status":"accepted" if accepted else "unknown"}
