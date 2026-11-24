@@ -204,12 +204,12 @@ class GeneratedCampaignTests(unittest.TestCase):
         )
         db.commit()
         db.close()
-        with self.assertRaises(HTTPException) as error, \
-             patch("funnel_core.send_telegram_message",
+        with patch("funnel_core.send_telegram_message",
                    side_effect=AssertionError("must not send")):
-            self.stage("campaign1", StageFunnelInput(
-                channel="telegram", contact_ids=["contact1"],
-                expected_updated_at="version1", confirm=True))
+            with self.assertRaises(HTTPException) as error:
+                self.stage("campaign1", StageFunnelInput(
+                    channel="telegram", contact_ids=["contact1"],
+                    expected_updated_at="version1", confirm=True))
         self.assertEqual(error.exception.status_code, 409)
         self.assertEqual(error.exception.detail,
                          "visual_graph_requires_branch_aware_worker_before_staging")
