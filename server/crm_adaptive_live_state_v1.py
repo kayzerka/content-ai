@@ -72,3 +72,35 @@ def settle(c, run_id, recipient, inbound_id, *, accepted):
             (result.get("next_node_id") or session["node_id"],json.dumps(history[-40:],ensure_ascii=False),json.dumps(result.get("conversation_state",{}),ensure_ascii=False),status,run_id,recipient))
         c.execute("UPDATE turns SET status='settled' WHERE run_id=? AND recipient=? AND inbound_id=?", (run_id,recipient,inbound_id))
         return True
+
+
+def open_session(c, run_id, recipient, node_id, opening_text):
+    """Initialize only after the approved opening message was accepted."""
+    from crm_outbox_telegram_bridge_v1 import _run_db
+    from crm_campaign_run_approval_v1 import get_run, is_authorized
+    from crm_instagram_outbox_v1 import _eligible
+    from crm_campaign_autorun_v1 import _has_ledger, _blocked, _explicit_consent
+    import funnel_core as funnel
+    import os
+    if os.getenv("CRM_ADAPTIVE_INSTAGRAM_ENABLED") != "1":
+        raise PermissionError("adaptive_live_disabled")
+    with _run_db() as approvals:
+        run = get_run(approvals, run_id)
+        if not run or run["status"] != "approved":
+            raise PermissionError("run_not_approved")
+        snap = run["snapshot"]
+        if snap.get("channel") != "instagram" or snap.get("audience") != [recipient]:
+            raise PermissionError("single_instagram_recipient_required")
+        if not is_authorized(approvals, run_id, snap, recipient) or not _eligible(recipient):
+            raise PermissionError("recipient_not_authorized")
+    contact = funnel.get_contact_by_external(int(run["campaign_id"]), "instagram", recipient)
+    if not contact or _blocked(contact) or not _explicit_consent(contact):
+        raise PermissionError("contact_not_eligible")
+    if _has_ledger(run_id, recipient, 1) != "accepted":
+        raise PermissionError("opening_delivery_not_confirmed")
+    opening = next((step for step in snap["steps"] if step.get("step_order") == 1), None)
+    if not opening or opening.get("text") != opening_text:
+        raise ValueError("opening_text_mismatch")
+    with c:
+        return bool(c.execute("INSERT OR IGNORE INTO sessions(run_id,recipient,node_id,history) VALUES(?,?,?,?)",
+            (run_id,recipient,node_id,json.dumps([{"role":"assistant","text":opening_text}],ensure_ascii=False))).rowcount)
