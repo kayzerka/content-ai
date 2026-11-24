@@ -28,6 +28,18 @@ def handle_crm_outbox_callback(cb):
             if not run:
                 raise ValueError("campaign run not found")
             result = decide(db, parts[2], actor, "approved" if parts[1] == "y" else "rejected")
+        if result["status"] == "approved" and run["snapshot"].get("execution_mode") == "adaptive_v1":
+            if os.getenv("CRM_CAMPAIGN_AUTORUN_ENABLED") == "1" and os.getenv("CRM_ADAPTIVE_INSTAGRAM_ENABLED") == "1":
+                from crm_campaign_autorun_v1 import tick
+                try:
+                    outcome = tick(parts[2], dry_run=False, max_recipients=1)
+                    processed = outcome.get("processed") or []
+                    if processed and processed[0].get("status") == "accepted":
+                        outcome = tick(parts[2], dry_run=False, max_recipients=1)
+                        processed = outcome.get("processed") or []
+                    return {"message": "CRM кампанія: approved · " + str(processed[0].get("status") if processed else outcome.get("status"))}
+                except Exception as exc:
+                    return {"message": "CRM кампанія: approved · execution requires review: " + type(exc).__name__}
         return {"message": "CRM кампанія: " + result["status"] + " (без негайної відправки)"}
     parts = callback_data.split(":")
     if len(parts) != 3 or parts[0] != "crmout" or parts[1] not in {"y", "n"} or len(parts[2]) != 32:
