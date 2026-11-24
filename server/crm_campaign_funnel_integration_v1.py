@@ -402,6 +402,10 @@ def register(router, auth, connect):
         crm_db = connect()
         try:
             _load_campaign(crm_db, cid)
+            # A saved graph is the source of truth. Copying only two messages
+            # to legacy funnel_steps would misrepresent its edges and waits.
+            if _saved_canvas_graph(crm_db, cid) is not None:
+                raise HTTPException(409, "saved_graph_is_authoritative: partial_legacy_sync_disabled")
             row = crm_db.execute(
                 "SELECT graph_json FROM crm_campaign_technical_graph_v3 WHERE campaign_id=?",
                 (cid,)
