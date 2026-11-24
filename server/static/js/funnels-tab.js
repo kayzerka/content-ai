@@ -753,180 +753,69 @@
         }catch(e){note.textContent="Прив'язку не збережено: "+e.message;}
         finally{bindFunnel.disabled=false;}
       });
-      // CRM GENERATED FUNNEL V1: no manual binding to unrelated funnels.
-      const executionChannel=document.createElement("select");
-      executionChannel.setAttribute("aria-label","Канал виконання кампанії");
-      for(const channel of ["instagram","telegram"]){
-        const option=document.createElement("option");
-        option.value=channel;option.textContent=channel==="instagram"?"Instagram":"Telegram";
-        executionChannel.append(option);
-      }
-      const delayLabel=document.createElement("label");
-      delayLabel.textContent="Пауза між повідомленнями, годин: ";
-      const delayHours=document.createElement("input");
-      delayHours.type="number";delayHours.min="0";delayHours.max="720";
-      delayHours.step="1";delayHours.value="24";delayHours.style.maxWidth="90px";
-      delayLabel.append(delayHours);
-      const delayMinutesLabel=document.createElement("label");
-      delayMinutesLabel.textContent="Хвилин: ";
-      const delayMinutes=document.createElement("select");
-      delayMinutes.setAttribute("aria-label","Додаткові хвилини паузи");
-      for(const minutes of [0,1,3,5,10,15,30,45]){
-        const option=document.createElement("option");
-        option.value=String(minutes);
-        option.textContent=minutes===3?"3 хв (тест)":String(minutes);
-        delayMinutes.append(option);
-      }
-      delayMinutesLabel.append(delayMinutes);
-      const quickThreeMinutes=document.createElement("button");
-      quickThreeMinutes.type="button";quickThreeMinutes.className="btn";
-      quickThreeMinutes.textContent="⏱ Тест: 3 хв";
-      quickThreeMinutes.addEventListener("click",()=>{
-        delayHours.value="0";delayMinutes.value="3";
-        note.textContent="Тестова пауза 3 хвилини. Натисни «Сформувати воронку», щоб зберегти її.";
-      });
-      const generateFunnel=document.createElement("button");
-      generateFunnel.type="button";generateFunnel.className="btn";
-      generateFunnel.textContent="⚙️ Сформувати воронку";
-      const viewFunnel=document.createElement("button");
-      viewFunnel.type="button";viewFunnel.className="btn";
-      viewFunnel.textContent="🧭 Переглянути кроки воронки";
+      // The selected campaign owns its graph; no separate linear generation.
       const generatedFunnelView=document.createElement("section");
-      generatedFunnelView.style.cssText="display:block;width:100%;flex-basis:100%;margin-top:10px;padding:12px;border:1px solid #cbd5e1;border-radius:10px;background:#fff";
-      generatedFunnelView.textContent="Сформована воронка ще не вибрана.";
-      const stageFunnel=document.createElement("button");
-      stageFunnel.type="button";stageFunnel.className="btn";
-      stageFunnel.textContent="🚀 Запустити для вибраних контактів";
-      const refreshAllowedChannel=()=>{
-        const chosen=getSelected();
-        if(!chosen)return;
-        const allowed=chosen.channel||"all";
-        for(const option of executionChannel.options){
-          option.disabled=allowed!=="all"&&option.value!==allowed;
-        }
-        executionChannel.value=allowed==="all"?"telegram":allowed;
-      };
-      campaignSelect.addEventListener("change",refreshAllowedChannel);
-      refreshAllowedChannel();
-      const campaignBase=()=>"/api/crm/marketing-wizard/v3/drafts/"+
-        encodeURIComponent(getSelected()?.id||"");
-      const writeHeaders={"X-CRM-Local-Session":"1","Content-Type":"application/json"};
-      const jsonPost=async(url,payload)=>{
-        const response=await fetch(url,{method:"POST",credentials:"same-origin",
-          headers:writeHeaders,body:JSON.stringify(payload)});
-        if(!response.ok)throw Error("HTTP "+response.status+" "+(await response.text()).slice(0,220));
-        return response.json();
-      };
-      viewFunnel.addEventListener("click",async()=>{
+      generatedFunnelView.style.cssText="width:100%;flex-basis:100%;padding:12px;border:1px solid #cbd5e1;border-radius:10px;background:#fff";
+      const openGraph=document.createElement("button");
+      openGraph.type="button";openGraph.className="btn";
+      openGraph.textContent="✏️ Конструктор воронки обраної кампанії";
+      openGraph.onclick=async()=>{
         const chosen=getSelected();if(!chosen)return;
-        viewFunnel.disabled=true;
+        try{await window.crmCampaignV3OpenEditor(chosen.id);}
+        catch(e){note.textContent="Помилка редактора: "+e.message;}
+      };
+      let requestVersion=0;
+      const refreshGraph=async()=>{
+        const version=++requestVersion;
+        const chosen=getSelected();
+        generatedFunnelView.textContent="Завантаження графа кампанії…";
+        if(!chosen){generatedFunnelView.textContent="Оберіть кампанію.";return;}
         try{
-          const url=campaignBase()+"/generated-funnels";
-          const response=await fetch(url,{credentials:"same-origin",
-            headers:{"X-CRM-Local-Session":"1"},cache:"no-store"});
+          const response=await fetch("/api/crm/marketing-wizard/v3/drafts/"+encodeURIComponent(chosen.id)+"/scenario-overview",{
+            credentials:"same-origin",headers:{"X-CRM-Local-Session":"1"},cache:"no-store"});
           if(!response.ok)throw Error("HTTP "+response.status);
-          const json=await response.json();
-          const item=(json.items||[]).find(x=>x.channel===executionChannel.value);
-          if(!item){generatedFunnelView.textContent="Спочатку сформуйте воронку для цього каналу.";return;}
-          const detail=await fetch("/api/funnels/"+item.funnel_id,{credentials:"same-origin"});
-          if(!detail.ok)throw Error("Funnel HTTP "+detail.status);
-          const responseBody=await detail.json();
-          const funnel=responseBody.item;
-          if(!funnel)throw Error("Воронка не знайдена");
+          const result=await response.json();
+          if(version!==requestVersion||getSelected()?.id!==chosen.id)return;
           generatedFunnelView.replaceChildren();
-          const heading=document.createElement("strong");
-          heading.textContent="Воронка #"+item.funnel_id+" · "+funnel.status+
-            " · "+(funnel.steps||[]).length+" кроків";
-          generatedFunnelView.append(heading);
-          const editorial=funnel.config?.editorial_publication_plan;
-          if(editorial){
-            const notice=document.createElement("div");
-            notice.style.cssText="padding:10px;margin-top:8px;border:1px solid #e2e8f0;border-radius:8px;white-space:pre-wrap";
-            notice.textContent="📋 Контент-план (НЕ відправляється клієнтам):\n"+editorial;
-            generatedFunnelView.append(notice);
-          }
-          const publicationTasks=funnel.config?.publication_tasks||[];
-          if(publicationTasks.length){
-            const title=document.createElement("strong");
-            title.textContent="🗓️ Чернетки публікацій для ручного погодження ("+
-              publicationTasks.length+")";
-            generatedFunnelView.append(title);
-            for(const task of publicationTasks){
-              const card=document.createElement("div");
-              card.style.cssText="padding:10px;margin-top:8px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;white-space:pre-wrap";
-              const header=document.createElement("strong");
-              header.textContent="День "+task.day+" · "+task.format+
-                " · Чернетка (не заплановано)";
-              const body=document.createElement("div");
-              body.textContent=String(task.text||"").replace(/\\n/g,"\n");
-              card.append(header,body);
-              generatedFunnelView.append(card);
+          const add=(tag,value,parent=generatedFunnelView)=>{
+            const el=document.createElement(tag);el.textContent=value;parent.append(el);return el;
+          };
+          add("strong",chosen.title);
+          add("p","Аудиторія: "+({all:"холодні та теплі",cold:"холодні",warm:"теплі"}[result.audience]||result.audience)+" · Канал: "+result.channel);
+          if(result.graph){
+            add("p","Збережений граф: "+result.graph.nodes.length+" блоків · "+result.graph.edges.length+" зв’язків");
+            add("p",result.graph_validation==="valid"?"Граф валідний.":"Помилки графа: "+(result.graph_issues||[]).join("; "));
+            const labels={message:"Повідомлення",question:"Запитання",wait:"Очікування",branch:"Умова / відповідь",end:"Завершення"};
+            for(const node of result.graph.nodes){
+              const row=add("div",(labels[node.kind]||node.kind)+" · "+node.id+" — "+(node.text||""));
+              row.style.cssText="padding:8px;margin:4px 0;border:1px solid #e2e8f0;white-space:pre-wrap";
+              for(const edge of result.graph.edges.filter(e=>e.from===node.id))
+                add("div","→ "+(edge.label||"далі")+" → "+edge.to,row);
             }
+          }else add("p","Граф ще не збережено. Відкрийте конструктор цієї кампанії.");
+          if(result.legacy_funnels?.length){
+            const archive=add("details","");
+            add("summary","Застарілі лінійні копії (не сценарій кампанії)",archive);
+            for(const item of result.legacy_funnels)add("p","#"+item.funnel_id+" · "+item.status,archive);
           }
-          for(const step of funnel.steps||[]){
-            const row=document.createElement("div");
-            row.style.cssText="padding:10px;margin-top:8px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;white-space:pre-wrap";
-            row.textContent=step.step_order+". "+step.step_name+
-              " ["+step.step_type+"]\n"+
-              (step.config?.text||("Пауза "+(step.config?.delay_seconds||0)+" секунд"));
-            generatedFunnelView.append(row);
+          if(result.editorial_publication_tasks?.length){
+            const editorial=add("details","");
+            add("summary","Окремий контент-план",editorial);
+            for(const task of result.editorial_publication_tasks)add("p","День "+task.day+" · "+task.text,editorial);
           }
-        }catch(e){generatedFunnelView.textContent="Не вдалося переглянути: "+e.message;}
-        finally{viewFunnel.disabled=false;}
-      });
-      generateFunnel.addEventListener("click",async()=>{
-        const chosen=getSelected();
-        if(!chosen)return;
-        const hours=Number(delayHours.value);
-        const minutes=Number(delayMinutes.value);
-        if(!Number.isInteger(hours)||hours<0||hours>720||
-           !Number.isInteger(minutes)||minutes<0||minutes>=60||
-           hours*3600+minutes*60>30*86400){
-          note.textContent="Вкажіть паузу до 30 днів.";return;
-        }
-        generateFunnel.disabled=true;
-        try{
-          const result=await jsonPost(campaignBase()+"/generate-funnel",{
-            channel:executionChannel.value,delay_seconds:hours*3600+minutes*60
-          });
-          note.textContent="✓ Окрема воронка #"+result.funnel_id+
-            " · кроків: "+result.steps+" · канал: "+result.channel+
-            ". Воронку сформовано. Одержувачів ще не додано; повідомлень не відправлено.";
-        }catch(e){note.textContent="Не вдалося сформувати воронку: "+e.message;}
-        finally{generateFunnel.disabled=false;}
-      });
-      stageFunnel.addEventListener("click",async()=>{
-        const chosen=getSelected();
-        if(!chosen)return;
-        let ids=[];
-        if(target.value==="single"&&person.value)ids=[person.value];
-        else if(target.value==="multiple")ids=multiActive().map(c=>c.value);
-        else{
-          note.textContent="Вибери конкретний контакт або декілька контактів із галочками. Автоматичний вибір усієї бази вимкнено.";
-          return;
-        }
-        if(!ids.length){note.textContent="Не обрано жодного контакту.";return;}
-        if(!window.confirm("Передати на погодження кампанію «"+chosen.title+
-          "» для "+ids.length+" вибраних контактів через "+
-          executionChannel.value+"? Розсилка почнеться лише після твого підтвердження в Telegram і перевірки доступності доставки."))return;
-        stageFunnel.disabled=true;
-        try{
-          const response=await fetch(campaignBase(),{credentials:"same-origin",
-            headers:{"X-CRM-Local-Session":"1"},cache:"no-store"});
-          if(!response.ok)throw Error("Campaign HTTP "+response.status);
-          const detail=await response.json();
-          const result=await jsonPost(campaignBase()+"/stage-funnel",{
-            channel:executionChannel.value,contact_ids:ids,
-            expected_updated_at:detail.updated_at,confirm:true
-          });
-          note.textContent="✓ Запуск #"+result.run_id+
-            " створено для "+result.recipients+" контактів. Статус: "+result.status+
-            ". Підтверди кампанію в Telegram. Клієнтам поки нічого не відправлено.";
-        }catch(e){note.textContent="Запуск не створено: "+e.message;}
-        finally{stageFunnel.disabled=false;}
+          add("p","Запуск і реальна відправка заблоковані до інтеграції графового виконання.");
+        }catch(e){if(version===requestVersion)generatedFunnelView.textContent="Помилка завантаження графа: "+e.message;}
+      };
+      campaignSelect.addEventListener("change",refreshGraph);
+      const refreshButton=document.createElement("button");
+      refreshButton.type="button";refreshButton.className="btn";refreshButton.textContent="Оновити збережений граф";
+      refreshButton.onclick=refreshGraph;
+      document.addEventListener("crm-scenario-graph-saved",e=>{
+        if(generatedFunnelView.isConnected&&String(e.detail?.campaignId)===String(getSelected()?.id))void refreshGraph();
       });
       if(data.items.length){
-        chooser.append("Кампанія:",campaignSelect,"Кому:",target,person,addMulti,multiPanel,"Канал:",executionChannel,delayLabel,delayMinutesLabel,quickThreeMinutes,generateFunnel,viewFunnel,stageFunnel,generatedFunnelView,preview,prepare,simulate);
+        chooser.append("Кампанія:",campaignSelect,"Кому:",target,person,addMulti,multiPanel,openGraph,refreshButton,generatedFunnelView,preview);
+        void refreshGraph();
         slot.append(chooser,note,testReportHost);
         if(window.crmCampaignPendingContactId){
           const contactId=window.crmCampaignPendingContactId;
