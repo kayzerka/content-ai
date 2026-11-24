@@ -187,7 +187,30 @@ def register(router, auth, connect):
                 "interest_product_id": item.interest_product_id, "channel": item.channel,
                 "audience_count": count,
             }
-            system = system_instructions(item.scenario)
+            # Campaign strategy is the planning layer for the same adaptive graph
+            # used by the visual editor, sandbox, and authorized runtime.
+            from crm_campaign_funnel_integration_v1 import load_product_knowledge
+            context["product_context"] = load_product_knowledge(db, item.product_id)
+            context["conversation_model"] = {
+                "mode": "adaptive_v1",
+                "node_goals": "clear_stage_objectives_not_fixed_responses",
+                "branches": "based_on_verified_client_intent",
+                "knowledge": "product_catalog_plus_approved_knowledge",
+                "conversion": "consultation_for_cold_warm_or_verified_direct_purchase_if_hot",
+                "memory": "answer_latest_question_and_do_not_repeat_explained_points",
+                "no_send": True,
+            }
+            system = system_instructions(item.scenario) + (
+                "\nAdditional adaptive conversation strategy requirements: The eight campaign blocks "
+                "are operator-facing strategic planning, not a literal sequence of outbound DMs. "
+                "Describe distinct goals, meaningful customer intents, and relevant next actions "
+                "in each block. Opening copy must be natural for an existing CRM contact, not an "
+                "unfamiliar introduction. Build a discovery-to-consultation progression for cold "
+                "and warm intent; preserve direct purchase for explicit ready-to-buy customers. "
+                "Use product_context as authoritative for product terms and claims; do not invent "
+                "prices, calendar slots or guarantees. The graph editor will turn these strategic "
+                "blocks into an adaptive goal-based dialogue. Return the required original JSON schema."
+            )
             try:
                 from openai import OpenAI
                 response = OpenAI(api_key=key, base_url=(os.getenv("DEEPSEEK_API_BASE") or os.getenv("DEEPSEEK_BASE_URL") or "https://api.deepseek.com"), timeout=90, max_retries=1).chat.completions.create(
