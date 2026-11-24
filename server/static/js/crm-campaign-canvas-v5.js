@@ -385,7 +385,6 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  const previewTask=()=>{const n=nodes.find(x=>x.id==='campaign_0');showTask(n,edges.filter(e=>n&&e.from===n.id));};
  const stop=()=>{run++;clearTimeout(timer);if(controller)controller.abort();choices.replaceChildren();sandboxStatus.textContent='Тест зупинено.';};
  const scenario=select([['interest','Зацікавлений клієнт'],['doubt','Клієнт із сумнівами'],['refusal','Відмова']],'interest',()=>{});
- const replies={interest:['Так, мені цікаво. Розкажіть детальніше.','Як це працює та яка вартість?','Які наступні кроки?','Так, хочу записатися.'],doubt:['Я не знаю, чи це мені підходить.','А як це може допомогти з моїм питанням?','Мені потрібно більше інформації.','Добре, розкажіть про умови.'],refusal:['Дякую, мені не цікаво.']};
  const start=(automatic=false)=>{
   stop();const token=run,cid=panel.dataset.campaignId;
   if(!cid||dirty){testLog.textContent='Спочатку збережіть граф кампанії.';return;}
@@ -393,7 +392,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
   const fingerprint=JSON.stringify({nodes,edges});
   const byId=new Map(snapshot.nodes.map(n=>[n.id,n]));
   const cap=Math.max(0,Math.min(180,Number(testSeconds.value)||0));
-  const history=[];const visited=new Set();let steps=0,replyIndex=0;const script=replies[scenario.value]||replies.interest;chat.replaceChildren();sandboxStatus.textContent='Тест розпочато.';
+  const history=[];const visited=new Set();let steps=0,replyIndex=0;let conversationState={};const persona=scenario.value;const seenReplies=new Set();chat.replaceChildren();sandboxStatus.textContent='Тест розпочато.';
   const active=()=>token===run&&panel.isConnected&&panel.dataset.campaignId===cid&&!dirty&&JSON.stringify({nodes,edges})===fingerprint;
   testLog.textContent='AI Sandbox. Жодних реальних відправлень.\n';
   const log=t=>testLog.textContent+=t+'\n';
@@ -415,10 +414,11 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
      const message=input.value.trim();sandboxStatus.textContent='AI аналізує відповідь та готує повідомлення…';
      controller=new AbortController();
      try{
-      const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid)+'/adaptive-sandbox',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CRM-Local-Session':'1'},signal:controller.signal,body:JSON.stringify({node_id:id,message,history,task:additionalTask.value})});
+      const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid)+'/adaptive-sandbox',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CRM-Local-Session':'1'},signal:controller.signal,body:JSON.stringify({node_id:id,message,history,conversation_state:conversationState,task:additionalTask.value})});
       if(!response.ok)throw Error('HTTP '+response.status);
       const result=await response.json();if(!active())return;
       if(result.sandbox!==true||result.outbound!==false)throw Error('Invalid sandbox response');
+      conversationState=result.conversation_state||conversationState;
       additionalTask.value='';
       bubble('client',message);remember('client',message);
       log('AI: '+result.intent+' · '+Math.round(result.confidence*100)+'% · '+result.action+'\n'+result.summary);
@@ -429,7 +429,8 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
      }catch(e){if(active()){sandboxStatus.textContent='Помилка AI: '+e.message;log('Помилка AI: '+e.message);send.disabled=false;input.disabled=false;}}
     });
     choices.append(input,send);
-    if(automatic){if(replyIndex>=12){sandboxStatus.textContent='Автотест: ліміт відповідей; потрібна перевірка циклу.';choices.replaceChildren();return;}input.value=script[Math.min(replyIndex++,script.length-1)];timer=setTimeout(()=>{if(active())send.click();},250);return;}
+    if(automatic){if(replyIndex++>=12){sandboxStatus.textContent='Автотест: ліміт відповідей; потрібна перевірка циклу.';choices.replaceChildren();return;}input.disabled=true;send.disabled=true;sandboxStatus.textContent='AI-клієнт формує відповідь…';controller=new AbortController();
+     void (async()=>{try{const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid)+'/adaptive-sandbox',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CRM-Local-Session':'1'},signal:controller.signal,body:JSON.stringify({node_id:id,message:'Симуляція клієнта',simulate_client:true,persona,history})});if(!response.ok)throw Error('HTTP '+response.status);const result=await response.json();if(!active())return;if(result.sandbox!==true||result.outbound!==false||typeof result.message!=='string'||!result.message.trim())throw Error('Invalid simulated client');const normalized=result.message.trim().toLowerCase().replace(/\s+/g,' ');if(seenReplies.has(normalized))throw Error('Повтор відповіді клієнта — можливий цикл');seenReplies.add(normalized);input.value=result.message;input.disabled=false;send.disabled=false;send.click();}catch(e){if(active()){sandboxStatus.textContent='Автотест зупинено: '+e.message;log(sandboxStatus.textContent);choices.replaceChildren();}}})();return;}
     if(n.kind==='wait'&&n.response_timeout_seconds>0){const seconds=Math.min(cap,n.response_timeout_seconds);log('Очікування: '+seconds+' сек');timer=setTimeout(()=>{if(active()){choices.replaceChildren();sandboxStatus.textContent='Час очікування вичерпано.';log('Час вичерпано. Тест зупинено.');}},seconds*1000);}
     return;
    }
@@ -439,11 +440,11 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
     if(n.kind==='message'||n.kind==='question'){
      sandboxStatus.textContent='AI формує повідомлення спеціаліста…';controller=new AbortController();
      try{
-      const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid)+'/adaptive-sandbox',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CRM-Local-Session':'1'},signal:controller.signal,body:JSON.stringify({node_id:id,message:'Сформуй клієнтське повідомлення для поточного блока.',render_node:true,history,task:additionalTask.value})});
+      const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid)+'/adaptive-sandbox',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CRM-Local-Session':'1'},signal:controller.signal,body:JSON.stringify({node_id:id,message:'Сформуй клієнтське повідомлення для поточного блока.',render_node:true,history,conversation_state:conversationState,task:additionalTask.value})});
       if(!response.ok)throw Error('HTTP '+response.status);
       const result=await response.json();if(!active())return;
-      if(result.sandbox!==true||result.outbound!==false||typeof result.response_draft!=='string'||!result.response_draft.trim())throw Error('Invalid sandbox message');
-      bubble('assistant',result.response_draft);remember('assistant',result.response_draft);
+      if(result.sandbox!==true||result.outbound!==false||typeof result.response_draft!=='string')throw Error('Invalid sandbox message');
+      conversationState=result.conversation_state||conversationState;if(result.response_draft.trim()){bubble('assistant',result.response_draft);remember('assistant',result.response_draft);}
      }catch(e){if(active()){sandboxStatus.textContent='Помилка генерації повідомлення: '+e.message;log(sandboxStatus.textContent);}return;}
     }
     visit(links[0].to);
