@@ -102,6 +102,8 @@ class GeneratedCampaignTests(unittest.TestCase):
         self.assertFalse(result["outbound_to_customers"])
         self.assertEqual(captured[0]["audience"], ["123456"])
         self.assertEqual(captured[0]["channel"], "telegram")
+        self.assertEqual(captured[0]["source"], "generated_campaign_v1")
+        self.assertEqual(captured[0]["generated_campaign_id"], "campaign1")
         self.assertEqual(funnel_core.get_funnel(built["funnel_id"])["status"], "active")
         contact = funnel_core.get_contact_by_external(built["funnel_id"], "telegram", "123456")
         self.assertIsNotNone(contact)
