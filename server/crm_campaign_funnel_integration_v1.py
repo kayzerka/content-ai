@@ -380,6 +380,19 @@ def _sandbox_booking(db, campaign, body, result, *, live_contact_id=None, live_r
         return result
     if phase in ("confirmed", "awaiting_owner_approval"):
         state["booking"] = previous
+        if phase == "awaiting_owner_approval":
+            booking_id = str(previous.get("booking_id") or "")
+            if booking_id:
+                # Reflect an actual authorized owner confirmation, not a model
+                # claim. No second Google write occurs during this read.
+                existing = db.execute(
+                    "SELECT status,google_event_id FROM crm_consultation_bookings WHERE booking_id=?",
+                    (booking_id,)
+                ).fetchone()
+                if existing and existing[0] == "confirmed" and existing[1]:
+                    state["booking"] = {**previous, "phase":"confirmed",
+                                        "google_event_id":existing[1]}
+                    return reply("Зустріч підтверджена в моєму календарі. Буду рада нашій зустрічі 🫶", state["booking"])
         return result
     if intent == "decline":
         state.pop("booking", None)
