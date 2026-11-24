@@ -362,6 +362,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
    testBox.style.setProperty('display',testBox.hidden?'none':'block','important');
    jumpTest.textContent=testBox.hidden?'▶ Тестувати воронку':'▼ Закрити AI Sandbox';
    if(testBox.hidden){stop();return;}
+   previewTask();
    testBox.scrollIntoView({behavior:'auto',block:'nearest'});
    additionalTask.focus({preventScroll:true});
  });
@@ -373,6 +374,12 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  const testLog=$('div');testLog.style.cssText='white-space:pre-wrap;font-size:13px';
  const choices=$('div');let run=0,timer=null,controller=null;
  const additionalTask=$('textarea');additionalTask.placeholder='Необов’язково: відпрацюй заперечення, з’ясуй потребу клієнта…';
+ const currentTask=style($('div'),'background:#fff;border:1px solid #93c5fd;border-radius:8px;padding:10px;white-space:pre-wrap;margin:8px 0');
+ const showTask=(n,links)=>{
+  const goals={message:'Надіслати повідомлення за сценарієм кампанії.',question:'Поставити запитання клієнту за сценарієм.',wait:'Дочекатися відповіді, зрозуміти намір клієнта та визначити доречну реакцію.',branch:'Проаналізувати відповідь, опрацювати заперечення за потреби та обрати відповідну гілку.',end:'Завершити діалог.'};
+  currentTask.textContent=n?('Поточна задача · '+n.id+'\n'+(n.goal||n.ai_goal||goals[n.kind]||'Виконати крок графа.')+'\nЗміст блока: '+(n.text||'—')+(links.length?'\nДоступні переходи: '+links.map(e=>(e.label||'далі')+' → '+e.to).join('; '):'')):'Поточна задача: відкрийте кампанію та почніть тест.';
+ };
+ const previewTask=()=>{const n=nodes.find(x=>x.id==='campaign_0');showTask(n,edges.filter(e=>n&&e.from===n.id));};
  const stop=()=>{run++;clearTimeout(timer);if(controller)controller.abort();choices.replaceChildren();};
  const start=()=>{
   stop();const token=run,cid=panel.dataset.campaignId;
@@ -392,6 +399,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
    if(!n||++steps>100){log('Зупинено: відсутній блок або ліміт переходів.');return;}
    chosen=id;draw();log('Вузол: '+id+' · '+n.kind);
    const links=snapshot.edges.filter(e=>e.from===id);
+   showTask(n,links);
    if(n.kind==='end'){log('Тест завершено.');return;}
    if(n.kind==='wait'||n.kind==='branch'){
     const input=$('textarea');input.placeholder='Довільна відповідь клієнта';
@@ -405,6 +413,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
       if(!response.ok)throw Error('HTTP '+response.status);
       const result=await response.json();if(!active())return;
       if(result.sandbox!==true||result.outbound!==false)throw Error('Invalid sandbox response');
+      additionalTask.value='';
       remember('client',message);
       log('AI: '+result.intent+' · '+Math.round(result.confidence*100)+'% · '+result.action+'\n'+result.summary);
       if(result.response_draft){log('Спеціаліст (AI): '+result.response_draft);remember('assistant',result.response_draft);}
@@ -425,7 +434,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  };
  testBox.id='crm-campaign-test-panel-v1';
  testBox.style.cssText+='background:#eff6ff;border:2px solid #2563eb;scroll-margin-top:20px';
- testBox.append($('h4','AI Sandbox — тестування воронки без розсилки'),$('p','Авторський стиль підключається автоматично. AI визначає задачу за графом кампанії.'),field('Додаткова задача для AI (необов’язково)',additionalTask),field('Максимальна тестова пауза, секунд (180 = 3 хв)',testSeconds),btn('▶ Почати тест',start),btn('■ Зупинити тест',()=>{stop();testLog.textContent+='\nТест зупинено.'}),choices,testLog);testBox.hidden=true;testBox.style.setProperty('display','none','important');timingQuick.after(testBox);
+ testBox.append($('h4','AI Sandbox — тестування воронки без розсилки'),$('p','Авторський стиль підключається автоматично. AI визначає задачу за графом кампанії.'),currentTask,field('Додаткова задача для поточного AI-кроку (необов’язково)',additionalTask),field('Максимальна тестова пауза, секунд (180 = 3 хв)',testSeconds),btn('▶ Почати тест',start),btn('■ Зупинити тест',()=>{stop();testLog.textContent+='\nТест зупинено.'}),choices,testLog);testBox.hidden=true;testBox.style.setProperty('display','none','important');timingQuick.after(testBox);
 
  const linkTools=style($('div'),'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0');connectTo=select([], '',()=>{});edgeLabel=select([['далі','далі'],['A','A / позитивна'],['B','B / негативна'],['інше','інше / невідомо'],['відповідь','відповідь']], 'далі',()=>{});
  const refreshLink=()=>{connectTo.replaceChildren();nodes.forEach(n=>{const o=$('option',n.id+' · '+n.kind);o.value=n.id;connectTo.append(o)})};
