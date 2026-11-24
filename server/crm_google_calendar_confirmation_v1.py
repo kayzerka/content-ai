@@ -9,7 +9,7 @@ import hashlib
 import sqlite3
 from datetime import datetime, timezone
 
-from crm_consultation_booking_v1 import BookingError, _utc, google_freebusy_adapter, normalize_slot
+from crm_consultation_booking_v1 import ALLOWED_KINDS, BookingError, _utc, google_freebusy_adapter, normalize_slot
 
 
 def event_id_for_booking(booking_id: str) -> str:
@@ -89,7 +89,7 @@ def _notify_confirmed(connection, booking_id, contact_id, kind, start_utc, end_u
                         break
         message = ("📅 Нова консультація" + (" [TEST]" if test else "") +
                    "\nКлієнт: " + ("AI Sandbox" if test else (name or str(contact_id))) +
-                   "\nТип: " + ("БВ — 20 хв" if kind == "bv_training_intro" else "Консультація — 60 хв") +
+                   "\nТип: " + ("БВ — 20 хв" if kind == "bv_training_intro" else ("Консультація — " + str(ALLOWED_KINDS[kind]) + " хв")) +
                    "\nДата і час: " + start.strftime("%d.%m.%Y о %H:%M") +
                    " (Німеччина)\n✅ Google Calendar підтверджено")
         message += "\nЗакінчення: " + end.strftime("%H:%M") + "\nID бронювання: " + str(booking_id)
@@ -179,7 +179,7 @@ def confirm_google_booking(
                 raise BookingError("calendar_busy_or_unverified")
 
             title = ("Консультація БВ — 20 хв" if kind == "bv_training_intro"
-                     else "Консультація — 60 хв")
+                     else ("Консультація — " + str(ALLOWED_KINDS[kind]) + " хв"))
             if booking_id.startswith("sandbox-") and contact_id == "sandbox":
                 title = "[TEST] " + title
             payload = {
