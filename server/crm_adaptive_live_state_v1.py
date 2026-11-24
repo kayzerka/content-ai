@@ -34,6 +34,7 @@ def claim(c, run_id, recipient, inbound_id):
 
 def draft(c, crm_db, campaign_id, run_id, recipient, inbound_id, message):
     from crm_campaign_funnel_integration_v1 import AdaptiveSandboxInput, adaptive_live_draft
+    authorize_turn(run_id, recipient, campaign_id)
     session = claim(c, run_id, recipient, inbound_id)
     if session is None:
         return None
@@ -104,3 +105,33 @@ def open_session(c, run_id, recipient, node_id, opening_text):
     with c:
         return bool(c.execute("INSERT OR IGNORE INTO sessions(run_id,recipient,node_id,history) VALUES(?,?,?,?)",
             (run_id,recipient,node_id,json.dumps([{"role":"assistant","text":opening_text}],ensure_ascii=False))).rowcount)
+
+
+def authorize_turn(run_id, recipient, campaign_id):
+    """Recheck live authorization for every turn; never trust session alone."""
+    import os
+    import funnel_core as funnel
+    from crm_outbox_telegram_bridge_v1 import _run_db
+    from crm_campaign_run_approval_v1 import get_run, is_authorized
+    from crm_instagram_outbox_v1 import _eligible
+    from crm_campaign_autorun_v1 import _blocked, _explicit_consent
+    if os.getenv("CRM_ADAPTIVE_INSTAGRAM_ENABLED") != "1":
+        raise PermissionError("adaptive_live_disabled")
+    with _run_db() as approvals:
+        run = get_run(approvals, run_id)
+        if not run or run["status"] != "approved":
+            raise PermissionError("run_not_approved")
+        snap = run["snapshot"]
+        if (snap.get("channel") != "instagram" or snap.get("audience") != [recipient]
+                or str(snap.get("generated_campaign_id")) != str(campaign_id)
+                or not is_authorized(approvals, run_id, snap, recipient)
+                or not _eligible(recipient)):
+            raise PermissionError("recipient_or_campaign_not_authorized")
+    fid = int(run["campaign_id"])
+    active = funnel.get_funnel(fid)
+    contact = funnel.get_contact_by_external(fid, "instagram", recipient)
+    if not active or active.get("status") != "active" or not contact or _blocked(contact) or not _explicit_consent(contact):
+        raise PermissionError("funnel_or_contact_not_eligible")
+    if funnel.jload(contact.get("state_json")).get("instagram_send_window_verified") is not True:
+        raise PermissionError("instagram_window_unverified")
+    return run
