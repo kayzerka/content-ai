@@ -739,7 +739,7 @@ def process_telegram_callbacks_once():
             continue
 
         # CRM_OUTBOX_TELEGRAM_CALLBACK_BRIDGE_V1
-        if isinstance(data_str, str) and data_str.startswith("crmout:"):
+        if isinstance(data_str, str) and data_str.startswith(("crmout:", "crmrun:")):
             try:
                 from crm_outbox_telegram_bridge_v1 import handle_crm_outbox_callback
                 reply = handle_crm_outbox_callback(cb)
