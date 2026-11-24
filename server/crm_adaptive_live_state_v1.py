@@ -34,7 +34,13 @@ def claim(c, run_id, recipient, inbound_id):
 
 def draft(c, crm_db, campaign_id, run_id, recipient, inbound_id, message):
     from crm_campaign_funnel_integration_v1 import AdaptiveSandboxInput, adaptive_live_draft
-    authorize_turn(run_id, recipient, campaign_id)
+    run = authorize_turn(run_id, recipient, campaign_id)
+    from crm_campaign_funnel_integration_v1 import _saved_canvas_graph
+    import hashlib
+    graph = _saved_canvas_graph(crm_db, campaign_id)
+    digest = hashlib.sha256(json.dumps(graph, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    if run["snapshot"].get("graph_hash") != digest:
+        raise PermissionError("approved_graph_changed")
     session = claim(c, run_id, recipient, inbound_id)
     if session is None:
         return None
@@ -90,7 +96,7 @@ def open_session(c, run_id, recipient, node_id, opening_text):
         if not run or run["status"] != "approved":
             raise PermissionError("run_not_approved")
         snap = run["snapshot"]
-        if snap.get("channel") != "instagram" or snap.get("audience") != [recipient]:
+        if snap.get("execution_mode") != "adaptive_v1" or snap.get("opening_next_node") != node_id or snap.get("channel") != "instagram" or snap.get("audience") != [recipient]:
             raise PermissionError("single_instagram_recipient_required")
         if not is_authorized(approvals, run_id, snap, recipient) or not _eligible(recipient):
             raise PermissionError("recipient_not_authorized")
@@ -122,7 +128,7 @@ def authorize_turn(run_id, recipient, campaign_id):
         if not run or run["status"] != "approved":
             raise PermissionError("run_not_approved")
         snap = run["snapshot"]
-        if (snap.get("channel") != "instagram" or snap.get("audience") != [recipient]
+        if (snap.get("execution_mode") != "adaptive_v1" or snap.get("channel") != "instagram" or snap.get("audience") != [recipient]
                 or str(snap.get("generated_campaign_id")) != str(campaign_id)
                 or not is_authorized(approvals, run_id, snap, recipient)
                 or not _eligible(recipient)):
