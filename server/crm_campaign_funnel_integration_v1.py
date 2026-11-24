@@ -254,7 +254,6 @@ def register(router, auth, connect):
 
         Read-only: never enroll, dispatch, activate, or rewrite a funnel.
         """
-        import hashlib
         import funnel_core as funnel
         from crm_campaign_graph_engine_v1 import compile_graph, GraphContractError
 
