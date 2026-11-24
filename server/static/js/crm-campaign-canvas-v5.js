@@ -459,7 +459,22 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
           body:JSON.stringify({nodes,edges})
         });
         if(!response.ok)throw Error('HTTP '+response.status+' '+(await response.text()).slice(0,250));
-        dirty=false;notify('Технічну воронку збережено в CRM. Файли вкладень поки не завантажені на сервер.');
+        dirty=false;
+        const selectedChannel=channel&&['instagram','telegram'].includes(channel.value)?channel.value:'instagram';
+        try{
+          const syncResponse=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(campaignId)+'/sync-technical-copy?channel='+encodeURIComponent(selectedChannel),{
+            method:'POST',credentials:'same-origin',headers:{'X-CRM-Local-Session':'1'}
+          });
+          const syncResult=await syncResponse.json().catch(()=>({}));
+          if(!syncResponse.ok){
+            const detail=syncResult.detail||('HTTP '+syncResponse.status);
+            notify('Схему збережено. Автосинхронізація не виконана: '+detail+'. За потреби скористайтеся ручною кнопкою.');
+          }else{
+            notify('Схему збережено. Автоматично оновлено '+syncResult.updated_messages+' повідомлення у paused-воронці #'+syncResult.funnel_id+'. Умовні переходи не виконуються; розсилок немає.');
+          }
+        }catch(syncError){
+          notify('Схему збережено. Автосинхронізація недоступна: '+syncError.message);
+        }
       }catch(err){notify('Помилка збереження: '+err.message)}
       finally{save.disabled=false}
     });
