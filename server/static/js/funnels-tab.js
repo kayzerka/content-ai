@@ -753,8 +753,96 @@
         }catch(e){note.textContent="Прив'язку не збережено: "+e.message;}
         finally{bindFunnel.disabled=false;}
       });
+      // CRM GENERATED FUNNEL V1: no manual binding to unrelated funnels.
+      const executionChannel=document.createElement("select");
+      executionChannel.setAttribute("aria-label","Канал виконання кампанії");
+      for(const channel of ["instagram","telegram"]){
+        const option=document.createElement("option");
+        option.value=channel;option.textContent=channel==="instagram"?"Instagram":"Telegram";
+        executionChannel.append(option);
+      }
+      const delayLabel=document.createElement("label");
+      delayLabel.textContent="Пауза між повідомленнями, годин: ";
+      const delayHours=document.createElement("input");
+      delayHours.type="number";delayHours.min="0";delayHours.max="720";
+      delayHours.step="1";delayHours.value="24";delayHours.style.maxWidth="90px";
+      delayLabel.append(delayHours);
+      const generateFunnel=document.createElement("button");
+      generateFunnel.type="button";generateFunnel.className="btn";
+      generateFunnel.textContent="⚙️ Сформувати воронку";
+      const stageFunnel=document.createElement("button");
+      stageFunnel.type="button";stageFunnel.className="btn";
+      stageFunnel.textContent="🚀 Запустити для вибраних контактів";
+      const refreshAllowedChannel=()=>{
+        const chosen=getSelected();
+        if(!chosen)return;
+        const allowed=chosen.channel||"all";
+        for(const option of executionChannel.options){
+          option.disabled=allowed!=="all"&&option.value!==allowed;
+        }
+        if(allowed!=="all")executionChannel.value=allowed;
+      };
+      campaignSelect.addEventListener("change",refreshAllowedChannel);
+      refreshAllowedChannel();
+      const campaignBase=()=>"/api/crm/marketing-wizard/v3/drafts/"+
+        encodeURIComponent(getSelected()?.id||"");
+      const writeHeaders={"X-CRM-Local-Session":"1","Content-Type":"application/json"};
+      const jsonPost=async(url,payload)=>{
+        const response=await fetch(url,{method:"POST",credentials:"same-origin",
+          headers:writeHeaders,body:JSON.stringify(payload)});
+        if(!response.ok)throw Error("HTTP "+response.status+" "+(await response.text()).slice(0,220));
+        return response.json();
+      };
+      generateFunnel.addEventListener("click",async()=>{
+        const chosen=getSelected();
+        if(!chosen)return;
+        const hours=Number(delayHours.value);
+        if(!Number.isInteger(hours)||hours<0||hours>720){
+          note.textContent="Вкажіть паузу від 0 до 720 годин.";return;
+        }
+        generateFunnel.disabled=true;
+        try{
+          const result=await jsonPost(campaignBase()+"/generate-funnel",{
+            channel:executionChannel.value,delay_seconds:hours*3600
+          });
+          note.textContent="✓ Окрема воронка #"+result.funnel_id+
+            " · кроків: "+result.steps+" · канал: "+result.channel+
+            ". Воронку сформовано. Одержувачів ще не додано; повідомлень не відправлено.";
+        }catch(e){note.textContent="Не вдалося сформувати воронку: "+e.message;}
+        finally{generateFunnel.disabled=false;}
+      });
+      stageFunnel.addEventListener("click",async()=>{
+        const chosen=getSelected();
+        if(!chosen)return;
+        let ids=[];
+        if(target.value==="single"&&person.value)ids=[person.value];
+        else if(target.value==="multiple")ids=multiActive().map(c=>c.value);
+        else{
+          note.textContent="Вибери конкретний контакт або декілька контактів із галочками. Автоматичний вибір усієї бази вимкнено.";
+          return;
+        }
+        if(!ids.length){note.textContent="Не обрано жодного контакту.";return;}
+        if(!window.confirm("Передати на погодження кампанію «"+chosen.title+
+          "» для "+ids.length+" вибраних контактів через "+
+          executionChannel.value+"? Розсилка почнеться лише після твого підтвердження в Telegram і перевірки доступності доставки."))return;
+        stageFunnel.disabled=true;
+        try{
+          const response=await fetch(campaignBase(),{credentials:"same-origin",
+            headers:{"X-CRM-Local-Session":"1"},cache:"no-store"});
+          if(!response.ok)throw Error("Campaign HTTP "+response.status);
+          const detail=await response.json();
+          const result=await jsonPost(campaignBase()+"/stage-funnel",{
+            channel:executionChannel.value,contact_ids:ids,
+            expected_updated_at:detail.updated_at,confirm:true
+          });
+          note.textContent="✓ Запуск #"+result.run_id+
+            " створено для "+result.recipients+" контактів. Статус: "+result.status+
+            ". Підтверди кампанію в Telegram. Клієнтам поки нічого не відправлено.";
+        }catch(e){note.textContent="Запуск не створено: "+e.message;}
+        finally{stageFunnel.disabled=false;}
+      });
       if(data.items.length){
-        chooser.append("Кампанія:",campaignSelect,"Кому:",target,person,addMulti,multiPanel,preview,launchCheck,funnelIdInput,funnelCheck,bindFunnel,prepare,simulate);
+        chooser.append("Кампанія:",campaignSelect,"Кому:",target,person,addMulti,multiPanel,"Канал:",executionChannel,delayLabel,generateFunnel,stageFunnel,preview,launchCheck,prepare,simulate);
         slot.append(chooser,note,testReportHost);
         if(window.crmCampaignPendingContactId){
           const contactId=window.crmCampaignPendingContactId;
