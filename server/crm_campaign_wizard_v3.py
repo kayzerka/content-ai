@@ -367,8 +367,18 @@ def register(router, auth, connect):
             raise HTTPException(422, "invalid_node_ids")
         if any(str(e.get("from","")) not in ids or str(e.get("to","")) not in ids for e in payload.edges):
             raise HTTPException(422, "invalid_edge_reference")
+        # Persist only graphs that satisfy the SAME adaptive interpreter
+        # contract used by Sandbox and live draft generation.
+        from crm_campaign_graph_engine_v1 import compile_graph, GraphContractError
         graph={"nodes":payload.nodes,"edges":payload.edges,
-               "execution_enabled":False,"media_files_embedded":False}
+               "execution_enabled":False,"media_files_embedded":False,
+               "conversation_mode":"adaptive_v1"}
+        try:
+            compiled=compile_graph(graph)
+            if not any(node["kind"]=="end" for node in compiled["nodes"].values()):
+                raise GraphContractError("terminal_required")
+        except GraphContractError as exc:
+            raise HTTPException(422, "adaptive_graph_invalid:"+str(exc)) from exc
         db=connect()
         try:
             load(db,cid)
@@ -382,7 +392,9 @@ def register(router, auth, connect):
                     graph_json=excluded.graph_json,updated_at=excluded.updated_at""",
                     (cid,json.dumps(graph,ensure_ascii=False),datetime.now(timezone.utc).isoformat()))
             return {"campaign_id":cid,"saved":True,"execution_enabled":False,
-                    "media_files_embedded":False}
+                    "media_files_embedded":False,"conversation_mode":"adaptive_v1",
+                    "node_count":len(compiled["nodes"]),
+                    "edge_count":sum(len(x) for x in compiled["outgoing"].values())}
         finally:
             db.close()
 
