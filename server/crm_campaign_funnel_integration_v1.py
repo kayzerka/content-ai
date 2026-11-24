@@ -1269,7 +1269,7 @@ def register(router, auth, connect):
                 if not warm_adaptive and not _explicit_consent(contact):
                     raise HTTPException(409, "instagram_consent_not_verified_for_funnel")
                 state = funnel.jload(contact.get("state_json"))
-                if state.get("instagram_send_window_verified") is not True:
+                if not warm_adaptive and state.get("instagram_send_window_verified") is not True:
                     raise HTTPException(409, "instagram_message_window_not_verified")
             else:
                 # CRM has an explicit bot binding; attach it to this isolated
