@@ -343,8 +343,9 @@ def register(router, auth, connect):
             staged = stage_campaign_and_notify(run_id, snapshot)
         except (ValueError, PermissionError) as exc:
             raise HTTPException(409, str(exc)) from exc
-        # The runner independently requires Telegram approval, consent and
-        # CRM_CAMPAIGN_AUTORUN_ENABLED=1. No customer send occurs on staging.
+        # Approval is still pending: the runner only executes approved runs.
+        # The funnel can now be paused by the operator to halt later cycles.
+        funnel.update_funnel(fid, {"status": "active"})
         return {"campaign_id": cid, "funnel_id": fid, "run_id": run_id,
                 "status": staged["status"], "operator_notified": staged.get("notified", False),
                 "recipients": len(recipients), "outbound_to_customers": False}
