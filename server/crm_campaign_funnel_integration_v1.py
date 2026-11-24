@@ -267,6 +267,22 @@ def register(router, auth, connect):
             candidate = str(campaign["blocks"][4].get("text") or "").strip()
             if _is_publication_plan(candidate):
                 editorial_plan = candidate
+        # A saved visual graph is authoritative for the campaign editor.
+        # Never represent a branched/waiting graph as a runnable 3-step
+        # linear funnel. The legacy projection is not graph execution.
+        if saved_graph is not None:
+            try:
+                from crm_campaign_graph_engine_v1 import compile_graph, GraphContractError
+                compiled = compile_graph(saved_graph)
+            except (GraphContractError, ValueError, TypeError) as exc:
+                raise HTTPException(422, "invalid_saved_canvas_graph: " + str(exc)) from exc
+            if any(node["kind"] in ("wait", "branch")
+                   for node in compiled["nodes"].values()) or saved_graph.get("edges"):
+                raise HTTPException(
+                    409,
+                    "visual_graph_is_not_linear_funnel: use graph sessions; "
+                    "legacy 3-step funnel generation is disabled"
+                )
         steps = _step_configs(messages, body.channel, body.delay_seconds, cid)
         funnel.init_funnel_db()
         conn = funnel.db()
