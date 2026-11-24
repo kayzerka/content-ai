@@ -301,8 +301,15 @@ const renderDraft=(d)=>{
  const saveFeedback=E('p');
  saveFeedback.setAttribute('role','status');
  saveFeedback.style.cssText='font-weight:600;margin:8px 0;color:#334155';
+ let saveTimer, saving=false, revision=0, persisted=0;
+ const indicator=E('p','Автозбереження увімкнено');
+ indicator.style.cssText='position:sticky;top:0;z-index:5;background:#fff;padding:8px;font-weight:600';
+ dashboard.prepend(indicator);
+ const schedule=()=>{revision++;indicator.textContent='Незбережені зміни…';clearTimeout(saveTimer);saveTimer=setTimeout(()=>save.click(),1000);};
  const save=btn('💾 Зберегти редакцію',async()=>{
-  if(working)return;busy(true);save.disabled=true;
+  if(saving||!indicator.isConnected||current?.id!==d.id)return;
+  clearTimeout(saveTimer);saving=true;const savingRevision=revision;save.disabled=true;
+  indicator.textContent='Збереження…';
   saveFeedback.textContent='Зберігаємо налаштування в CRM…';
   try{
    const requestedAudience=audiencePicker.value;
@@ -320,19 +327,21 @@ const renderDraft=(d)=>{
    if(verified.channel!==requestedChannel)throw Error("channel_not_persisted");
    if(verified.audience!==requestedAudience)throw Error('audience_not_persisted_reload_required');
    if(fields)fields.audience.value=verified.audience;
-   renderDraft(verified);
+   current=verified;persisted=savingRevision;
    const message='✓ Редакцію збережено. Поточна аудиторія: '+verified.audience+' · Канал: '+verified.channel+'.';
    say(message);
    const liveFeedback=dashboard.querySelector('[data-campaign-save-feedback="1"]');
    if(liveFeedback)liveFeedback.textContent=message;
-   await refresh();
-   if(typeof window.crmCampaignRegistryV3Refresh==='function')window.crmCampaignRegistryV3Refresh();
+   indicator.textContent=revision===persisted?'✓ Усі зміни збережено':'Незбережені зміни…';
   }catch(e){
    const message='Помилка збереження: '+e.message;
    saveFeedback.textContent=message;
+   indicator.textContent=message;
    say(message);
-  }finally{busy(false);save.disabled=false}
+  }finally{saving=false;save.disabled=false;if(revision>savingRevision){clearTimeout(saveTimer);saveTimer=setTimeout(()=>save.click(),1000);}}
  });
+ for(const el of [audiencePicker,channelPicker,...blocks.flatMap(x=>[x.name,x.text])]){el.addEventListener('input',schedule);el.addEventListener('change',schedule);}
+ dashboard.addEventListener('change',e=>{if(e.target===canvasChannelSelect()||e.target===canvasAudienceSelect())schedule();},{signal:(()=>{if(dashboard._autosaveAbort)dashboard._autosaveAbort.abort();dashboard._autosaveAbort=new AbortController();return dashboard._autosaveAbort.signal;})()});
  saveFeedback.dataset.campaignSaveFeedback='1';
  save.dataset.action='1';dashboard.append(save,saveFeedback);
  const remove=btn('🗑️ Видалити кампанію',async()=>{
