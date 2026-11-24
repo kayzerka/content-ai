@@ -435,7 +435,19 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
    }
    if(links.length!==1){log('Помилка: потрібен один наступний блок.');return;}
    const seconds=automatic?0:Math.min(cap,Math.max(0,Number(n.delay_seconds)||0));
-   timer=setTimeout(()=>{if(!active())return;const copy=String(n.text||'').replace(/^\s*Скрипт:\s*/i,'');bubble('assistant',copy);remember('assistant',copy);visit(links[0].to);},seconds*1000);
+   timer=setTimeout(async()=>{if(!active())return;
+    if(n.kind==='message'||n.kind==='question'){
+     sandboxStatus.textContent='AI формує повідомлення спеціаліста…';controller=new AbortController();
+     try{
+      const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid)+'/adaptive-sandbox',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CRM-Local-Session':'1'},signal:controller.signal,body:JSON.stringify({node_id:id,message:'Сформуй клієнтське повідомлення для поточного блока.',render_node:true,history,task:additionalTask.value})});
+      if(!response.ok)throw Error('HTTP '+response.status);
+      const result=await response.json();if(!active())return;
+      if(result.sandbox!==true||result.outbound!==false||typeof result.response_draft!=='string'||!result.response_draft.trim())throw Error('Invalid sandbox message');
+      bubble('assistant',result.response_draft);remember('assistant',result.response_draft);
+     }catch(e){if(active()){sandboxStatus.textContent='Помилка генерації повідомлення: '+e.message;log(sandboxStatus.textContent);}return;}
+    }
+    visit(links[0].to);
+   },seconds*1000);
   };
   visit('campaign_0');
  };
