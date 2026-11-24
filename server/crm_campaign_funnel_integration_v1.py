@@ -337,6 +337,17 @@ def _sandbox_booking(db, campaign, body, result):
         previous = {}
     phase = previous.get("phase")
     intent = state.get("booking_intent")
+    message = body.message.casefold().strip()
+    # Resolve explicit ordinal choices before model classification.
+    if phase == "offered":
+        for index, pattern in enumerate((r"\b(?:перш\w*|перв\w*|1)\b", r"\b(?:друг\w*|втор\w*|2)\b", r"\b(?:трет\w*|3)\b"), 1):
+            if re.search(pattern, message) and not re.search(r"\b(?:не|ні|нет)\b", message):
+                intent = "select"
+                state["slot_index"] = index
+                break
+    elif phase == "selected" and re.fullmatch(r"(?:так[, ]*)?(?:підтверджую(?: зустріч(?: на обрану дату й час)?)?|подтверждаю|так|да)[.! ]*", message):
+        intent = "confirm"
+
     if body.render_node or body.simulate_client:
         return result
     if result.get("action") == "stop":
