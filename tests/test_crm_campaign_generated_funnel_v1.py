@@ -322,6 +322,50 @@ class GeneratedCampaignTests(unittest.TestCase):
         self.assertEqual(persisted["node_id"], "campaign_1")
         self.assertEqual(persisted["revision"], 1)
 
+    def test_scenario_overview_separates_saved_graph_and_legacy_funnel(self):
+        original = self.build(
+            "campaign1", GenerateFunnelInput(channel="instagram", delay_seconds=60)
+        )
+        graph = {
+            "nodes": [
+                {"id": "campaign_0", "kind": "message", "text": "First"},
+                {"id": "campaign_1", "kind": "wait"},
+                {"id": "campaign_2", "kind": "branch"},
+                {"id": "campaign_3", "kind": "message", "text": "Answer"},
+                {"id": "campaign_4", "kind": "end"}
+            ],
+            "edges": [
+                {"from": "campaign_0", "to": "campaign_1", "label": "sent"},
+                {"from": "campaign_1", "to": "campaign_2", "label": "received"},
+                {"from": "campaign_2", "to": "campaign_3", "label": "yes"},
+                {"from": "campaign_2", "to": "campaign_4", "label": "no"},
+                {"from": "campaign_3", "to": "campaign_4", "label": "finish"}
+            ]
+        }
+        db = self.db()
+        db.execute("CREATE TABLE crm_campaign_technical_graph_v3 "
+                   "(campaign_id TEXT PRIMARY KEY, graph_json TEXT, updated_at TEXT)")
+        db.execute("INSERT INTO crm_campaign_technical_graph_v3 VALUES (?,?,?)",
+                   ("campaign1", json.dumps(graph), "2026-11-24"))
+        db.commit()
+        db.close()
+        router = APIRouter()
+        register(router, lambda: None, self.db)
+        overview = next(
+            route.endpoint for route in router.routes
+            if route.path.endswith("/scenario-overview")
+        )
+        data = overview("campaign1")
+        self.assertEqual(data["graph_source"], "saved")
+        self.assertEqual(data["graph_validation"], "valid")
+        self.assertEqual(data["graph"]["node_count"], 5)
+        self.assertEqual(data["graph"]["edge_count"], 5)
+        self.assertEqual(data["legacy_funnels"][0]["funnel_id"], original["funnel_id"])
+        self.assertTrue(data["legacy_funnels"][0]["outdated_for_saved_graph"])
+        self.assertFalse(data["legacy_funnels"][0]["authoritative"])
+        self.assertFalse(data["outbound"])
+        self.assertEqual(funnel_core.get_funnel(original["funnel_id"])["status"], "paused")
+
     def test_instagram_never_manufactures_consent(self):
         self.build("campaign1", GenerateFunnelInput(channel="instagram", delay_seconds=90))
         with patch.dict(os.environ, {"META_OUTBOUND_ALLOWED_RECIPIENTS": "123456"}):
