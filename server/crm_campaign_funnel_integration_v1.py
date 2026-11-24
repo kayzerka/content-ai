@@ -356,6 +356,78 @@ def register(router, auth, connect):
         finally:
             fc.close()
 
+    @router.get("/marketing-wizard/v3/drafts/{cid}/sync-audit",
+                dependencies=[Depends(auth)])
+    def sync_audit(cid: str, channel: str = "instagram"):
+        """Read-only cross-module contract audit. Never stages or dispatches."""
+        import funnel_core as funnel
+        if channel not in ("instagram", "telegram"):
+            raise HTTPException(422, "unsupported_channel")
+        crm_db = connect()
+        try:
+            campaign = _load_campaign(crm_db, cid)
+            _channel(campaign, channel)
+            graph_row = crm_db.execute(
+                "SELECT graph_json,updated_at FROM crm_campaign_technical_graph_v3 WHERE campaign_id=?",
+                (cid,)
+            ).fetchone()
+        finally:
+            crm_db.close()
+        issues = []
+        graph = json.loads(graph_row["graph_json"]) if graph_row else None
+        if not graph:
+            issues.append("technical_graph_not_saved")
+        else:
+            nodes = graph.get("nodes") or []
+            edges = graph.get("edges") or []
+            ids = [str(n.get("id") or "") for n in nodes]
+            if not ids or len(ids) != len(set(ids)) or any(not x for x in ids):
+                issues.append("invalid_node_ids")
+            for edge in edges:
+                if edge.get("from") not in ids or edge.get("to") not in ids:
+                    issues.append("broken_graph_edge")
+                    break
+            if any(n.get("kind") in ("branch", "wait") for n in nodes):
+                issues.append("graph_branch_or_inbound_wait_not_executable")
+            if any(n.get("attachment") for n in nodes):
+                issues.append("graph_attachments_not_embedded")
+        funnel.init_funnel_db()
+        fc = funnel.db()
+        try:
+            mapping = _mapping(fc, cid, channel)
+            fid = int(mapping["funnel_id"]) if mapping else None
+            row = fc.execute("SELECT status,config_json FROM funnels WHERE id=?", (fid,)).fetchone() if fid else None
+            steps = fc.execute(
+                "SELECT step_type,config_json FROM funnel_steps WHERE funnel_id=? ORDER BY step_order", (fid,)
+            ).fetchall() if fid else []
+            if not row:
+                issues.append("generated_funnel_missing")
+            else:
+                if row["status"] != "paused":
+                    issues.append("funnel_not_paused")
+                if fc.execute("SELECT 1 FROM funnel_contacts WHERE funnel_id=? LIMIT 1", (fid,)).fetchone() or fc.execute(
+                    "SELECT 1 FROM funnel_jobs WHERE funnel_id=? LIMIT 1", (fid,)).fetchone():
+                    issues.append("funnel_has_enrolled_contacts_or_jobs")
+                if graph:
+                    by_id = {str(n.get("id")): n for n in graph.get("nodes", [])}
+                    outbound = [json.loads(step["config_json"] or "{}").get("text", "")
+                                for step in steps if step["step_type"] in ("send_message", "send_cta")]
+                    expected = [str(by_id.get(node_id, {}).get("text") or "").strip()
+                                for node_id in ("campaign_0", "campaign_5")]
+                    if len(outbound) != 2 or outbound != expected:
+                        issues.append("canvas_and_executable_copy_differ")
+            return {
+                "campaign_id": cid, "channel": channel, "funnel_id": fid,
+                "graph_saved": bool(graph), "graph_nodes": len(graph.get("nodes", [])) if graph else 0,
+                "graph_edges": len(graph.get("edges", [])) if graph else 0,
+                "executable_steps": len(steps),
+                "fully_executable": not issues,
+                "issues": list(dict.fromkeys(issues)),
+                "read_only": True, "outbound": False,
+            }
+        finally:
+            fc.close()
+
     @router.post("/marketing-wizard/v3/drafts/{cid}/stage-funnel",
                  dependencies=[Depends(auth)])
     def stage_funnel(cid: str, body: StageFunnelInput):
