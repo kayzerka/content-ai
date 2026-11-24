@@ -106,7 +106,12 @@ def settle(c, run_id, recipient, inbound_id, *, accepted, expected_status='draft
         c.execute("UPDATE sessions SET node_id=?,history=?,state=?,status=? WHERE run_id=? AND recipient=?",
             (result.get("next_node_id") or session["node_id"],json.dumps(history[-40:],ensure_ascii=False),json.dumps(result.get("conversation_state",{}),ensure_ascii=False),status,run_id,recipient))
         c.execute("UPDATE turns SET status='settled' WHERE run_id=? AND recipient=? AND inbound_id=?", (run_id,recipient,inbound_id))
-        return True
+    if status in ('stop','handoff'):
+        from crm_outbox_telegram_bridge_v1 import _run_db
+        from crm_campaign_run_approval_v1 import reconcile_adaptive_completion
+        with _run_db() as approvals:
+            reconcile_adaptive_completion(approvals, run_id)
+    return True
 
 
 def open_session(c, run_id, recipient, node_id, opening_text):
