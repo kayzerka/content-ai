@@ -519,7 +519,7 @@
         }
         if(target.value==="single"){
           note.textContent=person.value?
-            "Обрано кампанію «"+selected.title+"» та контакт CRM "+person.selectedOptions[0].textContent+". Запуск вимкнено.":
+            "Обрано кампанію «"+selected.title+"» та контакт CRM "+person.selectedOptions[0].textContent+". Вибір перевірено, повідомлень не надіслано.":
             "Спочатку оберіть контакт CRM.";
           return;
         }
@@ -813,8 +813,33 @@
       document.addEventListener("crm-scenario-graph-saved",e=>{
         if(generatedFunnelView.isConnected&&String(e.detail?.campaignId)===String(getSelected()?.id))void refreshGraph();
       });
+      const launch=document.createElement("button");
+      launch.type="button";launch.className="btn";launch.textContent="🚀 Запустити кампанію";
+      const syncLaunch=()=>{launch.disabled=target.value!=="single"||!person.value||!getSelected();};
+      launch.onclick=async()=>{
+        const chosen=getSelected(),contactId=person.value;
+        if(!chosen||target.value!=="single"||!contactId)return;
+        if(!confirm("Подати на погодження в Telegram кампанію «"+chosen.title+"» для "+person.selectedOptions[0].textContent+"?"))return;
+        launch.disabled=true;
+        try{
+          const base="/api/crm/marketing-wizard/v3/drafts/"+encodeURIComponent(chosen.id);
+          const headers={"X-CRM-Local-Session":"1","Content-Type":"application/json"};
+          const fresh=await fetch(base,{credentials:"same-origin",headers,cache:"no-store"});
+          if(!fresh.ok)throw Error("HTTP "+fresh.status);
+          const draft=await fresh.json();
+          const response=await fetch(base+"/stage-funnel",{method:"POST",credentials:"same-origin",headers,body:JSON.stringify({channel:"instagram",contact_ids:[contactId],expected_updated_at:draft.updated_at,confirm:true})});
+          if(!response.ok)throw Error("HTTP "+response.status+" "+await response.text());
+          const result=await response.json();
+          note.textContent="Запит запуску: "+JSON.stringify(result);
+        }catch(e){note.textContent="Запуск не виконано: "+e.message;}
+        finally{syncLaunch();}
+      };
+      for(const el of [target,person,campaignSelect])el.addEventListener("change",syncLaunch);
+      personSearch.addEventListener("input",syncLaunch);
+      new MutationObserver(syncLaunch).observe(person,{childList:true});
       if(data.items.length){
-        chooser.append("Кампанія:",campaignSelect,"Кому:",target,person,addMulti,multiPanel,openGraph,refreshButton,generatedFunnelView,preview);
+        chooser.append("Кампанія:",campaignSelect,"Кому:",target,person,addMulti,multiPanel,openGraph,refreshButton,generatedFunnelView,preview,launch);
+        syncLaunch();
         void refreshGraph();
         slot.append(chooser,note,testReportHost);
         if(window.crmCampaignPendingContactId){
