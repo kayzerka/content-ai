@@ -205,7 +205,7 @@ def register(router, auth, connect):
         import funnel_core as funnel
         from crm_campaign_autorun_v1 import _telegram_chat, _explicit_consent, _blocked
         from crm_instagram_outbox_v1 import _eligible, _step_text
-        from crm_outbox_telegram_bridge_v1 import stage_campaign_and_notify
+        from crm_outbox_telegram_bridge_v1 import stage_campaign_and_notify, _run_db
         import uuid
 
         if not body.confirm:
@@ -355,6 +355,38 @@ def register(router, auth, connect):
         snapshot = {"campaign_id": str(fid), "channel": body.channel,
                     "audience": recipients, "steps": snapshot_steps}
         run_id = uuid.uuid4().hex
+        # Durable per-funnel recipient reservation prevents two campaigns from
+        # sending the same step concurrently under separate run IDs.
+        with _run_db() as approvals:
+            approvals.execute("BEGIN IMMEDIATE")
+            approvals.execute("""CREATE TABLE IF NOT EXISTS crm_campaign_recipient_reservations_v1(
+                funnel_id INTEGER NOT NULL, recipient_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                PRIMARY KEY(funnel_id,recipient_id)
+            )""")
+            for recipient in recipients:
+                prior = approvals.execute(
+                    "SELECT run_id FROM crm_campaign_recipient_reservations_v1 "
+                    "WHERE funnel_id=? AND recipient_id=?", (fid, recipient)
+                ).fetchone()
+                if prior:
+                    previous = approvals.execute(
+                        "SELECT status FROM crm_campaign_run_approvals_v1 WHERE run_id=?",
+                        (prior[0],)
+                    ).fetchone() if approvals.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' "
+                        "AND name='crm_campaign_run_approvals_v1'"
+                    ).fetchone() else None
+                    if previous and previous[0] in ("pending", "approved", "paused"):
+                        raise HTTPException(409, "recipient_already_reserved_in_campaign_run")
+                    approvals.execute(
+                        "UPDATE crm_campaign_recipient_reservations_v1 SET run_id=? "
+                        "WHERE funnel_id=? AND recipient_id=?",
+                        (run_id, fid, recipient))
+                else:
+                    approvals.execute(
+                        "INSERT INTO crm_campaign_recipient_reservations_v1 VALUES (?,?,?)",
+                        (fid, recipient, run_id))
         try:
             staged = stage_campaign_and_notify(run_id, snapshot)
         except (ValueError, PermissionError) as exc:
