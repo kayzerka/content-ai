@@ -475,6 +475,19 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
         }catch(syncError){
           notify('Схему збережено. Автосинхронізація недоступна: '+syncError.message);
         }
+        try{
+          const auditResponse=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(campaignId)+'/sync-audit?channel='+encodeURIComponent(selectedChannel),{
+            credentials:'same-origin',headers:{'X-CRM-Local-Session':'1'}
+          });
+          if(!auditResponse.ok)throw Error('HTTP '+auditResponse.status);
+          const audit=await auditResponse.json();
+          const auditLine=audit.fully_executable
+            ? 'Перевірка графа та воронки: PASS.'
+            : 'Перевірка графа та воронки: НЕ ГОТОВО ('+(audit.issues||[]).join(', ')+').';
+          notify(status.textContent+' '+auditLine);
+        }catch(auditError){
+          notify(status.textContent+' Перевірка схеми недоступна: '+auditError.message);
+        }
       }catch(err){notify('Помилка збереження: '+err.message)}
       finally{save.disabled=false}
     });
