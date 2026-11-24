@@ -351,7 +351,7 @@ def _sandbox_booking(db, campaign, body, result, *, live_contact_id=None, live_r
     intent = state.get("booking_intent")
     from datetime import date
     now = datetime.now(BERLIN)
-    requested = state.get('preferred_date')
+    requested = state.get('preferred_date') or previous.get('preferred_date') or body.conversation_state.get('preferred_date')
     try:
         preferred = date.fromisoformat(requested) if isinstance(requested, str) else None
     except ValueError:
@@ -359,6 +359,29 @@ def _sandbox_booking(db, campaign, body, result, *, live_contact_id=None, live_r
     if preferred and not 0 <= (preferred-now.date()).days <= 90:
         preferred = None
     message = body.message.casefold().strip()
+    # Preserve booking progress independently of model classification.
+    period = state.get("preferred_period") or previous.get("preferred_period")
+    if re.search(r"вечір|ввечері|увечері", message):
+        period = "evening"
+    elif re.search(r"ранок|вранці", message):
+        period = "morning"
+    elif re.search(r"вдень|день", message):
+        period = "afternoon"
+    if period:
+        state["preferred_period"] = period
+    months = ("січня","лютого","березня","квітня","травня","червня","липня","серпня","вересня","жовтня","листопада","грудня")
+    match = re.search(r"(\d{1,2})\s*(" + "|".join(months) + r")", message)
+    if match:
+        try:
+            preferred = date(now.year, months.index(match[2])+1, int(match[1]))
+            if preferred < now.date():
+                preferred = preferred.replace(year=now.year+1)
+            if (preferred-now.date()).days > 90:
+                preferred = None
+        except ValueError:
+            preferred = None
+    if phase == "awaiting_date" or (body.conversation_state.get("horary_trial_offered") and re.search(r"коли.*зустр|давайте|підходить", message)):
+        intent = "request_slots"
     # Resolve explicit ordinal choices before model classification.
     if phase == "offered":
         for index, pattern in enumerate((r"\b(?:перш\w*|перв\w*|1)\b", r"\b(?:друг\w*|втор\w*|2)\b", r"\b(?:трет\w*|3)\b"), 1):
@@ -371,7 +394,7 @@ def _sandbox_booking(db, campaign, body, result, *, live_contact_id=None, live_r
 
     if body.render_node or body.simulate_client:
         return result
-    if result.get("action") == "stop":
+    if result.get("action") == "stop" and intent != "request_slots":
         return result
     if live_contact_id is not None and os.getenv("CRM_GOOGLE_CALENDAR_RESERVATION_ENABLED") != "1":
         if intent in {"request_slots", "select", "confirm"} or phase in {"awaiting_date", "offered", "selected"}:
@@ -410,6 +433,8 @@ def _sandbox_booking(db, campaign, body, result, *, live_contact_id=None, live_r
         return result
     if phase not in ("offered", "selected") and preferred is None:
         return reply("На яку дату вам було б зручно запланувати нашу зустріч? Бажано вранці, вдень чи ввечері?", {"phase":"awaiting_date"})
+    if phase not in ("offered", "selected") and preferred is not None and not period:
+        return reply("Який час доби вам зручніший — ранок, день чи вечір?", {"phase":"awaiting_date","preferred_date":preferred.isoformat()})
     try:
         calendar_id = os.getenv("CRM_GOOGLE_CALENDAR_ID", "").strip()
         if not calendar_id:
