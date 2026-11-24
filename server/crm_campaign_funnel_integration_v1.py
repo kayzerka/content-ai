@@ -599,6 +599,38 @@ def register(router, auth, connect):
     from crm_campaign_graph_sessions_v1 import register_graph_sessions
     register_graph_sessions(router, auth, connect)
 
+    @router.get("/marketing-wizard/v3/drafts/{cid}/runtime-status", dependencies=[Depends(auth)])
+    def runtime_status(cid: str):
+        import json
+        from crm_outbox_telegram_bridge_v1 import _run_db
+        from crm_campaign_run_approval_v1 import ensure_schema
+        from crm_adaptive_live_state_v1 import connect as session_connect
+        with _run_db() as approvals:
+            ensure_schema(approvals)
+            rows = approvals.execute("SELECT run_id,status,snapshot_json FROM crm_campaign_run_approvals_v1 ORDER BY created_at DESC").fetchall()
+        row = next((r for r in rows if str(json.loads(r[2]).get("generated_campaign_id")) == cid), None)
+        if not row:
+            return {"status":"draft","conversions":0}
+        rid, approval, raw = row
+        c = session_connect()
+        try:
+            sessions = c.execute("SELECT status,state FROM sessions WHERE run_id=?", (rid,)).fetchall()
+            conversions = sum(1 for x in sessions if (json.loads(x[1]).get("booking") or {}).get("phase") == "confirmed")
+            errors = c.execute("SELECT COUNT(*) FROM turns WHERE run_id=? AND status='unknown'", (rid,)).fetchone()[0]
+        finally:
+            c.close()
+        status = approval
+        if approval == "approved":
+            if errors:
+                status = "error"
+            elif any(x[0] == "active" for x in sessions):
+                status = "active"
+            elif sessions:
+                status = "converted" if conversions else "completed"
+            else:
+                status = "starting"
+        return {"status":status,"run_id":rid,"conversions":conversions,"sessions":len(sessions),"errors":errors}
+
     @router.post("/marketing-wizard/v3/drafts/{cid}/regenerate-graph-copy", dependencies=[Depends(auth)])
     def regenerate_graph_copy(cid: str, rebuild: bool = False):
         """Generate draft copy only; preserve graph topology and never send."""
