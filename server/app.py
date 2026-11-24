@@ -5884,7 +5884,7 @@ def telegram_listener():
                 if cb:
                     callback_id = cb.get("id")
                     callback_data = str(cb.get("data") or "")
-                    if callback_data.startswith("crmout:"):
+                    if callback_data.startswith(("crmout:", "crmrun:")):
                         try:
                             from crm_outbox_telegram_bridge_v1 import handle_crm_outbox_callback
                             from telegram_module import answer_callback_query
@@ -9107,7 +9107,7 @@ async def telegram_funnel_webhook(
     crm_callback = update.get("callback_query") or {}
     if (
         isinstance(crm_callback, dict)
-        and str(crm_callback.get("data") or "").startswith("crmout:")
+        and str(crm_callback.get("data") or "").startswith(("crmout:", "crmrun:"))
     ):
         from crm_outbox_telegram_bridge_v1 import handle_crm_outbox_callback
         from telegram_module import answer_callback_query
