@@ -335,7 +335,7 @@ def adaptive_sandbox_decision(campaign, graph, body):
 
 
 
-def _sandbox_booking(db, campaign, body, result, *, live_contact_id=None, live_run_id=None):
+def _sandbox_booking(db, campaign, body, result, *, live_contact_id=None, live_run_id=None, before_calendar_lookup=None):
     """Read real availability; explicitly enabled test writes only."""
     import re
     import sqlite3
@@ -525,6 +525,8 @@ def _sandbox_booking(db, campaign, body, result, *, live_contact_id=None, live_r
         period = state.get("preferred_period")
         def matches(hour):
             return period not in ("morning","afternoon","evening") or (period == "morning" and hour < 12) or (period == "afternoon" and 12 <= hour < 16) or (period == "evening" and hour >= 16)
+        if before_calendar_lookup is not None:
+            before_calendar_lookup()
         slots = []
         groups = []
         for offset in range(2):
@@ -561,7 +563,7 @@ def load_adaptive_campaign(db, cid):
     return campaign, graph
 
 
-def adaptive_live_draft(db, cid, body, *, live_contact_id=None, live_run_id=None):
+def adaptive_live_draft(db, cid, body, *, live_contact_id=None, live_run_id=None, before_calendar_lookup=None):
     """Generate a live-channel draft only; no sandbox booking or dispatch."""
     if body.simulate_client or body.render_node:
         raise HTTPException(422, "live_turn_requires_customer_message")
@@ -589,7 +591,7 @@ def adaptive_live_draft(db, cid, body, *, live_contact_id=None, live_run_id=None
                          next_goal="await voluntary response to one-question trial", stage="trial_offered")
             return result
     if live_contact_id is not None:
-        result = _sandbox_booking(db, campaign, body, result, live_contact_id=live_contact_id, live_run_id=live_run_id)
+        result = _sandbox_booking(db, campaign, body, result, live_contact_id=live_contact_id, live_run_id=live_run_id, before_calendar_lookup=before_calendar_lookup)
     return result
 
 
