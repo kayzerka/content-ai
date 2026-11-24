@@ -52,6 +52,54 @@ def _is_publication_plan(text):
     return len(days) >= 2 and bool(publishing)
 
 
+def _publication_tasks(text):
+    """Seven operator-reviewed publication drafts; never outbound DM jobs."""
+    import re
+    normalized = text.replace(chr(92) + "n", "\n")
+    parts = re.findall(
+        r"(?ims)^\\s*(?:день|day)\\s*(\\d+)\\s*[:.\\-]\\s*(.*?)(?=^\\s*(?:день|day)\\s*\\d+\\s*[:.\\-]|\\Z)",
+        normalized,
+    )
+    tasks = []
+    for day, content in parts:
+        if not 1 <= int(day) <= 31:
+            continue
+        kind = "reels" if re.search(r"(?i)\\breels\\b", content) else (
+            "stories" if re.search(r"(?i)\\bstories\\b", content) else "post"
+        )
+        tasks.append({"day": int(day), "format": kind,
+                      "text": content.strip(), "status": "draft_review",
+                      "publish_automatically": False})
+    return tasks
+
+
+def _client_copy(campaign, index, message):
+    """Use approved copy verbatim unless it is an operator instruction.
+
+    For an instruction-only block, substitute a neutral client-facing draft,
+    never send an instruction to a customer.
+    """
+    import re
+    instruction = re.search(
+        r"(?i)(?:^|[.!?]\\s+)(?:запросіть|запроси|напишіть клієнт|"
+        r"потенційних клієнтів|скрипт\\s*:|наш спеціаліст|"
+        r"це відкриває можливість|підготуйте|менеджер має)",
+        message,
+    )
+    if not instruction:
+        return message
+    title = str(campaign.get("title") or "").split("·")[0].strip()
+    topic = title if title else "цю консультацію"
+    if index == 3:
+        return ("Вітаю! Дякую за інтерес до «" + topic +
+                "». Які питання для вас зараз найактуальніші? "
+                "Можу коротко пояснити формат роботи.")
+    if index == 6:
+        return ("Якщо вам цікаво розібрати свої питання в межах «" + topic +
+                "», напишіть мені. Розповім про формат і відповім на запитання.")
+    return message
+
+
 def _messages(campaign, channel):
     blocks = campaign["blocks"]
     messages = []
@@ -63,6 +111,7 @@ def _messages(campaign, channel):
         if index == 4 and _is_publication_plan(message):
             # Keep the entire calendar for operator review, but never send it.
             continue
+        message = _client_copy(campaign, index, message)
         limit = 1000 if channel == "instagram" else 4000
         if len(message) > limit:
             raise HTTPException(422, "campaign_step_" + str(index) + "_exceeds_channel_limit")
@@ -130,7 +179,9 @@ def register(router, auth, connect):
                 "manual_recipient_selection": True,
                 "objection_handling": "operator_review_only",
                 "editorial_publication_plan": editorial_plan,
+                "publication_tasks": _publication_tasks(editorial_plan),
                 "publication_plan_outbound": False,
+                "copy_policy_version": 2,
             }, ensure_ascii=False)
             if existing:
                 fid = int(existing["funnel_id"])
@@ -140,7 +191,8 @@ def register(router, auth, connect):
                 old_cfg = json.loads(row["config_json"] or "{}")
                 if (existing["campaign_updated_at"] == campaign["updated_at"]
                         and old_cfg.get("delay_seconds") == body.delay_seconds
-                        and old_cfg.get("editorial_publication_plan", "") == editorial_plan):
+                        and old_cfg.get("editorial_publication_plan", "") == editorial_plan
+                        and old_cfg.get("copy_policy_version") == 2):
                     count = conn.execute(
                         "SELECT COUNT(*) FROM funnel_steps WHERE funnel_id=?", (fid,)
                     ).fetchone()[0]
