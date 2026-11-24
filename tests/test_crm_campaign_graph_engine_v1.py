@@ -35,6 +35,30 @@ class CampaignGraphEngineTests(unittest.TestCase):
     def setUp(self):
         self.graph = compile_graph(sample())
 
+    def test_question_node_requires_approved_delivery(self):
+        graph = sample()
+        graph["nodes"].insert(1, {
+            "id": "campaign_question", "kind": "question",
+            "text": "Which question do you have?"
+        })
+        graph["edges"] = [
+            {**e, "to": "campaign_question"}
+            if e["from"] == "campaign_0" else e
+            for e in graph["edges"]
+        ]
+        graph["edges"].append({
+            "from": "campaign_question", "to": "campaign_1", "label": "next"
+        })
+        compiled = compile_graph(graph)
+        self.assertEqual(
+            transition(compiled, "campaign_question", "tick")["status"],
+            "awaiting_operator_approval"
+        )
+        self.assertEqual(
+            transition(compiled, "campaign_question", "approved_delivery",
+                       approved=True)["next_node"], "campaign_1"
+        )
+
     def test_no_unapproved_message_advance(self):
         self.assertEqual(transition(self.graph, "campaign_0", "tick")["status"],
                          "awaiting_operator_approval")
