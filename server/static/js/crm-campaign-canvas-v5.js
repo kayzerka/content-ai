@@ -603,14 +603,15 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
       if(!valid())return alert('Перевірте зв’язки між блоками');
       if(nodes.some(n=>!String(n.goal||n.text||'').trim()))return alert('Кожен етап має мати ціль AI або текстову інструкцію.');
       save.disabled=true;
+      const submitted=JSON.stringify({nodes,edges,channel:channel.value});
       try{
         const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(campaignId)+'/technical-graph',{
           method:'PUT',credentials:'same-origin',
           headers:{'X-CRM-Local-Session':'1','Content-Type':'application/json'},
-          body:JSON.stringify({nodes,edges,channel:channel.value})
+          body:submitted
         });
         if(!response.ok)throw Error('HTTP '+response.status+' '+(await response.text()).slice(0,250));
-        dirty=false;
+        dirty=JSON.stringify({nodes,edges,channel:channel.value})!==submitted;
         panel.dispatchEvent(new CustomEvent('crm-scenario-graph-saved',{bubbles:true,detail:{campaignId}}));
         const previewResponse=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(campaignId)+'/graph-compile-preview',{
           credentials:'same-origin',headers:{'X-CRM-Local-Session':'1'}
@@ -665,16 +666,16 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
       if(fingerprint!==lastFingerprint){
         lastFingerprint=fingerprint;
         lastChanged=Date.now();
-        notify('Зміни виявлено — автоматичне збереження через 2 секунди…');
+        notify('Зміни виявлено — автоматичне збереження через 1 секунду…');
         return;
       }
-      if(Date.now()-lastChanged<2000)return;
+      if(Date.now()-lastChanged<1000)return;
       const saveButton=panel.querySelector('#crm-campaign-technical-save-v3');
       if(!saveButton||saveButton.disabled)return;
       // Clear only the timer checkpoint. The save handler clears dirty on success.
       lastChanged=Date.now()+30000;
       saveButton.click();
-    },600);
+    },200);
   }
   return true;
  }catch(err){console.error('[CRM campaign technical editor]',err);alert('Помилка технічного редактора: '+err.message);return false}
