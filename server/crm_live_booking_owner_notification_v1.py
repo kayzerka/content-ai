@@ -22,7 +22,10 @@ def notify_pending_booking(db, booking_id, contact_id, campaign, start, end, kin
     row = db.execute("SELECT status FROM crm_consultation_bookings WHERE booking_id=?",(booking_id,)).fetchone()
     if not row or row[0] != "pending":
         return {"status":"not_pending"}
-    contact = db.execute("SELECT display_name FROM crm_contacts WHERE id=?",(str(contact_id),)).fetchone()
+    try:
+        contact = db.execute("SELECT display_name FROM crm_contacts WHERE id=?",(str(contact_id),)).fetchone()
+    except sqlite3.OperationalError:
+        contact = None
     name = str(contact[0] or contact_id)[:160] if contact else str(contact_id)[:160]
     product = str(campaign.get("product_name") or "")[:160]
     message = ("📅 CRM · нова заявка на консультацію (ПОТРІБНЕ ПОГОДЖЕННЯ)"
