@@ -100,6 +100,9 @@ def settle(c, run_id, recipient, inbound_id, *, accepted, expected_status='draft
         if result.get("response_draft"):
             history.append({"role":"assistant","text":result["response_draft"]})
         status = result["action"] if result["action"] in {"stop","handoff"} else "active"
+        booking = result.get("conversation_state", {}).get("booking", {})
+        if booking.get("phase") == "confirmed" and booking.get("booking_id") and booking.get("google_event_id"):
+            status = "stop"
         c.execute("UPDATE sessions SET node_id=?,history=?,state=?,status=? WHERE run_id=? AND recipient=?",
             (result.get("next_node_id") or session["node_id"],json.dumps(history[-40:],ensure_ascii=False),json.dumps(result.get("conversation_state",{}),ensure_ascii=False),status,run_id,recipient))
         c.execute("UPDATE turns SET status='settled' WHERE run_id=? AND recipient=? AND inbound_id=?", (run_id,recipient,inbound_id))
