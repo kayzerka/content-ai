@@ -842,7 +842,7 @@
           if(editorial){
             const notice=document.createElement("div");
             notice.style.cssText="padding:10px;margin-top:8px;border:1px solid #e2e8f0;border-radius:8px;white-space:pre-wrap";
-            notice.textContent="📋 Контент-план (НЕ відправляється клієнтам):\\n"+editorial;
+            notice.textContent="📋 Контент-план (НЕ відправляється клієнтам):\n"+editorial;
             generatedFunnelView.append(notice);
           }
           for(const step of funnel.steps||[]){
