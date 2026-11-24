@@ -1062,32 +1062,19 @@ def register(router, auth, connect):
         from crm_outbox_telegram_bridge_v1 import stage_campaign_and_notify, _run_db
         import uuid
 
-        # A linear worker must never stage a campaign whose saved graph
-        # contains inbound waits, conditional branches or unsupported nodes.
-        # Otherwise the displayed visual journey and delivered journey differ.
+        adaptive_graph = None
         preflight_db = connect()
         try:
-            # Older installations and isolated tests may not have a saved
-            # technical canvas yet. Absence is not a graph; when present,
-            # its unsupported routing still fails closed below.
-            graph_table = preflight_db.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' "
-                "AND name='crm_campaign_technical_graph_v3'"
-            ).fetchone()
-            graph_row = (preflight_db.execute(
-                "SELECT graph_json FROM crm_campaign_technical_graph_v3 WHERE campaign_id=?",
-                (cid,)
-            ).fetchone() if graph_table else None)
-            if graph_row:
-                saved_graph = json.loads(graph_row["graph_json"])
-                if any(n.get("kind") in ("wait", "branch") for n in saved_graph.get("nodes", [])):
-                    raise HTTPException(
-                        409, "visual_graph_requires_branch_aware_worker_before_staging"
-                    )
-                if saved_graph.get("edges"):
-                    raise HTTPException(
-                        409, "visual_graph_edges_not_supported_by_linear_worker"
-                    )
+            saved_graph = _saved_canvas_graph(preflight_db, cid)
+            if saved_graph and (saved_graph.get("edges") or any(
+                    n.get("kind") in ("wait", "branch") for n in saved_graph.get("nodes", []))):
+                if body.channel != "instagram" or len(body.contact_ids) != 1:
+                    raise HTTPException(409, "adaptive_requires_single_instagram_recipient")
+                if os.getenv("CRM_ADAPTIVE_INSTAGRAM_ENABLED") != "1":
+                    raise HTTPException(409, "adaptive_live_disabled")
+                from crm_campaign_graph_engine_v1 import compile_graph
+                compile_graph(saved_graph)
+                adaptive_graph = saved_graph
         finally:
             preflight_db.close()
         if not body.confirm:
@@ -1237,6 +1224,18 @@ def register(router, auth, connect):
         snapshot = {"campaign_id": str(fid), "channel": body.channel,
                     "source": "generated_campaign_v1", "generated_campaign_id": cid,
                     "audience": recipients, "steps": snapshot_steps}
+        if adaptive_graph is not None:
+            import hashlib
+            opening = next((n for n in adaptive_graph["nodes"] if n["id"] == "campaign_0"), None)
+            links = [e for e in adaptive_graph["edges"] if e["from"] == "campaign_0"]
+            if not opening or opening.get("kind") != "message" or len(links) != 1:
+                raise HTTPException(409, "adaptive_opening_invalid")
+            if not snapshot_steps or snapshot_steps[0].get("text") != opening.get("text"):
+                raise HTTPException(409, "adaptive_opening_requires_matching_generated_funnel")
+            snapshot["steps"] = snapshot_steps[:1]
+            snapshot["execution_mode"] = "adaptive_v1"
+            snapshot["opening_next_node"] = links[0]["to"]
+            snapshot["graph_hash"] = hashlib.sha256(json.dumps(adaptive_graph, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         run_id = uuid.uuid4().hex
         # Durable per-funnel recipient reservation prevents two campaigns from
         # sending the same step concurrently under separate run IDs.
