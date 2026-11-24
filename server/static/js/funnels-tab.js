@@ -767,6 +767,24 @@
       delayHours.type="number";delayHours.min="0";delayHours.max="720";
       delayHours.step="1";delayHours.value="24";delayHours.style.maxWidth="90px";
       delayLabel.append(delayHours);
+      const delayMinutesLabel=document.createElement("label");
+      delayMinutesLabel.textContent="Хвилин: ";
+      const delayMinutes=document.createElement("select");
+      delayMinutes.setAttribute("aria-label","Додаткові хвилини паузи");
+      for(const minutes of [0,1,3,5,10,15,30,45]){
+        const option=document.createElement("option");
+        option.value=String(minutes);
+        option.textContent=minutes===3?"3 хв (тест)":String(minutes);
+        delayMinutes.append(option);
+      }
+      delayMinutesLabel.append(delayMinutes);
+      const quickThreeMinutes=document.createElement("button");
+      quickThreeMinutes.type="button";quickThreeMinutes.className="btn";
+      quickThreeMinutes.textContent="⏱ Тест: 3 хв";
+      quickThreeMinutes.addEventListener("click",()=>{
+        delayHours.value="0";delayMinutes.value="3";
+        note.textContent="Тестова пауза 3 хвилини. Натисни «Сформувати воронку», щоб зберегти її.";
+      });
       const generateFunnel=document.createElement("button");
       generateFunnel.type="button";generateFunnel.className="btn";
       generateFunnel.textContent="⚙️ Сформувати воронку";
@@ -835,13 +853,16 @@
         const chosen=getSelected();
         if(!chosen)return;
         const hours=Number(delayHours.value);
-        if(!Number.isInteger(hours)||hours<0||hours>720){
-          note.textContent="Вкажіть паузу від 0 до 720 годин.";return;
+        const minutes=Number(delayMinutes.value);
+        if(!Number.isInteger(hours)||hours<0||hours>720||
+           !Number.isInteger(minutes)||minutes<0||minutes>=60||
+           hours*3600+minutes*60>30*86400){
+          note.textContent="Вкажіть паузу до 30 днів.";return;
         }
         generateFunnel.disabled=true;
         try{
           const result=await jsonPost(campaignBase()+"/generate-funnel",{
-            channel:executionChannel.value,delay_seconds:hours*3600
+            channel:executionChannel.value,delay_seconds:hours*3600+minutes*60
           });
           note.textContent="✓ Окрема воронка #"+result.funnel_id+
             " · кроків: "+result.steps+" · канал: "+result.channel+
@@ -880,7 +901,7 @@
         finally{stageFunnel.disabled=false;}
       });
       if(data.items.length){
-        chooser.append("Кампанія:",campaignSelect,"Кому:",target,person,addMulti,multiPanel,"Канал:",executionChannel,delayLabel,generateFunnel,viewFunnel,stageFunnel,generatedFunnelView,preview,prepare,simulate);
+        chooser.append("Кампанія:",campaignSelect,"Кому:",target,person,addMulti,multiPanel,"Канал:",executionChannel,delayLabel,delayMinutesLabel,quickThreeMinutes,generateFunnel,viewFunnel,stageFunnel,generatedFunnelView,preview,prepare,simulate);
         slot.append(chooser,note,testReportHost);
         if(window.crmCampaignPendingContactId){
           const contactId=window.crmCampaignPendingContactId;
