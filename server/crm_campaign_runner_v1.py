@@ -21,13 +21,30 @@ from crm_campaign_autorun_v1 import tick
 
 
 def approved_run_ids():
+    """Only new, explicitly generated campaign funnels may run in this worker."""
+    import funnel_core as funnel
+    funnel.init_funnel_db()
+    with funnel.db() as fc:
+        found = fc.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name='crm_generated_campaign_funnels_v1'"
+        ).fetchone()
+        if not found:
+            return []
+        allowed = {
+            str(row[0]) for row in fc.execute(
+                "SELECT funnel_id FROM crm_generated_campaign_funnels_v1"
+            ).fetchall()
+        }
+    if not allowed:
+        return []
     with _run_db() as db:
         ensure_schema(db)
         rows = db.execute(
-            "SELECT run_id FROM crm_campaign_run_approvals_v1 "
+            "SELECT run_id,campaign_id FROM crm_campaign_run_approvals_v1 "
             "WHERE status='approved' ORDER BY approved_at ASC"
         ).fetchall()
-    return [row[0] for row in rows]
+    return [row[0] for row in rows if str(row[1]) in allowed]
 
 
 def execute_cycle(*, dry_run=True):
