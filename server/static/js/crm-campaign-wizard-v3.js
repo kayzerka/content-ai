@@ -240,6 +240,22 @@ const renderDraft=(d)=>{
       :'Потрібне виправлення графа: '+(view.graph_issues||[]).join(', '));
     state.style.color=view.graph_validation==='valid'?'#166534':'#b91c1c';
     scenarioBody.append(state);
+    const dm=E('div');dm.style.cssText='display:grid;gap:10px;margin:12px 0';
+    dm.append(E('h4','DM-сценарій — точні тексти збереженого графа'));
+    dm.append(E('p','Це ті самі блоки, що у графічному редакторі. Для зміни тексту відкрийте відповідний блок; після збереження цей сценарій оновиться автоматично.'));
+    const kinds={message:'Повідомлення',question:'Запитання',wait:'Очікування',branch:'Умова / відповідь',end:'Завершення'};
+    for(const node of details.nodes){
+      const item=E('div');item.style.cssText='border:1px solid #cbd5e1;border-radius:8px;background:#fff;padding:12px';
+      item.append(E('strong',(node.title||kinds[node.kind]||node.kind)+' · '+node.id));
+      const copy=E('p',String(node.text??''));copy.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';item.append(copy);
+      if(node.kind==='wait')item.append(E('small','Очікування: '+(node.response_timeout_seconds||0)+' сек (0 = без ліміту)'));
+      if(['message','question'].includes(node.kind))item.append(E('small','Затримка: '+(node.delay_seconds||0)+' сек'));
+      const links=details.edges.filter(edge=>edge.from===node.id);
+      if(links.length)item.append(E('p','Переходи: '+links.map(edge=>(edge.label||'далі')+' → '+edge.to).join('; ')));
+      item.append(btn('Редагувати цей блок',async()=>{switchEditor('technical');if(typeof window.crmCampaignFocusNode==='function')await window.crmCampaignFocusNode(d,technicalHost,node.id);}));
+      dm.append(item);
+    }
+    scenarioBody.append(dm);
    }else{
     scenarioBody.append(E('p','Граф ще не збережено. Відкрийте вкладку «Технічна воронка» та збережіть сценарій.'));
    }
