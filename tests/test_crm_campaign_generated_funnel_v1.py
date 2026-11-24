@@ -1,0 +1,110 @@
+"""Campaign integration contract: isolated temporary SQLite, no client messages."""
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+
+from fastapi import APIRouter, HTTPException
+import funnel_core
+from crm_campaign_funnel_integration_v1 import (
+    GenerateFunnelInput, StageFunnelInput, register,
+)
+
+
+class GeneratedCampaignTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old_db = funnel_core.DB_PATH
+        funnel_core.DB_PATH = str(Path(self.tmp.name) / "funnels.sqlite3")
+        self.crm_path = str(Path(self.tmp.name) / "crm.sqlite3")
+        db = self.db()
+        db.executescript("""
+            CREATE TABLE crm_marketing_campaign_drafts_v3 (
+                id TEXT PRIMARY KEY,title TEXT,product_id TEXT,
+                scenario TEXT,audience TEXT,goal TEXT,interest_product_id TEXT,
+                channel TEXT,status TEXT,blocks_json TEXT,report_json TEXT,
+                created_at TEXT,updated_at TEXT);
+            CREATE TABLE crm_contacts(id TEXT PRIMARY KEY,lifecycle TEXT);
+            CREATE TABLE crm_identities(platform TEXT,external_id TEXT,contact_id TEXT);
+            CREATE TABLE crm_telegram_bindings(
+                contact_id TEXT,destination_kind TEXT,chat_id TEXT,business_connection_id TEXT);
+        """)
+        blocks = [{"title": str(i), "text": "Текст " + str(i)} for i in range(8)]
+        db.execute(
+            "INSERT INTO crm_marketing_campaign_drafts_v3 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("campaign1", "Тест Хорар", "horar", "first_sale", "all",
+             "purchase", None, "all", "draft",
+             json.dumps(blocks, ensure_ascii=False), "{}", "2026-11-24", "version1"))
+        db.execute("INSERT INTO crm_contacts VALUES ('contact1','cold')")
+        db.execute("INSERT INTO crm_identities VALUES ('instagram','123456','contact1')")
+        db.execute("INSERT INTO crm_telegram_bindings VALUES ('contact1','bot','123456','')")
+        db.commit()
+        db.close()
+        router = APIRouter()
+        register(router, lambda: None, self.db)
+        self.build = next(r.endpoint for r in router.routes if r.path.endswith("/generate-funnel"))
+        self.stage = next(r.endpoint for r in router.routes if r.path.endswith("/stage-funnel"))
+
+    def db(self):
+        con = sqlite3.connect(self.crm_path)
+        con.row_factory = sqlite3.Row
+        return con
+
+    def tearDown(self):
+        funnel_core.DB_PATH = self.old_db
+        self.tmp.cleanup()
+
+    def test_idempotent_generation_and_no_outbound(self):
+        first = self.build("campaign1", GenerateFunnelInput(channel="telegram", delay_seconds=90))
+        self.assertEqual(first["steps"], 5)
+        self.assertFalse(first["outbound"])
+        self.assertEqual(first["status"], "generated_paused")
+        repeat = self.build("campaign1", GenerateFunnelInput(channel="telegram", delay_seconds=90))
+        self.assertEqual(first["funnel_id"], repeat["funnel_id"])
+        self.assertEqual(repeat["status"], "existing")
+        funnel = funnel_core.get_funnel(first["funnel_id"])
+        self.assertEqual(funnel["status"], "paused")
+        self.assertEqual([s["step_type"] for s in funnel["steps"]],
+                         ["send_message", "wait_delay", "send_message", "wait_delay", "send_cta"])
+        self.assertEqual(len(funnel_core.list_funnels()), 1)
+
+    def test_selected_verified_telegram_contact_stages_only(self):
+        built = self.build("campaign1", GenerateFunnelInput(channel="telegram", delay_seconds=0))
+        captured = []
+        def no_network(run_id, snapshot):
+            captured.append(snapshot)
+            return {"status": "pending", "notified": True}
+        with patch("crm_outbox_telegram_bridge_v1.stage_campaign_and_notify", side_effect=no_network), \
+             patch("funnel_core.send_telegram_message", side_effect=AssertionError("must not send")):
+            result = self.stage("campaign1", StageFunnelInput(
+                channel="telegram", contact_ids=["contact1"],
+                expected_updated_at="version1", confirm=True))
+        self.assertEqual(result["recipients"], 1)
+        self.assertEqual(result["status"], "pending")
+        self.assertFalse(result["outbound_to_customers"])
+        self.assertEqual(captured[0]["audience"], ["123456"])
+        self.assertEqual(captured[0]["channel"], "telegram")
+        self.assertEqual(funnel_core.get_funnel(built["funnel_id"])["status"], "active")
+        contact = funnel_core.get_contact_by_external(built["funnel_id"], "telegram", "123456")
+        self.assertIsNotNone(contact)
+        self.assertEqual(contact["current_step"], 1)
+
+    def test_instagram_never_manufactures_consent(self):
+        self.build("campaign1", GenerateFunnelInput(channel="instagram", delay_seconds=90))
+        with patch.dict(os.environ, {"META_OUTBOUND_ALLOWED_RECIPIENTS": "123456"}):
+            with self.assertRaises(HTTPException) as error:
+                self.stage("campaign1", StageFunnelInput(
+                    channel="instagram", contact_ids=["contact1"],
+                    expected_updated_at="version1", confirm=True))
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(error.exception.detail, "instagram_consent_not_verified_for_funnel")
+
+
+if __name__ == "__main__":
+    unittest.main()
