@@ -7,7 +7,17 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 BERLIN = ZoneInfo("Europe/Berlin")
-ALLOWED_KINDS = {"general": 60, "bv_training_intro": 20}
+ALLOWED_KINDS = {"general": 60, "bv_training_intro": 20, "product_intro_short": 20, "product_intro_long": 40}
+
+LONG_INTRO_PRODUCTS = {"regression", "bv_training", "numerology_course", "divine_flow", "mentorship"}
+SHORT_INTRO_PRODUCTS = {"ethics_power", "karma_reading", "numerology_self", "horary_five", "bv_session", "bv_complex"}
+
+def product_intro_kind(product_id):
+    if product_id in LONG_INTRO_PRODUCTS:
+        return "product_intro_long"
+    if product_id in SHORT_INTRO_PRODUCTS:
+        return "product_intro_short"
+    return "general"
 
 
 class BookingError(ValueError):
