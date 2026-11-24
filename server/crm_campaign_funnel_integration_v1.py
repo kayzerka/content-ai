@@ -217,6 +217,9 @@ def _step_configs(messages, channel, delay_seconds, cid):
 
 
 def register(router, auth, connect):
+    from crm_campaign_graph_sessions_v1 import register_graph_sessions
+    register_graph_sessions(router, auth, connect)
+
     @router.get("/marketing-wizard/v3/drafts/{cid}/graph-compile-preview",
                 dependencies=[Depends(auth)])
     def graph_compile_preview(cid: str):
