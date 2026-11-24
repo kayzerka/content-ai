@@ -220,6 +220,48 @@ const renderDraft=(d)=>{
  const audienceObserver=new MutationObserver(()=>syncCanvasAudience());
  audienceObserver.observe(technicalHost,{childList:true,subtree:true});
  dashboard._crmAudienceObserver=audienceObserver;
+ // Authoritative scenario status: do not present a three-step legacy funnel
+ // as the executable form of the selected campaign's saved branching graph.
+ const scenarioPanel=E('section');scenarioPanel.id='crm-campaign-scenario-overview-v1';
+ scenarioPanel.style.cssText='margin:16px 0;padding:14px;border:1px solid #cbd5e1;border-radius:12px;background:#f8fafc;display:grid;gap:8px';
+ scenarioPanel.append(E('h4','🧩 Сценарій вибраної кампанії'));
+ const scenarioBody=E('div','Завантаження сценарію CRM…');scenarioPanel.append(scenarioBody);
+ const refreshScenario=async()=>{
+  if(current?.id!==d.id||!scenarioPanel.isConnected)return;
+  try{
+   const view=await api('/drafts/'+encodeURIComponent(d.id)+'/scenario-overview');
+   if(current?.id!==d.id||!scenarioPanel.isConnected)return;
+   scenarioBody.replaceChildren();
+   if(view.graph){
+    const details=view.graph;
+    scenarioBody.append(E('p','Основний сценарій: збережений граф · '+details.nodes.length+' блоків · '+details.edges.length+' зв’язків.'));
+    const state=E('p',view.graph_validation==='valid'
+      ?'Граф перевірено. Запуск і автоматична розсилка вимкнені.'
+      :'Потрібне виправлення графа: '+(view.graph_issues||[]).join(', '));
+    state.style.color=view.graph_validation==='valid'?'#166534':'#b91c1c';
+    scenarioBody.append(state);
+   }else{
+    scenarioBody.append(E('p','Граф ще не збережено. Відкрийте вкладку «Технічна воронка» та збережіть сценарій.'));
+   }
+   const legacy=view.legacy_funnels||[];
+   if(legacy.length){
+    const heading=E('h5','Архівні лінійні воронки — не основний сценарій');scenarioBody.append(heading);
+    legacy.forEach(item=>{
+     const row=E('p','Воронка #'+item.funnel_id+' · '+item.channel+' · '+item.status+' · '+item.step_count+' кроків · '+(item.outdated_for_saved_graph?'ЗАСТАРІЛА КОПІЯ':'лінійна чернетка'));
+     row.style.cssText='font-size:13px;color:#7c2d12;margin:4px 0';scenarioBody.append(row);
+    });
+   }
+   const tasks=view.editorial_publication_tasks||[];
+   if(tasks.length){
+    const section=E('details');section.append(E('summary','Контент-план — '+tasks.length+' окремих чернеток публікацій (не DM)'));
+    tasks.forEach(task=>section.append(E('p','День '+task.day+' · '+task.format+' · '+task.text)));
+    scenarioBody.append(section);
+   }
+  }catch(err){scenarioBody.textContent='Помилка завантаження сценарію: '+err.message}
+ };
+ dashboard.append(scenarioPanel);
+ void refreshScenario();
+ dashboard.addEventListener('crm-scenario-graph-saved',()=>{void refreshScenario()});
  const report=E('div');report.style.cssText='display:block!important;margin:18px 0';report.append(E('h4','📊 Звіт AI'));
  for(const [key,label] of [['strategy','Стратегія'],['risks','Ризики'],['next_steps','Наступні кроки']]){
   report.append(E('h5',label),E('p',String(d.report?.[key]||'—')));
