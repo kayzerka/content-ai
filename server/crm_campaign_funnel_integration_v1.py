@@ -1149,12 +1149,14 @@ def register(router, auth, connect):
             if campaign["updated_at"] != body.expected_updated_at:
                 raise HTTPException(409, "campaign_changed_reload")
             verified = []
+            warm_adaptive = adaptive_graph is not None
             for contact_id in body.contact_ids:
                 contact = crm_db.execute(
                     "SELECT id,lifecycle FROM crm_contacts WHERE id=?", (contact_id,)
                 ).fetchone()
                 if not contact:
                     raise HTTPException(422, "selected_crm_contact_missing")
+                warm_adaptive = warm_adaptive and contact["lifecycle"] == "warm"
                 if (campaign["audience"] != "all" and
                         contact["lifecycle"] != campaign["audience"]):
                     raise HTTPException(422, "selected_contact_outside_audience")
@@ -1247,11 +1249,11 @@ def register(router, auth, connect):
             prior = funnel.get_contact_by_external(fid, body.channel, recipient)
             if prior and (_blocked(prior) or int(prior["current_step"]) != 1):
                 raise HTTPException(409, "selected_recipient_blocked_or_already_started")
-            if body.channel == "instagram":
+            if body.channel == "instagram" and not warm_adaptive:
                 if not prior or not _explicit_consent(prior):
                     raise HTTPException(409, "instagram_consent_not_verified_for_funnel")
                 state = funnel.jload(prior.get("state_json"))
-                if state.get("instagram_send_window_verified") is not True:
+                if not warm_adaptive and state.get("instagram_send_window_verified") is not True:
                     raise HTTPException(409, "instagram_message_window_not_verified")
 
         # Enrollment is isolated to the generated funnel. Existing consent
@@ -1259,12 +1261,12 @@ def register(router, auth, connect):
         recipients = []
         for contact_id, recipient, chat in verified:
             contact = (funnel.get_contact_by_external(fid, body.channel, recipient)
-                       if body.channel == "instagram" else
+                       if body.channel == "instagram" and not warm_adaptive else
                        funnel.create_or_get_contact(fid, body.channel, recipient))
             if _blocked(contact):
                 raise HTTPException(409, "recipient_opted_out")
             if body.channel == "instagram":
-                if not _explicit_consent(contact):
+                if not warm_adaptive and not _explicit_consent(contact):
                     raise HTTPException(409, "instagram_consent_not_verified_for_funnel")
                 state = funnel.jload(contact.get("state_json"))
                 if state.get("instagram_send_window_verified") is not True:
@@ -1297,6 +1299,7 @@ def register(router, auth, connect):
                 raise HTTPException(409, "adaptive_opening_requires_matching_generated_funnel")
             snapshot["steps"] = snapshot_steps[:1]
             snapshot["execution_mode"] = "adaptive_v1"
+            snapshot["warm_crm_recipient"] = bool(warm_adaptive)
             snapshot["opening_next_node"] = links[0]["to"]
             snapshot["graph_hash"] = hashlib.sha256(json.dumps(adaptive_graph, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         run_id = uuid.uuid4().hex
