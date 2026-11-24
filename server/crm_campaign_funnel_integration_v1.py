@@ -325,7 +325,7 @@ def adaptive_sandbox_decision(campaign, graph, body):
 
 
 def _sandbox_booking(db, campaign, body, result):
-    """Read real availability; exercise canonical reservation in memory only."""
+    """Read real availability; explicitly enabled test writes only."""
     import re
     import sqlite3
     import uuid
@@ -390,12 +390,24 @@ def _sandbox_booking(db, campaign, body, result):
             return free(start, end)
         if phase == "selected" and intent == "confirm":
             start, end = normalize_slot(previous["start"], kind)
-            with sqlite3.connect(":memory:") as simulation:
-                booking_id = "sandbox-" + uuid.uuid4().hex
-                reservation = reserve(simulation, booking_id=booking_id, contact_id="sandbox", kind=kind, start_iso=start.isoformat(), calendar_is_free=available)
-                if reservation["status"] != "pending":
-                    raise ValueError("reservation_failed")
-            return reply("Тестове бронювання підтверджено: " + start.strftime("%d.%m.%Y о %H:%M") + " (час Німеччини). Реальна подія не створена.", {"phase":"confirmed","start":start.isoformat(),"booking_id":booking_id,"simulated":True,"handoff_summary":str(result.get("summary",""))[:1000]})
+            if os.getenv("CRM_SANDBOX_CALENDAR_WRITE_ENABLED") != "1":
+                return reply("Тестовий запис у Google Calendar вимкнено.", previous)
+            if not re.fullmatch(r"(?:так[, ]*)?(?:підтверджую(?: зустріч(?: на обрану дату й час)?)?|подтверждаю|так|да)[.! ]*", message):
+                return reply("Для тестового запису напишіть: Так, підтверджую зустріч.", previous)
+            from crm_google_calendar_confirmation_v1 import confirm_google_booking
+            import hashlib
+            booking_id = "sandbox-" + hashlib.sha256((str(campaign.get("id")) + "|" + _utc(start) + "|" + kind).encode()).hexdigest()[:40]
+            db.commit()
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                reservation = reserve(db, booking_id=booking_id, contact_id="sandbox", kind=kind, start_iso=start.isoformat(), calendar_is_free=free)
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+            confirmed = confirm_google_booking(db, booking_id=booking_id, service=local_google_calendar_service(), calendar_id=calendar_id, owner_approved=True, live_enabled=True, learning_interest_verified=(kind == "bv_training_intro"))
+            return reply("Нашу тестову зустріч записано в Google Calendar: " + start.strftime("%d.%m.%Y о %H:%M") + " (час Німеччини), з позначкою [TEST].", {"phase":"confirmed","start":start.isoformat(),"booking_id":booking_id,"google_event_id":confirmed["google_event_id"],"simulated":True,"handoff_summary":str(result.get("summary",""))[:1000]})
+
         if phase == "offered" and intent == "select":
             index = state.get("slot_index")
             slots = previous.get("slots", [])
