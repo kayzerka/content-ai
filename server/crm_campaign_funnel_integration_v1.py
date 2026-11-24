@@ -146,7 +146,7 @@ def _saved_canvas_graph(crm_db, cid):
     if not row:
         return None
     try:
-        graph = json.loads(row["graph_json"])
+        graph = json.loads(row[0])
     except (ValueError, TypeError) as exc:
         raise HTTPException(422, "invalid_saved_canvas_graph") from exc
     if not isinstance(graph, dict):
