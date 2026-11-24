@@ -197,7 +197,7 @@ const renderDraft=(d)=>{
  tabs.append(strategyButton,technicalButton);
  const strategyView=E('div'),technicalView=E('div');
  strategyView.append(map,grid);
- const techDescription=E('p','Технічні кроки сформовано зі стратегії цієї кампанії. Кожен вузол має редактор контенту, вкладення, зображення та відео. Файли в старій студії поки локальні; відправлення з цього редактора не активовано.');
+ const techDescription=E('p','Єдиний адаптивний граф кампанії. Стратегія задає продукт, мету й офер; граф задає етапи, AI-цілі та переходи за наміром клієнта. AI Sandbox використовує ті самі збережені вузли й продуктову базу. Це не послідовність обов’язкових реплік. Вкладення поки локальні; LIVE-розсилка потребує окремого погодження.');
  technicalView.append(techDescription);
  const technicalHost=E('div');technicalHost.id='crm-campaign-technical-host-v3';technicalView.append(technicalHost);
  const switchEditor=(which)=>{
@@ -241,13 +241,13 @@ const renderDraft=(d)=>{
     state.style.color=view.graph_validation==='valid'?'#166534':'#b91c1c';
     scenarioBody.append(state);
     const dm=E('div');dm.style.cssText='display:grid;gap:10px;margin:12px 0';
-    dm.append(E('h4','DM-сценарій — точні тексти збереженого графа'));
-    dm.append(E('p','Це ті самі блоки, що у графічному редакторі. Для зміни тексту відкрийте відповідний блок; після збереження цей сценарій оновиться автоматично.'));
+    dm.append(E('h4','Адаптивний сценарій — цілі й переходи збереженого графа'));
+    dm.append(E('p','Це ті самі вузли, що у графічному редакторі й AI Sandbox. AI адаптує приклади тексту до змісту діалогу, історії та бази знань. Для зміни цілі відкрийте відповідний вузол і збережіть граф.'));
     const kinds={message:'Повідомлення',question:'Запитання',wait:'Очікування',branch:'Умова / відповідь',end:'Завершення'};
     for(const node of details.nodes){
       const item=E('div');item.style.cssText='border:1px solid #cbd5e1;border-radius:8px;background:#fff;padding:12px';
       item.append(E('strong',(node.title||kinds[node.kind]||node.kind)+' · '+node.id));
-      const copy=E('p',String(node.text??''));copy.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';item.append(copy);
+      const goal=E('p','Мета AI: '+String(node.goal||node.text||'—'));goal.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;font-weight:600';item.append(goal);const copy=E('p','Приклад / умова: '+String(node.text??''));copy.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';item.append(copy);
       if(node.kind==='wait')item.append(E('small','Очікування: '+(node.response_timeout_seconds||0)+' сек (0 = без ліміту)'));
       if(['message','question'].includes(node.kind))item.append(E('small','Затримка: '+(node.delay_seconds||0)+' сек'));
       const links=details.edges.filter(edge=>edge.from===node.id);
