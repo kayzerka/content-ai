@@ -576,23 +576,26 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
     panel.append(save);
   }
   if(!panel.querySelector('#crm-regenerate-graph-copy')){
-    const regenerate=btn('✨ Сформувати DM-тексти за стратегією',async()=>{
+    const generate=async(rebuild,regenerate)=>{
       if(dirty)return notify('Спочатку збережіть поточний граф.');
-      if(!confirm('Оновити тексти всіх блоків за стратегією кампанії? Зв’язки та таймінг залишаться без змін.'))return;
+      if(!confirm(rebuild?'Перебудувати весь граф, тексти та таймінг за стратегією? Наявні вкладення блоків не переносяться.':'Оновити тексти всіх блоків за стратегією кампанії? Зв’язки та таймінг залишаться без змін.'))return;
       const cid=panel.dataset.campaignId, fingerprint=JSON.stringify({nodes,edges});
       regenerate.disabled=true;
       try{
-        const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid)+'/regenerate-graph-copy',{method:'POST',credentials:'same-origin',headers:{'X-CRM-Local-Session':'1'}});
+        const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid)+'/regenerate-graph-copy?rebuild='+String(rebuild),{method:'POST',credentials:'same-origin',headers:{'X-CRM-Local-Session':'1'}});
         if(!response.ok)throw Error('HTTP '+response.status+' '+(await response.text()).slice(0,250));
         const result=await response.json();
         if(panel.dataset.campaignId!==cid||dirty||JSON.stringify({nodes,edges})!==fingerprint)throw Error('Граф змінився під час генерації.');
         if(result.outbound!==false||!Array.isArray(result.graph?.nodes))throw Error('Некоректний результат');
-        nodes=result.graph.nodes;dirty=true;renderEditor();draw();
+        nodes=result.graph.nodes;edges=result.graph.edges;chosen=nodes[0]?.id||'';next=nodes.length+1;dirty=true;renderEditor();draw();
         notify('AI сформував тексти. Зберігаємо граф у CRM…');
         panel.querySelector('#crm-campaign-technical-save-v3').click();
       }catch(e){notify('Помилка генерації: '+e.message)}
       finally{regenerate.disabled=false}
-    });
+    };
+    const regenerate=btn('✨ Сформувати DM-тексти за стратегією',()=>generate(false,regenerate));
+    const rebuild=btn('✨ AI: перебудувати всю воронку та таймінг',()=>generate(true,rebuild));
+    save.before(rebuild);
     regenerate.id='crm-regenerate-graph-copy';save.before(regenerate);
   }
   // Do not offer partial text sync: it overwrites legacy copy without
