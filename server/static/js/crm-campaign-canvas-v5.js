@@ -350,6 +350,19 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
   draft.text=ta.value;next++;nodes.push(draft);chosen=draft.id;dirty=true;close();renderEditor();draw();
  }));dialog.append(actions);overlay.append(dialog);document.body.append(overlay);
  })));
+ const timingQuick=style($('div'),'display:flex;gap:8px;flex-wrap:wrap;align-items:center;border:1px solid #93c5fd;border-radius:8px;padding:8px;margin:8px 0;background:#eff6ff');
+ const jumpTiming=btn('⏱ Таймінг вибраного блока',()=>{
+   const n=nodes.find(x=>x.id===chosen);
+   if(!n){notify('Оберіть блок на карті.');return}
+   if(!['message','question','wait'].includes(n.kind)){notify('Таймінг доступний у блоках повідомлення, запитання й очікування.');return}
+   renderEditor();editor.scrollIntoView({behavior:'smooth',block:'center'});
+ });
+ const jumpTest=btn('▶ Тестувати воронку',()=>{
+   const p=document.getElementById('crm-campaign-test-panel-v1');
+   if(p)p.scrollIntoView({behavior:'smooth',block:'center'});
+ });
+ timingQuick.append(jumpTiming,jumpTest,$('span','Таймінг — у правій панелі вибраного блока; тест — нижче, без розсилки.'));
+ panel.append(timingQuick);
  panel.append(tools);
  const testBox=style($('section'),'border:1px solid #cbd5e1;border-radius:9px;padding:12px;margin:10px 0');
  const testSeconds=$('input');testSeconds.type='number';testSeconds.min='0';testSeconds.max='180';testSeconds.value='180';
@@ -382,6 +395,8 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
   };
   visit('campaign_0');
  };
+ testBox.id='crm-campaign-test-panel-v1';
+ testBox.style.cssText+='background:#eff6ff;border:2px solid #2563eb;scroll-margin-top:20px';
  testBox.append($('h4','⏱ Тестування воронки без розсилки'),field('Максимальна тестова пауза, секунд (180 = 3 хв)',testSeconds),btn('▶ Почати тест',start),btn('■ Зупинити тест',()=>{stop();testLog.textContent+='\nТест зупинено.'}),choices,testLog);panel.append(testBox);
 
  const linkTools=style($('div'),'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0');connectTo=select([], '',()=>{});edgeLabel=select([['далі','далі'],['A','A / позитивна'],['B','B / негативна'],['інше','інше / невідомо'],['відповідь','відповідь']], 'далі',()=>{});
