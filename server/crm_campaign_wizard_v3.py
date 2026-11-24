@@ -594,7 +594,7 @@ def register(router, auth, connect):
         db = connect()
         try:
             schema(db)
-            rows = db.execute("""SELECT id,title,product_id,scenario,audience,goal,status,updated_at
+            rows = db.execute("""SELECT id,title,product_id,scenario,audience,goal,channel,status,updated_at
                 FROM crm_marketing_campaign_drafts_v3 ORDER BY created_at DESC LIMIT 100""").fetchall()
             return {"items": [dict(r) for r in rows], "outbound": False}
         finally:
