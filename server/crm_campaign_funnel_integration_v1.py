@@ -1301,9 +1301,32 @@ def register(router, auth, connect):
         funnel.init_funnel_db()
         fc = funnel.db()
         try:
+            fc.execute("BEGIN IMMEDIATE")
             mapping = _mapping(fc, cid, body.channel)
+            if mapping is None and adaptive_graph is not None:
+                opening = next((n for n in adaptive_graph["nodes"] if n["id"] == "campaign_0"), None)
+                links = [e for e in adaptive_graph["edges"] if e["from"] == "campaign_0"]
+                if not opening or opening.get("kind") != "message" or len(links) != 1:
+                    raise HTTPException(409, "adaptive_opening_invalid")
+                opening_text = str(opening.get("text") or "")
+                if not opening_text.strip() or opening_text != opening_text.strip() or len(opening_text) > 1000:
+                    raise HTTPException(422, "adaptive_opening_text_invalid")
+                config = json.dumps({"campaign_id":cid,"channel":body.channel,"manual_recipient_selection":True,"execution_mode":"adaptive_v1"},ensure_ascii=False)
+                cur = fc.execute("""INSERT INTO funnels(
+                    name,status,source_platform,source_type,goal,
+                    trigger_type,trigger_value,output_type,output_target,
+                    ai_enabled,config_json,created_ts
+                    ) VALUES (?,'paused',?,'campaign',?,'manual','','manual','',0,?,?)""",
+                    (campaign["title"]+" · "+body.channel,body.channel,campaign["goal"],config,int(time.time())))
+                fid = cur.lastrowid
+                fc.execute("INSERT INTO crm_generated_campaign_funnels_v1 VALUES (?,?,?,?)",(cid,body.channel,fid,campaign["updated_at"]))
+                cfg = {"text":opening_text,"delivery":body.channel,"campaign_id":cid,"approval_required":True}
+                fc.execute("""INSERT INTO funnel_steps(funnel_id,step_order,step_type,step_name,config_json,created_ts)
+                    VALUES (?,1,'send_message',?,?,?)""",(fid,"Adaptive opening",json.dumps(cfg,ensure_ascii=False),int(time.time())))
+                mapping = _mapping(fc,cid,body.channel)
             if mapping is None:
                 raise HTTPException(409, "generate_funnel_first")
+            fc.commit()
             fid = int(mapping["funnel_id"])
             # Adaptive runs are bound to the current graph hash and exact opening copy below.
             # Legacy mapping remains the consent-bearing transport, not the strategy revision.
