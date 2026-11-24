@@ -828,7 +828,18 @@
           if(!fresh.ok)throw Error("HTTP "+fresh.status);
           const draft=await fresh.json();
           const response=await fetch(base+"/stage-funnel",{method:"POST",credentials:"same-origin",headers,body:JSON.stringify({channel:"instagram",contact_ids:[contactId],expected_updated_at:draft.updated_at,confirm:true})});
-          if(!response.ok)throw Error("HTTP "+response.status+" "+await response.text());
+          if(!response.ok){
+            const raw=await response.text();
+            let detail=raw;try{detail=JSON.parse(raw).detail||raw;}catch(_){}
+            const reasons={
+              instagram_consent_not_verified_for_funnel:"Немає підтвердженої згоди Instagram для цієї воронки. Відправлення заблоковано.",
+              instagram_message_window_not_verified:"Не підтверджено дозволене вікно Instagram.",
+              adaptive_opening_requires_matching_generated_funnel:"Перший текст графа не збігається з виконавчою воронкою.",
+              selected_recipient_blocked_or_already_started:"Контакт заблокований або вже почав цю воронку.",
+              regenerate_changed_campaign:"Виконавча версія кампанії застаріла."
+            };
+            throw Error((reasons[detail]||detail)+" ["+detail+"]");
+          }
           const result=await response.json();
           note.textContent="Запит запуску: "+JSON.stringify(result);
         }catch(e){note.textContent="Запуск не виконано: "+e.message;}
