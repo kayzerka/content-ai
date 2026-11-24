@@ -401,7 +401,34 @@ def _sandbox_booking(db, campaign, body, result, *, live_contact_id=None, live_r
         if phase == "selected" and intent == "confirm":
             start, end = normalize_slot(previous["start"], kind)
             if live_contact_id is not None:
-                return reply("Дякую за підтвердження. Передам обраний час на остаточне погодження. Зустріч ще не заброньована.", {**previous, "phase":"awaiting_owner_approval"})
+                # Live calendar bookings are provisional until the existing
+                # authenticated owner-confirmation endpoint is called.
+                # Require an explicit human confirmation of the selected slot.
+                if not re.fullmatch(r"(?:так[, ]*)?(?:підтверджую(?: зустріч(?: на обрану дату й час)?)?|подтверждаю|так|да)[.! ]*", message):
+                    return reply("Для бронювання підтвердіть обрані дату й час повідомленням: Так, підтверджую зустріч.", previous)
+                if not live_run_id:
+                    raise ValueError("live_run_id_required")
+                import hashlib
+                booking_id = "live-" + hashlib.sha256(
+                    (str(live_run_id) + "|" + str(live_contact_id) + "|" + _utc(start) + "|" + kind).encode()
+                ).hexdigest()[:48]
+                db.commit()
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    reservation = reserve(db, booking_id=booking_id, contact_id=str(live_contact_id),
+                                          kind=kind, start_iso=start.isoformat(), calendar_is_free=free)
+                    db.commit()
+                except Exception:
+                    db.rollback()
+                    raise
+                # The slot is held in the CRM but NO Google event is created.
+                # The owner must approve via /consultations/{booking_id}/confirm.
+                return reply(
+                    "Дякую! Час " + start.strftime("%d.%m.%Y о %H:%M") +
+                    " за німецьким часом попередньо зарезервовано. Остаточне підтвердження зустрічі я надішлю після погодження.",
+                    {**previous, "phase":"awaiting_owner_approval", "booking_id":booking_id,
+                     "start":start.isoformat(), "reservation_status":reservation["status"]}
+                )
             if os.getenv("CRM_SANDBOX_CALENDAR_WRITE_ENABLED") != "1":
                 return reply("Тестовий запис у Google Calendar вимкнено.", previous)
             if not re.fullmatch(r"(?:так[, ]*)?(?:підтверджую(?: зустріч(?: на обрану дату й час)?)?|подтверждаю|так|да)[.! ]*", message):
