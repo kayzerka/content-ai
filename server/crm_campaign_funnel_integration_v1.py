@@ -522,7 +522,7 @@ def register(router, auth, connect):
             "booking": "offer_consultation_purpose_then_ask_preferred_date_before_calendar",
             "safety": "no_guarantees_no_unverified_payments_or_calendar_claims",
         }
-        context["nodes"] = [{k:n.get(k) for k in ("id","kind","title")} for n in graph["nodes"]]
+        context["nodes"] = [{k:n.get(k) for k in ("id","kind","title","goal")} for n in graph["nodes"]]
         context["edges"] = graph["edges"]
         adaptive_guidance = (
             "Build an adaptive, goal-driven dialogue map, not a fixed script. "
