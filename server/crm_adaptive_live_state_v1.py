@@ -182,9 +182,11 @@ def dispatch_drafted(c, campaign_id, run_id, recipient, inbound_id):
     # during draft().  A pending owner approval is not a confirmed event.
     booking = result.get("conversation_state", {}).get("booking", {})
     if booking.get("phase") == "unavailable":
-        # Inform the client that the calendar could not be verified instead of
-        # silently keeping a drafted turn in the queue.
-        if not message.startswith("Не вдалося підтвердити доступність календаря."):
+        # A deterministic failure or disabled-feature explanation is safe to
+        # deliver; never imply a booked appointment.
+        allowed = ("Не вдалося підтвердити доступність календаря.",
+                   "Зараз запис через календар недоступний.")
+        if not message.startswith(allowed):
             return {"status":"calendar_unavailable_manual_review"}
     with c:
         n = c.execute("UPDATE turns SET status='sending' WHERE run_id=? AND recipient=? AND inbound_id=? AND status='drafted'",(run_id,recipient,inbound_id)).rowcount
