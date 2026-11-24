@@ -367,37 +367,61 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  const testBox=style($('section'),'border:1px solid #cbd5e1;border-radius:9px;padding:12px;margin:10px 0');
  const testSeconds=$('input');testSeconds.type='number';testSeconds.min='0';testSeconds.max='180';testSeconds.value='180';
  const testLog=$('div');testLog.style.cssText='white-space:pre-wrap;font-size:13px';
- const choices=$('div');let run=0,timer=null;
- const stop=()=>{run++;clearTimeout(timer);choices.replaceChildren();};
+ const choices=$('div');let run=0,timer=null,controller=null;
+ const authorStyle=$('textarea');authorStyle.placeholder='Стиль автора, приклади формулювань (необов’язково)';
+ const stop=()=>{run++;clearTimeout(timer);if(controller)controller.abort();choices.replaceChildren();};
  const start=()=>{
-  stop();const token=run;const snapshot=JSON.parse(JSON.stringify({nodes,edges}));
+  stop();const token=run,cid=panel.dataset.campaignId;
+  if(!cid||dirty){testLog.textContent='Спочатку збережіть граф кампанії.';return;}
+  const snapshot=JSON.parse(JSON.stringify({nodes,edges}));
+  const fingerprint=JSON.stringify({nodes,edges});
   const byId=new Map(snapshot.nodes.map(n=>[n.id,n]));
   const cap=Math.max(0,Math.min(180,Number(testSeconds.value)||0));
-  let steps=0;
-  testLog.textContent='Локальна симуляція. Жодних повідомлень клієнтам.\n';
+  const history=[];let steps=0;
+  const active=()=>token===run&&panel.isConnected&&panel.dataset.campaignId===cid&&!dirty&&JSON.stringify({nodes,edges})===fingerprint;
+  testLog.textContent='AI Sandbox. Жодних реальних відправлень.\n';
   const log=t=>testLog.textContent+=t+'\n';
+  const remember=(role,text)=>{history.push({role,text});if(history.length>40)history.shift();};
   const visit=id=>{
-   if(token!==run||!panel.isConnected)return;
+   if(!active())return;
    choices.replaceChildren();const n=byId.get(id);
    if(!n||++steps>100){log('Зупинено: відсутній блок або ліміт переходів.');return;}
+   chosen=id;draw();log('Вузол: '+id+' · '+n.kind);
    const links=snapshot.edges.filter(e=>e.from===id);
-   log(id+' · '+n.kind+' · '+(n.text||''));
    if(n.kind==='end'){log('Тест завершено.');return;}
-   if(n.kind==='branch'){links.forEach(e=>choices.append(btn(e.label,()=>visit(e.to))));return;}
-   if(links.length!==1){log('Помилка: потрібен один наступний блок.');return;}
-   if(n.kind==='wait'){
-    choices.append(btn('Імітувати відповідь',()=>{clearTimeout(timer);visit(links[0].to)}));
-    if(n.response_timeout_seconds>0){const seconds=Math.min(cap,n.response_timeout_seconds);log('Тестовий ліміт: '+seconds+' сек');timer=setTimeout(()=>{if(token===run){choices.replaceChildren();log('Час вичерпано. Тест зупинено без відповіді.');}},seconds*1000);}
+   if(n.kind==='wait'||n.kind==='branch'){
+    const input=$('textarea');input.placeholder='Довільна відповідь клієнта';
+    const send=btn('Надіслати відповідь AI',async()=>{
+     if(!active()||send.disabled||!input.value.trim())return;
+     clearTimeout(timer);send.disabled=true;input.disabled=true;
+     const message=input.value.trim();log('Клієнт: '+message);
+     controller=new AbortController();
+     try{
+      const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid)+'/adaptive-sandbox',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CRM-Local-Session':'1'},signal:controller.signal,body:JSON.stringify({node_id:id,message,history,author_style:authorStyle.value})});
+      if(!response.ok)throw Error('HTTP '+response.status);
+      const result=await response.json();if(!active())return;
+      if(result.sandbox!==true||result.outbound!==false)throw Error('Invalid sandbox response');
+      remember('client',message);
+      log('AI: '+result.intent+' · '+Math.round(result.confidence*100)+'% · '+result.action+'\n'+result.summary);
+      if(result.response_draft){log('Спеціаліст (AI): '+result.response_draft);remember('assistant',result.response_draft);}
+      if(result.action==='stop'||result.action==='handoff'){choices.replaceChildren();log('Діалог зупинено: '+result.action);return;}
+      if(result.action==='transition'){visit(result.next_node_id);return;}
+      visit(id);
+     }catch(e){if(active()){log('Помилка AI: '+e.message);send.disabled=false;input.disabled=false;}}
+    });
+    choices.append(input,send);
+    if(n.kind==='wait'&&n.response_timeout_seconds>0){const seconds=Math.min(cap,n.response_timeout_seconds);log('Очікування: '+seconds+' сек');timer=setTimeout(()=>{if(active()){choices.replaceChildren();log('Час вичерпано. Тест зупинено.');}},seconds*1000);}
     return;
    }
-   const seconds=Math.min(cap,Number(n.delay_seconds||0));log('Тестова затримка: '+seconds+' сек');
-   timer=setTimeout(()=>{if(token!==run)return;choices.append(btn('Імітувати погоджену відправку',()=>visit(links[0].to)));},seconds*1000);
+   if(links.length!==1){log('Помилка: потрібен один наступний блок.');return;}
+   const seconds=Math.min(cap,Math.max(0,Number(n.delay_seconds)||0));
+   timer=setTimeout(()=>{if(!active())return;log('Спеціаліст (скрипт): '+n.text);remember('assistant',n.text);visit(links[0].to);},seconds*1000);
   };
   visit('campaign_0');
  };
  testBox.id='crm-campaign-test-panel-v1';
  testBox.style.cssText+='background:#eff6ff;border:2px solid #2563eb;scroll-margin-top:20px';
- testBox.append($('h4','⏱ Тестування воронки без розсилки'),field('Максимальна тестова пауза, секунд (180 = 3 хв)',testSeconds),btn('▶ Почати тест',start),btn('■ Зупинити тест',()=>{stop();testLog.textContent+='\nТест зупинено.'}),choices,testLog);panel.append(testBox);
+ testBox.append($('h4','AI Sandbox — тестування воронки без розсилки'),field('Стиль автора',authorStyle),field('Максимальна тестова пауза, секунд (180 = 3 хв)',testSeconds),btn('▶ Почати тест',start),btn('■ Зупинити тест',()=>{stop();testLog.textContent+='\nТест зупинено.'}),choices,testLog);panel.append(testBox);
 
  const linkTools=style($('div'),'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0');connectTo=select([], '',()=>{});edgeLabel=select([['далі','далі'],['A','A / позитивна'],['B','B / негативна'],['інше','інше / невідомо'],['відповідь','відповідь']], 'далі',()=>{});
  const refreshLink=()=>{connectTo.replaceChildren();nodes.forEach(n=>{const o=$('option',n.id+' · '+n.kind);o.value=n.id;connectTo.append(o)})};
