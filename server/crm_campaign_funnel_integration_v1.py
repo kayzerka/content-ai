@@ -533,6 +533,25 @@ def adaptive_live_draft(db, cid, body, *, live_contact_id=None, live_run_id=None
         raise HTTPException(422, "live_turn_requires_customer_message")
     campaign, graph = load_adaptive_campaign(db, cid)
     result = adaptive_sandbox_decision(campaign, graph, body)
+    # Owner-authorized trial: enforce once per conversation, not per model turn.
+    if str(campaign.get("product_id")) == "horary_five":
+        import re
+        previous = body.conversation_state or {}
+        state = result.setdefault("conversation_state", {})
+        offered = bool(previous.get("horary_trial_offered")) or any(
+            h.get("role") == "assistant" and re.search(r"безкоштовн|безоплатн", str(h.get("text", "")), re.I)
+            and re.search(r"питан|запитан", str(h.get("text", "")), re.I)
+            for h in body.history
+        )
+        state["horary_trial_offered"] = offered
+        msg = body.message.casefold()
+        financial = re.search(r"(?:нема(?:є)?|не маю|не вистачає|відсутні)\\s+(?:взагалі\\s+)?(?:грош|кошт|бюджет)|не можу (?:собі дозволити|оплатити)", msg)
+        refusal = re.search(r"не хочу|не цікавить|не пишіть|не пиши|не треба|відмовляюсь|не бажаю|не буду зустріч|не хочу зустріч", msg)
+        if financial and not refusal and not offered and result.get("action") != "handoff":
+            result.update(action="reply", next_node_id=None,
+                response_draft="Давайте тоді зустрінемося в Zoom 🙌 Я розповім вам, як працює хорарна астрологія, і безкоштовно візьму в роботу одне ваше запитання. Ви зможете оцінити, як це працює, і вже потім вирішити, чи звертатися за платною послугою. Як вам така пропозиція?")
+            state.update(horary_trial_offered=True, booking_intent="none",
+                         next_goal="await voluntary response to one-question trial")
     if live_contact_id is not None:
         result = _sandbox_booking(db, campaign, body, result, live_contact_id=live_contact_id, live_run_id=live_run_id)
     return result
