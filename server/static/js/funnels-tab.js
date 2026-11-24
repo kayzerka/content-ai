@@ -281,7 +281,7 @@
       const testReportHost=document.createElement("div");
       testReportHost.id="crm-campaign-test-report-host";
       testReportHost.style.cssText="display:block;flex-basis:100%;width:100%;margin:12px 0;clear:both";
-      note.textContent="Вибір одержувачів — попередній перегляд. Автоматичний запуск кампанії не підключено.";
+      note.textContent="Спочатку сформуйте воронку, потім виберіть конкретних контактів і запустіть погодження в Telegram.";
 
       // crm-multiselect-v1: safe recipient basket and explicit inclusion controls.
       const addMulti=document.createElement("button");
@@ -311,7 +311,7 @@
         const wrong=active.filter(c=>campaign&&campaign.audience!=="all"&&campaign.audience!==c.lifecycle);
         multiHint.textContent=wrong.length
           ?"⚠ "+wrong.length+" контактів не відповідають аудиторії кампанії ("+campaign.audience+"). Для обох баз збережена кампанія має бути з аудиторією all."
-          :"Зелена галочка — бере участь. Натисни ще раз — виключений, але залишається у списку. Хрестик — видалити зі списку. Пакетне відправлення вимкнено.";
+          :"Зелена галочка — бере участь. Натисни ще раз — виключений, але залишається у списку. Хрестик — видалити зі списку. Запуск тільки для позначених контактів, після підтвердження.";
         multiRows.replaceChildren();
         if(!store.size){const p=document.createElement("p");p.textContent="Немає вибраних контактів. Знайди контакт і натисни «＋ Додати контакт».";multiRows.append(p);}
         for(const c of store.values()){
@@ -493,7 +493,7 @@
         multiPanel.style.display=multi?"block":"none";
         simulate.disabled=multi;prepare.disabled=multi;
         if(multi){
-          note.textContent="Мультивибір — лише перегляд. Пакетний тест і відправлення поки вимкнені.";
+          note.textContent="Позначте контактів галочками. Після формування воронки їх можна передати на погодження запуску.";
           try{await loadContacts()}catch(e){note.textContent="Помилка контактів: "+e.message;}
         }
         renderMulti();
@@ -770,6 +770,12 @@
       const generateFunnel=document.createElement("button");
       generateFunnel.type="button";generateFunnel.className="btn";
       generateFunnel.textContent="⚙️ Сформувати воронку";
+      const viewFunnel=document.createElement("button");
+      viewFunnel.type="button";viewFunnel.className="btn";
+      viewFunnel.textContent="🧭 Переглянути кроки воронки";
+      const generatedFunnelView=document.createElement("section");
+      generatedFunnelView.style.cssText="display:block;width:100%;flex-basis:100%;margin-top:10px;padding:12px;border:1px solid #cbd5e1;border-radius:10px;background:#fff";
+      generatedFunnelView.textContent="Сформована воронка ще не вибрана.";
       const stageFunnel=document.createElement("button");
       stageFunnel.type="button";stageFunnel.className="btn";
       stageFunnel.textContent="🚀 Запустити для вибраних контактів";
@@ -793,6 +799,38 @@
         if(!response.ok)throw Error("HTTP "+response.status+" "+(await response.text()).slice(0,220));
         return response.json();
       };
+      viewFunnel.addEventListener("click",async()=>{
+        const chosen=getSelected();if(!chosen)return;
+        viewFunnel.disabled=true;
+        try{
+          const url=campaignBase()+"/generated-funnels";
+          const response=await fetch(url,{credentials:"same-origin",
+            headers:{"X-CRM-Local-Session":"1"},cache:"no-store"});
+          if(!response.ok)throw Error("HTTP "+response.status);
+          const json=await response.json();
+          const item=(json.items||[]).find(x=>x.channel===executionChannel.value);
+          if(!item){generatedFunnelView.textContent="Спочатку сформуйте воронку для цього каналу.";return;}
+          const detail=await fetch("/api/funnels/"+item.funnel_id,{credentials:"same-origin"});
+          if(!detail.ok)throw Error("Funnel HTTP "+detail.status);
+          const responseBody=await detail.json();
+          const funnel=responseBody.item;
+          if(!funnel)throw Error("Воронка не знайдена");
+          generatedFunnelView.replaceChildren();
+          const heading=document.createElement("strong");
+          heading.textContent="Воронка #"+item.funnel_id+" · "+funnel.status+
+            " · "+(funnel.steps||[]).length+" кроків";
+          generatedFunnelView.append(heading);
+          for(const step of funnel.steps||[]){
+            const row=document.createElement("div");
+            row.style.cssText="padding:10px;margin-top:8px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;white-space:pre-wrap";
+            row.textContent=step.step_order+". "+step.step_name+
+              " ["+step.step_type+"]\n"+
+              (step.config?.text||("Пауза "+(step.config?.delay_seconds||0)+" секунд"));
+            generatedFunnelView.append(row);
+          }
+        }catch(e){generatedFunnelView.textContent="Не вдалося переглянути: "+e.message;}
+        finally{viewFunnel.disabled=false;}
+      });
       generateFunnel.addEventListener("click",async()=>{
         const chosen=getSelected();
         if(!chosen)return;
@@ -842,7 +880,7 @@
         finally{stageFunnel.disabled=false;}
       });
       if(data.items.length){
-        chooser.append("Кампанія:",campaignSelect,"Кому:",target,person,addMulti,multiPanel,"Канал:",executionChannel,delayLabel,generateFunnel,stageFunnel,preview,launchCheck,prepare,simulate);
+        chooser.append("Кампанія:",campaignSelect,"Кому:",target,person,addMulti,multiPanel,"Канал:",executionChannel,delayLabel,generateFunnel,viewFunnel,stageFunnel,generatedFunnelView,preview,prepare,simulate);
         slot.append(chooser,note,testReportHost);
         if(window.crmCampaignPendingContactId){
           const contactId=window.crmCampaignPendingContactId;
