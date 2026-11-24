@@ -1,0 +1,88 @@
+"""Graph compiler tests: isolated, no CRM DB or network access."""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+from crm_campaign_graph_engine_v1 import compile_graph, transition, GraphContractError
+
+
+def sample():
+    return {
+        "nodes": [
+            {"id": "campaign_0", "kind": "message", "text": "Hello"},
+            {"id": "campaign_1", "kind": "wait", "text": "Await response"},
+            {"id": "campaign_2", "kind": "branch", "text": "Review"},
+            {"id": "campaign_3", "kind": "message", "text": "Objection reply"},
+            {"id": "campaign_4", "kind": "message", "text": "Offer"},
+            {"id": "campaign_5", "kind": "message", "text": "CTA"},
+            {"id": "campaign_6", "kind": "end", "text": "Stop"},
+        ],
+        "edges": [
+            {"from": "campaign_0", "to": "campaign_1", "label": "sent"},
+            {"from": "campaign_1", "to": "campaign_2", "label": "received"},
+            {"from": "campaign_2", "to": "campaign_3", "label": "заперечення"},
+            {"from": "campaign_2", "to": "campaign_4", "label": "зацікавленість"},
+            {"from": "campaign_2", "to": "campaign_6", "label": "відмова"},
+            {"from": "campaign_3", "to": "campaign_1", "label": "wait"},
+            {"from": "campaign_4", "to": "campaign_5", "label": "next"},
+            {"from": "campaign_5", "to": "campaign_6", "label": "end"},
+        ]
+    }
+
+
+class CampaignGraphEngineTests(unittest.TestCase):
+    def setUp(self):
+        self.graph = compile_graph(sample())
+
+    def test_no_unapproved_message_advance(self):
+        self.assertEqual(transition(self.graph, "campaign_0", "tick")["status"],
+                         "awaiting_operator_approval")
+        self.assertEqual(transition(self.graph, "campaign_0", "approved_delivery",
+                                    approved=True)["next_node"], "campaign_1")
+
+    def test_inbound_wait_not_timer(self):
+        self.assertEqual(transition(self.graph, "campaign_1", "timer")["status"],
+                         "waiting_for_verified_inbound")
+        self.assertEqual(transition(self.graph, "campaign_1", "verified_inbound")
+                         ["next_node"], "campaign_2")
+
+    def test_branch_requires_operator(self):
+        self.assertEqual(transition(self.graph, "campaign_2", "operator_classification",
+                                    branch_label="відмова")["status"],
+                         "awaiting_operator_classification")
+        self.assertEqual(transition(self.graph, "campaign_2", "operator_classification",
+                                    approved=True, branch_label="відмова")
+                         ["next_node"], "campaign_6")
+
+    def test_objection_loop(self):
+        self.assertEqual(transition(self.graph, "campaign_2", "operator_classification",
+                                    approved=True, branch_label="заперечення")
+                         ["next_node"], "campaign_3")
+        self.assertEqual(transition(self.graph, "campaign_3", "approved_delivery",
+                                    approved=True)["next_node"], "campaign_1")
+
+    def test_unknown_branch_held(self):
+        self.assertEqual(transition(self.graph, "campaign_2", "operator_classification",
+                                    approved=True, branch_label="unknown")["status"],
+                         "awaiting_operator_classification")
+
+    def test_terminal(self):
+        self.assertEqual(transition(self.graph, "campaign_6", "tick")["status"],
+                         "completed")
+
+    def test_broken_edge_rejected(self):
+        graph = sample()
+        graph["edges"][0]["to"] = "missing"
+        with self.assertRaises(GraphContractError):
+            compile_graph(graph)
+
+    def test_unreachable_node_rejected(self):
+        graph = sample()
+        graph["nodes"].append({"id": "orphan", "kind": "end"})
+        with self.assertRaises(GraphContractError):
+            compile_graph(graph)
+
+
+if __name__ == "__main__":
+    unittest.main()
