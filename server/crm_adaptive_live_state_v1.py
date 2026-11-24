@@ -112,7 +112,7 @@ def open_session(c, run_id, recipient, node_id, opening_text):
         if not is_authorized(approvals, run_id, snap, recipient) or not _eligible(recipient):
             raise PermissionError("recipient_not_authorized")
     contact = funnel.get_contact_by_external(int(run["campaign_id"]), "instagram", recipient)
-    if not contact or _blocked(contact) or not _explicit_consent(contact):
+    if not contact or _blocked(contact) or (snap.get("warm_crm_recipient") is not True and not _explicit_consent(contact)):
         raise PermissionError("contact_not_eligible")
     if _has_ledger(run_id, recipient, 1) != "accepted":
         raise PermissionError("opening_delivery_not_confirmed")
@@ -147,9 +147,9 @@ def authorize_turn(run_id, recipient, campaign_id):
     fid = int(run["campaign_id"])
     active = funnel.get_funnel(fid)
     contact = funnel.get_contact_by_external(fid, "instagram", recipient)
-    if not active or active.get("status") != "active" or not contact or _blocked(contact) or not _explicit_consent(contact):
+    if not active or active.get("status") != "active" or not contact or _blocked(contact) or (snap.get("warm_crm_recipient") is not True and not _explicit_consent(contact)):
         raise PermissionError("funnel_or_contact_not_eligible")
-    if funnel.jload(contact.get("state_json")).get("instagram_send_window_verified") is not True:
+    if snap.get("warm_crm_recipient") is not True and funnel.jload(contact.get("state_json")).get("instagram_send_window_verified") is not True:
         raise PermissionError("instagram_window_unverified")
     return run
 
