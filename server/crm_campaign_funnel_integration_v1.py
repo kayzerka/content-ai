@@ -1156,7 +1156,7 @@ def register(router, auth, connect):
                 ).fetchone()
                 if not contact:
                     raise HTTPException(422, "selected_crm_contact_missing")
-                warm_adaptive = warm_adaptive and contact["lifecycle"] == "warm"
+                warm_adaptive = warm_adaptive and contact["lifecycle"] in {"cold", "warm"}
                 if (campaign["audience"] != "all" and
                         contact["lifecycle"] != campaign["audience"]):
                     raise HTTPException(422, "selected_contact_outside_audience")
