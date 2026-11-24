@@ -415,7 +415,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
      controller=new AbortController();
      const checkingCalendar=conversationState.booking?.phase==='awaiting_date';
      bubble('client',message);
-     if(checkingCalendar){bubble('assistant','Одну хвилинку, будь ласка, я уточню графік спеціаліста.');sandboxStatus.textContent='Перевіряємо графік спеціаліста…';}
+     if(checkingCalendar){bubble('assistant','Одну хвилинку, будь ласка, я перевірю свій графік.');sandboxStatus.textContent='Перевіряємо графік…';}
      try{
       const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid)+'/adaptive-sandbox',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CRM-Local-Session':'1'},signal:controller.signal,body:JSON.stringify({node_id:id,message,history,conversation_state:conversationState,task:additionalTask.value})});
       if(!response.ok)throw Error('HTTP '+response.status);
@@ -424,7 +424,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
       conversationState=result.conversation_state||conversationState;
       additionalTask.value='';
       remember('client',message);
-      if(checkingCalendar)remember('assistant','Одну хвилинку, будь ласка, я уточню графік спеціаліста.');
+      if(checkingCalendar)remember('assistant','Одну хвилинку, будь ласка, я перевірю свій графік.');
       log('AI: '+result.intent+' · '+Math.round(result.confidence*100)+'% · '+result.action+'\n'+result.summary);
       if(result.response_draft){bubble('assistant',result.response_draft);remember('assistant',result.response_draft);}
       if(result.action==='stop'||result.action==='handoff'){choices.replaceChildren();sandboxStatus.textContent='Діалог зупинено: '+result.action+'. Пройдено '+visited.size+' із '+byId.size+' блоків.';log('Діалог зупинено: '+result.action);return;}
