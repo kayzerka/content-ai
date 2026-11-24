@@ -353,6 +353,7 @@ def register(router, auth, connect):
             recipients.append(recipient)
 
         snapshot = {"campaign_id": str(fid), "channel": body.channel,
+                    "source": "generated_campaign_v1", "generated_campaign_id": cid,
                     "audience": recipients, "steps": snapshot_steps}
         run_id = uuid.uuid4().hex
         # Durable per-funnel recipient reservation prevents two campaigns from
