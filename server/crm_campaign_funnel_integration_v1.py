@@ -503,9 +503,28 @@ def register(router, auth, connect):
             raise HTTPException(503, "DEEPSEEK_API_KEY_not_configured")
         context = {k: campaign.get(k) for k in ("title","goal","scenario","audience","channel","blocks","product_name")}
         context["product"] = dict(product) if product else {}
+        # The graph generator and adaptive sandbox must use the same canonical
+        # catalog/approved knowledge and campaign strategy context.
+        knowledge_db = connect()
+        try:
+            context["product_context"] = load_product_knowledge(knowledge_db, campaign["product_id"])
+        finally:
+            knowledge_db.close()
+        context["adaptive_contract"] = {
+            "mode": "goal_driven_conversation",
+            "graph_source": "saved_campaign_graph",
+            "node_text_role": "guidance_not_mandatory_verbatim",
+            "branch_role": "intent_based_allowed_transitions",
+            "single_turn": "reply_to_latest_client_message_before_advancing",
+            "history_required": True,
+            "unknown_intent": "clarify_without_inventing_facts",
+            "conversion": "consultation_unless_explicit_hot_purchase_intent",
+            "booking": "offer_consultation_purpose_then_ask_preferred_date_before_calendar",
+            "safety": "no_guarantees_no_unverified_payments_or_calendar_claims",
+        }
         context["nodes"] = [{k:n.get(k) for k in ("id","kind","title")} for n in graph["nodes"]]
         context["edges"] = graph["edges"]
-        instruction = ("Design a complete new DM graph with nodes and edges arrays. Choose 3 to 30 nodes and appropriate timing in integer seconds. Every node has id campaign_N, kind message/question/wait/branch/end, title, text, goal, delay_seconds and response_timeout_seconds. Start campaign_0 is message. Each message/question/wait has exactly one successor; wait leads to branch. Branch has at least two distinct labelled edges including refusal to end. End has no outgoing edges. Edges have from,to,label. All nodes reachable and able to reach end. Zero wait timeout means unlimited; positive timeout stops sandbox, not automatic follow-up. Avoid repeated unsolicited messages. Choose realistic delays; no more than 7 days per delay. " if rebuild else "Preserve existing topology and return nodes with id,text,goal only. ")
+        instruction = ("Build an adaptive, goal-driven dialogue map, NOT a fixed sequence of messages. Nodes define conversation goals and example natural wording, with client intent deciding the branch. The adaptive AI must answer the latest client question before progressing, use history to avoid repeats, and invite consultation naturally for cold or warm interest, except explicit ready-to-buy intent. Every stage has a distinct goal and branches model actual intents including disagreement, request for details, ready for consultation and opt-out. The map is executable only after separate approval; it must never contain invented prices, calendar slots, guarantees or payment links. " + "Design a complete new DM graph with nodes and edges arrays. Choose 3 to 30 nodes and appropriate timing in integer seconds. Every node has id campaign_N, kind message/question/wait/branch/end, title, text, goal, delay_seconds and response_timeout_seconds. Start campaign_0 is message. Each message/question/wait has exactly one successor; wait leads to branch. Branch has at least two distinct labelled edges including refusal to end. End has no outgoing edges. Edges have from,to,label. All nodes reachable and able to reach end. Zero wait timeout means unlimited; positive timeout stops sandbox, not automatic follow-up. Avoid repeated unsolicited messages. Choose realistic delays; no more than 7 days per delay. " if rebuild else "Preserve existing topology and return nodes with id,text,goal only. Refresh goals for adaptive replies: clear intent, question-answering, objections, consultation or purchase, and opt-out. Keep copy illustrative, not a mandatory scripted answer. ")
         try:
             response = OpenAI(api_key=key, base_url=os.getenv("DEEPSEEK_API_BASE") or os.getenv("DEEPSEEK_BASE_URL") or "https://api.deepseek.com", timeout=90, max_retries=0).chat.completions.create(
                 model=os.getenv("DEEPSEEK_MODEL","deepseek-chat"), response_format={"type":"json_object"},
