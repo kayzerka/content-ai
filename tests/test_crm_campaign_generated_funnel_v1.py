@@ -180,6 +180,33 @@ class GeneratedCampaignTests(unittest.TestCase):
         self.assertIsNotNone(contact)
         self.assertEqual(contact["current_step"], 1)
 
+    def test_generation_uses_saved_canvas_copy_without_enabling_branches(self):
+        db = self.db()
+        db.execute(
+            "CREATE TABLE crm_campaign_technical_graph_v3 "
+            "(campaign_id TEXT PRIMARY KEY, graph_json TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        graph = {
+            "nodes": [
+                {"id": "campaign_0", "kind": "message", "text": "Edited first contact"},
+                {"id": "campaign_1", "kind": "wait", "text": "Await reply"},
+                {"id": "campaign_5", "kind": "message", "text": "Edited CTA"}
+            ],
+            "edges": [{"from": "campaign_0", "to": "campaign_1"}]
+        }
+        db.execute("INSERT INTO crm_campaign_technical_graph_v3 VALUES (?,?,?)",
+                   ("campaign1", json.dumps(graph), "2026-11-24"))
+        db.commit()
+        db.close()
+        result = self.build("campaign1", GenerateFunnelInput(
+            channel="instagram", delay_seconds=60))
+        funnel = funnel_core.get_funnel(result["funnel_id"])
+        self.assertEqual(funnel["status"], "paused")
+        self.assertEqual(funnel["steps"][0]["config"]["text"], "Edited first contact")
+        self.assertEqual(funnel["steps"][-1]["config"]["text"], "Edited CTA")
+        self.assertTrue(funnel["config"]["canvas_copy_used"])
+        self.assertTrue(funnel["config"]["canvas_graph_requires_branch_worker"])
+
     def test_saved_branching_graph_blocks_linear_staging(self):
         self.build("campaign1", GenerateFunnelInput(channel="telegram", delay_seconds=0))
         graph = {
