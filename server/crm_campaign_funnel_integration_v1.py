@@ -414,7 +414,7 @@ def _sandbox_booking(db, campaign, body, result):
             except Exception:
                 db.rollback()
                 raise
-            confirmed = confirm_google_booking(db, booking_id=booking_id, service=local_google_calendar_service(), calendar_id=calendar_id, owner_approved=True, live_enabled=True, learning_interest_verified=(kind == "bv_training_intro"))
+            confirmed = confirm_google_booking(db, booking_id=booking_id, service=local_google_calendar_service(), calendar_id=calendar_id, owner_approved=True, live_enabled=True, learning_interest_verified=(kind == "bv_training_intro"), notification_context={"product": campaign.get("product_name") or (campaign.get("product_context") or {}).get("name"), "channel": "AI Sandbox / " + str(campaign.get("channel") or ""), "summary": str(result.get("summary") or "")[:1000]})
             return reply("Нашу тестову зустріч записано в Google Calendar: " + start.strftime("%d.%m.%Y о %H:%M") + " (час Німеччини), з позначкою [TEST].", {"phase":"confirmed","start":start.isoformat(),"booking_id":booking_id,"google_event_id":confirmed["google_event_id"],"simulated":True,"handoff_summary":str(result.get("summary",""))[:1000]})
 
         if phase == "offered" and intent == "select":
