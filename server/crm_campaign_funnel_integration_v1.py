@@ -399,6 +399,7 @@ def _sandbox_booking(db, campaign, body, result, *, live_contact_id=None, live_r
                     state["booking"] = {**previous, "phase":"confirmed",
                                         "google_event_id":existing[1]}
                     return reply("Зустріч підтверджена в моєму календарі. Буду рада нашій зустрічі 🫶", state["booking"])
+                return reply("Час попередньо зарезервований, очікую остаточного погодження зустрічі.", previous)
         return result
     if intent == "decline":
         state.pop("booking", None)
