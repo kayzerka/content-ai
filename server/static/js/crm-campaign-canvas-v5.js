@@ -503,6 +503,28 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
     sync.id='crm-campaign-sync-copy-v1';
     panel.append(sync);
   }
+  // Autosave after edits settle; manual buttons remain recovery controls.
+  // The interval belongs to the singleton panel, not to each editor opening.
+  if(!panel.dataset.autoSyncInstalled){
+    panel.dataset.autoSyncInstalled='1';
+    let lastFingerprint='',lastChanged=0;
+    window.setInterval(()=>{
+      if(!panel.isConnected||!panel.dataset.campaignId||!dirty)return;
+      const fingerprint=JSON.stringify({campaign:panel.dataset.campaignId,nodes,edges});
+      if(fingerprint!==lastFingerprint){
+        lastFingerprint=fingerprint;
+        lastChanged=Date.now();
+        notify('Зміни виявлено — автоматичне збереження через 2 секунди…');
+        return;
+      }
+      if(Date.now()-lastChanged<2000)return;
+      const saveButton=panel.querySelector('#crm-campaign-technical-save-v3');
+      if(!saveButton||saveButton.disabled)return;
+      // Clear only the timer checkpoint. The save handler clears dirty on success.
+      lastChanged=Date.now()+30000;
+      saveButton.click();
+    },600);
+  }
   return true;
  }catch(err){console.error('[CRM campaign technical editor]',err);alert('Помилка технічного редактора: '+err.message);return false}
 };
