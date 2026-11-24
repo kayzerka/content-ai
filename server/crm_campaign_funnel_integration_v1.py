@@ -57,15 +57,15 @@ def _publication_tasks(text):
     import re
     normalized = text.replace(chr(92) + "n", "\n")
     parts = re.findall(
-        r"(?ims)^\\s*(?:день|day)\\s*(\\d+)\\s*[:.\\-]\\s*(.*?)(?=^\\s*(?:день|day)\\s*\\d+\\s*[:.\\-]|\\Z)",
+        r"(?ims)^\s*(?:день|day)\s*(\d+)\s*[:.\\-]\s*(.*?)(?=^\s*(?:день|day)\s*\d+\s*[:.\\-]|\Z)",
         normalized,
     )
     tasks = []
     for day, content in parts:
         if not 1 <= int(day) <= 31:
             continue
-        kind = "reels" if re.search(r"(?i)\\breels\\b", content) else (
-            "stories" if re.search(r"(?i)\\bstories\\b", content) else "post"
+        kind = "reels" if re.search(r"(?i)\breels\b", content) else (
+            "stories" if re.search(r"(?i)\bstories\b", content) else "post"
         )
         tasks.append({"day": int(day), "format": kind,
                       "text": content.strip(), "status": "draft_review",
@@ -81,8 +81,8 @@ def _client_copy(campaign, index, message):
     """
     import re
     instruction = re.search(
-        r"(?i)(?:^|[.!?]\\s+)(?:запросіть|запроси|напишіть клієнт|"
-        r"потенційних клієнтів|скрипт\\s*:|наш спеціаліст|"
+        r"(?i)(?:^|[.!?]\s+)(?:запросіть|запроси|напишіть клієнт|"
+        r"потенційних клієнтів|скрипт\s*:|наш спеціаліст|"
         r"це відкриває можливість|підготуйте|менеджер має)",
         message,
     )
