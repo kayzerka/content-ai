@@ -383,6 +383,12 @@ def _sandbox_booking(db, campaign, body, result, *, live_contact_id=None, live_r
     if phase == "awaiting_date" or (body.conversation_state.get("horary_trial_offered") and re.search(r"коли.*зустр|давайте|підходить", message)):
         intent = "request_slots"
     # Resolve explicit ordinal choices before model classification.
+    telegram_username = next((m.group(0) for h in reversed([*body.history, {"role":"client","text":body.message}]) if h.get("role") == "client" for m in [re.search(r"(?<!\w)@[A-Za-z0-9_]{5,32}\b", str(h.get("text","")))] if m), "")
+    if telegram_username:
+        state["telegram_username"] = telegram_username
+    if phase == "awaiting_telegram" and telegram_username:
+        phase = "selected"
+        intent = "confirm"
     if phase == "offered":
         for index, pattern in enumerate((r"\b(?:перш\w*|перв\w*|1)\b", r"\b(?:друг\w*|втор\w*|2)\b", r"\b(?:трет\w*|3)\b"), 1):
             if re.search(pattern, message) and not re.search(r"\b(?:не|ні|нет)\b", message):
@@ -394,7 +400,7 @@ def _sandbox_booking(db, campaign, body, result, *, live_contact_id=None, live_r
 
     if body.render_node or body.simulate_client:
         return result
-    if result.get("action") == "stop" and intent != "request_slots":
+    if result.get("action") == "stop" and intent not in ("request_slots", "select", "confirm"):
         return result
     if live_contact_id is not None and os.getenv("CRM_GOOGLE_CALENDAR_RESERVATION_ENABLED") != "1":
         if intent in {"request_slots", "select", "confirm"} or phase in {"awaiting_date", "offered", "selected"}:
@@ -451,8 +457,12 @@ def _sandbox_booking(db, campaign, body, result, *, live_contact_id=None, live_r
                 # Live calendar bookings are provisional until the existing
                 # authenticated owner-confirmation endpoint is called.
                 # Require an explicit human confirmation of the selected slot.
-                if not re.fullmatch(r"(?:так[, ]*)?(?:підтверджую(?: зустріч(?: на обрану дату й час)?)?|подтверждаю|так|да)[.! ]*", message):
+                if previous.get("phase") != "awaiting_telegram" and not re.fullmatch(r"(?:так[, ]*)?(?:підтверджую(?: зустріч(?: на обрану дату й час)?)?|подтверждаю|так|да)[.! ]*", message):
                     return reply("Для бронювання підтвердіть обрані дату й час повідомленням: Так, підтверджую зустріч.", previous)
+                if kind == "product_intro_short" and not telegram_username:
+                    return reply("Напишіть, будь ласка, ваш @username у Telegram, щоб я могла зв’язатися з вами в погоджений час.", {**previous,"phase":"awaiting_telegram"})
+                if os.getenv("CRM_GOOGLE_CALENDAR_LIVE_ENABLED") != "1":
+                    return reply("Запис у календар наразі вимкнено. Зустріч ще не підтверджена.", previous)
                 if not live_run_id:
                     raise ValueError("live_run_id_required")
                 import hashlib
@@ -468,23 +478,20 @@ def _sandbox_booking(db, campaign, body, result, *, live_contact_id=None, live_r
                 except Exception:
                     db.rollback()
                     raise
-                # The slot is held in the CRM but NO Google event is created.
-                # The owner must approve via /consultations/{booking_id}/confirm.
-                # Notification is best effort: booking remains pending if Telegram
-                # is unavailable, and no client-visible confirmation is fabricated.
-                try:
-                    from crm_live_booking_owner_notification_v1 import notify_pending_booking
-                    notify_pending_booking(db, booking_id, live_contact_id, campaign,
-                                           start, end, kind, live_run_id)
-                except Exception:
-                    import logging
-                    logging.getLogger(__name__).exception("live_booking_owner_notification_failed")
-                return reply(
-                    "Дякую! Час " + start.strftime("%d.%m.%Y о %H:%M") +
-                    " за німецьким часом попередньо зарезервовано. Остаточне підтвердження зустрічі я надішлю після погодження.",
-                    {**previous, "phase":"awaiting_owner_approval", "booking_id":booking_id,
-                     "start":start.isoformat(), "reservation_status":reservation["status"]}
-                )
+                from crm_google_calendar_confirmation_v1 import confirm_google_booking
+                platform = "Telegram" if kind == "product_intro_short" else "Zoom"
+                confirmed = confirm_google_booking(
+                    db, booking_id=booking_id, service=local_google_calendar_service(),
+                    calendar_id=calendar_id, owner_approved=True,
+                    live_enabled=os.getenv("CRM_GOOGLE_CALENDAR_LIVE_ENABLED") == "1",
+                    notification_context={"product":campaign.get("product_name"),
+                        "channel":platform, "summary":str(result.get("summary") or "")[:1000],
+                        "telegram_username":telegram_username})
+                return reply("Супер 🙌 Записала на " + start.strftime("%d.%m.%Y о %H:%M") +
+                    " за німецьким часом. Буду рада зустрічі в " + platform + " 🫶",
+                    {**previous,"phase":"confirmed","booking_id":booking_id,
+                     "google_event_id":confirmed["google_event_id"],
+                     "notification_status":confirmed.get("notification_status")})
             if os.getenv("CRM_SANDBOX_CALENDAR_WRITE_ENABLED") != "1":
                 return reply("Тестовий запис у Google Calendar вимкнено.", previous)
             if not re.fullmatch(r"(?:так[, ]*)?(?:підтверджую(?: зустріч(?: на обрану дату й час)?)?|подтверждаю|так|да)[.! ]*", message):
