@@ -447,10 +447,17 @@ def register(router, auth, connect):
         # Otherwise the displayed visual journey and delivered journey differ.
         preflight_db = connect()
         try:
-            graph_row = preflight_db.execute(
+            # Older installations and isolated tests may not have a saved
+            # technical canvas yet. Absence is not a graph; when present,
+            # its unsupported routing still fails closed below.
+            graph_table = preflight_db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='crm_campaign_technical_graph_v3'"
+            ).fetchone()
+            graph_row = (preflight_db.execute(
                 "SELECT graph_json FROM crm_campaign_technical_graph_v3 WHERE campaign_id=?",
                 (cid,)
-            ).fetchone()
+            ).fetchone() if graph_table else None)
             if graph_row:
                 saved_graph = json.loads(graph_row["graph_json"])
                 if any(n.get("kind") in ("wait", "branch") for n in saved_graph.get("nodes", [])):
