@@ -95,7 +95,7 @@ def _notify_confirmed(connection, booking_id, contact_id, kind, start_utc, end_u
         message += "\nЗакінчення: " + end.strftime("%H:%M") + "\nID бронювання: " + str(booking_id)
         if not test and name:
             message += "\nCRM ID: " + str(contact_id)
-        for key, label, limit in (("product", "Продукт", 200), ("channel", "Канал", 80), ("summary", "Підсумок діалогу (AI)", 1000)):
+        for key, label, limit in (("product", "Продукт", 200), ("channel", "Канал", 80), ("telegram_username", "Telegram клієнта", 80), ("summary", "Підсумок діалогу (AI)", 1000)):
             value = str(details.get(key) or "").strip()
             if value:
                 message += "\n" + label + ": " + value[:limit]
@@ -182,10 +182,15 @@ def confirm_google_booking(
                      else ("Консультація — " + str(ALLOWED_KINDS[kind]) + " хв"))
             if booking_id.startswith("sandbox-") and contact_id == "sandbox":
                 title = "[TEST] " + title
+            details = notification_context or {}
+            platform = str(details.get("channel") or "")
+            if platform in ("Telegram", "Zoom"):
+                title += " — " + platform
             payload = {
                 "id": event_id,
                 "summary": title,
                 "visibility": "private",
+                "description": "\n".join(str(details.get(k) or "")[:1000] for k in ("product", "channel", "telegram_username", "summary")),
                 "start": {"dateTime": start.isoformat(), "timeZone": "Europe/Berlin"},
                 "end": {"dateTime": end.isoformat(), "timeZone": "Europe/Berlin"},
                 "extendedProperties": {"private": {
