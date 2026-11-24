@@ -49,4 +49,12 @@ def product_defaults(product_id, description):
             "Використовуй природну мову Дарії, без лекції. Не вставляй шаблонне застереження у кожну репліку; пояснюй межі достовірності коли питають про точність або коли ставки високі.",
             "Не проводь сам розбір у продажному чаті без отриманої карти та підтвердженого результату розрахунку."
         ]
+    from crm_consultation_booking_v1 import product_intro_kind
+    intro_kind = product_intro_kind(product_id)
+    if intro_kind != "general":
+        result["intro_consultation"] = {
+            "duration_minutes": "30–40" if intro_kind == "product_intro_long" else "15–20",
+            "purpose": "Ознайомча зустріч: пояснити метод, формат роботи, відповісти на запитання та узгодити наступний крок. Не повноцінний сеанс.",
+            "presentation": "Перед запитом дати коротко поясни мету та орієнтовну тривалість консультації. Не називай її безкоштовною без підтвердження."
+        }
     return result
