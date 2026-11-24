@@ -168,6 +168,8 @@ def _send_telegram_step(run_id, recipient, contact, step, approved, snapshot, *,
     # dispatch approved campaigns through it unless verification is enabled.
     if os.getenv("TELEGRAM_SSL_VERIFY") != "1":
         return {"recipient": recipient, "status": "telegram_verified_tls_required", "step": order}
+    if not os.getenv("TELEGRAM_BOT_TOKEN", "").strip():
+        return {"recipient": recipient, "status": "telegram_bot_not_configured", "step": order}
     # Recheck contact and approval immediately before irreversible claim.
     with _run_db() as db:
         if not is_authorized(db, run_id, snapshot, recipient):
@@ -318,6 +320,10 @@ def tick(run_id, *, dry_run=True, max_recipients=1000):
             continue
         if dry_run:
             out.append({"recipient": recipient, "status": "ready_to_claim", "step": order})
+            continue
+        if (os.getenv("CRM_INSTAGRAM_OUTBOX_ENABLED") != "1" or
+                not os.getenv("META_OUTBOUND_TOKEN", "").strip()):
+            out.append({"recipient": recipient, "status": "instagram_outbox_not_configured", "step": order})
             continue
         if not _claim(run_id, recipient, order):
             out.append({"recipient": recipient, "status": "already_claimed", "step": order})
