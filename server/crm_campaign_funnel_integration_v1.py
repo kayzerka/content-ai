@@ -656,6 +656,15 @@ def register(router, auth, connect):
             "goal": campaign["goal"],
             "channel": campaign["channel"],
             "graph_source": "saved" if graph is not None else "missing",
+            "conversation_mode": "adaptive_v1",
+            "execution_contract": {
+                "strategy": "campaign_blocks",
+                "dialogue": "saved_graph_node_goals_and_transitions",
+                "knowledge": "catalog_and_approved_product_knowledge",
+                "voice": "author_crm_dialogue_style",
+                "runtime": "adaptive_sandbox_decision",
+                "outbound_requires_separate_authorization": True,
+            },
             "graph": None,
             "graph_validation": "missing",
             "graph_issues": [],
@@ -675,6 +684,11 @@ def register(router, auth, connect):
             try:
                 compiled = compile_graph(graph)
                 result["graph_validation"] = "valid"
+                result["graph"]["conversation_mode"] = "adaptive_v1"
+                result["graph"]["node_goals"] = {
+                    node_id: str(node.get("goal") or node.get("text") or "")
+                    for node_id, node in compiled["nodes"].items()
+                }
                 result["graph"]["node_count"] = len(compiled["nodes"])
                 result["graph"]["edge_count"] = sum(len(x) for x in compiled["outgoing"].values())
             except (GraphContractError, ValueError, TypeError) as exc:
