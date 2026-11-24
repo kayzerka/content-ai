@@ -466,6 +466,28 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
     save.id='crm-campaign-technical-save-v3';
     panel.append(save);
   }
+  let sync=panel.querySelector('#crm-campaign-sync-copy-v1');
+  if(!sync){
+    sync=btn('🔄 Синхронізувати тексти з виконуваною воронкою',async()=>{
+      const campaignId=panel.dataset.campaignId;
+      if(!campaignId)return alert('Спочатку оберіть кампанію');
+      if(dirty)return alert('Спочатку збережіть технічну воронку в CRM');
+      const selectedChannel=channel&&['instagram','telegram'].includes(channel.value)?channel.value:'instagram';
+      if(!confirm('Оновити лише перше повідомлення і CTA у paused-воронці '+selectedChannel+'? Розгалуження схеми не виконуватимуться.'))return;
+      sync.disabled=true;
+      try{
+        const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(campaignId)+'/sync-technical-copy?channel='+encodeURIComponent(selectedChannel),{
+          method:'POST',credentials:'same-origin',headers:{'X-CRM-Local-Session':'1'}
+        });
+        const result=await response.json().catch(()=>({}));
+        if(!response.ok)throw Error(result.detail||('HTTP '+response.status));
+        notify('Синхронізовано '+result.updated_messages+' повідомлення у воронку #'+result.funnel_id+'. Розгалуження НЕ синхронізовані. Відправлень немає.');
+      }catch(err){notify('Помилка синхронізації: '+err.message)}
+      finally{sync.disabled=false}
+    });
+    sync.id='crm-campaign-sync-copy-v1';
+    panel.append(sync);
+  }
   return true;
  }catch(err){console.error('[CRM campaign technical editor]',err);alert('Помилка технічного редактора: '+err.message);return false}
 };
