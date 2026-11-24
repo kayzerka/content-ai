@@ -786,7 +786,7 @@
         for(const option of executionChannel.options){
           option.disabled=allowed!=="all"&&option.value!==allowed;
         }
-        if(allowed!=="all")executionChannel.value=allowed;
+        executionChannel.value=allowed==="all"?"telegram":allowed;
       };
       campaignSelect.addEventListener("change",refreshAllowedChannel);
       refreshAllowedChannel();
