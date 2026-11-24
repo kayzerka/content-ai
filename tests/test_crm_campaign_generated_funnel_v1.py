@@ -85,6 +85,39 @@ class GeneratedCampaignTests(unittest.TestCase):
                          ["send_message", "wait_delay", "send_message", "wait_delay", "send_cta"])
         self.assertEqual(len(funnel_core.list_funnels()), 1)
 
+    def test_seven_day_editorial_plan_is_not_sent_as_message(self):
+        db = self.db()
+        blocks = json.loads(db.execute(
+            "SELECT blocks_json FROM crm_marketing_campaign_drafts_v3 WHERE id='campaign1'"
+        ).fetchone()[0])
+        blocks[4]["text"] = (
+            "День 1: Пост в Instagram про основи хорарної астрології.\\n"
+            "День 2: Stories з прикладом питання.\\n"
+            "День 3: Reels з відгуком клієнта.\\n"
+            "День 4: Пост про 5 питань.\\n"
+            "День 5: Stories з поясненням.\\n"
+            "День 6: Reels про переваги.\\n"
+            "День 7: Пост з підсумком."
+        )
+        db.execute(
+            "UPDATE crm_marketing_campaign_drafts_v3 SET blocks_json=? WHERE id='campaign1'",
+            (json.dumps(blocks, ensure_ascii=False),)
+        )
+        db.commit()
+        db.close()
+        result = self.build("campaign1", GenerateFunnelInput(channel="instagram", delay_seconds=60))
+        self.assertEqual(result["steps"], 3)
+        funnel = funnel_core.get_funnel(result["funnel_id"])
+        self.assertEqual([s["step_type"] for s in funnel["steps"]],
+                         ["send_message", "wait_delay", "send_cta"])
+        self.assertEqual(funnel["steps"][1]["config"]["delay_seconds"], 60)
+        self.assertIn("День 7", funnel["config"]["editorial_publication_plan"])
+        self.assertFalse(funnel["config"]["publication_plan_outbound"])
+        for step in funnel["steps"]:
+            self.assertNotIn("День 1", step["config"].get("text", ""))
+        repeated = self.build("campaign1", GenerateFunnelInput(channel="instagram", delay_seconds=60))
+        self.assertEqual(repeated["status"], "existing")
+
     def test_selected_verified_telegram_contact_stages_only(self):
         built = self.build("campaign1", GenerateFunnelInput(channel="telegram", delay_seconds=0))
         captured = []
