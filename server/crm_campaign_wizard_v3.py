@@ -366,6 +366,20 @@ def register(router, auth, connect):
         finally:
             db.close()
 
+    @router.put("/marketing-wizard/v3/drafts/{cid}/channel", dependencies=[Depends(auth)])
+    def save_campaign_channel(cid: str, payload: dict):
+        channel = payload.get("channel")
+        if channel not in {"all", "instagram", "telegram"}:
+            raise HTTPException(422, "invalid_channel")
+        db = connect()
+        try:
+            load(db, cid)
+            with db:
+                db.execute("UPDATE crm_marketing_campaign_drafts_v3 SET channel=?,updated_at=? WHERE id=? AND channel<>?", (channel,datetime.now(timezone.utc).isoformat(),cid,channel))
+            return {"channel":load(db,cid)["channel"]}
+        finally:
+            db.close()
+
     @router.get("/marketing-wizard/v3/drafts/{cid}/technical-graph",
                 dependencies=[Depends(auth)])
     def get_technical_graph(cid: str):
