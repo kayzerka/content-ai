@@ -459,6 +459,24 @@ def _sandbox_booking(db, campaign, body, result):
         return reply("Не вдалося підтвердити доступність календаря. Зустріч не заброньована; мені потрібно додатково уточнити час.", {"phase":"unavailable"})
 
 
+def load_adaptive_campaign(db, cid):
+    """Shared campaign context for sandbox and future authorized live turns."""
+    campaign = _load_campaign(db, cid)
+    campaign["product_context"] = load_product_knowledge(db, campaign["product_id"])
+    graph = _saved_canvas_graph(db, cid)
+    if graph is None:
+        raise HTTPException(404, "saved_graph_missing")
+    return campaign, graph
+
+
+def adaptive_live_draft(db, cid, body):
+    """Generate a live-channel draft only; no sandbox booking or dispatch."""
+    if body.simulate_client or body.render_node:
+        raise HTTPException(422, "live_turn_requires_customer_message")
+    campaign, graph = load_adaptive_campaign(db, cid)
+    return adaptive_sandbox_decision(campaign, graph, body)
+
+
 def register(router, auth, connect):
     from crm_campaign_graph_sessions_v1 import register_graph_sessions
     register_graph_sessions(router, auth, connect)
@@ -542,9 +560,7 @@ def register(router, auth, connect):
     def adaptive_sandbox(cid: str, body: AdaptiveSandboxInput):
         db = connect()
         try:
-            campaign = _load_campaign(db, cid)
-            campaign['product_context'] = load_product_knowledge(db, campaign['product_id'])
-            graph = _saved_canvas_graph(db, cid)
+            campaign, graph = load_adaptive_campaign(db, cid)
         finally:
             db.close()
         if graph is None:
