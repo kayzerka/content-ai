@@ -33,6 +33,16 @@ def _load_campaign(crm_db, cid):
         raise HTTPException(404, "campaign_not_found")
     campaign = dict(row)
     campaign["blocks"] = json.loads(campaign["blocks_json"])
+    campaign["product_name"] = ""
+    try:
+        product = crm_db.execute(
+            "SELECT name FROM crm_products WHERE id=?", (campaign["product_id"],)
+        ).fetchone()
+        if product:
+            campaign["product_name"] = str(product["name"] or "").strip()
+    except Exception:
+        # Legacy CRM/test schemas may lack a product catalog.
+        pass
     return campaign
 
 
@@ -88,8 +98,9 @@ def _client_copy(campaign, index, message):
     )
     if not instruction:
         return message
-    title = str(campaign.get("title") or "").split("·")[0].strip()
-    topic = title if title else "цю консультацію"
+    product_name = str(campaign.get("product_name") or "").strip()
+    # Internal campaign titles and product IDs must never enter client copy.
+    topic = product_name if product_name else "індивідуальну консультацію"
     if index == 3:
         return ("Вітаю! Дякую за інтерес до «" + topic +
                 "». Які питання для вас зараз найактуальніші? "
@@ -181,7 +192,7 @@ def register(router, auth, connect):
                 "editorial_publication_plan": editorial_plan,
                 "publication_tasks": _publication_tasks(editorial_plan),
                 "publication_plan_outbound": False,
-                "copy_policy_version": 2,
+                "copy_policy_version": 3,
             }, ensure_ascii=False)
             if existing:
                 fid = int(existing["funnel_id"])
@@ -192,7 +203,7 @@ def register(router, auth, connect):
                 if (existing["campaign_updated_at"] == campaign["updated_at"]
                         and old_cfg.get("delay_seconds") == body.delay_seconds
                         and old_cfg.get("editorial_publication_plan", "") == editorial_plan
-                        and old_cfg.get("copy_policy_version") == 2):
+                        and old_cfg.get("copy_policy_version") == 3):
                     count = conn.execute(
                         "SELECT COUNT(*) FROM funnel_steps WHERE funnel_id=?", (fid,)
                     ).fetchone()[0]
