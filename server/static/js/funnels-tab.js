@@ -784,10 +784,10 @@
           add("p","Аудиторія: "+({all:"холодні та теплі",cold:"холодні",warm:"теплі"}[result.audience]||result.audience)+" · Канал: "+result.channel);
           if(result.graph){
             add("p","Збережений граф: "+result.graph.nodes.length+" блоків · "+result.graph.edges.length+" зв’язків");
-            add("p",result.graph_validation==="valid"?"Граф валідний.":"Помилки графа: "+(result.graph_issues||[]).join("; "));
+            add("p",result.graph_validation==="valid"?"Адаптивний граф перевірено: AI використовує цілі вузлів, історію діалогу та продуктову базу.":"Помилки графа: "+(result.graph_issues||[]).join("; "));
             const labels={message:"Повідомлення",question:"Запитання",wait:"Очікування",branch:"Умова / відповідь",end:"Завершення"};
             for(const node of result.graph.nodes){
-              const row=add("div",(labels[node.kind]||node.kind)+" · "+node.id+" — "+(node.text||""));
+              const row=add("div",(labels[node.kind]||node.kind)+" · "+node.id+" · Мета AI: "+(node.goal||node.text||""));
               row.style.cssText="padding:8px;margin:4px 0;border:1px solid #e2e8f0;white-space:pre-wrap";
               for(const edge of result.graph.edges.filter(e=>e.from===node.id))
                 add("div","→ "+(edge.label||"далі")+" → "+edge.to,row);
@@ -803,7 +803,7 @@
             add("summary","Окремий контент-план",editorial);
             for(const task of result.editorial_publication_tasks)add("p","День "+task.day+" · "+task.text,editorial);
           }
-          add("p","Запуск і реальна відправка заблоковані до інтеграції графового виконання.");
+          add("p","Цей збережений граф спільний для редактора й AI Sandbox. LIVE-розсилка потребує окремого погодження та перевіреного адаптивного виконавця.");
         }catch(e){if(version===requestVersion)generatedFunnelView.textContent="Помилка завантаження графа: "+e.message;}
       };
       campaignSelect.addEventListener("change",refreshGraph);
