@@ -19,7 +19,7 @@ def compile_graph(graph):
         raise GraphContractError("nodes_and_edges_required")
     if not 1 <= len(nodes) <= 100 or len(edges) > 300:
         raise GraphContractError("graph_size_invalid")
-    allowed = {"message", "wait", "branch", "end"}
+    allowed = {"message", "question", "wait", "branch", "end"}
     by_id = {}
     for node in nodes:
         if not isinstance(node, dict):
@@ -29,7 +29,7 @@ def compile_graph(graph):
             raise GraphContractError("invalid_or_duplicate_node_id")
         if node.get("kind") not in allowed:
             raise GraphContractError("unsupported_node_kind")
-        if node["kind"] == "message" and not str(node.get("text") or "").strip():
+        if node["kind"] in ("message", "question") and not str(node.get("text") or "").strip():
             raise GraphContractError("message_text_required")
         by_id[ident] = dict(node)
     if "campaign_0" not in by_id or by_id["campaign_0"]["kind"] != "message":
@@ -49,7 +49,7 @@ def compile_graph(graph):
         kind, links = node["kind"], outgoing[ident]
         if kind == "end" and links:
             raise GraphContractError("terminal_has_outgoing_edges")
-        if kind in ("message", "wait") and len(links) != 1:
+        if kind in ("message", "question", "wait") and len(links) != 1:
             raise GraphContractError("message_or_wait_requires_one_successor")
         if kind == "branch":
             if len(links) < 2:
@@ -84,7 +84,7 @@ def transition(compiled, node_id, event, *, approved=False, branch_label=None):
     links = compiled["outgoing"][node_id]
     if kind == "end":
         return {"status": "completed", "node_id": node_id, "next_node": None}
-    if kind == "message":
+    if kind in ("message", "question"):
         if event != "approved_delivery" or not approved:
             return {"status": "awaiting_operator_approval", "node_id": node_id,
                     "text": node["text"], "next_node": None}
