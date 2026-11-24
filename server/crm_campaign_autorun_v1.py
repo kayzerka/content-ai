@@ -168,7 +168,7 @@ def _send_telegram_step(run_id, recipient, contact, step, approved, snapshot, *,
     with _run_db() as db:
         if not is_authorized(db, run_id, snapshot, recipient):
             return {"recipient": recipient, "status": "revoked", "step": order}
-    fresh = funnel.get_contact_by_external(int(contact["funnel_id"]), "instagram", recipient)
+    fresh = funnel.get_contact_by_external(int(contact["funnel_id"]), str(contact["platform"]), recipient)
     if not fresh or _blocked(fresh) or int(fresh["current_step"]) != order or _telegram_chat(fresh) != chat:
         return {"recipient": recipient, "status": "contact_changed", "step": order}
     if not _claim(run_id, recipient, order):
@@ -235,7 +235,8 @@ def tick(run_id, *, dry_run=True, max_recipients=1000):
     if not dry_run and os.getenv("CRM_CAMPAIGN_AUTORUN_ENABLED") != "1":
         raise PermissionError("campaign auto-run explicitly disabled")
     snap = run["snapshot"]
-    if str(snap["channel"]).lower() != "instagram":
+    platform = str(snap["channel"]).lower()
+    if platform not in {"instagram", "telegram"}:
         return {"run_id": run_id, "status": "unsupported_channel", "processed": []}
     out = []
     for recipient in snap["audience"][:max_recipients]:
@@ -244,7 +245,7 @@ def tick(run_id, *, dry_run=True, max_recipients=1000):
             if not is_authorized(c, run_id, snap, recipient):
                 out.append({"recipient": recipient, "status": "not_authorized"})
                 continue
-        contact = funnel.get_contact_by_external(int(run["campaign_id"]), "instagram", recipient)
+        contact = funnel.get_contact_by_external(int(run["campaign_id"]), platform, recipient)
         if not contact or _blocked(contact):
             out.append({"recipient": recipient, "status": "missing_or_opted_out"})
             continue
