@@ -1,0 +1,219 @@
+"""Durable, operator-controlled CRM campaign graph sessions.
+
+This is a manual event bridge, NOT a webhook or outbound sender.
+It persists graph snapshots and state transitions atomically in the CRM DB.
+Inbound events are recorded as operator-attested until a provider webhook
+adapter verifies them. No customer messages or funnel jobs are created.
+"""
+import hashlib
+import json
+import sqlite3
+from datetime import datetime, timezone
+
+from fastapi import Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from crm_campaign_graph_engine_v1 import compile_graph, transition, GraphContractError
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _schema(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS crm_campaign_graph_sessions_v1 (
+        campaign_id TEXT NOT NULL, contact_id TEXT NOT NULL,
+        channel TEXT NOT NULL, graph_json TEXT NOT NULL,
+        node_id TEXT NOT NULL, status TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL,
+        PRIMARY KEY(campaign_id,contact_id,channel)
+    )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS crm_campaign_graph_events_v1 (
+        campaign_id TEXT NOT NULL, contact_id TEXT NOT NULL,
+        channel TEXT NOT NULL, event_id TEXT NOT NULL,
+        event_type TEXT NOT NULL, node_before TEXT NOT NULL,
+        node_after TEXT NOT NULL, created_at TEXT NOT NULL,
+        PRIMARY KEY(campaign_id,contact_id,channel,event_id)
+    )""")
+
+
+class StartSession(BaseModel):
+    contact_id: str = Field(min_length=1, max_length=120)
+    channel: str
+    confirm: bool = False
+
+
+class OperatorEvent(BaseModel):
+    contact_id: str = Field(min_length=1, max_length=120)
+    channel: str
+    event_id: str = Field(min_length=1, max_length=180)
+    event_type: str
+    expected_revision: int = Field(ge=0)
+    approved: bool = False
+    branch_label: str | None = None
+
+
+def register_graph_sessions(router, auth, connect):
+    def _campaign(db, cid, channel):
+        if channel not in ("instagram", "telegram"):
+            raise HTTPException(422, "unsupported_channel")
+        row = db.execute(
+            "SELECT id,channel FROM crm_marketing_campaign_drafts_v3 WHERE id=?",
+            (cid,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "campaign_not_found")
+        if row["channel"] not in ("all", channel):
+            raise HTTPException(422, "campaign_channel_mismatch")
+
+    def _graph(db, cid):
+        present = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='crm_campaign_technical_graph_v3'"
+        ).fetchone()
+        row = (db.execute(
+            "SELECT graph_json FROM crm_campaign_technical_graph_v3 WHERE campaign_id=?",
+            (cid,)
+        ).fetchone() if present else None)
+        if not row:
+            raise HTTPException(409, "save_technical_graph_first")
+        try:
+            raw = json.loads(row["graph_json"])
+            return compile_graph(raw), raw
+        except (GraphContractError, ValueError, TypeError) as exc:
+            raise HTTPException(422, "invalid_saved_graph: " + str(exc)) from exc
+
+    def _read_session(db, cid, contact_id, channel):
+        row = db.execute(
+            "SELECT * FROM crm_campaign_graph_sessions_v1 "
+            "WHERE campaign_id=? AND contact_id=? AND channel=?",
+            (cid, contact_id, channel)
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "graph_session_not_found")
+        return dict(row)
+
+    def _view(session):
+        return {k: session[k] for k in (
+            "campaign_id", "contact_id", "channel", "node_id",
+            "status", "revision", "updated_at"
+        )}
+
+    @router.post("/marketing-wizard/v3/drafts/{cid}/graph-sessions",
+                 dependencies=[Depends(auth)])
+    def start_graph_session(cid: str, body: StartSession):
+        if not body.confirm:
+            raise HTTPException(422, "explicit_confirmation_required")
+        db = connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            _schema(db)
+            _campaign(db, cid, body.channel)
+            if not db.execute("SELECT 1 FROM crm_contacts WHERE id=?",
+                              (body.contact_id,)).fetchone():
+                raise HTTPException(422, "contact_not_found")
+            existing = db.execute(
+                "SELECT 1 FROM crm_campaign_graph_sessions_v1 "
+                "WHERE campaign_id=? AND contact_id=? AND channel=?",
+                (cid, body.contact_id, body.channel)
+            ).fetchone()
+            if existing:
+                raise HTTPException(409, "graph_session_already_exists")
+            compiled, raw = _graph(db, cid)
+            stamp = _now()
+            db.execute(
+                "INSERT INTO crm_campaign_graph_sessions_v1 VALUES (?,?,?,?,?,?,?,?)",
+                (cid, body.contact_id, body.channel,
+                 json.dumps(raw, ensure_ascii=False), compiled["start"],
+                 "awaiting_operator_approval", 0, stamp)
+            )
+            db.commit()
+            return {"campaign_id": cid, "contact_id": body.contact_id,
+                    "channel": body.channel, "node_id": compiled["start"],
+                    "status": "awaiting_operator_approval", "revision": 0,
+                    "outbound": False}
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    @router.get("/marketing-wizard/v3/drafts/{cid}/graph-sessions/{contact_id}",
+                dependencies=[Depends(auth)])
+    def get_graph_session(cid: str, contact_id: str, channel: str):
+        db = connect()
+        try:
+            _schema(db)
+            _campaign(db, cid, channel)
+            return _view(_read_session(db, cid, contact_id, channel))
+        finally:
+            db.close()
+
+    @router.post("/marketing-wizard/v3/drafts/{cid}/graph-events",
+                 dependencies=[Depends(auth)])
+    def apply_graph_event(cid: str, body: OperatorEvent):
+        if body.event_type not in (
+            "approved_delivery", "operator_classification", "verified_inbound"
+        ):
+            raise HTTPException(422, "unsupported_event_type")
+        # This endpoint is operator-authenticated, not a verified webhook.
+        # Never let an operator-supplied event masquerade as provider-verified.
+        if body.event_type == "verified_inbound":
+            raise HTTPException(409, "provider_verified_inbound_adapter_required")
+        if not body.approved:
+            raise HTTPException(422, "explicit_operator_approval_required")
+        db = connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            _schema(db)
+            _campaign(db, cid, body.channel)
+            session = _read_session(db, cid, body.contact_id, body.channel)
+            duplicate = db.execute(
+                "SELECT node_after FROM crm_campaign_graph_events_v1 "
+                "WHERE campaign_id=? AND contact_id=? AND channel=? AND event_id=?",
+                (cid, body.contact_id, body.channel, body.event_id)
+            ).fetchone()
+            if duplicate:
+                db.commit()
+                return {**_view(session), "duplicate": True, "outbound": False}
+            if session["revision"] != body.expected_revision:
+                raise HTTPException(409, "graph_session_revision_changed")
+            try:
+                compiled = compile_graph(json.loads(session["graph_json"]))
+                outcome = transition(
+                    compiled, session["node_id"], body.event_type,
+                    approved=body.approved, branch_label=body.branch_label
+                )
+            except (GraphContractError, ValueError, TypeError) as exc:
+                raise HTTPException(422, "invalid_session_graph") from exc
+            if outcome["status"] != "advance":
+                raise HTTPException(409, outcome["status"])
+            next_id = outcome["next_node"]
+            next_kind = compiled["nodes"][next_id]["kind"]
+            status = {
+                "message": "awaiting_operator_approval",
+                "wait": "waiting_for_verified_inbound",
+                "branch": "awaiting_operator_classification",
+                "end": "completed"
+            }[next_kind]
+            db.execute(
+                "UPDATE crm_campaign_graph_sessions_v1 SET node_id=?,status=?,"
+                "revision=revision+1,updated_at=? "
+                "WHERE campaign_id=? AND contact_id=? AND channel=?",
+                (next_id, status, _now(), cid, body.contact_id, body.channel)
+            )
+            db.execute(
+                "INSERT INTO crm_campaign_graph_events_v1 VALUES (?,?,?,?,?,?,?,?)",
+                (cid, body.contact_id, body.channel, body.event_id,
+                 body.event_type, session["node_id"], next_id, _now())
+            )
+            db.commit()
+            return {"campaign_id": cid, "contact_id": body.contact_id,
+                    "channel": body.channel, "node_id": next_id, "status": status,
+                    "revision": session["revision"] + 1,
+                    "outbound": False, "duplicate": False}
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
