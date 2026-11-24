@@ -227,10 +227,10 @@ const renderDraft=(d)=>{
  scenarioPanel.append(E('h4','🧩 Сценарій вибраної кампанії'));
  const scenarioBody=E('div','Завантаження сценарію CRM…');scenarioPanel.append(scenarioBody);
  const refreshScenario=async()=>{
-  if(current?.id!==d.id||!scenarioPanel.isConnected)return;
+  if(current?.id!==d.id||!dashboard.isConnected)return;
   try{
    const view=await api('/drafts/'+encodeURIComponent(d.id)+'/scenario-overview');
-   if(current?.id!==d.id||!scenarioPanel.isConnected)return;
+   if(current?.id!==d.id||!dashboard.isConnected)return;
    scenarioBody.replaceChildren();
    if(view.graph){
     const details=view.graph;
