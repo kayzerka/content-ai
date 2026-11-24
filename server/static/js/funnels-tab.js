@@ -845,6 +845,16 @@
             notice.textContent="📋 Контент-план (НЕ відправляється клієнтам):\n"+editorial;
             generatedFunnelView.append(notice);
           }
+          const publicationTasks=funnel.config?.publication_tasks||[];
+          if(publicationTasks.length){
+            const tasks=document.createElement("div");
+            tasks.style.cssText="padding:10px;margin-top:8px;border:1px solid #e2e8f0;border-radius:8px;white-space:pre-wrap";
+            tasks.textContent="🗓️ Чернетки публікацій для ручного погодження ("+
+              publicationTasks.length+"):\\n"+
+              publicationTasks.map(t=>"День "+t.day+" · "+t.format+
+                " · НЕ заплановано до публікації: "+t.text).join("\\n");
+            generatedFunnelView.append(tasks);
+          }
           for(const step of funnel.steps||[]){
             const row=document.createElement("div");
             row.style.cssText="padding:10px;margin-top:8px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;white-space:pre-wrap";
