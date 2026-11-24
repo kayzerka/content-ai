@@ -584,6 +584,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
       const campaignId=panel.dataset.campaignId;
       if(!campaignId)return alert('Спочатку відкрийте кампанію');
       if(!valid())return alert('Перевірте зв’язки між блоками');
+      if(nodes.some(n=>!String(n.goal||n.text||'').trim()))return alert('Кожен етап має мати ціль AI або текстову інструкцію.');
       save.disabled=true;
       try{
         const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(campaignId)+'/technical-graph',{
@@ -622,7 +623,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
         if(panel.dataset.campaignId!==cid||dirty||JSON.stringify({nodes,edges})!==fingerprint)throw Error('Граф змінився під час генерації.');
         if(result.outbound!==false||!Array.isArray(result.graph?.nodes))throw Error('Некоректний результат');
         nodes=result.graph.nodes;edges=result.graph.edges;chosen=nodes[0]?.id||'';next=nodes.length+1;dirty=true;renderEditor();draw();
-        notify('AI сформував тексти. Зберігаємо граф у CRM…');
+        notify('AI узгодив адаптивні цілі й тексти зі стратегією. Зберігаємо єдиний граф…');
         panel.querySelector('#crm-campaign-technical-save-v3').click();
       }catch(e){notify('Помилка генерації: '+e.message)}
       finally{regenerate.disabled=false}
