@@ -217,6 +217,33 @@ def _step_configs(messages, channel, delay_seconds, cid):
 
 
 def register(router, auth, connect):
+    @router.get("/marketing-wizard/v3/drafts/{cid}/graph-compile-preview",
+                dependencies=[Depends(auth)])
+    def graph_compile_preview(cid: str):
+        """Read-only preview of a validated saved graph; never schedules jobs."""
+        from crm_campaign_graph_engine_v1 import compile_graph, GraphContractError
+        crm_db = connect()
+        try:
+            _load_campaign(crm_db, cid)
+            graph = _saved_canvas_graph(crm_db, cid)
+        finally:
+            crm_db.close()
+        if graph is None:
+            raise HTTPException(404, "saved_graph_missing")
+        try:
+            compiled = compile_graph(graph)
+        except GraphContractError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {
+            "campaign_id": cid, "start": compiled["start"],
+            "node_count": len(compiled["nodes"]),
+            "edge_count": sum(len(v) for v in compiled["outgoing"].values()),
+            "nodes": compiled["nodes"], "outgoing": compiled["outgoing"],
+            "requires_operator_approval": True,
+            "execution_enabled": False, "outbound": False,
+            "status": "validated_preview_only",
+        }
+
     @router.post("/marketing-wizard/v3/drafts/{cid}/generate-funnel",
                  dependencies=[Depends(auth)])
     def generate_funnel(cid: str, body: GenerateFunnelInput):
