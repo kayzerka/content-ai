@@ -131,6 +131,15 @@ def ingest_instagram_event(
             now,
         ))
 
+        # Capture explicit customer intent from this accepted, non-duplicate event.
+        if text:
+            from crm_auto_context_capture_v1 import capture_inbound_context
+            capture_inbound_context(
+                db, contact_id=contact_id, text=text,
+                source="instagram_webhook",
+                evidence_ref=event_id,
+            )
+
         db.commit()
 
         return {

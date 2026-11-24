@@ -1017,3 +1017,7 @@ def telegram_existing_chats(_: None = Depends(admin_auth)):
 # CRM_CAMPAIGN_WIZARD_V2
 from crm_campaign_wizard_v2 import register as _register_marketing_wizard_v2
 _register_marketing_wizard_v2(router, admin_auth, db_connect)
+
+# CRM_UNIVERSAL_CAMPAIGN_WIZARD_V3
+from crm_campaign_wizard_v3 import register as _register_marketing_wizard_v3
+_register_marketing_wizard_v3(router, admin_auth, db_connect)

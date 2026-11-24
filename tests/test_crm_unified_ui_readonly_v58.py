@@ -1,7 +1,7 @@
 """Static safety checks for the read-only CRM unified dashboard bridge.
 
 No server import, production database access, network calls, or outbound sends.
-Run: python -m unittest tests.test_crm_unified_ui_readonly_v58
+Run: python -m unittest discover -s tests -p 'test_crm_unified_ui_readonly_v58.py' -v
 """
 import unittest
 from pathlib import Path
@@ -47,10 +47,45 @@ class CRMUnifiedUIReadOnlyTests(unittest.TestCase):
         self.assertIn("+'/outcomes');", self.ui)
         self.assertIn("Рекомендації не означають згоди", self.ui)
 
+    def test_operator_forms_and_approval_gates(self):
+        for path in (
+            "/api/crm/leads", "/api/crm/orders", "/api/crm/followups",
+            "/api/crm/unified/contacts/", "/growth-readiness",
+            "/prepare-growth", "/api/crm/growth/plans/",
+        ):
+            self.assertIn(path, self.ui)
+        self.assertIn("if(!window.confirm(", self.ui)
+        self.assertIn("confirm:true", self.ui)
+
+    def test_consultation_lifecycle_and_campaign_actions(self):
+        for path in (
+            "/api/crm/consultations/reserve",
+            "/reschedule", "/cancel-confirmed", "/confirm",
+            "/api/crm/campaigns/run-due", "/pause",
+        ):
+            self.assertIn(path, self.ui)
+        self.assertIn("owner_approved:true", self.ui)
+        self.assertIn("learning_interest_verified:verified", self.ui)
+        self.assertIn("window.confirm('УВАГА:", self.ui)
+
+    def test_product_editor_and_list(self):
+        self.assertIn("['products',", self.ui)
+        self.assertIn("Новий продукт у каталозі", self.ui)
+        self.assertIn("['campaigns',", self.ui)
+
+    def test_table_sorting_pagination_and_profile_sections(self):
+        for text in (
+            "const pageSize = 25", "localeCompare", "const visible=filtered.slice",
+            "Сторінка ", "['Плани розвитку',result.growth_plans]",
+            "['Консультації',result.consultations]",
+            "['Підтверджені платежі',result.confirmed_payments]",
+        ):
+            self.assertIn(text, self.ui)
+
     def test_safe_dom_rendering_and_cache_bump(self):
         self.assertIn("node.textContent = String(text ?? '')", self.ui)
         self.assertNotIn("innerHTML", self.ui)
-        self.assertIn("/static/js/crm-native.js?v=2", self.html)
+        self.assertIn("/static/js/crm-native.js?v=5", self.html)
 
 
 if __name__ == "__main__":

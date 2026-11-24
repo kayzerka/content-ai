@@ -383,7 +383,18 @@ window.crmCampaignStudioOpen=()=>{
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();
 
-// CRM_CAMPAIGN_WIZARD_V2 entrypoint
-(()=>{const b=document.createElement('button');b.textContent='🎁 Розробити кампанію BV → Gift';b.type='button';b.style.cssText='padding:10px;margin:8px;border-radius:8px;cursor:pointer';b.onclick=()=>window.crmCampaignWizardV2Open?.();const attach=()=>{const root=document.getElementById('crm-ai-campaign-studio-v1');if(root&&!b.isConnected)root.prepend(b)};const old=window.crmCampaignStudioOpen;window.crmCampaignStudioOpen=(...args)=>{old?.(...args);attach()};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',attach);else attach()})();
 
-(()=>{if(document.querySelector('script[data-crm-wizard-v2]'))return;const s=document.createElement('script');s.src='/static/js/crm-campaign-wizard-v2.js';s.dataset.crmWizardV2='1';document.head.append(s)})();
+// CRM_WIZARD_V3_CLEAN_ENTRY: no premature launch button or BV-specific gift shortcut.
+// The universal wizard owns its fields and its single Generate button below them.
+(()=>{
+ const load=()=>{if(document.querySelector('script[data-crm-wizard-v3]'))return;
+  const s=document.createElement('script');s.src='/static/js/crm-campaign-wizard-v3.js';
+  s.dataset.crmWizardV3='1';document.head.append(s)};
+ const open=()=>{load();let attempts=0;const wait=()=>{
+  if(window.crmUniversalCampaignWizardV3Open)return window.crmUniversalCampaignWizardV3Open();
+  if(++attempts<40)setTimeout(wait,100);else alert('AI-конструктор V3 не завантажився. Оновіть сторінку.');
+ };wait()};
+ // Existing CRM navigation may call crmCampaignStudioOpen. Open the new form instead.
+ window.crmCampaignStudioOpen=open;
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',load);else load();
+})();

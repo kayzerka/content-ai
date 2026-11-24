@@ -53,7 +53,9 @@ load_dotenv(
     override=False,
 )
 
+from crm_instagram_direct_ui_v1 import router as crm_instagram_direct_router
 app = FastAPI()
+app.include_router(crm_instagram_direct_router)
 app.include_router(astranova_reports_router)
 app.include_router(astranova_backup_router)
 app.include_router(astranova_bot_router)
@@ -5818,11 +5820,55 @@ def telegram_listener():
     while True:
         try:
             url = f"{os.getenv("TELEGRAM_BOT_API_BASE", "https://api.telegram.org").rstrip("/")}/bot{token}/getUpdates"
-            r = requests.get(url, params={"offset": offset, "timeout": 30}, timeout=35)
+            r = requests.get(url, params={"offset": offset, "timeout": 30, "allowed_updates": ["message", "callback_query"]}, timeout=35)
             data = r.json()
+            if r.status_code != 200 or not data.get("ok", False):
+                print(
+                    "[telegram listener API]",
+                    "HTTP:", r.status_code,
+                    "ERROR_CODE:", data.get("error_code"),
+                    flush=True,
+                )
+                time.sleep(3)
+                continue
 
-            for upd in data.get("result", []):
+            updates = data.get("result", [])
+            if updates:
+                print(
+                    "[telegram listener received]",
+                    "COUNT:", len(updates),
+                    "TYPES:", [
+                        "callback_query" if u.get("callback_query")
+                        else "message" if u.get("message")
+                        else "other"
+                        for u in updates
+                    ],
+                    flush=True,
+                )
+
+            for upd in updates:
                 offset = upd["update_id"] + 1
+
+                cb = upd.get("callback_query")
+                if cb:
+                    callback_id = cb.get("id")
+                    callback_data = str(cb.get("data") or "")
+                    if callback_data.startswith("crmout:"):
+                        try:
+                            from crm_outbox_telegram_bridge_v1 import handle_crm_outbox_callback
+                            from telegram_module import answer_callback_query
+                            result = handle_crm_outbox_callback(cb)
+                            answer_callback_query(
+                                callback_id,
+                                str(result.get("message") or "Оброблено")[:180],
+                            )
+                        except Exception as exc:
+                            print(
+                                "[crmout listener error]",
+                                type(exc).__name__,
+                                flush=True,
+                            )
+                        continue
 
                 msg = upd.get("message")
                 if not msg:
@@ -5849,7 +5895,20 @@ def telegram_listener():
                     _telegram_send_message("👋 Вітаю! Бот підключено до Content AI Planner",)
 
                 elif text.lower() == "test":
-                    _telegram_send_message("✅ Бот працює")
+                    response = requests.post(
+                        url.rsplit("/getUpdates", 1)[0] + "/sendMessage",
+                        json={
+                            "chat_id": chat_id,
+                            "text": "✅ Бот працює",
+                        },
+                        timeout=15,
+                    )
+                    print(
+                        "[telegram test reply]",
+                        "HTTP:", response.status_code,
+                        "OK:", response.json().get("ok"),
+                        flush=True,
+                    )
 
         except Exception as e:
             # Exception text may contain a Telegram API URL with the bot
@@ -9012,6 +9071,38 @@ async def telegram_funnel_webhook(
         )
     # /CRM_WEBHOOK_SECRET_GUARD_V1
 
+
+    # CRM_INSTAGRAM_OUTBOX_WEBHOOK_ROUTING_V1
+    crm_callback = update.get("callback_query") or {}
+    if (
+        isinstance(crm_callback, dict)
+        and str(crm_callback.get("data") or "").startswith("crmout:")
+    ):
+        from crm_outbox_telegram_bridge_v1 import handle_crm_outbox_callback
+        from telegram_module import answer_callback_query
+
+        try:
+            result = handle_crm_outbox_callback(crm_callback)
+            message = str(result.get("message") or "Рішення оброблено")
+            answer_callback_query(crm_callback.get("id"), message)
+            return {"ok": True, "crm_outbox": result}
+        except Exception as exc:
+            print(
+                "[crm outbox webhook error]",
+                type(exc).__name__,
+                str(exc)[:200],
+                flush=True
+            )
+            answer_callback_query(
+                crm_callback.get("id"),
+                "Помилка CRM; перевірте журнал"
+            )
+            return {
+                "ok": False,
+                "error": "crm_outbox_callback_failed"
+            }
+    # /CRM_INSTAGRAM_OUTBOX_WEBHOOK_ROUTING_V1
+
     # COURSE_CALLBACK_ROUTING_V1: only course:* callbacks are dispatched here.
     course_callback = update.get("callback_query") or {}
     if isinstance(course_callback, dict) and str(course_callback.get("data") or "").startswith("course:"):
@@ -9824,3 +9915,9 @@ def course_lesson_tree_preview_v1(course_key: str):
     return {"ok": True, "course_key": course_key, "lessons": result,
             "note": "Read-only preview; not a Telegram publication or delivery."}
 
+
+# CRM_INSTAGRAM_OUTBOX_API_REGISTRATION_V1
+from crm_instagram_outbox_api_v1 import router as crm_ig_outbox_router
+app.include_router(crm_ig_outbox_router)
+from crm_campaign_run_api_v1 import router as crm_campaign_run_router
+app.include_router(crm_campaign_run_router)

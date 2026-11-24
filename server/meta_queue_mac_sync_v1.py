@@ -1,30 +1,8 @@
-
-def extract_message_text(value):
-    """Extract real text, never stringify a nested Meta object."""
-    if not isinstance(value, dict):
-        return ""
-
-    for candidate in (
-        value.get("text"),
-        value.get("message"),
-        value.get("comment"),
-    ):
-        if isinstance(candidate, str) and candidate.strip():
-            return candidate
-
-        if isinstance(candidate, dict):
-            nested = extract_message_text(candidate)
-            if nested:
-                return nested
-
-    return ""
-
 """Pull durable Meta events from Render into local CRM."""
 
 import hashlib
 import json
 import os
-import sqlite3
 import sys
 import urllib.error
 import urllib.request
@@ -80,7 +58,12 @@ def extract_events(payload):
                 ),
                 "external_event_id": str(event_id),
                 "event_type": str(change.get("field") or "change"),
-                "text": extract_message_text(value),
+                "text": str(
+                    value.get("text")
+                    or value.get("message")
+                    or value.get("comment")
+                    or ""
+                ),
                 "username": str(
                     sender.get("username")
                     or value.get("username")
@@ -90,9 +73,7 @@ def extract_events(payload):
             }
 
         for message_event in entry.get("messaging", []) or []:
-            if not isinstance(message_event.get("message"), dict):
-                continue
-            message = message_event["message"]
+            message = message_event.get("message") or {}
 
             event_id = message.get("mid")
             if not event_id:
@@ -132,49 +113,6 @@ def sync_once():
                 if event.pop("is_echo"):
                     continue
 
-                from instagram_profile_lookup_v1 import lookup_instagram_profile
-
-                if not event.get("username"):
-                    user_id = event.get("external_user_id")
-
-                    needs_lookup = bool(user_id)
-
-                    if needs_lookup:
-                        with sqlite3.connect(
-                            "file:data/crm_v1.sqlite?mode=ro",
-                            uri=True,
-                            timeout=5,
-                        ) as lookup_db:
-                            existing = lookup_db.execute(
-                                """
-                                SELECT c.display_name
-                                FROM crm_contacts c
-                                JOIN crm_identities i
-                                  ON i.contact_id = c.id
-                                WHERE i.platform = 'instagram'
-                                  AND i.external_id = ?
-                                LIMIT 1
-                                """,
-                                (str(user_id),),
-                            ).fetchone()
-
-                        if existing:
-                            current_name = str(existing[0] or "")
-                            needs_lookup = (
-                                not current_name
-                                or current_name.startswith("instagram:")
-                            )
-
-                    if needs_lookup:
-                        profile_data = lookup_instagram_profile(user_id)
-
-                        if profile_data:
-                            event["username"] = (
-                                profile_data.get("username")
-                                or profile_data.get("name")
-                                or ""
-                            )
-
                 result = ingest_instagram_event(**event)
 
                 if result["status"] not in (
@@ -187,9 +125,6 @@ def sync_once():
                         "Unexpected CRM result: " + repr(result)
                     )
 
-            # CRM_META_BIRTHDAY_BRIDGE_V1
-            from crm_meta_birthday_bridge_v1 import process_meta_payload
-            process_meta_payload(payload)
             api_call("ack", {
                 "event_id": event_id,
                 "lease_id": lease_id,
@@ -213,3 +148,20 @@ def sync_once():
 
 if __name__ == "__main__":
     print("CLAIMED:", sync_once())
+    # Keep CRM V2 message history in sync with evidenced context without
+    # requiring a second launch agent. Never block Meta queue processing.
+    # Disable with CRM_CONTEXT_HISTORY_AUTO_BACKFILL=0 if required.
+    if os.getenv("CRM_CONTEXT_HISTORY_AUTO_BACKFILL", "1") == "1":
+        try:
+            from pathlib import Path
+            from crm_context_history_backfill_v1 import run as backfill_context
+            db_path = Path(os.getenv(
+                "CRM_DB_PATH",
+                str(Path(__file__).resolve().parent / "data/crm_v1.sqlite")
+            ))
+            stats = backfill_context(db_path, apply=True)
+            print("CRM CONTEXT BACKFILL:", stats, flush=True)
+        except Exception as exc:
+            print("CRM CONTEXT BACKFILL FAILED:",
+                  type(exc).__name__, str(exc)[:160],
+                  file=sys.stderr, flush=True)

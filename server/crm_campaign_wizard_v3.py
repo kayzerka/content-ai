@@ -47,6 +47,12 @@ class CampaignDeliveryV3(BaseModel):
     confirm: bool = False
 
 
+class CampaignFunnelBindingV3(BaseModel):
+    funnel_id: int = Field(gt=0)
+    expected_updated_at: str = Field(min_length=1)
+    confirm: bool = False
+
+
 class CampaignRunPreviewV3(BaseModel):
     contact_id: str = Field(min_length=1, max_length=120)
 
@@ -262,7 +268,64 @@ def register(router, auth, connect):
             if len(identity) != 1:
                 raise HTTPException(409, "channel_identity_missing_or_ambiguous")
             if item.channel == "instagram":
-                raise HTTPException(503, "instagram_render_tunnel_delivery_not_yet_wired")
+                # One explicitly confirmed, allowlisted test recipient only.
+                # Never expose the Render bearer token to the browser.
+                import hashlib
+                import urllib.error
+                import urllib.request
+                import ssl
+                import certifi
+                recipient_id = str(identity[0]["external_id"])
+                allowed_recipient = os.getenv("CRM_INSTAGRAM_TEST_RECIPIENT_ID", "3100596540128323").strip()
+                if not recipient_id.isdecimal() or recipient_id != allowed_recipient:
+                    raise HTTPException(403, "instagram_test_recipient_not_allowlisted")
+                if len(message) > 1000:
+                    raise HTTPException(422, "instagram_message_exceeds_1000_chars")
+                token = os.getenv("META_OUTBOUND_TOKEN", "").strip()
+                if not token:
+                    raise HTTPException(503, "META_OUTBOUND_TOKEN_not_configured_locally")
+                # Same campaign/contact/content always uses the same Render request ID.
+                # Render deduplicates this ID, including uncertain network outcomes.
+                fingerprint = hashlib.sha256(
+                    json.dumps([cid, item.contact_id, message], ensure_ascii=False).encode("utf-8")
+                ).hexdigest()
+                request_id = "crm_" + fingerprint[:48]
+                payload = json.dumps({
+                    "recipient_id": recipient_id, "text": message,
+                    "request_id": request_id, "confirmed": True,
+                }, ensure_ascii=False).encode("utf-8")
+                req = urllib.request.Request(
+                    "https://content-ai-ps1k.onrender.com/api/meta-outbound/send-once",
+                    data=payload, method="POST",
+                    headers={"Authorization": "Bearer " + token,
+                             "Content-Type": "application/json"},
+                )
+                try:
+                    with urllib.request.urlopen(
+                        req, timeout=35,
+                        context=ssl.create_default_context(
+                            cafile=certifi.where()
+                        )
+                    ) as response:
+                        delivery = json.loads(response.read().decode("utf-8"))
+                except urllib.error.HTTPError as exc:
+                    raise HTTPException(502, {
+                        "code": "instagram_render_rejected",
+                        "render_http_status": exc.code, "request_id": request_id,
+                    }) from exc
+                except (OSError, ValueError) as exc:
+                    raise HTTPException(502, {
+                        "code": "instagram_delivery_outcome_uncertain_do_not_retry",
+                        "request_id": request_id,
+                    }) from exc
+                return {
+                    "campaign_id": cid, "channel": "instagram",
+                    "request_id": request_id, "status": delivery.get("status", "unknown"),
+                    "duplicate": bool(delivery.get("duplicate", False)),
+                    "sent": delivery.get("status") == "accepted",
+                    "meta_result": delivery.get("result"),
+                    "next": "Check Instagram inbox and Render outbound status",
+                }
             chat_id = str(identity[0]["external_id"])
             try:
                 ensure_bound(db, contact_id=item.contact_id,
@@ -320,6 +383,158 @@ def register(router, auth, connect):
                     (cid,json.dumps(graph,ensure_ascii=False),datetime.now(timezone.utc).isoformat()))
             return {"campaign_id":cid,"saved":True,"execution_enabled":False,
                     "media_files_embedded":False}
+        finally:
+            db.close()
+
+    @router.get("/marketing-wizard/v3/drafts/{cid}/launch-readiness", dependencies=[Depends(auth)])
+    def launch_readiness(cid: str):
+        """Read-only diagnostic for existing campaigns; never stages or dispatches."""
+        db = connect()
+        try:
+            draft = load(db, cid)
+            issues = []
+            if draft["channel"] != "instagram":
+                issues.append("campaign_run_api_requires_instagram_only")
+            if not draft.get("blocks") or not str(draft["blocks"][3].get("text", "")).strip():
+                issues.append("initial_message_missing")
+            if draft["audience"] not in AUDIENCES:
+                issues.append("invalid_audience")
+            if draft["channel"] == "all":
+                issues.append("mixed_channel_requires_explicit_selection")
+            # The draft UUID is not a numeric funnel ID. Never guess or create a
+            # funnel based on names or matching text.
+            issues.append("explicit_draft_to_funnel_mapping_required")
+            issues.append("verified_platform_recipient_ids_and_consent_required")
+            issues.append("executable_steps_and_worker_not_verified")
+            return {
+                "campaign_id": cid,
+                "title": draft["title"],
+                "channel": draft["channel"],
+                "audience": draft["audience"],
+                "ready": False,
+                "issues": list(dict.fromkeys(issues)),
+                "outbound": False,
+                "operator_approval_submitted": False,
+            }
+        finally:
+            db.close()
+
+    @router.post("/marketing-wizard/v3/drafts/{cid}/funnel-binding",
+                 dependencies=[Depends(auth)])
+    def bind_funnel(cid: str, item: CampaignFunnelBindingV3):
+        """Persist an explicit, review-only mapping. Never stages a run."""
+        import funnel_core
+        if not item.confirm:
+            raise HTTPException(422, "explicit_confirmation_required")
+        db = connect()
+        try:
+            draft = load(db, cid)
+            if draft["updated_at"] != item.expected_updated_at:
+                raise HTTPException(409, "campaign_changed_review_again")
+            funnel = funnel_core.get_funnel(item.funnel_id)
+            if funnel is None:
+                raise HTTPException(404, "funnel_not_found")
+            if draft["channel"] != "instagram" or funnel.get("source_platform") != "instagram":
+                raise HTTPException(422, "campaign_funnel_channel_mismatch")
+            if not funnel.get("steps"):
+                raise HTTPException(422, "funnel_steps_missing")
+            # The mapping is an operator selection, NOT proof of text equivalence
+            # or delivery authorization. Store separately from the campaign draft.
+            with db:
+                db.execute("""CREATE TABLE IF NOT EXISTS crm_campaign_funnel_bindings_v1(
+                    campaign_id TEXT PRIMARY KEY,
+                    funnel_id INTEGER NOT NULL,
+                    campaign_updated_at TEXT NOT NULL,
+                    bound_at TEXT NOT NULL)""")
+                existing = db.execute(
+                    "SELECT funnel_id FROM crm_campaign_funnel_bindings_v1 WHERE campaign_id=?",
+                    (cid,)).fetchone()
+                if existing and int(existing["funnel_id"]) != item.funnel_id:
+                    raise HTTPException(409, "campaign_already_bound_to_another_funnel")
+                db.execute("""INSERT OR IGNORE INTO crm_campaign_funnel_bindings_v1
+                    (campaign_id,funnel_id,campaign_updated_at,bound_at)
+                    VALUES (?,?,?,?)""",
+                    (cid,item.funnel_id,draft["updated_at"],datetime.now(timezone.utc).isoformat()))
+            return {"campaign_id":cid,"funnel_id":item.funnel_id,
+                    "status":"bound_for_review_only","outbound":False,
+                    "approval_submitted":False}
+        finally:
+            db.close()
+
+    @router.get("/marketing-wizard/v3/drafts/{cid}/funnel-compatibility/{funnel_id}",
+                dependencies=[Depends(auth)])
+    def funnel_compatibility(cid: str, funnel_id: int):
+        """Explicit, read-only mapping inspection. Never infer a mapping by title."""
+        import funnel_core
+        db = connect()
+        try:
+            draft = load(db, cid)
+            funnel = funnel_core.get_funnel(funnel_id) if funnel_id > 0 else None
+            if funnel is None:
+                raise HTTPException(404, "funnel_not_found")
+            issues = []
+            if draft["channel"] != "instagram":
+                issues.append("campaign_channel_not_supported_by_run_api")
+            if funnel.get("source_platform") != "instagram":
+                issues.append("funnel_platform_mismatch")
+            if not funnel.get("steps"):
+                issues.append("funnel_steps_missing")
+            if draft["channel"] == "instagram":
+                for step in funnel.get("steps", []):
+                    if step.get("step_type") not in {
+                        "send_message", "send_dm", "send_telegram_invite",
+                        "send_free_gift", "send_cta", "wait_delay", "send_ai_message"
+                    }:
+                        issues.append("unsupported_funnel_step")
+                        break
+            # Conservative deterministic comparison: a draft is editorial copy,
+            # not an executable workflow. Compare known copy blocks only.
+            # Never infer equivalence for dynamic messages or interpolated URLs.
+            from crm_campaign_autorun_v1 import SEND_TYPES
+            editorial = {
+                str(draft["blocks"][index].get("text") or "").strip()
+                for index in (3, 2, 5, 6)
+                if len(draft["blocks"]) > index
+                and str(draft["blocks"][index].get("text") or "").strip()
+            }
+            matched = []
+            unmatched = []
+            for step in funnel.get("steps", []):
+                if step["step_type"] not in SEND_TYPES:
+                    continue
+                cfg = step.get("config") or {}
+                static_text = str(cfg.get("text") or "").strip()
+                # URL, template and Telegram invite may change rendered text.
+                if (static_text and static_text in editorial
+                        and not cfg.get("url") and not cfg.get("template")
+                        and step["step_type"] not in {"send_telegram_invite", "send_free_gift"}):
+                    matched.append(step["step_order"])
+                else:
+                    unmatched.append(step["step_order"])
+            if unmatched:
+                issues.append("funnel_message_copy_mismatch")
+            if not matched:
+                issues.append("no_matching_static_message_steps")
+            # This is only a comparison. It cannot approve a campaign or
+            # establish the recipient-level delivery contract.
+            issues.extend([
+                "recipient_identity_and_consent_not_verified",
+                "telegram_campaign_approval_not_staged",
+                "worker_not_verified",
+            ])
+            return {
+                "campaign_id": cid,
+                "funnel_id": funnel_id,
+                "funnel_name": funnel["name"],
+                "draft_channel": draft["channel"],
+                "funnel_platform": funnel.get("source_platform"),
+                "step_count": len(funnel.get("steps", [])),
+                "matching_static_step_orders": matched,
+                "unmatched_send_step_orders": unmatched,
+                "compatible_for_dispatch": False,
+                "issues": list(dict.fromkeys(issues)),
+                "outbound": False,
+            }
         finally:
             db.close()
 

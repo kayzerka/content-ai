@@ -738,6 +738,32 @@ def process_telegram_callbacks_once():
                 answer_callback_query(callback_id, "Помилка обробки; перевірте журнал")
             continue
 
+        # CRM_OUTBOX_TELEGRAM_CALLBACK_BRIDGE_V1
+        if isinstance(data_str, str) and data_str.startswith("crmout:"):
+            try:
+                from crm_outbox_telegram_bridge_v1 import handle_crm_outbox_callback
+                reply = handle_crm_outbox_callback(cb)
+                answer_callback_query(
+                    callback_id,
+                    str(reply.get("message") or "Рішення оброблено")
+                )
+            except ImportError:
+                answer_callback_query(
+                    callback_id,
+                    "CRM Outbox ще не підключено"
+                )
+            except Exception as exc:
+                print(
+                    "[crm outbox callback error]",
+                    type(exc).__name__,
+                    flush=True
+                )
+                answer_callback_query(
+                    callback_id,
+                    "Помилка CRM; перевірте журнал"
+                )
+            continue
+
         if ":" not in data_str:
             answer_callback_query(callback_id, "Невідома дія")
             continue
@@ -787,7 +813,13 @@ def start_callback_poller_loop():
             except Exception as e:
                 # Exception text may contain a Telegram API URL with the bot
                 # token. Never emit provider URLs or credentials to logs.
-                print("[telegram callback poller error]", type(e).__name__)
+                print(
+                    "[telegram callback poller error]",
+                    type(e).__name__,
+                    "HTTP_STATUS:",
+                    getattr(getattr(e, "response", None), "status_code", "UNKNOWN"),
+                    flush=True,
+                )
             time.sleep(3)
 
     th = threading.Thread(target=loop, daemon=True)

@@ -64,12 +64,15 @@ def capture_voluntary_birthday(db, *, contact_id, text):
         return "birthday_not_recognized"
 
     row = db.execute(
-        "SELECT birthday FROM crm_contacts WHERE id=?",
+        "SELECT birthday, lifecycle FROM crm_contacts WHERE id=?",
         (contact_id,),
     ).fetchone()
 
     if row is None:
         return "contact_not_found"
+
+    if row[1] != "warm":
+        return "contact_not_warm"
 
     existing = str(row[0] or "").strip()
 

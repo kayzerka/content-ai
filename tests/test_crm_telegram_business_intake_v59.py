@@ -70,14 +70,40 @@ class BusinessIntakeTests(unittest.TestCase):
             "CRM_TELEGRAM_BUSINESS_OWNER_USER_ID": "999",
             "CRM_TELEGRAM_BUSINESS_CONNECTION_IDS": "conn-1"
         }):
-            db=MagicMock()
-            with patch("crm_telegram_intake_v1.excluded_ids", return_value=set()), \
-                 patch("crm_telegram_intake_v1.connect", return_value=db), \
-                 patch("crm_telegram_intake_v1.ingest_lead", return_value="cid-1") as ingest:
-                result=intake_business_update(event(), db_path=":memory:")
+            db = MagicMock()
+
+            with patch(
+                "crm_telegram_intake_v1.excluded_ids",
+                return_value=set()
+            ), patch(
+                "crm_telegram_intake_v1.connect",
+                return_value=db
+            ), patch(
+                "crm_telegram_intake_v1.ingest_lead",
+                return_value="cid-1"
+            ) as ingest, patch(
+                "crm_telegram_business_message_storage_v1.store_business_message",
+                return_value="created"
+            ) as storage:
+
+                result = intake_business_update(
+                    event(),
+                    db_path=":memory:"
+                )
+
+                self.assertTrue(result["handled"])
                 self.assertEqual(result["contact_id"], "cid-1")
-                self.assertEqual(ingest.call_args.kwargs["platform"], "telegram_business:conn-1")
-                self.assertEqual(ingest.call_args.kwargs["external_id"], "123")
+                self.assertEqual(
+                    ingest.call_args.kwargs["platform"],
+                    "telegram_business:conn-1"
+                )
+                self.assertEqual(
+                    ingest.call_args.kwargs["external_id"],
+                    "123"
+                )
+
+                storage.assert_called_once()
+                self.assertEqual(result["platform"], "telegram_business")
                 db.close.assert_called_once()
 
 

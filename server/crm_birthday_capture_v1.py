@@ -189,11 +189,14 @@ def process_message(
         return "waiting_for_valid_date"
 
     existing = db.execute("""
-        SELECT birthday FROM crm_contacts WHERE id=?
+        SELECT birthday, lifecycle FROM crm_contacts WHERE id=?
     """, (contact_id,)).fetchone()
 
     if not existing:
         return "contact_not_found"
+
+    if existing[1] != "warm":
+        return "contact_not_warm"
 
     old = str(existing[0] or "").strip()
 

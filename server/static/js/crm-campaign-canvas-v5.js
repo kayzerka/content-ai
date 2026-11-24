@@ -27,13 +27,16 @@ const ccAudienceMessage=()=>{
  if(ccGroupsError){ccAudienceNote.textContent='⚠ Не вдалося завантажити групи: '+ccGroupsError+' · Перевірте сесію та оновіть.';return;}
  if(g){const ids=ccAudienceSnapshot().contact_ids;ccAudienceNote.textContent='Група: '+g.label+' · '+ids.length+' контактів · '+g.category+' · '+g.lifecycle+' · знімок складу потрапить у JSON (без надсилання).';return;}
  if(ccImportedCohort){ccAudienceNote.textContent='⚠ Імпортована група не знайдена в актуальних даних CRM. Оберіть аудиторію повторно.';return;}
- ccAudienceNote.textContent=ccGroupsReady?'Усі '+(segment.value==='warm'?'теплі':'холодні')+' контакти · кількість визначатиметься при майбутньому запуску. Розсилка вимкнена.':'Завантаження груп CRM…';
+ ccAudienceNote.textContent=ccGroupsReady?(segment.value==='all'?'Усі контакти CRM — холодні та теплі':'Усі '+(segment.value==='warm'?'теплі':'холодні')+' контакти')+' · кількість визначатиметься при майбутньому запуску. Розсилка вимкнена.':'Завантаження груп CRM…';
 };
 const ccSetGroupOptions=()=>{
  if(!segment)return;
  const prev=segment.value;
  segment.replaceChildren();
- for(const [life,title] of [['cold','ХОЛОДНІ — загальна аудиторія'],['warm','ТЕПЛІ — загальна аудиторія']]){
+ const both=$('option','Усі контакти CRM — холодні + теплі');
+  both.value='all';
+  segment.append(both);
+  for(const [life,title] of [['cold','ХОЛОДНІ — загальна аудиторія'],['warm','ТЕПЛІ — загальна аудиторія']]){
   const section=$('optgroup');section.label=title;
   const all=$('option',life==='cold'?'Усі холодні':'Усі теплі');all.value=life;section.append(all);
   const sorted=ccGroups.filter(g=>g.lifecycle===life&&Array.isArray(g.members)&&g.members.length).sort((a,b)=>String(a.label).localeCompare(String(b.label),'uk'));
@@ -210,7 +213,7 @@ const ccImageStudio=(node,onSaved)=>{
 };
 
 const ccModal=(node)=>{
- const overlay=style($('div'),'position:fixed;inset:0;z-index:99999;background:#0f172acc;display:flex;align-items:center;justify-content:center;padding:18px');
+ const overlay=style($('div'),'position:fixed;inset:0;z-index:100006;background:#0f172acc;display:flex;align-items:center;justify-content:center;padding:18px');
  const dialog=style($('section'),'background:white;color:#172033;border-radius:14px;padding:20px;width:min(900px,96vw);max-height:90vh;overflow:auto;box-shadow:0 12px 60px #0005');
  dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Редактор контенту повідомлення');
  // crm-content-modal-visibility-v13: CRM global section styles can hide modal sections.
@@ -301,13 +304,13 @@ const loadFile=async(file)=>{if(!file)return;try{if(file.size>200000)throw Error
  for(const e of data.edges){if(!ids.has(e.from)||!ids.has(e.to)||e.from===e.to||typeof e.label!=='string')throw Error('Некоректний зв’язок')}
  if(!confirm('Замінити поточну незбережену карту імпортованою чернеткою?'))return;
  nodes=data.nodes.map(n=>({...makeNode(n.id,n.kind,n.x,n.y),text:n.text.slice(0,10000),attachment:String(n.attachment||'').slice(0,1000),branchA:String(n.branchA||'A').slice(0,200),branchB:String(n.branchB||'B').slice(0,200)}));edges=data.edges.map(e=>({from:e.from,to:e.to,label:e.label.slice(0,100)}));next=Math.max(0,...nodes.map(n=>Number(n.id.slice(1))))+1;chosen=nodes[0]?.id||'';
- flowTitle.value=String(data.title||'').slice(0,150);ccImportedCohort=data.audience?.type==='interest_group'?{lifecycle:data.audience.lifecycle,category:data.audience.category,key:data.audience.key}:null;segment.value=['cold','warm'].includes(data.segment)?data.segment:'cold';ccSetGroupOptions();channel.value=['instagram','telegram','all'].includes(data.channel)?data.channel:'all';product.value=String(data.product||'').slice(0,150);dirty=false;renderEditor();draw();notify('Чернетку імпортовано локально. Нічого не відправлено.')
+ flowTitle.value=String(data.title||'').slice(0,150);ccImportedCohort=data.audience?.type==='interest_group'?{lifecycle:data.audience.lifecycle,category:data.audience.category,key:data.audience.key}:null;segment.value=['all','cold','warm'].includes(data.segment)?data.segment:'cold';ccSetGroupOptions();channel.value=['instagram','telegram','all'].includes(data.channel)?data.channel:'all';product.value=String(data.product||'').slice(0,150);dirty=false;renderEditor();draw();notify('Чернетку імпортовано локально. Нічого не відправлено.')
  }catch(e){notify('Помилка імпорту: '+e.message)}};
 const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1')||document.getElementById('funnels')||document.body;if(document.getElementById(rootId))return false;
  const panel=style($('section'),'margin:16px 0;padding:16px;border:1px solid #cbd5e1;border-radius:12px;background:#fff');panel.id=rootId;panel.hidden=true;
  panel.append($('h3','🗺 Візуальна карта кампанії · чернетка'));
  panel.append(style($('p','Перетягуйте блоки, створюйте зв’язки та гілки A/B. Це редактор структури: AI-класифікація відповідей, серверне збереження та надсилання ще НЕ підключені.'),'font-size:13px;color:#475569'));
- const meta=style($('div'),'display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px');flowTitle=input('Нова кампанія',()=>{});segment=select([['cold','Усі холодні'],['warm','Усі теплі']],'cold',()=>{ccImportedCohort=null;dirty=true;ccAudienceMessage()});channel=select([['all','Instagram + Telegram'],['instagram','Instagram'],['telegram','Telegram']],'all',()=>{});product=input('',()=>{});meta.append(field('Назва',flowTitle),field('Аудиторія',segment),field('Канал',channel),field('Продукт із каталогу (назва)',product));panel.append(meta);ccAudienceNote=style($('p','Завантаження груп CRM…'),'font-size:13px;color:#475569;margin:6px 0');panel.append(ccAudienceNote);panel.append(btn('↻ Оновити групи інтересів',()=>void ccFetchGroups()));ccSetGroupOptions();void ccFetchGroups();
+ const meta=style($('div'),'display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px');flowTitle=input('Нова кампанія',()=>{});segment=select([['all','Усі контакти CRM — холодні + теплі'],['cold','Усі холодні'],['warm','Усі теплі']],'cold',()=>{ccImportedCohort=null;dirty=true;ccAudienceMessage()});channel=select([['all','Instagram + Telegram'],['instagram','Instagram'],['telegram','Telegram']],'all',()=>{});product=input('',()=>{});meta.append(field('Назва',flowTitle),field('Аудиторія',segment),field('Канал',channel),field('Продукт із каталогу (назва)',product));panel.append(meta);ccAudienceNote=style($('p','Завантаження груп CRM…'),'font-size:13px;color:#475569;margin:6px 0');panel.append(ccAudienceNote);panel.append(btn('↻ Оновити групи інтересів',()=>void ccFetchGroups()));ccSetGroupOptions();void ccFetchGroups();
  const tools=style($('div'),'display:flex;gap:7px;flex-wrap:wrap;margin:12px 0');kinds.forEach(([k,name])=>tools.append(btn('＋ '+name,()=>{
  if(k!=='message'){
   const n=makeNode('n'+next++,k,50+(nodes.length%4)*260,170+Math.floor(nodes.length/4)*145);
@@ -390,6 +393,82 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
 };
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>{try{mount()}catch(e){console.error('[CRM canvas init]',e)}});else {try{mount()}catch(e){console.error('[CRM canvas init]',e)}}
 // crm-canvas-open-lifecycle-v6: lazy mount with visible diagnostics.
+// Embed the existing technical canvas in the selected campaign editor.
+// Its media attachments are still browser-local until server storage is implemented.
+window.crmCampaignCanvasForDraft=async(draft,host)=>{
+ try{
+  if(!draft||!draft.id||!host)throw Error('Не обрано кампанію');
+  if(!document.getElementById(rootId))mount();
+  const panel=document.getElementById(rootId);
+  if(!panel)throw Error('Canvas не завантажено');
+  if(panel.dataset.campaignId!==String(draft.id)){
+   if(dirty&&panel.dataset.campaignId&&!confirm('Є незбережені зміни технічної воронки. Перейти до іншої кампанії без збереження?'))return false;
+   let savedGraph=null;
+   try{
+     const response=await ccFetchJson('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(draft.id)+'/technical-graph');
+     savedGraph=response.graph;
+   }catch(err){console.warn('[CRM technical graph load]',err);throw Error('Не вдалося перевірити збережену воронку: '+err.message)}
+   const blocks=Array.isArray(draft.blocks)?draft.blocks:[];
+   const texts=[blocks[3]?.text,blocks[5]?.text,blocks[2]?.text,blocks[6]?.text];
+   const specs=[
+    ['message','Перше повідомлення',texts[0]],
+    ['wait','Очікування відповіді','Очікувати вхідне повідомлення Instagram / Telegram'],
+    ['branch','Реакція клієнта','Зацікавлений / заперечення / відмова / невідомо'],
+    ['message','Відповідь на заперечення',texts[1]],
+    ['message','Пропозиція',texts[2]],
+    ['message','Заклик до дії',texts[3]],
+    ['end','Завершення','Зупинити сценарій або передати спеціалісту']
+   ];
+   nodes=specs.map(([kind,title,body],i)=>({...makeNode('campaign_'+i,kind,40+(i%3)*310,55+Math.floor(i/3)*175),title,text:String(body||title)}));
+   edges=[
+    {from:'campaign_0',to:'campaign_1',label:'відправлено'},
+    {from:'campaign_1',to:'campaign_2',label:'отримано відповідь'},
+    {from:'campaign_2',to:'campaign_3',label:'заперечення'},
+    {from:'campaign_2',to:'campaign_4',label:'зацікавленість'},
+    {from:'campaign_2',to:'campaign_6',label:'відмова'},
+    {from:'campaign_3',to:'campaign_1',label:'очікувати'},
+    {from:'campaign_4',to:'campaign_5',label:'далі'},
+    {from:'campaign_5',to:'campaign_6',label:'кінець'}
+   ];
+   if(savedGraph){
+     if(!Array.isArray(savedGraph.nodes)||!Array.isArray(savedGraph.edges))throw Error('Некоректна збережена воронка');
+     nodes=savedGraph.nodes;edges=savedGraph.edges;
+   }
+   next=nodes.length+1;chosen=nodes[0]?.id||'';
+   panel.dataset.campaignId=String(draft.id);
+   dirty=false;
+  }
+  host.append(panel);panel.hidden=false;
+  panel.style.setProperty('display','block','important');
+  if(flowTitle)flowTitle.value=draft.title||'';
+  if(channel&&['instagram','telegram'].includes(draft.channel))channel.value=draft.channel;
+  if(product)product.value=draft.product_id||'';
+  if(segment&&['cold','warm'].includes(draft.audience))segment.value=draft.audience;
+  renderEditor();draw();
+  let save=panel.querySelector('#crm-campaign-technical-save-v3');
+  if(!save){
+    save=btn('💾 Зберегти технічну воронку в CRM',async()=>{
+      const campaignId=panel.dataset.campaignId;
+      if(!campaignId)return alert('Спочатку відкрийте кампанію');
+      if(!valid())return alert('Перевірте зв’язки між блоками');
+      save.disabled=true;
+      try{
+        const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(campaignId)+'/technical-graph',{
+          method:'PUT',credentials:'same-origin',
+          headers:{'X-CRM-Local-Session':'1','Content-Type':'application/json'},
+          body:JSON.stringify({nodes,edges})
+        });
+        if(!response.ok)throw Error('HTTP '+response.status+' '+(await response.text()).slice(0,250));
+        dirty=false;notify('Технічну воронку збережено в CRM. Файли вкладень поки не завантажені на сервер.');
+      }catch(err){notify('Помилка збереження: '+err.message)}
+      finally{save.disabled=false}
+    });
+    save.id='crm-campaign-technical-save-v3';
+    panel.append(save);
+  }
+  return true;
+ }catch(err){console.error('[CRM campaign technical editor]',err);alert('Помилка технічного редактора: '+err.message);return false}
+};
 window.crmCampaignCanvasOpen=()=>{
   try {
     let panel=document.getElementById(rootId);

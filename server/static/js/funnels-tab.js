@@ -642,8 +642,119 @@
             ". Чернетку створено; для реального відправлення потрібне підтвердження в Telegram outbox.";
         }catch(e){note.textContent="Не підготовлено: "+e.message}
       });
+      // Campaign-wide launch preflight. Read-only; never sends or changes campaign data.
+      const launchCheck=document.createElement("button");
+      launchCheck.type="button";
+      launchCheck.className="btn";
+      launchCheck.textContent="🚦 Перевірити готовність запуску";
+      launchCheck.addEventListener("click",async()=>{
+        const selected=getSelected();
+        if(!selected){note.textContent="Спочатку оберіть збережену кампанію.";return;}
+        launchCheck.disabled=true;
+        try{
+          const url="/api/crm/marketing-wizard/v3/drafts/"+
+            encodeURIComponent(selected.id)+"/launch-readiness";
+          const response=await fetch(url,{credentials:"same-origin",
+            headers:{"X-CRM-Local-Session":"1"},cache:"no-store"});
+          if(!response.ok)throw Error("HTTP "+response.status);
+          const result=await response.json();
+          const labels={
+            campaign_run_api_requires_instagram_only:"API погодження наразі підтримує лише Instagram",
+            initial_message_missing:"відсутній текст першого повідомлення",
+            invalid_audience:"некоректна аудиторія",
+            mixed_channel_requires_explicit_selection:"потрібно вибрати один канал",
+            explicit_draft_to_funnel_mapping_required:"немає підтвердженого зв'язку з виконуваною воронкою",
+            verified_platform_recipient_ids_and_consent_required:"не підтверджено ID та згоду отримувачів",
+            executable_steps_and_worker_not_verified:"виконувані кроки й воркер не перевірені"
+          };
+          note.textContent="Кампанія «"+result.title+"»: "+
+            (result.ready?"готова до наступної перевірки":"запуск заблоковано")+
+            ". "+(result.issues||[]).map(code=>labels[code]||code).join("; ")+
+            ". Повідомлень відправлено: 0.";
+        }catch(e){note.textContent="Перевірка запуску не вдалася: "+e.message;}
+        finally{launchCheck.disabled=false;}
+      });
+      // Explicit funnel selection. No automatic name-based matching or DB writes.
+      const funnelIdInput=document.createElement("input");
+      funnelIdInput.type="number";
+      funnelIdInput.min="1";
+      funnelIdInput.step="1";
+      funnelIdInput.placeholder="ID воронки";
+      funnelIdInput.setAttribute("aria-label","ID виконуваної воронки");
+      funnelIdInput.style.maxWidth="130px";
+      const funnelCheck=document.createElement("button");
+      funnelCheck.type="button";
+      funnelCheck.className="btn";
+      funnelCheck.textContent="Зіставити з воронкою";
+      funnelCheck.addEventListener("click",async()=>{
+        const selected=getSelected();
+        const id=funnelIdInput.value.trim();
+        if(!selected){note.textContent="Оберіть кампанію.";return;}
+        if(!/^[1-9]\d*$/.test(id)){
+          note.textContent="Вкажіть числовий ID існуючої воронки.";return;
+        }
+        funnelCheck.disabled=true;
+        try{
+          const url="/api/crm/marketing-wizard/v3/drafts/"+
+            encodeURIComponent(selected.id)+"/funnel-compatibility/"+encodeURIComponent(id);
+          const response=await fetch(url,{credentials:"same-origin",
+            headers:{"X-CRM-Local-Session":"1"},cache:"no-store"});
+          if(!response.ok)throw Error("HTTP "+response.status);
+          const result=await response.json();
+          const labels={
+            campaign_channel_not_supported_by_run_api:"канал кампанії не підтримується API запуску",
+            funnel_platform_mismatch:"канал воронки не збігається",
+            funnel_steps_missing:"у воронці немає кроків",
+            unsupported_funnel_step:"непідтримуваний тип кроку",
+            funnel_message_copy_mismatch:"тексти відправлення не збігаються",
+            no_matching_static_message_steps:"немає жодного збігу статичних текстів",
+            recipient_identity_and_consent_not_verified:"адресати та їхня згода не перевірені",
+            telegram_campaign_approval_not_staged:"погодження Telegram ще не створено",
+            worker_not_verified:"воркер виконання не перевірений"
+          };
+          note.textContent="Воронка #"+result.funnel_id+" («"+result.funnel_name+"»): "+
+            "збіг кроків "+(result.matching_static_step_orders||[]).join(", ")+
+            "; невідповідні кроки "+(result.unmatched_send_step_orders||[]).join(", ")+
+            ". "+(result.issues||[]).map(x=>labels[x]||x).join("; ")+
+            ". Запуск вимкнено, повідомлень: 0.";
+        }catch(e){note.textContent="Зіставлення не виконано: "+e.message;}
+        finally{funnelCheck.disabled=false;}
+      });
+      const bindFunnel=document.createElement("button");
+      bindFunnel.type="button";
+      bindFunnel.className="btn";
+      bindFunnel.textContent="Зберегти прив'язку";
+      bindFunnel.addEventListener("click",async()=>{
+        const selected=getSelected();
+        const id=funnelIdInput.value.trim();
+        if(!selected||!/^[1-9]\d*$/.test(id)){
+          note.textContent="Оберіть кампанію та введіть ID воронки.";return;
+        }
+        if(!window.confirm("Зберегти прив'язку кампанії до воронки #"+id+
+          "? Це НЕ запускає повідомлення клієнтам."))return;
+        bindFunnel.disabled=true;
+        try{
+          const base="/api/crm/marketing-wizard/v3/drafts/"+encodeURIComponent(selected.id);
+          const draftResponse=await fetch(base,{credentials:"same-origin",
+            headers:{"X-CRM-Local-Session":"1"},cache:"no-store"});
+          if(!draftResponse.ok)throw Error("Campaign HTTP "+draftResponse.status);
+          const draft=await draftResponse.json();
+          const response=await fetch(base+"/funnel-binding",{
+            method:"POST",credentials:"same-origin",
+            headers:{"X-CRM-Local-Session":"1","Content-Type":"application/json"},
+            body:JSON.stringify({funnel_id:Number(id),
+              expected_updated_at:draft.updated_at,confirm:true})
+          });
+          if(!response.ok)throw Error("Binding HTTP "+response.status+" "+
+            (await response.text()).slice(0,180));
+          const result=await response.json();
+          note.textContent="Кампанію прив'язано до воронки #"+result.funnel_id+
+            " для перевірки. Погодження та розсилка НЕ запущені.";
+        }catch(e){note.textContent="Прив'язку не збережено: "+e.message;}
+        finally{bindFunnel.disabled=false;}
+      });
       if(data.items.length){
-        chooser.append("Кампанія:",campaignSelect,"Кому:",target,person,addMulti,multiPanel,preview,prepare,simulate);
+        chooser.append("Кампанія:",campaignSelect,"Кому:",target,person,addMulti,multiPanel,preview,launchCheck,funnelIdInput,funnelCheck,bindFunnel,prepare,simulate);
         slot.append(chooser,note,testReportHost);
         if(window.crmCampaignPendingContactId){
           const contactId=window.crmCampaignPendingContactId;

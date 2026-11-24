@@ -649,6 +649,24 @@ def execute_step(contact: Dict[str, Any], step: Dict[str, Any]):
                 }
             )
 
+        # Instagram requires an explicitly approved delivery result.
+        # Never advance on message preparation alone.
+        if contact.get("platform") == "instagram" and delivery != "telegram":
+            result["ok"] = False
+            result["action"] = "approval_required"
+            result["sent"] = False
+            result["reason"] = "INSTAGRAM_DELIVERY_NOT_CONFIRMED"
+            log_event(
+                funnel_id,
+                contact_id,
+                "instagram_approval_required",
+                {
+                    "step_order": step["step_order"],
+                    "sent": False,
+                },
+            )
+            return result
+
         advance_contact(contact_id, step["step_order"] + 1)
         return result
 
