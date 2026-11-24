@@ -10,6 +10,11 @@ import os
 import time
 from pathlib import Path
 
+# Load the same configuration as FastAPI BEFORE importing funnel_core.
+# Otherwise a separate worker may silently open a different SQLite DB.
+from dotenv import load_dotenv
+load_dotenv(Path(__file__).resolve().parent / ".env", override=False)
+
 from crm_outbox_telegram_bridge_v1 import _run_db
 from crm_campaign_run_approval_v1 import ensure_schema
 from crm_campaign_autorun_v1 import tick
