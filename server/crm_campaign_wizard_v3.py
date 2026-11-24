@@ -32,6 +32,7 @@ class UpdateV3(BaseModel):
     expected_updated_at: str
     # Optional for older clients; when provided, persist with the same optimistic lock.
     audience: str | None = None
+    channel: str | None = None
 
 
 class CampaignTechnicalGraphV3(BaseModel):
@@ -695,15 +696,18 @@ def register(router, auth, connect):
             old = load(db, cid)
             if old["status"] != "draft" or old["updated_at"] != item.expected_updated_at:
                 raise HTTPException(409, "draft_changed_reload")
+            new_channel = old["channel"] if item.channel is None else item.channel
+            if new_channel not in {"all","instagram","telegram"}:
+                raise HTTPException(422, "invalid_channel")
             new_audience = old["audience"] if item.audience is None else item.audience
             if new_audience not in AUDIENCES:
                 raise HTTPException(422, "invalid_campaign_audience")
             now = datetime.now(timezone.utc).isoformat()
             with db:
                 changed = db.execute("""UPDATE crm_marketing_campaign_drafts_v3
-                    SET blocks_json=?,audience=?,updated_at=?
+                    SET blocks_json=?,audience=?,channel=?,updated_at=?
                     WHERE id=? AND updated_at=? AND status='draft'""",
-                    (json.dumps(clean,ensure_ascii=False),new_audience,now,cid,item.expected_updated_at)).rowcount
+                    (json.dumps(clean,ensure_ascii=False),new_audience,new_channel,now,cid,item.expected_updated_at)).rowcount
                 if changed != 1:
                     raise HTTPException(409, "draft_changed_reload")
             return load(db, cid)
