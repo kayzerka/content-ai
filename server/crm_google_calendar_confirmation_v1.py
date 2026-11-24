@@ -54,7 +54,7 @@ def _validate_event(event: dict, *, event_id: str, booking_id: str, start: datet
 
 
 
-def _notify_confirmed(connection, booking_id, contact_id, kind, start_utc):
+def _notify_confirmed(connection, booking_id, contact_id, kind, start_utc, end_utc, notification_context=None):
     """Best-effort admin notification; never undo a confirmed booking."""
     import os
     import logging
@@ -73,11 +73,32 @@ def _notify_confirmed(connection, booking_id, contact_id, kind, start_utc):
             return {"notification_status": "already_sent"}
         start = datetime.fromisoformat(start_utc.replace("Z", "+00:00")).astimezone(ZoneInfo("Europe/Berlin"))
         test = booking_id.startswith("sandbox-") and contact_id == "sandbox"
+        end = datetime.fromisoformat(end_utc.replace("Z", "+00:00")).astimezone(ZoneInfo("Europe/Berlin"))
+        details = notification_context or {}
+        name = ""
+        if not test:
+            # Discover only known contact-name columns; never guess identity.
+            for table in ("crm_v2_contacts", "crm_contacts"):
+                cols = {row[1] for row in connection.execute("PRAGMA table_info(" + table + ")")}
+                key = next((c for c in ("contact_id", "id") if c in cols), None)
+                field = next((c for c in ("display_name", "full_name", "name", "username") if c in cols), None)
+                if key and field:
+                    row = connection.execute("SELECT " + field + " FROM " + table + " WHERE " + key + "=?", (contact_id,)).fetchone()
+                    if row and row[0]:
+                        name = str(row[0])[:200]
+                        break
         message = ("📅 Нова консультація" + (" [TEST]" if test else "") +
-                   "\nКлієнт: " + ("AI Sandbox" if test else str(contact_id)) +
+                   "\nКлієнт: " + ("AI Sandbox" if test else (name or str(contact_id))) +
                    "\nТип: " + ("БВ — 20 хв" if kind == "bv_training_intro" else "Консультація — 60 хв") +
                    "\nДата і час: " + start.strftime("%d.%m.%Y о %H:%M") +
                    " (Німеччина)\n✅ Google Calendar підтверджено")
+        message += "\nЗакінчення: " + end.strftime("%H:%M") + "\nID бронювання: " + str(booking_id)
+        if not test and name:
+            message += "\nCRM ID: " + str(contact_id)
+        for key, label, limit in (("product", "Продукт", 200), ("channel", "Канал", 80), ("summary", "Підсумок діалогу (AI)", 1000)):
+            value = str(details.get(key) or "").strip()
+            if value:
+                message += "\n" + label + ": " + value[:limit]
         response = requests.post("https://api.telegram.org/bot" + token + "/sendMessage",
                                  json={"chat_id": chat, "text": message}, timeout=10)
         if not response.ok or not response.json().get("ok"):
@@ -101,6 +122,7 @@ def confirm_google_booking(
     owner_approved: bool = False,
     live_enabled: bool = False,
     learning_interest_verified: bool = False,
+    notification_context: dict | None = None,
 ):
     """Owner-only, opt-in write. Caller must commit the pending reservation first.
 
@@ -137,7 +159,7 @@ def confirm_google_booking(
             if recorded_id != event_id:
                 raise BookingError("confirmed_without_matching_event")
             connection.commit()
-            return {"booking_id": booking_id, "status": "confirmed", "google_event_id": event_id, "duplicate": True, **_notify_confirmed(connection, booking_id, contact_id, kind, start_utc)}
+            return {"booking_id": booking_id, "status": "confirmed", "google_event_id": event_id, "duplicate": True, **_notify_confirmed(connection, booking_id, contact_id, kind, start_utc, end_utc, notification_context)}
         if status != "pending":
             raise BookingError("unexpected_booking_status")
         if kind == "bv_training_intro" and learning_interest_verified is not True:
@@ -188,7 +210,7 @@ def confirm_google_booking(
             WHERE booking_id=? AND status='pending'
         """, (event_id, booking_id))
         connection.commit()
-        return {"booking_id": booking_id, "status": "confirmed", "google_event_id": event_id, "duplicate": False, **_notify_confirmed(connection, booking_id, contact_id, kind, start_utc)}
+        return {"booking_id": booking_id, "status": "confirmed", "google_event_id": event_id, "duplicate": False, **_notify_confirmed(connection, booking_id, contact_id, kind, start_utc, end_utc, notification_context)}
     except Exception:
         connection.rollback()
         raise
