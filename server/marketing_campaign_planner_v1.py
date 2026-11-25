@@ -248,9 +248,9 @@ def register(router, auth, connect):
                 value={"items":[i for i in body.items if i.get("date") in dates]} if edit else generate(batch,"plan")
                 plan_payload.extend(validate_plan(value,dates,{p["id"] for p in products},set(draft.platforms)))
             if edit:
-                identity=lambda i: tuple(i[k] for k in ("date","platform","product_id","format"))
+                identity=lambda i: tuple(i[k] for k in ("platform","product_id","format"))
                 if len(body.items)!=len(plan_payload) or sorted(map(identity,context["previous_plan"]))!=sorted(map(identity,plan_payload)):
-                    raise HTTPException(422,"Ручне редагування дозволяє змінювати лише тему, заголовок і CTA.")
+                    raise HTTPException(422,"Ручне редагування дозволяє змінювати лише дату, тему, заголовок і CTA в межах кампанії.")
         if kind=="plan":
             payload = plan_payload
         db = connect()
