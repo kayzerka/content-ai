@@ -51,6 +51,36 @@ def ingest_verified(db, *, platform, account_id, event_key, external_post_id,
         return dict(db.execute("SELECT * FROM marketing_event_v1 WHERE platform=? AND account_id=? AND event_key=?",
           (platform,account_id,event_key)).fetchone())
 
+def reconcile_unmatched(db, limit=200):
+    """Re-attempt attribution after a confirmed publication; never duplicate events."""
+    schema(db)
+    updated=0
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        rows=db.execute("""SELECT id,platform,account_id,external_post_id,actor_id
+            FROM marketing_event_v1 WHERE status='UNMATCHED'
+            ORDER BY received_at LIMIT ?""",(limit,)).fetchall()
+        for row in rows:
+            matches=db.execute("""SELECT p.id,p.campaign_id,c.brief_json
+                FROM marketing_publication_v1 p
+                JOIN marketing_publication_attempt_v1 a ON a.publication_id=p.id
+                JOIN marketing_content_v1 c ON c.id=p.content_id
+                WHERE p.platform=? AND a.external_id=? AND a.account_id=? AND p.status='PUBLISHED'""",
+                (row["platform"],row["external_post_id"],row["account_id"])).fetchall()
+            if not matches:
+                continue
+            if len(matches)!=1:
+                db.execute("UPDATE marketing_event_v1 SET status='AMBIGUOUS' WHERE id=?",(row["id"],))
+            else:
+                pub,cid,brief=matches[0]
+                product=json.loads(brief).get("product_id")
+                status="ATTRIBUTED_REVIEW_REQUIRED" if row["actor_id"] else "ANALYTICS_ONLY"
+                db.execute("""UPDATE marketing_event_v1 SET publication_id=?,campaign_id=?,
+                    product_id=?,status=? WHERE id=? AND status='UNMATCHED'""",
+                    (pub,cid,product,status,row["id"]))
+            updated+=1
+    return updated
+
 def register(router,auth,connect):
     from fastapi import Depends
     from marketing_campaign_core_v1 import read
