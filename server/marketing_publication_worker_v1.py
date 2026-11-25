@@ -10,7 +10,9 @@ def schema(db):
     db.execute("""CREATE TABLE IF NOT EXISTS marketing_publication_attempt_v1 (
       publication_id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE,
       claimed_at TEXT NOT NULL, lease_until TEXT NOT NULL,
-      external_id TEXT, error TEXT, finished_at TEXT)""")
+      external_id TEXT, error TEXT, finished_at TEXT, account_id TEXT)""")
+    if "account_id" not in {r[1] for r in db.execute("PRAGMA table_info(marketing_publication_attempt_v1)")}:
+        db.execute("ALTER TABLE marketing_publication_attempt_v1 ADD COLUMN account_id TEXT")
 
 def heartbeat(db, publication_id, token):
     schema(db)
@@ -46,16 +48,16 @@ def claim(db, supported_platforms):
             return dict(p,token=token)
     return None
 
-def finish(db, publication_id, token, *, external_id=None, error=None):
+def finish(db, publication_id, token, *, external_id=None, error=None, account_id=None):
     if bool(external_id)==bool(error):
         raise ValueError("exactly_one_result_required")
     schema(db)
     with db:
         db.execute("BEGIN IMMEDIATE")
-        changed=db.execute("""UPDATE marketing_publication_attempt_v1 SET external_id=?,error=?,finished_at=?
+        changed=db.execute("""UPDATE marketing_publication_attempt_v1 SET external_id=?,error=?,finished_at=?,account_id=?
           WHERE publication_id=? AND token=? AND finished_at IS NULL AND lease_until>?
           AND EXISTS(SELECT 1 FROM marketing_publication_v1 p WHERE p.id=? AND p.status='PUBLISHING')""",
-          (external_id,error,now(),publication_id,token,now(),publication_id))
+          (external_id,error,now(),account_id,publication_id,token,now(),publication_id))
         if changed.rowcount!=1:
             raise ValueError("invalid_or_finished_claim")
         db.execute("UPDATE marketing_publication_v1 SET status=? WHERE id=? AND status='PUBLISHING'",
