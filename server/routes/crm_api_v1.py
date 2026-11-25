@@ -1042,6 +1042,8 @@ from marketing_content_generation_v1 import register as _register_marketing_cont
 _register_marketing_content_generation_v1(router, admin_auth, db_connect)
 from marketing_media_links_v1 import register as _register_marketing_media_links_v1
 _register_marketing_media_links_v1(router, admin_auth, db_connect)
+from marketing_optimization_v1 import register as _register_marketing_optimization_v1
+_register_marketing_optimization_v1(router, admin_auth, db_connect)
 
 # CRM_CAMPAIGN_FUNNEL_INTEGRATION_V1
 from crm_campaign_funnel_integration_v1 import register as _register_campaign_funnel_v1
