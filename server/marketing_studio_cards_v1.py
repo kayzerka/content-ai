@@ -52,7 +52,20 @@ def brand_kit(db):
     row=db.execute("SELECT payload FROM marketing_brand_kit_v1 WHERE id=1").fetchone()
     return BrandKit.model_validate_json(row[0]) if row else BrandKit()
 
+class TextLayer(BaseModel):
+    text: str = Field(max_length=500)
+    x: float = Field(ge=0,le=1)
+    y: float = Field(ge=0,le=1)
+    size: int = Field(ge=10,le=100)
+    color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    serif: bool = True
+    align: Literal["left","center","right"] = "center"
+    animation: Animation = "none"
+    start: float = Field(default=0,ge=0,le=60)
+    speed: float = Field(default=1.2,ge=.1,le=60)
+
 class CardInput(BaseModel):
+    layers: list[TextLayer] | None = Field(default=None,max_length=12)
     headline_animation: Animation | None = None
     subtitle_animation: Animation | None = None
     cta_animation: Animation | None = None
@@ -135,7 +148,7 @@ def wrapped(draw, text, face, max_width, max_lines):
     return result
 
 
-def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animation='none', elapsed=60, brand=None, animations=None):
+def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animation='none', elapsed=60, brand=None, animations=None, layers=None):
     """Original graphic generated deterministically from editorial source text."""
     from PIL import Image, ImageDraw
     bg, accent, fg = PALETTES[palette]
@@ -150,6 +163,36 @@ def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animati
         small.putdata([tuple(round(a+(b-a)*p) for a,b in zip(bg if q<.5 else mid,mid if q<.5 else end)) for yy in range(small.height) for xx in range(108) for q in [(xx/107+yy/(small.height-1))/2] for p in [q*2 if q<.5 else (q-.5)*2]])
         full=small.resize((1080,1920 if vertical else 1350),Image.Resampling.BILINEAR)
         im=full.crop((0,285,1080,1635)) if vertical else full.copy()
+    if layers is not None:
+        from PIL import ImageColor
+        im=full.copy() if brand else Image.new("RGB",(1080,1920 if vertical else 1350),bg)
+        for layer in layers:
+            if not layer.text.strip() or elapsed<layer.start: continue
+            overlay=Image.new("RGBA",im.size)
+            d=ImageDraw.Draw(overlay)
+            face=font(layer.size*2,layer.serif)
+            lines=wrapped(d,layer.text,face,840,20)
+            p=min(1,max(0,(elapsed-layer.start)/layer.speed)) if layer.animation!="none" else 1
+            color=ImageColor.getrgb(layer.color)+(round(255*p) if layer.animation=="fade" else 255,)
+            for i,line in enumerate(lines):
+                x=layer.x*1080-d.textlength(line,font=face)*{"left":0,"center":.5,"right":1}[layer.align]
+                y=layer.y*im.height+i*layer.size*2.5
+                if layer.animation=="left": x-=1080*(1-p)
+                if layer.animation=="right": x+=1080*(1-p)
+                if layer.animation=="bottom": y+=im.height*(1-p)
+                if layer.animation=="typing": line=line[:int(len(line)*p)]
+                if layer.animation in ("word","zoom"):
+                    words=line.split()
+                    for j,word in enumerate(words):
+                        if j>=p*len(words): break
+                        z=min(1,.5+.5*(p*len(words)-j)) if layer.animation=="zoom" else 1
+                        d.text((x,y),word,font=font(max(1,int(layer.size*2*z)),layer.serif),fill=color,anchor="lt")
+                        x+=d.textlength(word+" ",font=face)
+                else: d.text((x,y),line,font=face,fill=color,anchor="lt")
+            im=Image.alpha_composite(im.convert("RGBA"),overlay).convert("RGB")
+        output=io.BytesIO()
+        im.save(output,format="JPEG",quality=91)
+        return output.getvalue()
     draw = ImageDraw.Draw(im)
     if not brand:
         draw.ellipse((690, -190, 1350, 470), outline=accent, width=14)
@@ -294,7 +337,7 @@ def create_card(db, cid, tid, body):
         fmt = str(task["brief"].get("format", "")).strip().casefold()
         data = card_jpeg(
             row["name"], headline, subtitle, cta, body.palette,
-            vertical=fmt in {"story", "stories", "сторіс"}, brand=brand
+            vertical=fmt in {"story", "stories", "сторіс"} or (body.layers is not None and body.kind=="video"), brand=brand, layers=body.layers
         )
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -311,7 +354,7 @@ def create_card(db, cid, tid, body):
                 source = Path(directory) / "source.jpg"
                 output = Path(directory) / "video.mp4"
                 source.write_bytes(data)
-                if body.animation=="none" and not body.audio and all(v in (None,"none") for v in animations.values()):
+                if body.layers is None and body.animation=="none" and not body.audio and all(v in (None,"none") for v in animations.values()):
                     render_reel(source, output, body.duration)
                 else:
                     import base64
@@ -323,7 +366,7 @@ def create_card(db, cid, tid, body):
                         audio_path=Path(directory)/("audio"+str(i))
                         audio_path.write_bytes(raw)
                         tracks.append(dict(track.model_dump(exclude={"data"}),path=audio_path))
-                    render_animated(output,body.duration,lambda elapsed: card_jpeg(row["name"],headline,subtitle,cta,body.palette,vertical=True,animation=body.animation,elapsed=elapsed,brand=brand,animations=animations),tracks)
+                    render_animated(output,body.duration,lambda elapsed: card_jpeg(row["name"],headline,subtitle,cta,body.palette,vertical=True,animation=body.animation,elapsed=elapsed,brand=brand,animations=animations,layers=body.layers),tracks)
                 data = output.read_bytes()
         except Exception as exc:
             raise HTTPException(422, "video_render_failed") from exc
