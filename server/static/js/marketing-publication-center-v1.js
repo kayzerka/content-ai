@@ -151,7 +151,7 @@ const panel=node("section","");panel.style.cssText="padding:12px;border:1px soli
 root.prepend(tabs);root.append(panel);
 const original=Array.from(root.children).filter(n=>n!==tabs&&n!==panel&&n.id!=="mp-status");
 const sections=["Кампанії","AI-стратегія","Контент-план","AI Studio","Бібліотека","Календар","Реакції та воронки","Аналітика","Інтеграції"];
-let tab=0;
+let tab=0, studioLimit=10;
 const pathFor=()=>{if(!current)throw Error("Оберіть кампанію");return "/campaigns/"+current.id};
 const btn=(label,fn)=>{const b=node("button",label);b.type="button";b.className="btn";b.onclick=()=>action(fn);return b};
 const refreshCurrent=async()=>{await list();current=campaigns.find(c=>c.id===current?.id)||null;if(current)status(current.status+" · версія "+current.revision)};
@@ -175,6 +175,8 @@ async function renderTab(){
      ["Meta: обробка коментарів",readiness.instagram_events.marketing_bridge_enabled],
      ["Instagram: статистика",readiness.instagram_events.insights_collection_enabled],
      ["CRM: автопідготовка кандидатів",readiness.instagram_events.automated_candidate_preparation_enabled],
+     ["AI Studio: генератор JPEG-карток",readiness.creative_studio.native_jpeg_cards_implemented],
+     ["AI Studio: публічний HTTPS-доступ",readiness.creative_studio.public_media_enabled&&readiness.creative_studio.public_base_configured],
    ];
    showRecords(simple.map(([component,flag])=>({component,status:flag?"Налаштовано / увімкнено":"Не налаштовано / вимкнено"})),["component","status"]);
    panel.append(node("h4","Обмеження"));
@@ -190,7 +192,9 @@ async function renderTab(){
  if(a){if(kind==="plan")showRecords(a.payload,["date","platform","product_id","format","topic","hook","cta"]);else for(const [k,v] of Object.entries(a.payload))panel.append(node("h4",k),node("p",v))}
  }else if(tab===3||tab===4){
  if(tab===3)panel.append(btn("Створити завдання з плану",async()=>{await api(p+"/content","POST",{revision:current.revision});await renderTab()}),btn("Згенерувати наступні 5 матеріалів",async()=>{const r=await api(p+"/content/generate-batch","POST");await refreshCurrent();await renderTab();status("Залишилось: "+r.remaining+"; помилок: "+r.results.filter(x=>x.status==="FAILED").length)}));
- for(const t of await api(p+"/content")){
+ const tasks=await api(p+"/content");
+ const visibleTasks=tab===3?tasks.slice(0,studioLimit):tasks;
+ for(const t of visibleTasks){
  const box=node("section","");box.style.cssText="padding:12px;border-bottom:1px solid #ddd";
  box.append(node("h4",t.brief.date+" · "+t.brief.topic),node("p",t.status+" · "+t.brief.platform+" · версія "+t.revision));
  const input=node("textarea","");input.rows=5;input.style.width="100%";input.value=t.text||"";box.append(input);
@@ -231,6 +235,11 @@ async function renderTab(){
    box.append(studio);
  }
  panel.append(box);
+ }
+ if(tab===3&&tasks.length>visibleTasks.length){
+   panel.append(btn("Показати ще 10 матеріалів ("+visibleTasks.length+"/"+tasks.length+")",async()=>{
+     studioLimit+=10;await renderTab();
+   }));
  }
  }else if(tab===5){
  const data=await api(p+"/schedule");
