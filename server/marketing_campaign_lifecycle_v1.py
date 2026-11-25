@@ -32,6 +32,12 @@ def transition(db,cid,action,body):
                 raise HTTPException(409,"product_stale")
             if not db.execute("SELECT 1 FROM marketing_publication_v1 WHERE campaign_id=? AND status='SCHEDULED'",(cid,)).fetchone():
                 raise HTTPException(409,"no_pending_publications")
+        if target=="ACTIVE":
+            from marketing_campaign_preflight_v1 import inspect
+            report=inspect(db,cid)
+            if not report["content_ready"]:
+                raise HTTPException(409,{"code":"publication_preflight_failed",
+                    "blockers":report["blockers"],"scheduled_count":report["scheduled_count"]})
         if target=="CANCELLED":
             db.execute("UPDATE marketing_publication_v1 SET status='CANCELLED' WHERE campaign_id=? AND status='SCHEDULED'",(cid,))
         db.execute("UPDATE marketing_campaign_v1 SET status=?,revision=revision+1,updated_at=? WHERE id=?",(target,now(),cid))
