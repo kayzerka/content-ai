@@ -1,8 +1,10 @@
 """Prepare existing CRM funnel candidates; never dispatch or bypass stage_funnel."""
 import os
 import logging
+import unicodedata
+import re
 from fastapi import Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from marketing_campaign_events_v1 import schema as event_schema
 from marketing_campaign_core_v1 import read, now
 
@@ -10,6 +12,7 @@ class Mapping(BaseModel):
     product_id: str
     crm_campaign_id: str
     auto_prepare: bool = False
+    keyword: str = Field(default='', max_length=100)
 
 def schema(db):
     event_schema(db)
@@ -18,10 +21,22 @@ def schema(db):
         PRIMARY KEY(campaign_id,product_id))""")
     if "auto_prepare" not in {r[1] for r in db.execute("PRAGMA table_info(marketing_funnel_mapping_v1)")}:
         db.execute("ALTER TABLE marketing_funnel_mapping_v1 ADD COLUMN auto_prepare INTEGER NOT NULL DEFAULT 0")
+    if "keyword" not in {r[1] for r in db.execute("PRAGMA table_info(marketing_funnel_mapping_v1)")}:
+        db.execute("ALTER TABLE marketing_funnel_mapping_v1 ADD COLUMN keyword TEXT NOT NULL DEFAULT ''")
     db.execute("""CREATE TABLE IF NOT EXISTS marketing_funnel_candidate_v1 (
         event_id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL, crm_campaign_id TEXT NOT NULL,
         contact_id TEXT NOT NULL, created_at TEXT NOT NULL,
         UNIQUE(campaign_id,crm_campaign_id,contact_id))""")
+
+def keyword_matches(keyword, comment):
+    """Unicode-aware, case-insensitive full-phrase matching; no substring triggers."""
+    key = unicodedata.normalize("NFKC", keyword).casefold().strip()
+    if not key:
+        return True
+    if not isinstance(comment, str):
+        return False
+    content = unicodedata.normalize("NFKC", comment).casefold()
+    return re.search(r"(?<!\\w)" + re.escape(key) + r"(?!\\w)", content) is not None
 
 def collect(db,cid,automatic=False):
     from crm_instagram_outbox_v1 import _eligible
@@ -31,11 +46,13 @@ def collect(db,cid,automatic=False):
         c=read(db,cid)
         if c["status"]!="ACTIVE" or c["product_stale"]:
             raise HTTPException(409,"campaign_not_active_or_stale")
-        for e in db.execute("""SELECT e.*,m.crm_campaign_id FROM marketing_event_v1 e
+        for e in db.execute("""SELECT e.*,m.crm_campaign_id,m.keyword FROM marketing_event_v1 e
           JOIN marketing_funnel_mapping_v1 m ON m.campaign_id=e.campaign_id AND m.product_id=e.product_id
           WHERE e.campaign_id=? AND e.platform='instagram' AND e.event_type='comment'
           AND e.status='ATTRIBUTED_REVIEW_REQUIRED' AND e.actor_id IS NOT NULL
           AND (?=0 OR m.auto_prepare=1)""",(cid,int(automatic))).fetchall():
+            if not keyword_matches(e["keyword"],e["comment_text"]):
+                continue
             ids=db.execute("""SELECT DISTINCT i.contact_id FROM crm_identities i
               JOIN crm_contacts c ON c.id=i.contact_id
               WHERE lower(i.platform) LIKE 'instagram%' AND i.external_id=?""",(e["actor_id"],)).fetchall()
@@ -76,7 +93,7 @@ def register(router,auth,connect):
                     raise HTTPException(422,"incompatible_crm_campaign")
                 if not c["draft"]["all_products"] and body.product_id not in c["draft"]["product_ids"]:
                     raise HTTPException(422,"product_outside_campaign")
-                db.execute("INSERT INTO marketing_funnel_mapping_v1(campaign_id,product_id,crm_campaign_id,auto_prepare) VALUES(?,?,?,?) ON CONFLICT(campaign_id,product_id) DO UPDATE SET crm_campaign_id=excluded.crm_campaign_id,auto_prepare=excluded.auto_prepare",(cid,body.product_id,body.crm_campaign_id,int(body.auto_prepare)))
+                db.execute("INSERT INTO marketing_funnel_mapping_v1(campaign_id,product_id,crm_campaign_id,auto_prepare,keyword) VALUES(?,?,?,?,?) ON CONFLICT(campaign_id,product_id) DO UPDATE SET crm_campaign_id=excluded.crm_campaign_id,auto_prepare=excluded.auto_prepare,keyword=excluded.keyword",(cid,body.product_id,body.crm_campaign_id,int(body.auto_prepare),body.keyword.strip()))
                 return {"mapped":True,"outbound":False}
         finally: db.close()
 
