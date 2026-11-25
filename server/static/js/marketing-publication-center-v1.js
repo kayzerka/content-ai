@@ -88,7 +88,7 @@ async function artifacts() {
 async function save() {
   const d=draft();
   current=current?await api("/campaigns/"+current.id,"PUT",{revision:current.revision,draft:d}):await api("/campaigns","POST",d);
-  fill(current);await list();updateSelection();
+  fill(current);await list();updateSelection();syncAudience();
 }
 root.innerHTML=`<h3>Маркетингові кампанії · AI</h3>
 <p>Продукти CRM → стратегія → контент-план. Публікації не запускаються автоматично.</p>
@@ -173,7 +173,54 @@ function formHint(id,placeholder,description){
  field.after(hint);formNodes.push(hint);
 }
 formHint("mp-title","Наприклад: Хорар — холодний старт","Внутрішня назва кампанії, щоб знайти її у списку.");
-formHint("mp-audience","Холодна аудиторія Instagram, потреби та інтереси…","Кому продаємо: холодна чи тепла аудиторія, потреби, інтереси, рівень знайомства з продуктом.");
+const audienceField=el("mp-audience");
+const audienceSelect=node("select","");
+const audienceNote=node("p","Оберіть готовий сегмент. Це аудиторія для AI-стратегії, а не дозвіл на розсилку.");
+const audienceValues=new Map();
+function addAudience(key,label,value){
+ const option=node("option",label);option.value=key;audienceSelect.append(option);audienceValues.set(key,value);
+}
+addAudience("","Оберіть аудиторію","");
+addAudience("cold","Холодна аудиторія","Холодна аудиторія");
+addAudience("warm","Тепла аудиторія","Тепла аудиторія");
+addAudience("both","Холодна + тепла","Холодна та тепла аудиторія");
+addAudience("custom","Інша / власний опис","");
+audienceField.before(audienceSelect);audienceField.after(audienceNote);
+formNodes.push(audienceSelect,audienceNote);
+function syncAudience(){
+ const value=audienceField.value;
+ const match=[...audienceValues].find(([key,v])=>key!=="custom"&&v===value);
+ audienceSelect.value=match?match[0]:"custom";
+ audienceField.style.setProperty("display",audienceSelect.value==="custom"?"block":"none","important");
+}
+audienceSelect.onchange=()=>{
+ if(audienceSelect.value!=="custom")audienceField.value=audienceValues.get(audienceSelect.value)||"";
+ if(audienceSelect.value==="custom"){audienceField.style.setProperty("display","block","important");audienceField.focus();}else syncAudience();
+ queueAutosave();
+};
+async function loadAudienceGroups(){
+ try{
+   const url="/api/crm/interest-groups/v18";
+   const opts={credentials:"same-origin",cache:"no-store"};
+   let response=await fetch(url,opts);
+   if(response.status===401){
+     const session=await fetch("/api/crm/local-session",{method:"POST",credentials:"same-origin",headers:{"X-CRM-Local-Session":"1"}});
+     if(session.ok)response=await fetch(url,opts);
+   }
+   if(!response.ok)throw Error("HTTP "+response.status);
+   const data=await response.json();
+   if(!Array.isArray(data.groups))throw Error("Некоректний формат груп");
+   for(const g of data.groups){
+     const key="crm:"+JSON.stringify([g.lifecycle,g.category,g.key]);
+     if(audienceValues.has(key))continue;
+     const life=g.lifecycle==="cold"?"Холодна":g.lifecycle==="warm"?"Тепла":String(g.lifecycle);
+     addAudience(key,"CRM · "+life+" · "+g.label+" ("+g.count+")","CRM · "+life+" · "+g.label+" [група: "+JSON.stringify([g.lifecycle,g.category,g.key])+"]");
+   }
+   audienceNote.textContent="Оберіть готовий сегмент або групу CRM. Кількість контактів — довідкова; розсилки не запускаються.";
+   syncAudience();
+ }catch(e){audienceNote.textContent="Групи CRM недоступні: "+e.message+". Базові сегменти залишаються доступними.";}
+}
+
 formHint("mp-goal","Звернення в Direct, продажі, знайомство з продуктом…","Якого результату очікуємо від кампанії. AI використає цю мету у стратегії.");
 formHint("mp-task","Формати, стиль, ключове слово, обмеження…","Необов’язково: додаткові вимоги до контенту, CTA, прогріву та стилю.");
 const selection=node("div","");
@@ -200,7 +247,7 @@ example.onclick=()=>{
  const horary=chosen.length===1&&/хорар/i.test(names);
  const values={"mp-title":names+" — холодний старт","mp-audience":horary?"Холодна аудиторія Instagram, яка шукає ясності у питаннях стосунків, роботи, фінансів та життєвих рішень.":"Холодна аудиторія, яка ще не знайома зі спеціалістом і цікавиться продуктом: "+names+".","mp-goal":"Познайомити аудиторію з продуктом, сформувати довіру, отримати цільові звернення в Direct та продажі.","mp-task":"Побудувати послідовний прогрів через Reels, Stories та пости. Пояснити продукт, показати приклади, опрацювати заперечення. "+(horary?"CTA: напишіть ХОРАР у Direct. ":"")+"Без гарантій результату та агресивних продажів."};
  for(const [id,value] of Object.entries(values)){if(!el(id).value.trim())el(id).value=value;}
- queueAutosave();status("Приклад заповнено лише у порожніх полях. Перевірте та збережіть кампанію.");
+ syncAudience();queueAutosave();status("Приклад заповнено лише у порожніх полях. Перевірте та збережіть кампанію.");
 };
 el("mp-title").before(example);formNodes.push(example);
 const guide=node("p","1. Оберіть продукт → 2. Заповніть аудиторію та мету → 3. Збережіть кампанію → 4. Створіть AI-стратегію → 5. Створіть контент-план → 6. AI Studio.");
@@ -217,6 +264,7 @@ const showRecords=(records,fields)=>{const table=node("table","");const h=node("
 async function renderTab(){
  updateSelection();
  formNodes.forEach(n=>{n.hidden=tab!==0;if(tab!==0)n.style.setProperty("display","none","important");else n.style.removeProperty("display");});panel.hidden=tab===0;if(tab===0)panel.style.setProperty("display","none","important");else panel.style.setProperty("display","block","important");panel.replaceChildren();
+ if(tab===0)syncAudience();
  tabs.querySelectorAll("button").forEach((b,i)=>b.setAttribute("aria-pressed",String(i===tab)));
  if(!tab)return;
  panel.append(node("h3",sections[tab]));
@@ -405,6 +453,7 @@ sections.forEach((name,i)=>{
  tabs.append(b);
 });
 renderTab().catch(e=>status("Помилка вкладки: "+e.message));
+loadAudienceGroups();
 action(async()=>{products=await api("/products");options();await list();await renderTab();status("Кампанії завантажено. Оберіть кампанію або створіть нову.");});
 
 })();
