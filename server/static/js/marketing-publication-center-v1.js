@@ -611,6 +611,7 @@ async function renderTab(){syncCampaignActions();
    for(const [value,label] of [["word","Поява по словах"],["zoom","Зум слів"],["left","Виїзд зліва"],["right","Виїзд справа"],["bottom","Виїзд знизу"],["fade","Плавна поява"],["typing","Друкарська машинка"],["none","Без анімації"]]){const o=node("option",label);o.value=value;animation.append(o);}
    const subtitleAnimation=animation.cloneNode(true),ctaAnimation=animation.cloneNode(true);
    const layers=[{text:current?.draft?.title||"",x:.5,y:.09,size:18,animation:"none",start:0},{text:headline.value,x:.5,y:.255,size:34,animation:animation.value,start:0},{text:subtitle.value,x:.5,y:.59,size:23,animation:subtitleAnimation.value,start:.8},{text:t.brief.cta||"",x:.5,y:.84,size:20,animation:ctaAnimation.value,start:1.5}].map(l=>({...l,color:brand?.kit.foreground||"#FFF5E9",serif:true,align:"center",speed:1.2}));
+   const originalLayers=layers.slice();
    let selected=1, redraw=()=>{}, hits=[];
    const layerPanel=node("div","");layerPanel.style.cssText="padding:10px;border:1px solid #aab4c3;border-radius:8px;margin:8px 0";
    const layerSelect=node("select",""),editor=node("div","");
@@ -621,9 +622,11 @@ async function renderTab(){syncCampaignActions();
      field("Текст","text","textarea");field("Розмір","size","number");field("Колір","color","color");field("Шрифт","serif","select",[["true","Georgia"],["false","Arial"]]);field("Вирівнювання","align","select",[["left","Ліворуч"],["center","Центр"],["right","Праворуч"]]);field("Ефект","animation","select",Array.from(animation.options).map(o=>[o.value,o.textContent]));field("Початок, с","start","number");field("Анімація, с","speed","number");
    }
    layerSelect.onchange=()=>{selected=Number(layerSelect.value);editLayer();redraw();};
-   const addLayer=node("button","+ Текст"),removeLayer=node("button","Видалити шар");addLayer.type=removeLayer.type="button";addLayer.onclick=()=>{if(layers.length>=12)return;layers.push({text:"Новий текст",x:.5,y:.5,size:28,color:brand?.kit.foreground||"#FFF5E9",serif:true,align:"center",animation:"none",start:0,speed:1.2});selected=layers.length-1;editLayer();redraw();};removeLayer.onclick=()=>{if(!layers.length)return;layers.splice(selected,1);selected=Math.max(0,selected-1);editLayer();redraw();};
-   layerPanel.append(node("strong","Текстові шари · натисніть текст у прев’ю або перетягніть його"),layerSelect,addLayer,removeLayer,editor);editLayer();studio.append(layerPanel);
-   for(const [input,index,key] of [[headline,1,"text"],[subtitle,2,"text"],[animation,1,"animation"],[subtitleAnimation,2,"animation"],[ctaAnimation,3,"animation"]])input.addEventListener("input",()=>{if(layers[index]){layers[index][key]=input.value;editLayer();redraw();}});
+   const addLayer=node("button","+ Текст"),removeLayer=node("button","Видалити шар");addLayer.type=removeLayer.type="button";addLayer.onclick=()=>{if(layers.length>=12)return;layers.push({text:"Новий текст",x:.5,y:.5,size:28,color:brand?.kit.foreground||"#FFF5E9",serif:true,align:"center",animation:"none",start:0,speed:1.2});selected=layers.length-1;editLayer();redraw();};function deleteSelectedLayer(){if(!layers[selected])return;layers.splice(selected,1);selected=-1;editLayer();redraw();}
+   removeLayer.onclick=deleteSelectedLayer;
+   function bindCanvasDelete(canvas){canvas.tabIndex=0;canvas.addEventListener("keydown",e=>{if(e.key==="Delete"||e.key==="Backspace"){e.preventDefault();e.stopPropagation();deleteSelectedLayer();}});}
+   layerPanel.append(node("strong","Текстові шари · натисніть текст у прев’ю, перетягніть або видаліть клавішею Delete"),layerSelect,addLayer,removeLayer,editor);editLayer();studio.append(layerPanel);
+   for(const [input,index,key] of [[headline,1,"text"],[subtitle,2,"text"],[animation,1,"animation"],[subtitleAnimation,2,"animation"],[ctaAnimation,3,"animation"]])input.addEventListener("input",()=>{if(layers.includes(originalLayers[index])){originalLayers[index][key]=input.value;editLayer();redraw();}});
    const audioControls=[];
    if(reel||story){
      studio.append(node("p","Анімація заголовка"),animation,node("p","Анімація підзаголовка"),subtitleAnimation,node("p","Анімація CTA"),ctaAnimation);
@@ -695,7 +698,8 @@ async function renderTab(){syncCampaignActions();
      redraw=()=>{stop();paint(Number(duration.value));};
      live.style.touchAction="none";live.style.cursor="move";let dragLayer=null;
      const point=e=>{const r=live.getBoundingClientRect();return {x:(e.clientX-r.left)/r.width*540,y:(e.clientY-r.top)/r.height*960};};
-     live.onpointerdown=e=>{stop();paint(Number(duration.value));const p=point(e),hit=[...hits].reverse().find(v=>p.x>=v.x-8&&p.x<=v.x+v.width+8&&p.y>=v.y-8&&p.y<=v.y+v.height+8);if(!hit)return;selected=hit.index;editLayer();dragLayer={p,x:layers[selected].x,y:layers[selected].y};live.setPointerCapture(e.pointerId);redraw();};
+     bindCanvasDelete(live);
+     live.onpointerdown=e=>{live.focus({preventScroll:true});stop();paint(Number(duration.value));const p=point(e),hit=[...hits].reverse().find(v=>p.x>=v.x-8&&p.x<=v.x+v.width+8&&p.y>=v.y-8&&p.y<=v.y+v.height+8);if(!hit){selected=-1;editLayer();redraw();return;}selected=hit.index;editLayer();dragLayer={p,x:layers[selected].x,y:layers[selected].y};live.setPointerCapture(e.pointerId);redraw();};
      live.onpointermove=e=>{if(!dragLayer)return;const p=point(e),l=layers[selected];l.x=Math.max(0,Math.min(1,dragLayer.x+(p.x-dragLayer.p.x)/540));l.y=Math.max(0,Math.min(1,dragLayer.y+(p.y-dragLayer.p.y)/960));redraw();};
      live.onpointerup=live.onpointercancel=()=>{dragLayer=null;};
      paint(Number(duration.value));
@@ -724,7 +728,8 @@ async function renderTab(){syncCampaignActions();
      };
      const previousRedraw=redraw;redraw=()=>{previousRedraw();paintImage();};
      const point=e=>{const r=live.getBoundingClientRect();return {x:(e.clientX-r.left)/r.width*live.width,y:(e.clientY-r.top)/r.height*live.height};};
-     live.onpointerdown=e=>{const p=point(e),hit=[...imageHits].reverse().find(v=>p.x>=v.x-8&&p.x<=v.x+v.width+8&&p.y>=v.y-8&&p.y<=v.y+v.height+8);if(!hit)return;selected=hit.index;editLayer();drag={p,x:layers[selected].x,y:layers[selected].y};live.setPointerCapture(e.pointerId);redraw();};
+     bindCanvasDelete(live);
+     live.onpointerdown=e=>{live.focus({preventScroll:true});const p=point(e),hit=[...imageHits].reverse().find(v=>p.x>=v.x-8&&p.x<=v.x+v.width+8&&p.y>=v.y-8&&p.y<=v.y+v.height+8);if(!hit){selected=-1;editLayer();redraw();return;}selected=hit.index;editLayer();drag={p,x:layers[selected].x,y:layers[selected].y};live.setPointerCapture(e.pointerId);redraw();};
      live.onpointermove=e=>{if(!drag)return;const p=point(e),l=layers[selected];l.x=Math.max(0,Math.min(1,drag.x+(p.x-drag.p.x)/live.width));l.y=Math.max(0,Math.min(1,drag.y+(p.y-drag.p.y)/live.height));redraw();};
      live.onpointerup=live.onpointercancel=()=>{drag=null;};
      jpegRatio.onchange=()=>{drag=null;paintImage();};studio.insertBefore(panel,layerPanel);paintImage();
