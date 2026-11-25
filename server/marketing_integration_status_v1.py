@@ -1,5 +1,6 @@
 """Read-only marketing integration readiness: configuration presence is not live verification."""
 import os
+import importlib.util
 from fastapi import Depends
 
 def enabled(key):
@@ -9,6 +10,9 @@ def present(key):
     return bool(os.getenv(key, "").strip())
 
 def status():
+    from marketing_studio_cards_v1 import public_base
+    studio_public_ready = bool(public_base())
+    pillow_available = importlib.util.find_spec("PIL") is not None
     worker = enabled("MARKETING_WORKER_ENABLED")
     live = enabled("MARKETING_PUBLICATION_LIVE_ENABLED")
     instagram = present("IG_USER_ID") and present("IG_ACCESS_TOKEN")
@@ -54,6 +58,8 @@ def status():
         },
         "creative_studio": {
             "native_jpeg_cards_implemented": True,
+            "pillow_available": pillow_available,
+            "public_media_config_valid": studio_public_ready,
             "public_media_enabled": enabled("MARKETING_STUDIO_PUBLIC_ENABLED"),
             "public_base_configured": present("MARKETING_STUDIO_PUBLIC_BASE_URL"),
             "external_reachability_tested": False,
