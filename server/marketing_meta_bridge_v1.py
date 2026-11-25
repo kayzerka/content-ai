@@ -14,6 +14,18 @@ def normalize(payload, allowed_accounts):
         account=str(entry.get("id") or "")
         if account not in allowed_accounts:
             continue
+        # Only explicit media-linked inbound replies can be attributed.
+        for event in entry.get("messaging", []):
+            message=event.get("message") or {}
+            sender=str((event.get("sender") or {}).get("id") or "")
+            recipient=str((event.get("recipient") or {}).get("id") or "")
+            mid=str(message.get("mid") or "")
+            media=str((message.get("reply_to") or {}).get("story", {}).get("id") or "")
+            if recipient!=account or not sender or sender==account or not mid or not media or message.get("is_echo"):
+                continue
+            yield dict(platform="instagram",account_id=account,event_key="message:"+mid,
+                       external_post_id=media,event_type="message",actor_id=sender,
+                       comment_text=message.get("text"))
         for change in entry.get("changes",[]):
             if change.get("field")!="comments":
                 continue
