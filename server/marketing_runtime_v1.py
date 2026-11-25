@@ -29,6 +29,15 @@ def maintenance(connect,stop):
                 if db is not None:
                     db.close()
         try:
+            from marketing_campaign_events_v1 import reconcile_unmatched
+            db=connect()
+            try:
+                reconcile_unmatched(db)
+            finally:
+                db.close()
+        except Exception as exc:
+            log.warning("Marketing event attribution cycle: %s",type(exc).__name__)
+        try:
             from marketing_funnel_bridge_v1 import collect_automatic
             collect_automatic(connect)
         except Exception as exc:
