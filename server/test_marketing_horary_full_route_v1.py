@@ -141,6 +141,27 @@ class HoraryCampaignFullRouteTest(unittest.TestCase):
             report=self.request("GET",url+"/analytics")
             self.assertEqual(report["confirmed_publications"],0)
             self.assertEqual(len(report["publications"]),7)
+            # Exercise due work using only the injected in-process transport.
+            from marketing_campaign_core_v1 import now
+            from marketing_publication_worker_v1 import claim
+            db=self.connect()
+            try:
+                db.execute("UPDATE marketing_publication_v1 SET scheduled_utc=? WHERE campaign_id=?",("2000-01-01T00:00:00+00:00",cid))
+                db.commit()
+                self.assertIsNone(claim(db,{"instagram"}))
+            finally:
+                db.close()
+            with patch.dict(os.environ,{"MARKETING_PUBLICATION_LIVE_ENABLED":"1"}):
+                for _ in range(7):
+                    self.assertTrue(run_once(self.connect,{"instagram":fake_transport}))
+                self.assertFalse(run_once(self.connect,{"instagram":fake_transport}))
+            self.assertEqual(calls["transport"],7)
+            db=self.connect()
+            try:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM marketing_publication_v1 WHERE campaign_id=? AND status='PUBLISHED'",(cid,)).fetchone()[0],7)
+            finally:
+                db.close()
+
 
     def test_unsupported_ai_format_is_flagged_before_activation(self):
         from marketing_campaign_planner_v1 import validate_plan
