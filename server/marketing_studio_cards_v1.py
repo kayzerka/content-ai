@@ -1,0 +1,313 @@
+"""Local editorial JPEG card studio. Preview-only by default; never posts externally.
+
+Publishing eligibility requires an immutable locally verified JPEG and an explicit
+HTTPS public-media configuration. Do not treat user-supplied media references as verified.
+"""
+import hashlib
+import io
+import os
+import re
+from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from fastapi import Depends, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from typing import Literal
+
+from marketing_campaign_core_v1 import now, read
+from marketing_campaign_content_v1 import get
+from marketing_verified_assets_v1 import schema as verified_schema
+
+ASSET_ROOT = Path(__file__).resolve().parent / "data" / "marketing_studio_cards"
+PALETTES = {
+    "burgundy": ((43, 16, 41), (116, 37, 68), (245, 207, 171)),
+    "navy": ((10, 27, 53), (22, 63, 101), (156, 221, 225)),
+    "ivory": ((238, 229, 212), (208, 185, 155), (51, 44, 42)),
+}
+
+
+class CardInput(BaseModel):
+    revision: int = Field(ge=1)
+    palette: Literal["burgundy", "navy", "ivory"] = "burgundy"
+    headline: str = Field(default="", max_length=150)
+    subtitle: str = Field(default="", max_length=350)
+
+
+def schema(db):
+    verified_schema(db)
+    db.execute("""CREATE TABLE IF NOT EXISTS marketing_studio_card_v1 (
+        asset_id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL,
+        content_id TEXT NOT NULL, revision INTEGER NOT NULL,
+        sha256 TEXT NOT NULL, palette TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(content_id,revision,asset_id)
+    )""")
+
+
+def font(size):
+    from PIL import ImageFont
+    choices = [
+        os.getenv("MARKETING_STUDIO_FONT_PATH", "").strip(),
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/System/Library/Fonts/Supplemental/Helvetica.ttc",
+        "/Library/Fonts/Arial Unicode.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "DejaVuSans.ttf",
+    ]
+    for path in choices:
+        if not path:
+            continue
+        try:
+            return ImageFont.truetype(path, size)
+        except (OSError, ValueError):
+            continue
+    raise RuntimeError("unicode_font_not_available")
+
+
+def wrapped(draw, text, face, max_width, max_lines):
+    """Fit author-supplied text; fail rather than truncate without review."""
+    result = []
+    for paragraph in str(text).splitlines():
+        words = paragraph.split()
+        if not words:
+            continue
+        line = ""
+        for word in words:
+            candidate = (line + " " + word).strip()
+            if draw.textbbox((0, 0), candidate, font=face)[2] <= max_width:
+                line = candidate
+            else:
+                if not line:
+                    raise ValueError("unbreakable_text_exceeds_card_width")
+                result.append(line)
+                line = word
+                if draw.textbbox((0, 0), line, font=face)[2] > max_width:
+                    raise ValueError("unbreakable_text_exceeds_card_width")
+        if line:
+            result.append(line)
+    if len(result) > max_lines:
+        raise ValueError("card_text_exceeds_layout")
+    return result
+
+
+def card_jpeg(product, headline, subtitle, cta, palette):
+    """Original graphic generated deterministically from editorial source text."""
+    from PIL import Image, ImageDraw
+    bg, accent, fg = PALETTES[palette]
+    im = Image.new("RGB", (1080, 1350), bg)
+    draw = ImageDraw.Draw(im)
+    draw.ellipse((690, -190, 1350, 470), outline=accent, width=14)
+    draw.ellipse((760, -110, 1280, 410), outline=accent, width=4)
+    draw.rounded_rectangle((64, 88, 1016, 1262), radius=48, outline=accent, width=3)
+    draw.rectangle((109, 176, 183, 188), fill=fg)
+    ink = fg if palette != "ivory" else bg
+    face_label, face_title, face_sub, face_cta = font(37), font(73), font(38), font(34)
+    label = wrapped(draw, product, face_label, 805, 2)
+    for i, line in enumerate(label):
+        draw.text((112, 223 + i * 54), line, font=face_label, fill=ink)
+    headline_lines = wrapped(draw, headline, face_title, 840, 6)
+    if not headline_lines:
+        raise ValueError("headline_required")
+    title_height = 90 * len(headline_lines)
+    y = max(395, 670 - title_height // 2)
+    for line in headline_lines:
+        draw.text((108, y), line, font=face_title, fill=ink)
+        y += 90
+    if y > 1005:
+        raise ValueError("headline_too_tall")
+    if subtitle.strip():
+        sub_lines = wrapped(draw, subtitle, face_sub, 840, 4)
+        if y + len(sub_lines) * 56 > 1142:
+            raise ValueError("subtitle_too_tall")
+        for line in sub_lines:
+            draw.text((112, y + 27), line, font=face_sub, fill=ink)
+            y += 56
+    if cta.strip():
+        cta_lines = wrapped(draw, cta, face_cta, 836, 2)
+        for i, line in enumerate(cta_lines):
+            draw.text((112, 1164 + i * 41), line, font=face_cta, fill=ink)
+    draw.rectangle((110, 1129, 184, 1134), fill=accent)
+    output = io.BytesIO()
+    im.save(output, format="JPEG", quality=91, optimize=True, subsampling=0)
+    return output.getvalue()
+
+
+def public_base():
+    if os.getenv("MARKETING_STUDIO_PUBLIC_ENABLED", "0") != "1":
+        return None
+    base = os.getenv("MARKETING_STUDIO_PUBLIC_BASE_URL", "").strip().rstrip("/")
+    parsed = urlsplit(base)
+    hosts = {v.strip().casefold() for v in
+             os.getenv("MARKETING_MEDIA_PUBLIC_HOSTS", "").split(",") if v.strip()}
+    if (parsed.scheme != "https" or not parsed.hostname or
+        parsed.hostname.casefold() not in hosts or parsed.username or
+        parsed.password or parsed.port not in (None, 443) or
+        parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+        return None
+    return base
+
+
+def asset_path(asset_id):
+    if not re.fullmatch(r"[a-f0-9]{32}", asset_id):
+        raise HTTPException(404, "media_not_found")
+    return ASSET_ROOT / (asset_id + ".jpg")
+
+
+def load_file(db, asset_id, cid=None, tid=None):
+    schema(db)
+    sql = "SELECT * FROM marketing_studio_card_v1 WHERE asset_id=?"
+    args = [asset_id]
+    if cid is not None:
+        sql += " AND campaign_id=?"
+        args.append(cid)
+    if tid is not None:
+        sql += " AND content_id=?"
+        args.append(tid)
+    row = db.execute(sql, args).fetchone()
+    if not row:
+        raise HTTPException(404, "media_not_found")
+    path = asset_path(asset_id)
+    if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != row["sha256"]:
+        raise HTTPException(404, "media_integrity_failure")
+    return path
+
+
+def create_card(db, cid, tid, body):
+    schema(db)
+    campaign = read(db, cid)
+    task = get(db, cid, tid)
+    if (campaign["product_stale"] or campaign["status"] != "REVIEW_REQUIRED" or
+        task["status"] != "REVIEW_REQUIRED" or task["revision"] != body.revision):
+        raise HTTPException(409, "card_requires_current_reviewed_draft")
+    product_id = task["brief"]["product_id"]
+    row = db.execute("SELECT name FROM crm_products WHERE id=? AND active=1", (product_id,)).fetchone()
+    if not row:
+        raise HTTPException(409, "product_missing_or_inactive")
+    headline = body.headline.strip() or task["brief"]["hook"]
+    subtitle = body.subtitle.strip() or task["brief"]["topic"]
+    cta = task["brief"]["cta"]
+    if not (headline.strip() and subtitle.strip()):
+        raise HTTPException(422, "card_text_missing")
+    try:
+        data = card_jpeg(row["name"], headline, subtitle, cta, body.palette)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if len(data) > 8_000_000:
+        raise HTTPException(422, "card_image_too_large")
+    asset_id = uuid4().hex
+    digest = hashlib.sha256(data).hexdigest()
+    ASSET_ROOT.mkdir(parents=True, exist_ok=True)
+    path = asset_path(asset_id)
+    tmp = ASSET_ROOT / (asset_id + ".tmp")
+    try:
+        with tmp.open("xb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        tmp.replace(path)
+        base = public_base()
+        url = base + "/marketing-media/v1/" + asset_id + ".jpg" if base else None
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            fresh, actual = read(db, cid), get(db, cid, tid)
+            if (fresh["product_stale"] or fresh["status"] != "REVIEW_REQUIRED" or
+                actual["status"] != "REVIEW_REQUIRED" or
+                actual["revision"] != body.revision or
+                fresh["product_digest"] != campaign["product_digest"]):
+                raise HTTPException(409, "card_draft_changed_during_render")
+            db.execute("INSERT INTO marketing_studio_card_v1 VALUES(?,?,?,?,?,?,?)",
+                       (asset_id, cid, tid, body.revision, digest, body.palette, now()))
+            db.execute("""INSERT INTO marketing_media_reference_v1 VALUES(?,?,?,?,?,?)""",
+                       (tid, body.revision, "local-card:" + asset_id,
+                        asset_id, "image", now()))
+            if url:
+                db.execute("INSERT INTO marketing_verified_asset_v1 VALUES(?,?,?,?,?,?,?,?)",
+                           (tid, body.revision, asset_id, "local-card:" + asset_id,
+                            "image", url, digest, now()))
+        return {
+            "asset_id": asset_id, "revision": body.revision, "kind": "image",
+            "status": "VERIFIED_PUBLIC" if url else "PREVIEW_ONLY",
+            "public_url": url,
+            "preview_url": "/api/crm/marketing/v1/campaigns/" + cid +
+                           "/content/" + tid + "/studio-assets/" + asset_id,
+            "outbound": False,
+        }
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
+        raise
+
+
+def list_cards(db, cid, tid):
+    schema(db)
+    read(db, cid)
+    get(db, cid, tid)
+    result = []
+    rows = db.execute("""SELECT s.*,v.url FROM marketing_studio_card_v1 s
+        LEFT JOIN marketing_verified_asset_v1 v
+          ON v.content_id=s.content_id AND v.revision=s.revision
+          AND v.asset_id=s.asset_id
+        WHERE s.campaign_id=? AND s.content_id=? ORDER BY s.created_at DESC""",
+                      (cid, tid)).fetchall()
+    for r in rows:
+        item = dict(r)
+        item["status"] = "VERIFIED_PUBLIC" if item["url"] else "PREVIEW_ONLY"
+        item["preview_url"] = "/api/crm/marketing/v1/campaigns/" + cid + \
+            "/content/" + tid + "/studio-assets/" + item["asset_id"]
+        result.append(item)
+    return result
+
+
+def register(router, auth, connect):
+    @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/render-card",
+                 dependencies=[Depends(auth)])
+    def render(cid: str, tid: str, body: CardInput):
+        db = connect()
+        try:
+            return create_card(db, cid, tid, body)
+        finally:
+            db.close()
+
+    @router.get("/marketing/v1/campaigns/{cid}/content/{tid}/studio-assets",
+                dependencies=[Depends(auth)])
+    def assets(cid: str, tid: str):
+        db = connect()
+        try:
+            return list_cards(db, cid, tid)
+        finally:
+            db.close()
+
+    @router.get("/marketing/v1/campaigns/{cid}/content/{tid}/studio-assets/{asset_id}",
+                dependencies=[Depends(auth)])
+    def preview(cid: str, tid: str, asset_id: str):
+        db = connect()
+        try:
+            path = load_file(db, asset_id, cid, tid)
+        finally:
+            db.close()
+        return FileResponse(path, media_type="image/jpeg",
+                            headers={"Cache-Control": "private, max-age=60"})
+
+
+def register_public(app, connect):
+    @app.get("/marketing-media/v1/{asset_id}.jpg", include_in_schema=False)
+    def public_media(asset_id: str):
+        if not public_base():
+            raise HTTPException(404, "media_not_available")
+        db = connect()
+        try:
+            schema(db)
+            row = db.execute("""SELECT 1 FROM marketing_verified_asset_v1
+                  WHERE asset_id=? AND url=?""",
+                  (asset_id, public_base() + "/marketing-media/v1/" + asset_id + ".jpg")).fetchone()
+            if not row:
+                raise HTTPException(404, "media_not_verified")
+            path = load_file(db, asset_id)
+        finally:
+            db.close()
+        return FileResponse(path, media_type="image/jpeg",
+                            headers={"Cache-Control": "public, max-age=31536000, immutable",
+                                     "X-Content-Type-Options": "nosniff"})
