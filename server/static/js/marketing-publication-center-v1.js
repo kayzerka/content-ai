@@ -40,7 +40,8 @@ function startGenerationProgress(button){
  spinner.style.cssText="display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;vertical-align:middle;margin-right:8px;animation:mp-generation-spin .8s linear infinite";
  const css=node("style","@keyframes mp-generation-spin{to{transform:rotate(360deg)}} @media(prefers-reduced-motion:reduce){[aria-busy=true] span{animation:none!important}}");
  const progress=node("span","");
- const tick=()=>{progress.textContent="AI працює… "+Math.floor((Date.now()-started)/1000)+" с";};
+ const operation=button.textContent.startsWith("Рендеринг")?"Рендеринг… ":"AI працює… ";
+ const tick=()=>{progress.textContent=operation+Math.floor((Date.now()-started)/1000)+" с";};
  activeProgressButton=button;button.disabled=true;button.setAttribute("aria-busy","true");button.replaceChildren(spinner,progress,css);tick();
  const timer=setInterval(tick,1000);
  return ()=>{clearInterval(timer);button.removeAttribute("aria-busy");button.replaceChildren(...original);activeProgressButton=null;};
