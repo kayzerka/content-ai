@@ -53,7 +53,7 @@ def collect(db,cid,automatic=False):
             raise HTTPException(409,"campaign_not_active_or_stale")
         for e in db.execute("""SELECT e.*,m.crm_campaign_id,m.keyword FROM marketing_event_v1 e
           JOIN marketing_funnel_mapping_v1 m ON m.campaign_id=e.campaign_id AND m.product_id=e.product_id
-          WHERE e.campaign_id=? AND e.platform='instagram' AND e.event_type='comment'
+          WHERE e.campaign_id=? AND e.platform='instagram' AND (e.event_type='comment' OR (e.event_type='message' AND length(trim(m.keyword))>0))
           AND e.status='ATTRIBUTED_REVIEW_REQUIRED' AND e.actor_id IS NOT NULL
           AND (?=0 OR m.auto_prepare=1)""",(cid,int(automatic))).fetchall():
             if not keyword_matches(e["keyword"],e["comment_text"]):
