@@ -283,7 +283,7 @@ function refreshGoalToggle(){
 goalToggle.onclick=()=>{goalMenu.hidden=!goalMenu.hidden;goalToggle.setAttribute("aria-expanded",String(!goalMenu.hidden));};
 document.addEventListener("click",e=>{if(!goalBox.contains(e.target))closeGoalMenu();});
 goalBox.addEventListener("keydown",e=>{if(e.key==="Escape"){closeGoalMenu();goalToggle.focus();}});
-for(const value of ["Продаж продукту","Прогрів аудиторії","Залучення нових клієнтів","Звернення в Direct","Збільшення охоплення","Знайомство з продуктом","Формування довіри","Повторні продажі","Повернення неактивних клієнтів","Збір заявок на консультацію"]){
+for(const value of ["Інтрига та формування цікавості до продукту","Продаж продукту","Прогрів аудиторії","Залучення нових клієнтів","Звернення в Direct","Збільшення охоплення","Знайомство з продуктом","Формування довіри","Повторні продажі","Повернення неактивних клієнтів","Збір заявок на консультацію"]){
  const label=node("label","");label.style.cssText="display:flex!important;align-items:center;justify-content:flex-start!important;gap:9px;width:100%;padding:6px;box-sizing:border-box;cursor:pointer";
  const check=node("input","");check.type="checkbox";check.value=value;check.name="mp-goal-preset";
  check.style.cssText="width:16px!important;min-width:16px!important;max-width:16px!important;flex:0 0 16px!important;margin:0!important";
@@ -323,7 +323,7 @@ function refreshTaskToggle(){
 taskToggle.onclick=()=>{taskMenu.hidden=!taskMenu.hidden;taskToggle.setAttribute("aria-expanded",String(!taskMenu.hidden));};
 document.addEventListener("click",e=>{if(!taskBox.contains(e.target))closeTaskMenu();});
 taskBox.addEventListener("keydown",e=>{if(e.key==="Escape"){closeTaskMenu();taskToggle.focus();}});
-for(const value of ["Акцент на проблемах клієнта","Опрацювання заперечень","Демонстрація експертності","Освітній контент","Історії та відгуки клієнтів (лише реальні)","Емоційне залучення","М’які продажі","Прямі продажі","Інтригуючі заголовки","Стимулювання коментарів та звернень у Direct"]){
+for(const value of ["Акцент на проблемах клієнта","Опрацювання заперечень","Демонстрація експертності","Освітній контент","Історії та відгуки клієнтів (лише реальні)","Емоційне залучення","М’які продажі","Прямі продажі","Інтригуючі заголовки","Посилена інтрига","Стимулювання коментарів та звернень у Direct"]){
  const label=node("label","");label.style.cssText="display:flex!important;align-items:center;justify-content:flex-start!important;gap:9px;width:100%;padding:6px;box-sizing:border-box;cursor:pointer";
  const check=node("input","");check.type="checkbox";check.value=value;check.name="mp-task-preset";
  check.style.cssText="width:16px!important;min-width:16px!important;max-width:16px!important;flex:0 0 16px!important;margin:0!important";
