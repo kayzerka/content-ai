@@ -99,4 +99,42 @@ for(const kind of ["strategy","plan"])el("mp-"+kind).onclick=()=>action(async()=
   fill(result.campaign);await list();await artifacts();
 });
 fill(null);
+
+const tabs=node("div","");tabs.style.cssText="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0";
+const panel=node("section","");panel.style.cssText="padding:12px;border:1px solid #cbd5e1;border-radius:10px";
+root.prepend(tabs);root.append(panel);
+const original=Array.from(root.children).filter(n=>n!==tabs&&n!==panel&&n.id!=="mp-status");
+const sections=["Кампанії","AI-стратегія","Контент-план","AI Studio","Бібліотека","Календар","Реакції та воронки","Аналітика"];
+let tab=0;
+const pathFor=()=>{if(!current)throw Error("Оберіть кампанію");return "/campaigns/"+current.id};
+const btn=(label,fn)=>{const b=node("button",label);b.type="button";b.className="btn";b.onclick=()=>action(fn);return b};
+const refreshCurrent=async()=>{await list();current=campaigns.find(c=>c.id===current?.id)||null;if(current)status(current.status+" · версія "+current.revision)};
+const showRecords=(records,fields)=>{const table=node("table","");const h=node("tr","");fields.forEach(k=>h.append(node("th",k)));table.append(h);for(const r of records){const tr=node("tr","");fields.forEach(k=>tr.append(node("td",String(r[k]??"—"))));table.append(tr)}panel.append(table)};
+async function renderTab(){
+ original.forEach(n=>n.hidden=tab!==0);panel.hidden=tab===0;panel.replaceChildren();
+ tabs.querySelectorAll("button").forEach((b,i)=>b.setAttribute("aria-pressed",String(i===tab)));
+ if(!tab)return;
+ panel.append(node("h3",sections[tab]));
+ if(!current){panel.append(node("p","Оберіть кампанію у першій вкладці."));return}
+ const p=pathFor();
+ if(tab===1||tab===2){
+ const kind=tab===1?"strategy":"plan";
+ panel.append(btn("Створити "+sections[tab],async()=>{const r=await api(p+"/"+kind,"POST",{revision:current.revision});current=r.campaign;await refreshCurrent();await renderTab()}));
+ const a=(await api(p+"/artifacts")).filter(x=>x.kind===kind).at(-1);
+ if(a){if(kind==="plan")showRecords(a.payload,["date","platform","product_id","format","topic","hook","cta"]);else for(const [k,v] of Object.entries(a.payload))panel.append(node("h4",k),node("p",v))}
+ }else if(tab===3||tab===4){
+ if(tab===3)panel.append(btn("Створити завдання з плану",async()=>{await api(p+"/content","POST",{revision:current.revision});await renderTab()}),btn("Згенерувати наступні 5 матеріалів",async()=>{const r=await api(p+"/content/generate-batch","POST");await refreshCurrent();await renderTab();status("Залишилось: "+r.remaining+"; помилок: "+r.results.filter(x=>x.status==="FAILED").length)}));
+ for(const t of await api(p+"/content")){
+ const box=node("section","");box.style.cssText="padding:12px;border-bottom:1px solid #ddd";
+ box.append(node("h4",t.brief.date+" · "+t.brief.topic),node("p",t.status+" · "+t.brief.platform+" · версія "+t.revision));
+ const input=node("textarea","");input.rows=5;input.style.width="100%";input.value=t.text||"";box.append(input);
+ const endpoint=p+"/content/"+t.id;
+ box.append(btn("AI-генерація",async()=>{await api(endpoint+"/generate","POST",{revision:t.revision});await refreshCurrent();await renderTab()}),btn("Зберегти версію",async()=>{await api(endpoint,"PUT",{revision:t.revision+1,text:input.value});await refreshCurrent();await renderTab()}),btn("Погодити",async()=>{if(input.value!==(t.text||""))throw Error("Спочатку збережіть зміни");await api(endpoint+"/approve","POST",{revision:t.revision});await refreshCurrent();await renderTab()}));panel.append(box);
+ }
+ }else if(tab===5){const data=await api(p+"/schedule");showRecords(Array.isArray(data)?data:data.publications||[],["scheduled_utc","platform","status","content_id"]);panel.append(node("p","Планування та запуск потребують окремого погодження."))}
+ else if(tab===6){const data=await api(p+"/events");showRecords(Array.isArray(data)?data:data.events||[],["platform","event_type","status","product_id"]);panel.append(btn("Зібрати кандидатів воронки",async()=>{await api(p+"/funnel-candidates","POST");status("Кандидатів оброблено; розсилки не запускалися.")}))}
+ else {const a=await api(p+"/analytics");panel.append(node("p","Підтверджені публікації: "+a.confirmed_publications));const o=await api(p+"/optimization");showRecords(o.groups,["platform","dimension","value","comparable_samples","interaction_rate","evidence"]);const ex=await api(p+"/experiments");panel.append(node("p","Експерименти: "+ex.length))}
+}
+sections.forEach((name,i)=>tabs.append(btn(name,async()=>{tab=i;await renderTab()})));
+
 })();
