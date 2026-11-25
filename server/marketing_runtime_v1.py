@@ -28,6 +28,11 @@ def maintenance(connect,stop):
             finally:
                 if db is not None:
                     db.close()
+        try:
+            from marketing_funnel_bridge_v1 import collect_automatic
+            collect_automatic(connect)
+        except Exception as exc:
+            log.warning("Marketing funnel cycle: %s",type(exc).__name__)
         stop.wait(60)
 
 def start(app,connect):
