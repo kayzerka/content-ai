@@ -20,7 +20,8 @@ async function api(path, method="GET", body) {
 }
 function status(s) { el("mp-status").textContent = s; }
 async function action(fn) {
-  if (busy) return;
+  if (busy || autosaveRunning) return;
+  if(autosavePending){await flushAutosave();if(autosavePending)return;}
   busy=true; root.querySelectorAll("button").forEach(b=>b.disabled=true);
   try { await fn(); } catch(e) { status("Помилка: "+e.message); }
   finally { busy=false; root.querySelectorAll("button").forEach(b=>b.disabled=false); }
@@ -90,7 +91,7 @@ root.innerHTML=`<h3>Маркетингові кампанії · AI</h3>
 <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" id="mp-save">Зберегти кампанію</button><button class="btn" id="mp-strategy">Створити AI-стратегію</button><button class="btn" id="mp-plan">Створити контент-план</button></div>
 <p id="mp-status" role="status"></p><div id="mp-output" style="overflow-x:auto"></div>`;
 el("mp-refresh").onclick=()=>action(async()=>{products=await api("/products");options();await list();fill(current);await artifacts();});
-el("mp-new").onclick=()=>{fill(null);el("mp-list").value="";};
+el("mp-new").onclick=()=>action(async()=>{fill(null);el("mp-list").value="";});
 el("mp-list").onchange=()=>action(async()=>{fill(campaigns.find(c=>c.id===el("mp-list").value)||null);await artifacts();});
 el("mp-save").onclick=()=>action(save);
 for(const kind of ["strategy","plan"])el("mp-"+kind).onclick=()=>action(async()=>{
@@ -99,6 +100,37 @@ for(const kind of ["strategy","plan"])el("mp-"+kind).onclick=()=>action(async()=
   fill(result.campaign);await list();await artifacts();
 });
 fill(null);
+
+let autosaveTimer=null, autosaveRunning=false, autosavePending=false;
+let editSequence=0;
+const draftFields=["mp-title","mp-audience","mp-goal","mp-date","mp-days","mp-task","mp-all","mp-products"];
+function queueAutosave(){
+ editSequence++;
+ clearTimeout(autosaveTimer);
+ if(!current||current.status!=="DRAFT")return;
+ autosavePending=true;
+ status("Незбережені зміни…");
+ autosaveTimer=setTimeout(flushAutosave,1000);
+}
+async function flushAutosave(){
+ if(!autosavePending||autosaveRunning)return;
+ if(busy){autosaveTimer=setTimeout(flushAutosave,250);return}
+ if(!current||current.status!=="DRAFT"){autosavePending=false;return}
+ const snapshot=draft(), id=current.id, revision=current.revision, sequence=editSequence;
+ if(!snapshot.title||!snapshot.audience||!snapshot.goal||!snapshot.start_date||!snapshot.platforms.length||(!snapshot.all_products&&!snapshot.product_ids.length)){
+ status("Автозбереження: заповніть обов’язкові поля");return;
+ }
+ autosaveRunning=true;autosavePending=false;
+ const controls=root.querySelectorAll("button, #mp-list");
+ controls.forEach(b=>b.disabled=true);
+ try{
+ const saved=await api("/campaigns/"+id,"PUT",{revision,draft:snapshot});
+ if(current?.id===id){current=saved;campaigns=campaigns.map(c=>c.id===id?saved:c);const option=Array.from(el("mp-list").options).find(o=>o.value===id);if(option)option.textContent=saved.draft.title+" — "+saved.status;status("Автозбережено · версія "+saved.revision);}
+ }catch(e){status("Автозбереження не виконано: "+e.message+"; введені дані залишено у формі.");}
+ finally{autosaveRunning=false;controls.forEach(b=>b.disabled=false);if(editSequence!==sequence&&autosavePending){clearTimeout(autosaveTimer);autosaveTimer=setTimeout(flushAutosave,1000)}}
+}
+draftFields.forEach(id=>el(id).addEventListener("input",queueAutosave));
+root.querySelectorAll("[name=mp-platform],#mp-products,#mp-all").forEach(n=>n.addEventListener("change",queueAutosave));
 
 const tabs=node("div","");tabs.style.cssText="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0";
 const panel=node("section","");panel.style.cssText="padding:12px;border:1px solid #cbd5e1;border-radius:10px";
