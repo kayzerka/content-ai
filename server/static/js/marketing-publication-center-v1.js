@@ -748,6 +748,22 @@ async function renderTab(){syncCampaignActions();
      if(reel||story)studio.append(btn("Рендеринг MP4",()=>renderMedia("video")));
    }else studio.append(node("p",supported?"Медіа доступні після збереження тексту, до активації.":"Формат локального рендерингу не підтримується."));
    const mediaList=node("div","");const mediaStatus=node("p","Завантаження медіаматеріалів…");mediaList.append(mediaStatus);studio.append(mediaList);box.append(studio);
+   if(mediaEditable&&supported){
+     const uploadInput=node("input","");uploadInput.type="file";uploadInput.accept=reel?".mp4,video/mp4":story?"image/jpeg,image/png,image/webp,video/mp4":"image/jpeg,image/png,image/webp";uploadInput.hidden=true;
+     const uploadButton=node("button","📎 Завантажити власний файл");uploadButton.type="button";uploadButton.className="btn";uploadButton.onclick=()=>uploadInput.click();
+     uploadInput.onchange=()=>{const file=uploadInput.files[0];if(!file)return;uploadInput.value="";void action(async()=>{
+       const mime=file.type||({jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",mp4:"video/mp4"}[file.name.split(".").pop().toLowerCase()]);
+       if(!mime||file.size>(mime==="video/mp4"?100000000:8000000))throw Error("Завеликий або непідтримуваний файл");
+       const opts={method:"POST",credentials:"same-origin",headers:{"Content-Type":mime,"X-CRM-Local-Session":"1"},body:file};
+       const url=base+endpoint+"/studio-assets/upload?revision="+encodeURIComponent(t.revision);
+       status("Завантаження "+file.name+"…");
+       let response=await fetch(url,opts);
+       if(response.status===401){const session=await fetch("/api/crm/local-session",{method:"POST",credentials:"same-origin",headers:{"X-CRM-Local-Session":"1"}});if(session.ok)response=await fetch(url,opts);}
+       const result=await response.json();if(!response.ok)throw Error(result.detail||"HTTP "+response.status);
+       await loadMediaAssets();status("Файл збережено · "+result.status+". Публікацію не запущено.");
+     });};
+     studio.insertBefore(uploadButton,mediaList);studio.insertBefore(uploadInput,mediaList);
+   }
    async function loadMediaAssets(){try{
    const assets=await api(endpoint+"/studio-assets");
    mediaList.replaceChildren(mediaStatus);
