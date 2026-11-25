@@ -443,7 +443,29 @@ async function renderTab(){syncCampaignActions();
      const v=versions.find(x=>String(x.revision)===history.value)||latest;detail.replaceChildren();
      if(kind==="plan"){
        const table=node("table","");const keys=["date","platform","product_id","format","topic","hook","cta"];const head=node("tr","");keys.forEach(k=>head.append(node("th",k)));table.append(head);
-       for(const item of v.payload){const tr=node("tr","");keys.forEach(k=>tr.append(node("td",String(item[k]??""))));table.append(tr);}detail.append(table);
+       const editable=v===latest&&current.status==="PLAN_READY";
+       const edited=v.payload.map(item=>({...item}));
+       if(editable){
+         const notes=node("textarea","");notes.rows=4;notes.placeholder="Зауваження до плану: що саме AI має переробити?";
+         detail.append(node("h4","Зауваження до контент-плану"),notes,btn("Перегенерувати план",async()=>{
+           if(JSON.stringify(edited)!==JSON.stringify(v.payload)&&!confirm("Незбережені ручні зміни буде втрачено. Продовжити?"))return;
+           const r=await api(p+"/plan/regenerate","POST",{revision:current.revision,clarification:notes.value.trim()});
+           current=r.campaign;await refreshCurrent();await renderTab();status("Контент-план перегенеровано.");
+         }),btn("Зберегти зміни плану",async()=>{
+           const r=await api(p+"/plan","PUT",{revision:current.revision,items:edited});
+           current=r.campaign;await refreshCurrent();await renderTab();status("Зміни плану збережено.");
+         }));
+       }
+       for(const [index,item] of v.payload.entries()){
+         const tr=node("tr","");
+         keys.forEach(k=>{
+           const td=node("td","");
+           if(editable&&["topic","hook","cta"].includes(k)){
+             const input=node("textarea","");input.rows=4;input.value=item[k];input.style.minWidth="150px";input.oninput=()=>{edited[index][k]=input.value;};td.append(input);
+           }else td.textContent=String(item[k]??"");
+           tr.append(td);
+         });table.append(tr);
+       }detail.append(table);
      }else{
        for(const [k,value] of Object.entries(v.payload)){
          if(k==="editorial_audit"){detail.append(node("h4","Незалежний аудит"));for(const r of value)detail.append(node("p",(r.passed?"✓ ":"✗ ")+r.requirement+" — "+r.reason+" · "+(r.evidence||""))); }
