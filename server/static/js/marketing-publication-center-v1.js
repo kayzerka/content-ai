@@ -579,7 +579,8 @@ async function renderTab(){syncCampaignActions();
  const endpoint=p+"/content/"+t.id;
  box.append(btn("AI-генерація тексту",async()=>{await api(endpoint+"/generate","POST",{revision:t.revision});await refreshCurrent();await renderTab()}),btn("Зберегти версію",async()=>{await api(endpoint,"PUT",{revision:t.revision+1,text:input.value});await refreshCurrent();await renderTab()}),btn("Погодити",async()=>{if(input.value!==(t.text||""))throw Error("Спочатку збережіть зміни");await api(endpoint+"/approve","POST",{revision:t.revision});await refreshCurrent();await renderTab()}));
  if(tab===3){
-   const studio=node("div","");studio.style.cssText="margin:12px 0;padding:12px;border:1px solid #b3b7c7;border-radius:8px";
+   const studio=node("div","");let backgroundAsset=null,backgroundImage=null;
+   function drawBackground(ctx,w,h){if(!backgroundImage?.naturalWidth)return;const scale=Math.max(w/backgroundImage.naturalWidth,h/backgroundImage.naturalHeight),dw=backgroundImage.naturalWidth*scale,dh=backgroundImage.naturalHeight*scale;ctx.drawImage(backgroundImage,(w-dw)/2,(h-dh)/2,dw,dh);}studio.style.cssText="margin:12px 0;padding:12px;border:1px solid #b3b7c7;border-radius:8px";
    const fmt=String(t.brief.format||"").trim().toLowerCase();
    const reel=["reel","reels","рілс"].includes(fmt);
    const story=["story","stories","сторіс"].includes(fmt);
@@ -672,7 +673,7 @@ async function renderTab(){syncCampaignActions();
      function paint(time){
        const ctx=live.getContext("2d"),w=540,h=960;
        const colors=brand?.configured?[brand.kit.background,brand.kit.accent,brand.kit.foreground]:({burgundy:["#2B1029","#742544","#F5CFAB"],navy:["#14263e","#536b92","#f5e2c4"],ivory:["#eee5d4","#742544","#39222a"]}[palette.value]);
-       const gradient=ctx.createLinearGradient(0,0,w,h);gradient.addColorStop(0,gradientInputs[0].value);gradient.addColorStop(.5,gradientInputs[1].value);gradient.addColorStop(1,gradientInputs[2].value);ctx.fillStyle=gradient;ctx.fillRect(0,0,w,h);ctx.strokeStyle=colors[1];ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(160,760);ctx.lineTo(380,760);ctx.stroke();
+       const gradient=ctx.createLinearGradient(0,0,w,h);gradient.addColorStop(0,gradientInputs[0].value);gradient.addColorStop(.5,gradientInputs[1].value);gradient.addColorStop(1,gradientInputs[2].value);ctx.fillStyle=gradient;ctx.fillRect(0,0,w,h);drawBackground(ctx,w,h);ctx.strokeStyle=colors[1];ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(160,760);ctx.lineTo(380,760);ctx.stroke();
        hits=[];
        layers.forEach((l,index)=>{
          const {size,animation:mode}=l,p=mode==="none"?1:Math.max(0,Math.min(1,(time-l.start)/l.speed));ctx.save();ctx.fillStyle=l.color;ctx.font=size+"px "+(l.serif?"Georgia, serif":"Arial, sans-serif");ctx.textBaseline="top";
@@ -711,7 +712,7 @@ async function renderTab(){syncCampaignActions();
      const paintImage=()=>{
        live.height=({"1:1":540,"4:5":675,"3:4":720,"9:16":960})[jpegRatio.value];
        const ctx=live.getContext("2d"),w=live.width,h=live.height,g=ctx.createLinearGradient(0,0,w,h);
-       gradientInputs.forEach((input,i)=>g.addColorStop(i/2,input.value));ctx.fillStyle=g;ctx.fillRect(0,0,w,h);imageHits=[];
+       gradientInputs.forEach((input,i)=>g.addColorStop(i/2,input.value));ctx.fillStyle=g;ctx.fillRect(0,0,w,h);drawBackground(ctx,w,h);imageHits=[];
        layers.forEach((l,index)=>{
          ctx.font=l.size+"px "+(l.serif?"Georgia, serif":"Arial, sans-serif");ctx.textBaseline="top";ctx.fillStyle=l.color;
          const lines=[];for(const para of l.text.split("\n")){let line="";for(const word of para.split(/\s+/)){const next=line?line+" "+word:word;if(line&&ctx.measureText(next).width>420){lines.push(line);line=word;}else line=next;}if(line)lines.push(line);}
@@ -739,7 +740,7 @@ async function renderTab(){syncCampaignActions();
      const seconds=Number(duration.value);
      if(kind==="video"&&(!Number.isInteger(seconds)||seconds<3||seconds>60))throw Error("Тривалість: 3–60 секунд");
      await api(endpoint+"/render-card","POST",{revision:t.revision,palette:["burgundy","navy","ivory"].includes(palette.value)?palette.value:"burgundy",gradient:gradient(),
-       headline:headline.value,subtitle:subtitle.value,layers,kind,aspect_ratio:kind==="image"?jpegRatio.value:null,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:kind==="video"?await readTracks():[]});
+       headline:headline.value,subtitle:subtitle.value,layers,kind,background_asset_id:backgroundAsset?.asset_id||null,aspect_ratio:kind==="image"?jpegRatio.value:null,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:kind==="video"?await readTracks():[]});
      await loadMediaAssets();status("Рендеринг завершено. Новий файл готовий; налаштування редактора збережені. AI не викликався.");
    };
    if(mediaEditable&&supported){
@@ -778,15 +779,22 @@ async function renderTab(){syncCampaignActions();
      active=assets.find(a=>a.revision===t.revision&&a.selected)||active;
    }
    activePreview.replaceChildren();
-   if(templateCanvas)templateCanvas.hidden=!!active;
-   if(active){
+   const source=eligible.find(a=>a.palette==="uploaded"&&a.kind==="image");
+   backgroundAsset=source||null; backgroundImage=null;
+   if(templateCanvas)templateCanvas.hidden=false;
+   if(source){
+     const picture=new Image();
+     picture.onload=()=>{if(backgroundAsset?.asset_id===source.asset_id){backgroundImage=picture;redraw();}};
+     picture.onerror=()=>{activePreview.textContent="Не вдалося завантажити фон.";};
+     picture.src=source.preview_url;
+     activePreview.append(node("p","Завантажене зображення · фон для текстових шарів. Рендеринг створить готовий файл."));
+   }else if(active){
      const media=node(active.kind==="video"?"video":"img","");
-     media.src=active.preview_url;media.style.cssText="display:block;max-width:100%;max-height:600px;margin:8px auto;border-radius:6px";
-     if(active.kind==="video"){media.controls=true;media.playsInline=true;media.preload="metadata";}
-     else media.alt="Активний медіаматеріал";
-     activePreview.append(node("strong",active.palette==="uploaded"?"Активний файл · завантажений":"Активний файл · згенерований"),media,node("p",active.selected?"Обрано для публікації":"Локальне прев’ю · публічний доступ ще не підтверджено"));
-     if(templateCanvas){const toggle=node("button","Показати редактор шаблону");toggle.type="button";toggle.onclick=()=>{templateCanvas.hidden=!templateCanvas.hidden;toggle.textContent=templateCanvas.hidden?"Показати редактор шаблону":"Приховати редактор шаблону";};activePreview.append(toggle);}
+     media.src=active.preview_url;media.style.cssText="display:block;max-width:100%;max-height:400px;margin:8px auto";
+     if(active.kind==="video"){media.controls=true;media.playsInline=true;}
+     activePreview.append(node("strong","Готовий медіафайл"),media);
    }
+   redraw();
    mediaList.replaceChildren(mediaStatus);
    mediaStatus.textContent=assets.length?"":"Медіаматеріалів ще немає.";
    if(assets.length)mediaList.append(node("h4","Варіанти для перегляду"));
