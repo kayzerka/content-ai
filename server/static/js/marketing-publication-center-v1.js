@@ -524,8 +524,10 @@ async function renderTab(){syncCampaignActions();
  }else if(tab===3||tab===4){
  if(tab===3)panel.append(btn("Створити завдання з плану",async()=>{await api(p+"/content","POST",{revision:current.revision});await refreshCurrent();await renderTab();const created=await api(p+"/content");if(!created.length)throw Error("Сервер не повернув жодного завдання після створення.");status("Завдань у AI Studio: "+created.length)}),btn("Згенерувати наступні 5 матеріалів",async()=>{const r=await api(p+"/content/generate-batch","POST");await refreshCurrent();await renderTab();status("Залишилось: "+r.remaining+"; помилок: "+r.results.filter(x=>x.status==="FAILED").length)}));
  const tasks=await api(p+"/content");
+ const cards=node("div","");cards.style.cssText="display:block;width:100%;min-width:0";
  if(tab===3)panel.append(node("p",tasks.length?"Завдань у кампанії: "+tasks.length:"Завдань ще немає. Натисніть «Створити завдання з плану»."));
  const visibleTasks=tab===3?tasks.slice(0,studioLimit):tasks;
+ panel.append(cards);
  for(const t of visibleTasks){
  const box=node("section","");box.style.cssText="padding:12px;border-bottom:1px solid #ddd";
  box.append(node("h4",t.brief.date+" · "+t.brief.topic),node("p",t.status+" · "+t.brief.platform+" · "+t.brief.format+" · версія "+t.revision));
@@ -564,8 +566,11 @@ async function renderTab(){syncCampaignActions();
      if(image||story)studio.append(btn("Створити JPEG",()=>renderMedia("image")));
      if(reel||story)studio.append(btn("Створити MP4",()=>renderMedia("video")));
    }else studio.append(node("p",supported?"Медіа доступні після збереження тексту, до активації.":"Формат локального рендерингу не підтримується."));
+   const mediaList=node("div","");const mediaStatus=node("p","Завантаження медіаматеріалів…");mediaList.append(mediaStatus);studio.append(mediaList);box.append(studio);
+   void (async()=>{try{
    const assets=await api(endpoint+"/studio-assets");
-   if(assets.length)studio.append(node("h4","Варіанти для перегляду"));
+   mediaStatus.textContent=assets.length?"":"Медіаматеріалів ще немає.";
+   if(assets.length)mediaList.append(node("h4","Варіанти для перегляду"));
    for(const asset of assets){
      const holder=node("div","");holder.style.cssText="display:inline-flex;flex-direction:column;gap:6px;padding:8px;margin:6px;border:1px solid #ddd;border-radius:8px;vertical-align:top;max-width:240px";
      const video=asset.kind==="video";
@@ -583,11 +588,11 @@ async function renderTab(){syncCampaignActions();
          await api(endpoint+"/studio-assets/"+asset.asset_id+"/select","POST");
          await renderTab();status("Верифікований медіафайл обрано. Постинг не запускався.");
        }));
-     studio.append(holder);
+     mediaList.append(holder);
    }
-   box.append(studio);
+   }catch(e){mediaStatus.textContent="Не вдалося завантажити медіа: "+e.message;}})();
  }
- panel.append(box);
+ cards.append(box);
  }
  if(tab===3&&tasks.length>visibleTasks.length){
    panel.append(btn("Показати ще 10 матеріалів ("+visibleTasks.length+"/"+tasks.length+")",async()=>{
