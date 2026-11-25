@@ -101,8 +101,10 @@ def render_animated(destination, duration, frame, tracks):
         filters = []
         for i, track in enumerate(tracks, 1):
             args += ["-ss", str(track["start"]), "-i", str(track["path"])]
-            length = min(duration, track["length"])
-            filters.append(f"[{i}:a]atrim=duration={length},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume={track['volume']},afade=t=in:st=0:d={min(length,track['fade_in'])},afade=t=out:st={max(0,length-track['fade_out'])}:d={min(length,track['fade_out'])},apad[a{i}]")
+            rate = track.get("rate", 1)
+            offset = track.get("offset", 0)
+            length = track["length"] / rate
+            filters.append(f"[{i}:a]atrim=duration={track['length']},asetpts=PTS-STARTPTS,atempo={rate},aresample=48000,aformat=channel_layouts=stereo,volume={track['volume']},afade=t=in:st=0:d={min(length,track['fade_in'])},afade=t=out:st={max(0,length-track['fade_out'])}:d={min(length,track['fade_out'])},adelay={round(offset*1000)}:all=1,apad[a{i}]")
         if filters:
             filters.append("".join(f"[a{i}]" for i in range(1,len(tracks)+1))+f"amix=inputs={len(tracks)}:duration=longest:normalize=0,alimiter=limit=0.95[a]")
             args += ["-filter_complex", ";".join(filters), "-map", "0:v", "-map", "[a]"]
