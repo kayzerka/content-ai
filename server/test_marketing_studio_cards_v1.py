@@ -18,6 +18,9 @@ from marketing_studio_cards_v1 import (
     CardInput, create_card, schema, register, register_public, select_card
 )
 from marketing_verified_assets_v1 import resolver
+from marketing_campaign_preflight_v1 import inspect as preflight
+from marketing_campaign_lifecycle_v1 import transition, Command
+from fastapi import HTTPException
 
 
 class StudioCardsTest(unittest.TestCase):
@@ -105,6 +108,54 @@ class StudioCardsTest(unittest.TestCase):
             self.db.commit()
             resolved = resolver(self.connect)("content", 1)
             self.assertEqual(resolved["asset_id"], b["asset_id"])
+
+    def schedule_task(self, fmt="image_post"):
+        brief=self.db.execute("SELECT brief_json FROM marketing_content_v1 WHERE id='content'").fetchone()[0]
+        value=json.loads(brief)
+        value["format"]=fmt
+        self.db.execute("UPDATE marketing_content_v1 SET status='APPROVED',brief_json=? WHERE id='content'",
+                        (json.dumps(value,ensure_ascii=False),))
+        self.db.execute("UPDATE marketing_campaign_v1 SET status='SCHEDULED',revision=3 WHERE id='campaign'")
+        self.db.execute("""INSERT INTO marketing_publication_v1 VALUES
+            ('pub','campaign','content',1,'instagram','2030-01-01T12:00:00+00:00','SCHEDULED',?)""",
+            (now(),))
+        self.db.commit()
+
+    def test_preflight_blocks_missing_media_and_activation(self):
+        self.schedule_task()
+        report=preflight(self.db,"campaign")
+        self.assertFalse(report["content_ready"])
+        self.assertIn("VERIFIED_IMAGE_SELECTION_REQUIRED", {x["code"] for x in report["blockers"]})
+        with self.assertRaises(HTTPException) as ctx:
+            transition(self.db,"campaign","activate",Command(revision=3,confirm=True))
+        self.assertEqual(ctx.exception.status_code,409)
+        self.assertEqual(self.db.execute("SELECT status FROM marketing_campaign_v1 WHERE id='campaign'").fetchone()[0],"SCHEDULED")
+
+    def test_preflight_blocks_reels_even_with_image(self):
+        config={"MARKETING_STUDIO_PUBLIC_ENABLED":"1",
+                "MARKETING_STUDIO_PUBLIC_BASE_URL":"https://studio.example.org",
+                "MARKETING_MEDIA_PUBLIC_HOSTS":"studio.example.org"}
+        with patch.dict(os.environ,config):
+            media=self.client.post(self.url+"/render-card",json=self.body)
+            self.assertEqual(media.status_code,200,media.text)
+            self.schedule_task(fmt="reels")
+            report=preflight(self.db,"campaign")
+            self.assertIn("INSTAGRAM_FORMAT_UNSUPPORTED",{x["code"] for x in report["blockers"]})
+
+    def test_preflight_accepts_verified_selected_image_without_posting(self):
+        config={"MARKETING_STUDIO_PUBLIC_ENABLED":"1",
+                "MARKETING_STUDIO_PUBLIC_BASE_URL":"https://studio.example.org",
+                "MARKETING_MEDIA_PUBLIC_HOSTS":"studio.example.org",
+                "MARKETING_PUBLICATION_LIVE_ENABLED":"0",
+                "MARKETING_WORKER_ENABLED":"0"}
+        with patch.dict(os.environ,config):
+            rendered=self.client.post(self.url+"/render-card",json=self.body)
+            self.assertEqual(rendered.status_code,200,rendered.text)
+            self.schedule_task()
+            check=preflight(self.db,"campaign")
+            self.assertTrue(check["content_ready"],check["blockers"])
+            self.assertFalse(check["publishing_enabled"])
+            self.assertEqual(check["blockers"],[])
 
     def test_revision_fencing_and_foreign_path(self):
         wrong = self.client.post(self.url + "/render-card",
