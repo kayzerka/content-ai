@@ -7,7 +7,7 @@ let current = null, products = [], campaigns = [], busy = false;
 const el = (id) => root.querySelector("#" + id);
 const node = (tag, text) => { const n = document.createElement(tag); n.textContent = text; return n; };
 async function api(path, method="GET", body) {
-  const options = {method, credentials:"same-origin", headers:{"Content-Type":"application/json"}, cache:"no-store"};
+  const options = {method, credentials:"same-origin", headers:{"Content-Type":"application/json","X-CRM-Local-Session":"1"}, cache:"no-store"};
   if (body !== undefined) options.body = JSON.stringify(body);
   let response = await fetch(base+path, options);
   if (response.status === 401) {
@@ -20,7 +20,7 @@ async function api(path, method="GET", body) {
 }
 async function crmStageCandidate(candidate) {
   const url="/api/crm/marketing-wizard/v3/drafts/"+encodeURIComponent(candidate.crm_campaign_id)+"/stage-funnel";
-  const options={method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json"},
+  const options={method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","X-CRM-Local-Session":"1"},
     body:JSON.stringify({channel:"instagram",contact_ids:[candidate.contact_id],
       expected_updated_at:candidate.expected_updated_at,confirm:true})};
   let response=await fetch(url,options);
