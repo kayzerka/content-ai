@@ -11,7 +11,8 @@ def collect(connect, limit=20):
     if os.getenv("MARKETING_INSTAGRAM_INSIGHTS_ENABLED","0")!="1":
         return 0
     token=os.getenv("IG_ACCESS_TOKEN","").strip()
-    if not token:
+    account=os.getenv("IG_USER_ID","").strip()
+    if not token or not account:
         return 0
     db=connect()
     try:
@@ -19,7 +20,7 @@ def collect(connect, limit=20):
         rows=db.execute("""SELECT p.id,a.external_id,a.finished_at FROM marketing_publication_v1 p
           JOIN marketing_publication_attempt_v1 a ON a.publication_id=p.id
           WHERE p.platform='instagram' AND p.status='PUBLISHED' AND a.external_id IS NOT NULL
-          AND a.finished_at IS NOT NULL ORDER BY a.finished_at""").fetchall()
+          AND a.finished_at IS NOT NULL AND a.account_id=? ORDER BY a.finished_at""",(account,)).fetchall()
         jobs=[]
         for pid,external,finished in rows:
             age=(datetime.now(timezone.utc)-datetime.fromisoformat(finished)).total_seconds()/3600
