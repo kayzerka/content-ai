@@ -36,15 +36,17 @@ def claim(db, supported_platforms):
           JOIN marketing_campaign_v1 c ON c.id=p.campaign_id
           WHERE p.status='SCHEDULED' AND c.status='ACTIVE' AND p.scheduled_utc<=?
           ORDER BY p.scheduled_utc,p.id""",(now(),)).fetchall()
+        from marketing_campaign_preflight_v1 import inspect
+        readiness={}
         for row in rows:
             p=dict(row)
             if p["platform"] not in supported_platforms or read(db,p["campaign_id"])["product_stale"]:
                 continue
             # Check media and content readiness again at claim time. Changes
             # after activation must never turn an approved slot into a send.
-            from marketing_campaign_preflight_v1 import inspect
-            preflight=inspect(db,p["campaign_id"])
-            if not preflight["content_ready"]:
+            if p["campaign_id"] not in readiness:
+                readiness[p["campaign_id"]]=inspect(db,p["campaign_id"])["content_ready"]
+            if not readiness[p["campaign_id"]]:
                 continue
             token=uuid4().hex
             lease=(datetime.now(timezone.utc)+timedelta(minutes=10)).isoformat()
