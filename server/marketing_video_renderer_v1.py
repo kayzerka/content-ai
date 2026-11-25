@@ -83,3 +83,32 @@ def render_reel(source, destination, duration=8):
         }
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def render_animated(destination, duration, frame, tracks):
+    """Render original frames and mix explicitly supplied local audio fragments."""
+    from tempfile import TemporaryDirectory
+    destination = Path(destination)
+    if destination.exists():
+        raise ValueError("immutable_video_exists")
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        fps = 12
+        for n in range(duration * fps):
+            (root / ("%05d.jpg" % n)).write_bytes(frame(n / fps))
+        args = [binary("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin",
+                "-framerate", str(fps), "-i", str(root / "%05d.jpg")]
+        filters = []
+        for i, track in enumerate(tracks, 1):
+            args += ["-ss", str(track["start"]), "-i", str(track["path"])]
+            length = min(duration, track["length"])
+            filters.append(f"[{i}:a]atrim=duration={length},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume={track['volume']},afade=t=in:st=0:d={min(length,track['fade_in'])},afade=t=out:st={max(0,length-track['fade_out'])}:d={min(length,track['fade_out'])},apad[a{i}]")
+        if filters:
+            filters.append("".join(f"[a{i}]" for i in range(1,len(tracks)+1))+f"amix=inputs={len(tracks)}:duration=longest:normalize=0,alimiter=limit=0.95[a]")
+            args += ["-filter_complex", ";".join(filters), "-map", "0:v", "-map", "[a]"]
+        else:
+            args += ["-f","lavfi","-i","anullsrc=r=48000:cl=stereo","-map","0:v","-map","1:a"]
+        tmp = root / "render.mp4"
+        args += ["-t",str(duration),"-vf","scale=1080:1920,setsar=1,format=yuv420p","-r","30","-c:v","libx264","-preset","fast","-crf","21","-c:a","aac","-movflags","+faststart",str(tmp)]
+        subprocess.run(args,check=True,timeout=240,capture_output=True)
+        shutil.copyfile(tmp,destination)
