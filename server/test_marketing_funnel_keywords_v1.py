@@ -44,6 +44,18 @@ class KeywordMatchingTest(unittest.TestCase):
         self.assertEqual(found[0]["actor_id"],"123")
 
 
+    def test_direct_normalization_rejects_unlinked_and_echo(self):
+        event={"sender":{"id":"123"},"recipient":{"id":"ig_good"},
+               "message":{"mid":"m1","text":"ХОРАР","reply_to":{"story":{"id":"post77"}}}}
+        payload={"object":"instagram","entry":[{"id":"ig_good","messaging":[
+            event,dict(event,message={"mid":"m2","text":"ХОРАР"}),
+            dict(event,message=dict(event["message"],is_echo=True))]}]}
+        rows=list(normalize(payload,{"ig_good"}))
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]["event_type"],"message")
+        self.assertEqual(rows[0]["comment_text"],"ХОРАР")
+
+
 class IntegrationReadinessTest(unittest.TestCase):
     def test_fails_closed_and_never_exposes_tokens(self):
         clear = {key:"" for key in (
@@ -97,12 +109,12 @@ class FunnelRoutingTest(unittest.TestCase):
         db.row_factory=sqlite3.Row
         return db
 
-    def event(self,id,text,actor="123",status="ATTRIBUTED_REVIEW_REQUIRED"):
+    def event(self,id,text,actor="123",status="ATTRIBUTED_REVIEW_REQUIRED",kind="comment"):
         self.db.execute("""INSERT INTO marketing_event_v1
             (id,platform,account_id,event_key,external_post_id,event_type,actor_id,publication_id,
              campaign_id,product_id,received_at,status,comment_text)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (id,"instagram","ig_good",id,"post77","comment",actor,"pub","m1",
+            (id,"instagram","ig_good",id,"post77",kind,actor,"pub","m1",
              "horary_five","2026-11-25T08:00:00+00:00",status,text))
         self.db.commit()
 
@@ -122,6 +134,17 @@ class FunnelRoutingTest(unittest.TestCase):
         self.assertEqual(first,second)
         self.assertEqual(first[0]["event_id"],"ok")
         self.assertEqual(first[0]["contact_id"],"c1")
+
+    def test_direct_requires_explicit_keyword_and_identity(self):
+        self.event("direct","ХОРАР",kind="message")
+        with patch.dict("sys.modules",{"crm_instagram_outbox_v1":SimpleNamespace(_eligible=lambda user: user=="123")}), patch("marketing_funnel_bridge_v1.read",return_value={"status":"ACTIVE","product_stale":False}):
+            self.db.execute("UPDATE marketing_funnel_mapping_v1 SET keyword=''")
+            self.db.commit()
+            self.assertEqual(collect(self.db,"m1"),[])
+            self.db.execute("UPDATE marketing_funnel_mapping_v1 SET keyword='ХОРАР'")
+            self.db.commit()
+            self.assertEqual(len(collect(self.db,"m1")),1)
+            self.assertEqual(len(collect(self.db,"m1")),1)
 
     def test_no_automatic_collection_when_disabled(self):
         self.event("ok","ХОРАР")
