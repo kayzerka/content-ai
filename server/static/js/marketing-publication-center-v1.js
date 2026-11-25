@@ -439,6 +439,35 @@ async function renderTab(){syncCampaignActions();
  if(latest){
    const history=node("select","");for(const v of versions.slice().reverse()){const o=node("option","Версія "+v.revision+(v===latest?" · актуальна":" · архів"));o.value=String(v.revision);history.append(o);}
    const detail=node("div","");panel.append(node("h4","Історія версій"),history,detail);
+   function rewriteButton(field,index,input){
+     const b=node("button","Переробити AI");b.type="button";b.className="btn";
+     b.onclick=()=>{
+       if(busy)return;
+       const dialog=node("dialog","");dialog.style.cssText="width:min(620px,90vw);padding:20px;border-radius:12px";
+       const original=node("textarea","");original.rows=5;original.value=input.value;original.readOnly=true;
+       const notes=node("textarea","");notes.rows=4;notes.placeholder="Що саме переробити?";
+       const result=node("textarea","");result.rows=5;result.hidden=true;
+       const apply=node("button","Застосувати до поля");apply.type="button";apply.disabled=true;
+       const close=node("button","Закрити");close.type="button";close.onclick=()=>dialog.close();
+       const run=node("button","Перегенерувати текст");run.type="button";run.className="btn";
+       const message=node("p","");
+       run.onclick=async()=>{
+         if(busy||!notes.value.trim()){message.textContent="Введіть уточнення.";return;}
+         await action(async()=>{
+           close.disabled=true;notes.disabled=true;apply.disabled=true;
+           try{
+             const r=await api(p+"/field/rewrite","POST",{revision:current.revision,kind,field,index,text:original.value,clarification:notes.value.trim()});
+             result.value=r.text;result.hidden=false;message.textContent="Перевірте результат перед застосуванням.";
+           }finally{close.disabled=false;notes.disabled=false;apply.disabled=result.hidden;}
+         },run);
+       };
+       apply.onclick=()=>{if(busy||!result.value.trim())return;input.value=result.value;input.dispatchEvent(new Event("input"));dialog.close();};
+       dialog.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
+       dialog.addEventListener("close",()=>dialog.remove());
+       dialog.append(node("h3","Переробити окремий текст"),node("p",field),original,node("h4","Уточнення"),notes,run,message,result,apply,close);
+       document.body.append(dialog);dialog.showModal();
+     };return b;
+   }
    function displayVersion(){
      const v=versions.find(x=>String(x.revision)===history.value)||latest;detail.replaceChildren();
      if(kind==="plan"){
@@ -461,7 +490,7 @@ async function renderTab(){syncCampaignActions();
          keys.forEach(k=>{
            const td=node("td","");
            if(editable&&["topic","hook","cta"].includes(k)){
-             const input=node("textarea","");input.rows=4;input.value=item[k];input.style.minWidth="150px";input.oninput=()=>{edited[index][k]=input.value;};td.append(input);
+             const input=node("textarea","");input.rows=4;input.value=item[k];input.style.minWidth="150px";input.oninput=()=>{edited[index][k]=input.value;};td.append(input,rewriteButton(k,index,input));
            }else td.textContent=String(item[k]??"");
            tr.append(td);
          });table.append(tr);
