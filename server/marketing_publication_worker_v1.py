@@ -12,6 +12,18 @@ def schema(db):
       claimed_at TEXT NOT NULL, lease_until TEXT NOT NULL,
       external_id TEXT, error TEXT, finished_at TEXT)""")
 
+def heartbeat(db, publication_id, token):
+    schema(db)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        stamp=now()
+        lease=(datetime.now(timezone.utc)+timedelta(minutes=10)).isoformat()
+        changed=db.execute("""UPDATE marketing_publication_attempt_v1 SET lease_until=?
+          WHERE publication_id=? AND token=? AND finished_at IS NULL AND lease_until>?
+          AND EXISTS(SELECT 1 FROM marketing_publication_v1 p WHERE p.id=? AND p.status='PUBLISHING')""",
+          (lease,publication_id,token,stamp,publication_id))
+        return changed.rowcount==1
+
 def claim(db, supported_platforms):
     if os.getenv("MARKETING_PUBLICATION_LIVE_ENABLED","0") != "1" or not supported_platforms:
         return None
@@ -41,8 +53,9 @@ def finish(db, publication_id, token, *, external_id=None, error=None):
     with db:
         db.execute("BEGIN IMMEDIATE")
         changed=db.execute("""UPDATE marketing_publication_attempt_v1 SET external_id=?,error=?,finished_at=?
-          WHERE publication_id=? AND token=? AND finished_at IS NULL""",
-          (external_id,error,now(),publication_id,token))
+          WHERE publication_id=? AND token=? AND finished_at IS NULL AND lease_until>?
+          AND EXISTS(SELECT 1 FROM marketing_publication_v1 p WHERE p.id=? AND p.status='PUBLISHING')""",
+          (external_id,error,now(),publication_id,token,now(),publication_id))
         if changed.rowcount!=1:
             raise ValueError("invalid_or_finished_claim")
         db.execute("UPDATE marketing_publication_v1 SET status=? WHERE id=? AND status='PUBLISHING'",
