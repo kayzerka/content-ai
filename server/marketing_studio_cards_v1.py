@@ -324,6 +324,15 @@ def register(router, auth, connect):
         finally:
             db.close()
 
+    @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/studio-assets/{asset_id}/select",
+                 dependencies=[Depends(auth)])
+    def select(cid: str, tid: str, asset_id: str):
+        db = connect()
+        try:
+            return select_card(db,cid,tid,asset_id)
+        finally:
+            db.close()
+
     @router.get("/marketing/v1/campaigns/{cid}/content/{tid}/studio-assets/{asset_id}",
                 dependencies=[Depends(auth)])
     def preview(cid: str, tid: str, asset_id: str):
@@ -334,16 +343,6 @@ def register(router, auth, connect):
             db.close()
         return FileResponse(path, media_type="image/jpeg",
                             headers={"Cache-Control": "private, max-age=60"})
-
-
-    @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/studio-assets/{asset_id}/select",
-                 dependencies=[Depends(auth)])
-    def select(cid: str, tid: str, asset_id: str):
-        db = connect()
-        try:
-            return select_card(db,cid,tid,asset_id)
-        finally:
-            db.close()
 
 def register_public(app, connect):
     @app.get("/marketing-media/v1/{asset_id}.jpg", include_in_schema=False)
