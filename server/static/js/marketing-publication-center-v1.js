@@ -150,7 +150,7 @@ const tabs=node("div","");tabs.style.cssText="display:flex;gap:8px;flex-wrap:wra
 const panel=node("section","");panel.style.cssText="padding:12px;border:1px solid #cbd5e1;border-radius:10px";
 root.prepend(tabs);root.append(panel);
 const original=Array.from(root.children).filter(n=>n!==tabs&&n!==panel&&n.id!=="mp-status");
-const sections=["Кампанії","AI-стратегія","Контент-план","AI Studio","Бібліотека","Календар","Реакції та воронки","Аналітика"];
+const sections=["Кампанії","AI-стратегія","Контент-план","AI Studio","Бібліотека","Календар","Реакції та воронки","Аналітика","Інтеграції"];
 let tab=0;
 const pathFor=()=>{if(!current)throw Error("Оберіть кампанію");return "/campaigns/"+current.id};
 const btn=(label,fn)=>{const b=node("button",label);b.type="button";b.className="btn";b.onclick=()=>action(fn);return b};
@@ -161,6 +161,26 @@ async function renderTab(){
  tabs.querySelectorAll("button").forEach((b,i)=>b.setAttribute("aria-pressed",String(i===tab)));
  if(!tab)return;
  panel.append(node("h3",sections[tab]));
+ if(tab===8){
+   const readiness=await api("/integrations");
+   panel.append(node("p","Показана лише наявність налаштувань і прапорців. Токени, права API та успішні публікації тут не перевіряються."));
+   const simple=[
+     ["Фоновий воркер",readiness.worker.enabled],
+     ["Дозвіл на зовнішні публікації",readiness.worker.publishing_master_switch],
+     ["Instagram: облікові дані",readiness.platforms.instagram.credentials_present],
+     ["Instagram: публікація зображень",readiness.platforms.instagram.ready_to_attempt],
+     ["Facebook: текстові пости",readiness.platforms.facebook.ready_to_attempt],
+     ["Telegram: текстові пости",readiness.platforms.telegram.ready_to_attempt],
+     ["Meta Webhook: конфігурація",readiness.instagram_events.signed_webhook_configuration_present],
+     ["Meta: обробка коментарів",readiness.instagram_events.marketing_bridge_enabled],
+     ["Instagram: статистика",readiness.instagram_events.insights_collection_enabled],
+     ["CRM: автопідготовка кандидатів",readiness.instagram_events.automated_candidate_preparation_enabled],
+   ];
+   showRecords(simple.map(([component,flag])=>({component,status:flag?"Налаштовано / увімкнено":"Не налаштовано / вимкнено"})),["component","status"]);
+   panel.append(node("h4","Обмеження"));
+   for(const note of readiness.notes)panel.append(node("p",note));
+   return;
+ }
  if(!current){panel.append(node("p","Оберіть кампанію у першій вкладці."));return}
  const p=pathFor();
  if(tab===1||tab===2){
