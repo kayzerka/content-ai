@@ -28,7 +28,18 @@ PALETTES = {
 }
 
 
+class AudioTrack(BaseModel):
+    data: str = Field(max_length=14000000)
+    start: float = Field(default=0, ge=0, le=36000)
+    length: float = Field(default=8, gt=0, le=60)
+    volume: float = Field(default=1, ge=0, le=2)
+    fade_in: float = Field(default=0, ge=0, le=10)
+    fade_out: float = Field(default=0, ge=0, le=10)
+
+
 class CardInput(BaseModel):
+    animation: Literal["none","word","zoom","left","right","bottom","fade","typing"] = "none"
+    audio: list[AudioTrack] = Field(default_factory=list,max_length=2)
     revision: int = Field(ge=1)
     kind: Literal["image", "video"] = "image"
     duration: int = Field(default=8, ge=3, le=60)
@@ -104,7 +115,7 @@ def wrapped(draw, text, face, max_width, max_lines):
     return result
 
 
-def card_jpeg(product, headline, subtitle, cta, palette, vertical=False):
+def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animation='none', elapsed=60):
     """Original graphic generated deterministically from editorial source text."""
     from PIL import Image, ImageDraw
     bg, accent, fg = PALETTES[palette]
@@ -114,7 +125,25 @@ def card_jpeg(product, headline, subtitle, cta, palette, vertical=False):
     draw.ellipse((760, -110, 1280, 410), outline=accent, width=4)
     draw.rounded_rectangle((64, 88, 1016, 1262), radius=48, outline=accent, width=3)
     draw.rectangle((109, 176, 183, 188), fill=fg)
-    ink = fg if palette != "ivory" else bg
+    ink = fg
+    import math
+    def animated_text(x,y,line,face,offset=0):
+        p=max(0,min(1,(elapsed-offset)/1.2))
+        if animation=='none': p=1
+        if animation=='typing': line=line[:int(len(line)*p)]
+        if animation in ('word','zoom'):
+            words=line.split(); count=min(len(words),int(p*len(words))+1) if p>0 else 0
+            for j,word in enumerate(words[:count]):
+                size=face.size
+                if animation=='zoom' and j==count-1 and p<1: size=max(1,int(size*(0.5+0.5*((p*len(words))%1))))
+                draw.text((x,y),word,font=font(size),fill=ink)
+                x+=draw.textlength(word+' ',font=face)
+            return
+        if animation=='left': x-=int(1080*(1-p))
+        if animation=='right': x+=int(1080*(1-p))
+        if animation=='bottom': y+=int(1350*(1-p))
+        color=tuple(int(b+(c-b)*p) for b,c in zip(bg,ink)) if animation=='fade' else ink
+        draw.text((x,y),line,font=face,fill=color)
     face_label, face_title, face_sub, face_cta = font(37), font(73), font(38), font(34)
     label = wrapped(draw, product, face_label, 805, 2)
     for i, line in enumerate(label):
@@ -125,7 +154,7 @@ def card_jpeg(product, headline, subtitle, cta, palette, vertical=False):
     title_height = 90 * len(headline_lines)
     y = max(395, 670 - title_height // 2)
     for line in headline_lines:
-        draw.text((108, y), line, font=face_title, fill=ink)
+        animated_text(108,y,line,face_title,0)
         y += 90
     if y > 1005:
         raise ValueError("headline_too_tall")
@@ -134,12 +163,12 @@ def card_jpeg(product, headline, subtitle, cta, palette, vertical=False):
         if y + len(sub_lines) * 56 > 1142:
             raise ValueError("subtitle_too_tall")
         for line in sub_lines:
-            draw.text((112, y + 27), line, font=face_sub, fill=ink)
+            animated_text(112,y+27,line,face_sub,0.8)
             y += 56
     if cta.strip():
         cta_lines = wrapped(draw, cta, face_cta, 836, 2)
         for i, line in enumerate(cta_lines):
-            draw.text((112, 1164 + i * 41), line, font=face_cta, fill=ink)
+            animated_text(112,1164+i*41,line,face_cta,1.5)
     draw.rectangle((110, 1129, 184, 1134), fill=accent)
     if vertical:
         canvas = Image.new("RGB", (1080, 1920), bg)
@@ -239,13 +268,25 @@ def create_card(db, cid, tid, body):
         if fmt not in {"reel", "reels", "рілс", "story", "stories", "сторіс"}:
             raise HTTPException(422, "video_format_mismatch")
         from tempfile import TemporaryDirectory
-        from marketing_video_renderer_v1 import render_reel
+        from marketing_video_renderer_v1 import render_reel, render_animated
         try:
             with TemporaryDirectory() as directory:
                 source = Path(directory) / "source.jpg"
                 output = Path(directory) / "video.mp4"
                 source.write_bytes(data)
-                render_reel(source, output, body.duration)
+                if body.animation=="none" and not body.audio:
+                    render_reel(source, output, body.duration)
+                else:
+                    import base64
+                    tracks=[]
+                    for i,track in enumerate(body.audio):
+                        raw=base64.b64decode(track.data,validate=True)
+                        if len(raw)>10_000_000 or not raw:
+                            raise ValueError("invalid_audio_size")
+                        audio_path=Path(directory)/("audio"+str(i))
+                        audio_path.write_bytes(raw)
+                        tracks.append(dict(track.model_dump(exclude={"data"}),path=audio_path))
+                    render_animated(output,body.duration,lambda elapsed: card_jpeg(row["name"],headline,subtitle,cta,body.palette,vertical=True,animation=body.animation,elapsed=elapsed),tracks)
                 data = output.read_bytes()
         except Exception as exc:
             raise HTTPException(422, "video_render_failed") from exc
