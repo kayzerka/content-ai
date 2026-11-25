@@ -406,6 +406,39 @@ async function renderTab(){syncCampaignActions();
  if(tab===8){
    const readiness=await api("/integrations");
    panel.append(node("p","Показана лише наявність налаштувань і прапорців. Токени, права API та успішні публікації тут не перевіряються."));
+   const config=readiness.settings||{};
+   panel.append(node("h4","Керування інтеграціями"));
+   panel.append(node("p","Прапорці застосовуються після перезапуску сервера 8000. Зміни не запускають публікацію самі по собі."));
+   const controls=[
+     ["MARKETING_WORKER_ENABLED","Фоновий воркер"],
+     ["MARKETING_INSTAGRAM_ENABLED","Instagram: транспорт"],
+     ["MARKETING_FACEBOOK_ENABLED","Facebook: транспорт"],
+     ["MARKETING_TELEGRAM_ENABLED","Telegram: транспорт"],
+     ["MARKETING_META_BRIDGE_ENABLED","Meta: обробка подій"],
+     ["MARKETING_INSTAGRAM_INSIGHTS_ENABLED","Instagram: статистика"],
+     ["MARKETING_FUNNEL_AUTO_PREPARE_ENABLED","CRM: автоматично готувати кандидатів"],
+     ["MARKETING_STUDIO_PUBLIC_ENABLED","AI Studio: публічні медіафайли"],
+     ["MARKETING_PUBLICATION_LIVE_ENABLED","ДОЗВІЛ НА ЗОВНІШНЮ ПУБЛІКАЦІЮ"]
+   ];
+   const switches={};
+   for(const [key,label] of controls){
+     const line=node("label","");line.style.cssText="display:flex;align-items:center;gap:10px;margin:9px 0";
+     const checkbox=node("input","");checkbox.type="checkbox";checkbox.checked=!!config[key];checkbox.style.width="auto";
+     switches[key]=checkbox;line.append(checkbox,node("span",label));panel.append(line);
+   }
+   const state=node("p","Поточні значення отримані від запущеного сервера. Після збереження потрібен перезапуск порту 8000.");
+   panel.append(btn("Зберегти налаштування інтеграцій",async()=>{
+     const flags=Object.fromEntries(Object.entries(switches).map(([k,c])=>[k,c.checked]));
+     const live=flags.MARKETING_PUBLICATION_LIVE_ENABLED;
+     if(live&&!config.MARKETING_PUBLICATION_LIVE_ENABLED){
+       if(!window.confirm("УВАГА! Після перезапуску це може дозволити реальні публікації в Instagram, Facebook або Telegram. Підтвердити?"))return;
+       const phrase=window.prompt("Щоб дозволити реальні публікації, введіть точно: LIVE");
+       if(phrase!=="LIVE")return;
+     }
+     const result=await api("/integrations","PUT",{flags,confirm_live:live});
+     state.textContent=result.restart_required?"Збережено. Перезапустіть тільки сервер 8000, після чого оновіть сторінку.":"Збережено.";
+     status("Налаштування збережено. Сервер 8000 потребує перезапуску.");
+   }),state);
    const simple=[
      ["Фоновий воркер",readiness.worker.enabled],
      ["Дозвіл на зовнішні публікації",readiness.worker.publishing_master_switch],
