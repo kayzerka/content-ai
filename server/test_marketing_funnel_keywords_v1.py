@@ -1,0 +1,144 @@
+"""Offline regression coverage for comment keyword routing and event attribution."""
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from types import SimpleNamespace
+
+from marketing_funnel_bridge_v1 import keyword_matches, schema, collect, Mapping, register
+from marketing_campaign_events_v1 import reconcile_unmatched, ingest_verified
+from marketing_meta_bridge_v1 import normalize
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+
+class KeywordMatchingTest(unittest.TestCase):
+    def test_word_boundaries_casefold_and_unicode(self):
+        self.assertTrue(keyword_matches("ХОРАР", "Хочу хорар!"))
+        self.assertTrue(keyword_matches("  Хорар  ", "хорар?"))
+        self.assertFalse(keyword_matches("ХОРАР", "хорарний"))
+        self.assertFalse(keyword_matches("ХОРАР", "антихорар"))
+        self.assertTrue(keyword_matches("ціна", "Яка ЦІНА?"))
+        self.assertTrue(keyword_matches("п'ять питань", "Мені цікаво п'ять питань."))
+        self.assertFalse(keyword_matches("ХОРАР", None))
+        self.assertFalse(keyword_matches("ХОРАР", "ціна"))
+        self.assertTrue(keyword_matches("", None))
+
+    def test_only_signed_whitelisted_comments_are_normalized(self):
+        payload={"object":"instagram","entry":[{"id":"ig_good","changes":[
+            {"field":"comments","value":{"id":"comment42","media":{"id":"post77"},"from":{"id":"123"},"text":"ХОРАР"}},
+            {"field":"likes","value":{"id":"like1","media":{"id":"post77"},"from":{"id":"234"}}}
+        ]},{"id":"ig_bad","changes":[{"field":"comments","value":{"id":"bad","media":{"id":"post77"}}}]}]}
+        found=list(normalize(payload, {"ig_good"}))
+        self.assertEqual(len(found),1)
+        self.assertEqual(found[0]["event_key"],"comment:comment42")
+        self.assertEqual(found[0]["comment_text"],"ХОРАР")
+        self.assertEqual(found[0]["actor_id"],"123")
+
+
+class FunnelRoutingTest(unittest.TestCase):
+    def setUp(self):
+        self.dir=tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.path=Path(self.dir.name)/"marketing.sqlite"
+        self.db=self.connect()
+        # Upgrade from legacy schema to exercise additive migration.
+        self.db.execute("""CREATE TABLE marketing_funnel_mapping_v1(
+            campaign_id TEXT NOT NULL,product_id TEXT NOT NULL,crm_campaign_id TEXT NOT NULL,
+            PRIMARY KEY(campaign_id,product_id))""")
+        schema(self.db)
+        self.db.execute("CREATE TABLE crm_contacts(id TEXT PRIMARY KEY)")
+        self.db.execute("CREATE TABLE crm_identities(contact_id TEXT,platform TEXT,external_id TEXT)")
+        self.db.execute("""CREATE TABLE crm_marketing_campaign_drafts_v3(
+            id TEXT PRIMARY KEY,product_id TEXT,channel TEXT,updated_at TEXT)""")
+        self.db.execute("INSERT INTO crm_contacts VALUES('c1')")
+        self.db.execute("INSERT INTO crm_identities VALUES('c1','instagram','123')")
+        self.db.execute("INSERT INTO crm_marketing_campaign_drafts_v3 VALUES('crm1','horary_five','instagram','t1')")
+        self.db.execute("INSERT INTO marketing_funnel_mapping_v1(campaign_id,product_id,crm_campaign_id,auto_prepare,keyword) VALUES('m1','horary_five','crm1',1,'ХОРАР')")
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+
+    def connect(self):
+        db=sqlite3.connect(self.path)
+        db.row_factory=sqlite3.Row
+        return db
+
+    def event(self,id,text,actor="123",status="ATTRIBUTED_REVIEW_REQUIRED"):
+        self.db.execute("""INSERT INTO marketing_event_v1
+            (id,platform,account_id,event_key,external_post_id,event_type,actor_id,publication_id,
+             campaign_id,product_id,received_at,status,comment_text)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (id,"instagram","ig_good",id,"post77","comment",actor,"pub","m1",
+             "horary_five","2026-11-25T08:00:00+00:00",status,text))
+        self.db.commit()
+
+    def test_legacy_migration_and_candidate_filter(self):
+        columns={row[1] for row in self.db.execute("PRAGMA table_info(marketing_funnel_mapping_v1)")}
+        self.assertTrue({"auto_prepare","keyword"} <= columns)
+        self.event("ok","Хочу ХОРАР, розкажіть.")
+        self.event("wrong","Хочу регресію")
+        self.event("no-actor","ХОРАР",actor=None)
+        mock=SimpleNamespace(_eligible=lambda user: user=="123")
+        with patch.dict("sys.modules", {"crm_instagram_outbox_v1":mock}), patch(
+            "marketing_funnel_bridge_v1.read",return_value={"status":"ACTIVE","product_stale":False}
+        ):
+            first=collect(self.db,"m1",automatic=True)
+            second=collect(self.db,"m1",automatic=True)
+        self.assertEqual(len(first),1)
+        self.assertEqual(first,second)
+        self.assertEqual(first[0]["event_id"],"ok")
+        self.assertEqual(first[0]["contact_id"],"c1")
+
+    def test_no_automatic_collection_when_disabled(self):
+        self.event("ok","ХОРАР")
+        from marketing_funnel_bridge_v1 import collect_automatic
+        with patch.dict(os.environ, {"MARKETING_FUNNEL_AUTO_PREPARE_ENABLED":"0"}):
+            collect_automatic(self.connect)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM marketing_funnel_candidate_v1").fetchone()[0],0)
+
+    def test_keyword_mapping_endpoint_clears_stale_candidate(self):
+        self.event("ok","ХОРАР")
+        self.db.execute("""INSERT INTO marketing_funnel_candidate_v1 VALUES
+            ('ok','m1','crm1','c1','2026-11-25T08:00:00+00:00')""")
+        self.db.commit()
+        with patch("marketing_funnel_bridge_v1.read",
+                   return_value={"draft":{"all_products":False,"product_ids":["horary_five"]}}):
+            app=FastAPI()
+            register(app,lambda:None,self.connect)
+            client=TestClient(app)
+            result=client.put("/marketing/v1/campaigns/m1/funnel-mapping",json={
+                "product_id":"horary_five","crm_campaign_id":"crm1",
+                "keyword":"ЦІНА","auto_prepare":True})
+            self.assertEqual(result.status_code,200,result.text)
+            config=client.get("/marketing/v1/campaigns/m1/funnel-mapping")
+            self.assertEqual(config.status_code,200,config.text)
+            self.assertEqual(config.json()["mappings"][0]["keyword"],"ЦІНА")
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM marketing_funnel_candidate_v1").fetchone()[0],0)
+
+    def test_reconcile_event_arriving_before_publication(self):
+        self.db.execute("""INSERT INTO marketing_content_v1
+          (id,campaign_id,plan_revision,item_index,brief_json,revision,status)
+          VALUES('content','m1',1,0,?,1,'APPROVED')""",(json.dumps({"product_id":"horary_five"}),))
+        self.db.execute("""INSERT INTO marketing_publication_v1
+          (id,campaign_id,content_id,content_revision,platform,scheduled_utc,status,created_at)
+          VALUES('pub','m1','content',1,'instagram','2026-11-25T06:00:00+00:00','PUBLISHED','2026-11-24T06:00:00+00:00')""")
+        self.db.execute("""INSERT INTO marketing_publication_attempt_v1
+          (publication_id,token,claimed_at,lease_until,external_id,finished_at,account_id)
+          VALUES('pub','token','t1','t2','post77','t3','ig_good')""")
+        self.db.commit()
+        self.event("early","ХОРАР",status="UNMATCHED")
+        self.assertEqual(reconcile_unmatched(self.db),1)
+        self.assertEqual(reconcile_unmatched(self.db),0)
+        event=self.db.execute("SELECT * FROM marketing_event_v1 WHERE id='early'").fetchone()
+        self.assertEqual(event["status"],"ATTRIBUTED_REVIEW_REQUIRED")
+        self.assertEqual(event["product_id"],"horary_five")
+        self.assertEqual(event["publication_id"],"pub")
+
+
+if __name__=="__main__":
+    unittest.main()
