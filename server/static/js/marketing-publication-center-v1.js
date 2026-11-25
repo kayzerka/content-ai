@@ -485,11 +485,27 @@ async function renderTab(){syncCampaignActions();
            current=r.campaign;await refreshCurrent();await renderTab();status("Зміни плану збережено.");
          }));
        }
+       const dateInputs=[];
+       const minDate=current.draft.start_date;
+       const shiftDate=(value,delta)=>{const d=new Date(value+"T12:00:00Z");d.setUTCDate(d.getUTCDate()+delta);return d.toISOString().slice(0,10);};
+       const maxDate=shiftDate(minDate,current.draft.days-1);
+       function changeDate(index,value){
+         if(!value||value<minDate||value>maxDate){dateInputs[index].value=edited[index].date;status("Дата має бути в межах кампанії.");return;}
+         edited[index].date=value;dateInputs[index].value=value;
+       }
        for(const [index,item] of v.payload.entries()){
          const tr=node("tr","");
          keys.forEach(k=>{
            const td=node("td","");
-           if(editable&&["topic","hook","cta"].includes(k)){
+           if(editable&&k==="date"){
+             const input=node("input","");input.type="date";input.min=minDate;input.max=maxDate;input.value=item.date;dateInputs[index]=input;
+             input.onchange=()=>changeDate(index,input.value);
+             const arrow=(label,delta)=>{const b=node("button",label);b.type="button";b.title=delta<0?"Попередній день":"Наступний день";b.onclick=()=>changeDate(index,shiftDate(edited[index].date,delta));return b;};
+             const swap=node("select","");const placeholder=node("option","Поміняти місцями…");placeholder.value="";swap.append(placeholder);
+             v.payload.forEach((other,j)=>{if(j!==index){const o=node("option",(j+1)+" · "+other.date+" · "+other.format+" · "+other.topic);o.value=String(j);swap.append(o);}});
+             swap.onchange=()=>{if(swap.value==="")return;const j=Number(swap.value),old=edited[index].date;changeDate(index,edited[j].date);changeDate(j,old);swap.value="";};
+             td.append(input,arrow("←",-1),arrow("→",1),swap);
+           }else if(editable&&["topic","hook","cta"].includes(k)){
              const input=node("textarea","");input.rows=4;input.value=item[k];input.style.minWidth="150px";input.oninput=()=>{edited[index][k]=input.value;};td.append(input,rewriteButton(k,index,input));
            }else td.textContent=String(item[k]??"");
            tr.append(td);
