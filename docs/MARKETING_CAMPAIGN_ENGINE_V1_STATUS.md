@@ -11,6 +11,8 @@ Branch: `crm-local-full-sync-20261124-094358`
 - Instagram image, Facebook text and Telegram text transport code gated by environment flags.
 - Native AI Studio supports locally generated original 1080×1350 JPEG editorial cards (burgundy, navy and ivory), authenticated preview, image revisions, explicit visual selection and SHA-256 integrity validation. Templates are not generative AI photos. The Instagram media transport resolves the selected, locally verified image only when an explicit, allowlisted HTTPS public endpoint is configured.
 - Read-only publication preflight checks approved content revisions, supported formats, platform restrictions, image selection and local media file integrity; campaign activation is blocked on preflight failures.
+- AI-generated plan formats outside supported transports are marked for manual review. The transactional publication worker also rechecks campaign preflight before claiming external work.
+- Offline seven-day `horary_five` contract test (with stubbed AI and transport) covers canonical product→strategy→plan→7 draft texts→7 JPEG cards→approval→schedule→activation→no-send worker→analytics. This test is a code fixture, not a real campaign and not a production delivery.
 - Instagram metric snapshot collector and descriptive optimization/observational comparison.
 - Signed Meta archive replay of Instagram comments, bounded comment text, deduplication and delayed-post attribution.
 - Product-to-existing-CRM-funnel mappings, Unicode case-insensitive comma-separated alternative keyword/phrase matching.
@@ -68,6 +70,7 @@ git merge --ff-only FETCH_HEAD
 PYTHONPATH=server ./venv/bin/python -m unittest discover -s server -p 'test_marketing_funnel_keywords_v1.py' -v
 PYTHONPATH=server ./venv/bin/python -m unittest discover -s server -p 'test_marketing_campaign_core_v1.py' -v
 PYTHONPATH=server ./venv/bin/python -m unittest discover -s server -p 'test_marketing_studio_cards_v1.py' -v
+PYTHONPATH=server ./venv/bin/python -m unittest discover -s server -p 'test_marketing_horary_full_route_v1.py' -v
 PYTHONPATH=server ./venv/bin/python -m compileall -q server/marketing_campaign_events_v1.py server/marketing_funnel_bridge_v1.py server/marketing_runtime_v1.py server/marketing_integration_status_v1.py server/marketing_studio_cards_v1.py server/marketing_campaign_preflight_v1.py server/marketing_verified_assets_v1.py
 node --check server/static/js/marketing-publication-center-v1.js
 git log -1 --oneline
