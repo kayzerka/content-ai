@@ -79,7 +79,7 @@ def register(router,auth,connect):
         try:
             schema(db)
             c=read(db,cid)
-            targets=[dict(r) for r in db.execute("SELECT id,product_id,channel FROM crm_marketing_campaign_drafts_v3 WHERE channel IN ('instagram','all')")]
+            targets=[dict(r) for r in db.execute("SELECT id,product_id,channel,title FROM crm_marketing_campaign_drafts_v3 WHERE channel IN ('instagram','all') ORDER BY title COLLATE NOCASE,id")]
             if not c["draft"]["all_products"]:
                 targets=[t for t in targets if t["product_id"] in c["draft"]["product_ids"]]
             return {"targets":targets,"mappings":[dict(r) for r in db.execute("SELECT * FROM marketing_funnel_mapping_v1 WHERE campaign_id=?",(cid,))],"candidates":candidates(db,cid)}
