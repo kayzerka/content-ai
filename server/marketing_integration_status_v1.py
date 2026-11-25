@@ -1,7 +1,38 @@
 """Read-only marketing integration readiness: configuration presence is not live verification."""
 import os
 import importlib.util
-from fastapi import Depends
+from fastapi import Depends, HTTPException
+from pydantic import BaseModel, StrictBool
+from pathlib import Path
+import json
+import threading
+import tempfile
+
+FLAGS = ('MARKETING_WORKER_ENABLED','MARKETING_PUBLICATION_LIVE_ENABLED','MARKETING_INSTAGRAM_ENABLED','MARKETING_FACEBOOK_ENABLED','MARKETING_TELEGRAM_ENABLED','MARKETING_META_BRIDGE_ENABLED','MARKETING_INSTAGRAM_INSIGHTS_ENABLED','MARKETING_FUNNEL_AUTO_PREPARE_ENABLED','MARKETING_STUDIO_PUBLIC_ENABLED')
+CONFIG = Path.home() / '.config' / 'regresolog' / 'marketing-integration-flags.json'
+LOCK = threading.RLock()
+
+class FlagUpdate(BaseModel):
+    flags: dict[str, StrictBool]
+    confirm_live: bool = False
+
+def saved_flags():
+    if not CONFIG.exists():
+        return {}
+    data = json.loads(CONFIG.read_text())
+    if not isinstance(data, dict) or any(k not in FLAGS or type(v) is not bool for k,v in data.items()):
+        raise ValueError('invalid_integration_configuration')
+    return data
+
+def apply_saved_flags():
+    try:
+        data = saved_flags()
+    except (OSError, ValueError):
+        os.environ['MARKETING_PUBLICATION_LIVE_ENABLED']='0'
+        raise
+    for k,v in data.items():
+        os.environ[k] = '1' if v else '0'
+
 
 def enabled(key):
     return os.getenv(key, "0") == "1"
@@ -85,4 +116,29 @@ def status():
 def register(router, auth, connect):
     @router.get("/marketing/v1/integrations",dependencies=[Depends(auth)])
     def integrations():
-        return status()
+        result = status()
+        result['settings'] = {k: enabled(k) for k in FLAGS}
+        result['saved_settings'] = saved_flags()
+        return result
+
+    @router.put('/marketing/v1/integrations', dependencies=[Depends(auth)])
+    def update_integrations(body: FlagUpdate):
+        if not body.flags or set(body.flags)-set(FLAGS):
+            raise HTTPException(422, 'invalid_integration_flags')
+        if body.flags.get('MARKETING_PUBLICATION_LIVE_ENABLED') and not body.confirm_live:
+            raise HTTPException(422, 'explicit_live_confirmation_required')
+        with LOCK:
+            data = saved_flags()
+            data.update(body.flags)
+            CONFIG.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode='w', dir=CONFIG.parent, delete=False) as out:
+                json.dump(data,out)
+                tmp = Path(out.name)
+            try:
+                os.replace(tmp,CONFIG)
+            finally:
+                tmp.unlink(missing_ok=True)
+            if body.flags.get('MARKETING_PUBLICATION_LIVE_ENABLED') is False:
+                os.environ['MARKETING_PUBLICATION_LIVE_ENABLED']='0'
+            return {'saved_settings':data,'restart_required':True}
+
