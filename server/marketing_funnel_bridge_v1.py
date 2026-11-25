@@ -93,6 +93,11 @@ def register(router,auth,connect):
                     raise HTTPException(422,"incompatible_crm_campaign")
                 if not c["draft"]["all_products"] and body.product_id not in c["draft"]["product_ids"]:
                     raise HTTPException(422,"product_outside_campaign")
+                old=db.execute("SELECT crm_campaign_id,auto_prepare,keyword FROM marketing_funnel_mapping_v1 WHERE campaign_id=? AND product_id=?",(cid,body.product_id)).fetchone()
+                if old and tuple(old)!=(body.crm_campaign_id,int(body.auto_prepare),body.keyword.strip()):
+                    db.execute("""DELETE FROM marketing_funnel_candidate_v1 WHERE campaign_id=?
+                      AND event_id IN (SELECT id FROM marketing_event_v1 WHERE campaign_id=? AND product_id=?)""",
+                      (cid,cid,body.product_id))
                 db.execute("INSERT INTO marketing_funnel_mapping_v1(campaign_id,product_id,crm_campaign_id,auto_prepare,keyword) VALUES(?,?,?,?,?) ON CONFLICT(campaign_id,product_id) DO UPDATE SET crm_campaign_id=excluded.crm_campaign_id,auto_prepare=excluded.auto_prepare,keyword=excluded.keyword",(cid,body.product_id,body.crm_campaign_id,int(body.auto_prepare),body.keyword.strip()))
                 return {"mapped":True,"outbound":False}
         finally: db.close()
