@@ -569,6 +569,20 @@ async function renderTab(){syncCampaignActions();
    const animation=node("select","");
    for(const [value,label] of [["word","Поява по словах"],["zoom","Зум слів"],["left","Виїзд зліва"],["right","Виїзд справа"],["bottom","Виїзд знизу"],["fade","Плавна поява"],["typing","Друкарська машинка"],["none","Без анімації"]]){const o=node("option",label);o.value=value;animation.append(o);}
    const subtitleAnimation=animation.cloneNode(true),ctaAnimation=animation.cloneNode(true);
+   const layers=[{text:current?.draft?.title||"",x:.5,y:.09,size:18,animation:"none",start:0},{text:headline.value,x:.5,y:.255,size:34,animation:animation.value,start:0},{text:subtitle.value,x:.5,y:.59,size:23,animation:subtitleAnimation.value,start:.8},{text:t.brief.cta||"",x:.5,y:.84,size:20,animation:ctaAnimation.value,start:1.5}].map(l=>({...l,color:brand?.kit.foreground||"#FFF5E9",serif:true,align:"center",speed:1.2}));
+   let selected=1, redraw=()=>{}, hits=[];
+   const layerPanel=node("div","");layerPanel.style.cssText="padding:10px;border:1px solid #aab4c3;border-radius:8px;margin:8px 0";
+   const layerSelect=node("select",""),editor=node("div","");
+   function editLayer(){
+     layerSelect.replaceChildren();layers.forEach((l,i)=>{const o=node("option",(i+1)+" · "+(l.text.slice(0,35)||"Текст"));o.value=i;layerSelect.append(o);});layerSelect.value=selected;
+     editor.replaceChildren();const l=layers[selected];if(!l)return;
+     const field=(label,key,type,options)=>{const wrap=node("label",label+" ");wrap.style.cssText="display:inline-flex;align-items:center;gap:5px;margin:4px;flex-wrap:wrap";const el=node(type==="select"?"select":type==="textarea"?"textarea":"input","");if(type==="select"){for(const [v,n] of options){const o=node("option",n);o.value=v;el.append(o);}}else if(type!=="textarea")el.type=type;el.value=String(l[key]);if(type==="number"){el.min=key==="size"?10:key==="speed"?.1:0;el.max=key==="size"?100:60;el.step=key==="size"?1:.1;}if(type==="textarea"){el.rows=3;el.maxLength=500;el.style.width="100%";wrap.style.display="block";}else el.style.width="auto";el.oninput=()=>{if(!el.checkValidity())return;l[key]=type==="number"?Number(el.value):key==="serif"?el.value==="true":el.value;redraw();};wrap.append(el);editor.append(wrap);};
+     field("Текст","text","textarea");field("Розмір","size","number");field("Колір","color","color");field("Шрифт","serif","select",[["true","Georgia"],["false","Arial"]]);field("Вирівнювання","align","select",[["left","Ліворуч"],["center","Центр"],["right","Праворуч"]]);field("Ефект","animation","select",Array.from(animation.options).map(o=>[o.value,o.textContent]));field("Початок, с","start","number");field("Анімація, с","speed","number");
+   }
+   layerSelect.onchange=()=>{selected=Number(layerSelect.value);editLayer();redraw();};
+   const addLayer=node("button","+ Текст"),removeLayer=node("button","Видалити шар");addLayer.type=removeLayer.type="button";addLayer.onclick=()=>{if(layers.length>=12)return;layers.push({text:"Новий текст",x:.5,y:.5,size:28,color:brand?.kit.foreground||"#FFF5E9",serif:true,align:"center",animation:"none",start:0,speed:1.2});selected=layers.length-1;editLayer();redraw();};removeLayer.onclick=()=>{if(!layers.length)return;layers.splice(selected,1);selected=Math.max(0,selected-1);editLayer();redraw();};
+   layerPanel.append(node("strong","Текстові шари · натисніть текст у прев’ю або перетягніть його"),layerSelect,addLayer,removeLayer,editor);editLayer();studio.append(layerPanel);
+   for(const [input,index,key] of [[headline,1,"text"],[subtitle,2,"text"],[animation,1,"animation"],[subtitleAnimation,2,"animation"],[ctaAnimation,3,"animation"]])input.addEventListener("input",()=>{if(layers[index]){layers[index][key]=input.value;editLayer();redraw();}});
    const audioControls=[];
    if(reel||story){
      studio.append(node("p","Анімація заголовка"),animation,node("p","Анімація підзаголовка"),subtitleAnimation,node("p","Анімація CTA"),ctaAnimation);
@@ -618,13 +632,15 @@ async function renderTab(){syncCampaignActions();
        const ctx=live.getContext("2d"),w=540,h=960;
        const colors=brand?.configured?[brand.kit.background,brand.kit.accent,brand.kit.foreground]:({burgundy:["#2B1029","#742544","#F5CFAB"],navy:["#14263e","#536b92","#f5e2c4"],ivory:["#eee5d4","#742544","#39222a"]}[palette.value]);
        const gradient=ctx.createLinearGradient(0,0,w,h);gradient.addColorStop(0,colors[0]);gradient.addColorStop(.5,brand?.kit.middle||"#310B49");gradient.addColorStop(1,brand?.kit.end||"#17296B");ctx.fillStyle=gradient;ctx.fillRect(0,0,w,h);ctx.strokeStyle=colors[1];ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(160,760);ctx.lineTo(380,760);ctx.stroke();
-       function block(value,y,size,mode,offset){
-         const p=Math.max(0,Math.min(1,(time-offset)/1.2));ctx.save();ctx.fillStyle=colors[2];ctx.font=size+"px Georgia, serif";ctx.textBaseline="top";
-         const lines=[];let line="";for(const word of String(value||"").split(/\s+/)){const next=line?line+" "+word:word;if(line&&ctx.measureText(next).width>420){lines.push(line);line=word;}else line=next;}if(line)lines.push(line);
-         if(mode==="left")ctx.translate(-540*(1-p),0);if(mode==="right")ctx.translate(540*(1-p),0);if(mode==="bottom")ctx.translate(675*(1-p),0);if(mode==="fade")ctx.globalAlpha=p;
-         lines.forEach((line,i)=>{let x=(w-ctx.measureText(line).width)/2;const yy=y+i*size*1.25;if(size===34&&i===lines.length-1)ctx.fillStyle=colors[1];if(mode==="typing")ctx.fillText(line.slice(0,Math.floor(line.length*p)),x,yy);else if(mode==="word"||mode==="zoom"){const words=line.split(" "),n=p*words.length;words.forEach((word,j)=>{const width=ctx.measureText(word+" ").width;if(j<n){ctx.save();ctx.translate(x,yy);if(mode==="zoom"){const z=.5+.5*Math.min(1,n-j);ctx.scale(z,z);}ctx.fillText(word,0,0);ctx.restore();}x+=width;});}else ctx.fillText(line,x,yy);});ctx.restore();
-       }
-       block(current?.draft?.title||"",85,18,"none",0);block(headline.value,245,34,animation.value,0);block(subtitle.value,565,23,subtitleAnimation.value,.8);block(t.brief.cta||"",805,20,ctaAnimation.value,1.5);
+       hits=[];
+       layers.forEach((l,index)=>{
+         const {size,animation:mode}=l,p=mode==="none"?1:Math.max(0,Math.min(1,(time-l.start)/l.speed));ctx.save();ctx.fillStyle=l.color;ctx.font=size+"px "+(l.serif?"Georgia, serif":"Arial, sans-serif");ctx.textBaseline="top";
+         const lines=[];for(const para of l.text.split("\\n")){let line="";for(const word of para.split(/\s+/)){const next=line?line+" "+word:word;if(line&&ctx.measureText(next).width>420){lines.push(line);line=word;}else line=next;}if(line)lines.push(line);}
+         const factor={left:0,center:.5,right:1}[l.align],width=Math.max(30,...lines.map(line=>ctx.measureText(line).width)),x=l.x*w,y=l.y*h;hits.push({index,x:x-width*factor,y,width,height:Math.max(size,lines.length*size*1.25)});
+         if(time>=l.start){if(mode==="left")ctx.translate(-w*(1-p),0);if(mode==="right")ctx.translate(w*(1-p),0);if(mode==="bottom")ctx.translate(h*(1-p),0);if(mode==="fade")ctx.globalAlpha=p;
+         lines.forEach((line,i)=>{let xx=x-ctx.measureText(line).width*factor,yy=y+i*size*1.25;if(mode==="typing")ctx.fillText(line.slice(0,Math.floor(line.length*p)),xx,yy);else if(mode==="word"||mode==="zoom"){const words=line.split(" "),n=p*words.length;words.forEach((word,j)=>{const width=ctx.measureText(word+" ").width;if(j<n){ctx.save();ctx.translate(xx,yy);if(mode==="zoom"){const z=.5+.5*Math.min(1,n-j);ctx.scale(z,z);}ctx.fillText(word,0,0);ctx.restore();}xx+=width;});}else ctx.fillText(line,xx,yy);});}ctx.restore();
+       });
+       if(!playing){const hit=hits.find(v=>v.index===selected);if(hit){ctx.strokeStyle="#E7BC70";ctx.setLineDash([5,4]);ctx.strokeRect(hit.x-5,hit.y-5,hit.width+10,hit.height+10);ctx.setLineDash([]);}}
        seek.max=String(Number(duration.value)||8);seek.value=String(time);clock.textContent=time.toFixed(1)+" с";playhead.style.left=(100*time/Math.max(1,Number(duration.value)))+"%";
      }
      function stop(){playing=false;cancelAnimationFrame(raf);play.textContent="▶ Live preview";for(const c of audioControls)c.preview?.pause();}
@@ -633,7 +649,13 @@ async function renderTab(){syncCampaignActions();
      seek.oninput=()=>{stop();paint(Number(seek.value));};
      videoLane.onclick=e=>{stop();paint(Math.max(0,Math.min(Number(duration.value),(e.clientX-videoLane.getBoundingClientRect().left)/videoLane.clientWidth*Number(duration.value))));};
      for(const input of [headline,subtitle,palette,animation,subtitleAnimation,ctaAnimation,duration])input.addEventListener("input",()=>{stop();paint(0);play.click();});
-     paint(0);
+     redraw=()=>{stop();paint(Number(duration.value));};
+     live.style.touchAction="none";live.style.cursor="move";let dragLayer=null;
+     const point=e=>{const r=live.getBoundingClientRect();return {x:(e.clientX-r.left)/r.width*540,y:(e.clientY-r.top)/r.height*960};};
+     live.onpointerdown=e=>{stop();paint(Number(duration.value));const p=point(e),hit=[...hits].reverse().find(v=>p.x>=v.x-8&&p.x<=v.x+v.width+8&&p.y>=v.y-8&&p.y<=v.y+v.height+8);if(!hit)return;selected=hit.index;editLayer();dragLayer={p,x:layers[selected].x,y:layers[selected].y};live.setPointerCapture(e.pointerId);redraw();};
+     live.onpointermove=e=>{if(!dragLayer)return;const p=point(e),l=layers[selected];l.x=Math.max(0,Math.min(1,dragLayer.x+(p.x-dragLayer.p.x)/540));l.y=Math.max(0,Math.min(1,dragLayer.y+(p.y-dragLayer.p.y)/960));redraw();};
+     live.onpointerup=live.onpointercancel=()=>{dragLayer=null;};
+     paint(Number(duration.value));
      studio.append(timeline);
    }
    async function readTracks(){
@@ -647,7 +669,7 @@ async function renderTab(){syncCampaignActions();
      const seconds=Number(duration.value);
      if(kind==="video"&&(!Number.isInteger(seconds)||seconds<3||seconds>60))throw Error("Тривалість: 3–60 секунд");
      await api(endpoint+"/render-card","POST",{revision:t.revision,palette:palette.value,
-       headline:headline.value,subtitle:subtitle.value,kind,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:kind==="video"?await readTracks():[]});
+       headline:headline.value,subtitle:subtitle.value,layers,kind,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:kind==="video"?await readTracks():[]});
      await renderTab();status("Медіафайл створено локально. Постинг не запускався.");
    };
    if(mediaEditable&&supported){
