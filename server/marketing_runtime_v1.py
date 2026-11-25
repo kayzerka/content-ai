@@ -45,6 +45,8 @@ def maintenance(connect,stop):
         stop.wait(60)
 
 def start(app,connect):
+    from marketing_integration_status_v1 import apply_saved_flags
+    apply_saved_flags()
     if os.getenv("MARKETING_WORKER_ENABLED","0")!="1":
         return
     if getattr(app.state,"marketing_worker_v1",None):
