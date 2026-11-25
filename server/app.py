@@ -268,6 +268,10 @@ for _ai_route in _contact_ai_router_v1.routes:
 app.include_router(crm_router)
 app.include_router(crm_multichannel_router)
 
+# Native marketing creative studio: public access requires explicit HTTPS host configuration.
+from marketing_studio_cards_v1 import register_public as _marketing_studio_register_public_v1
+_marketing_studio_register_public_v1(app, db_connect)
+
 # META_QUEUE_ROUTERS_V1
 # Enabled only after durable queue integration tests pass.
 if os.getenv("META_QUEUE_ENABLED", "0").strip() == "1":
