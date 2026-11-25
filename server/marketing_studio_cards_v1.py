@@ -179,7 +179,7 @@ def editable_media(campaign, task):
     """Permit completing a scheduled but not yet active creative safely."""
     status = campaign["status"]
     if status == "REVIEW_REQUIRED":
-        return task["status"] == "REVIEW_REQUIRED"
+        return task["status"] in ("REVIEW_REQUIRED", "APPROVED")
     if status in ("READY", "SCHEDULED"):
         return task["status"] == "APPROVED"
     return False
