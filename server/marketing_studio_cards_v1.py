@@ -40,15 +40,17 @@ class AudioTrack(BaseModel):
 Animation = Literal["none","word","zoom","left","right","bottom","fade","typing"]
 
 class BrandKit(BaseModel):
-    background: str = Field(default="#2B1029", pattern=r"^#[0-9a-fA-F]{6}$")
-    accent: str = Field(default="#742544", pattern=r"^#[0-9a-fA-F]{6}$")
-    foreground: str = Field(default="#F5CFAB", pattern=r"^#[0-9a-fA-F]{6}$")
-    style: str = Field(default="", max_length=2000)
+    background: str = Field(default="#650D39", pattern=r"^#[0-9a-fA-F]{6}$")
+    accent: str = Field(default="#E7BC70", pattern=r"^#[0-9a-fA-F]{6}$")
+    foreground: str = Field(default="#FFF5E9", pattern=r"^#[0-9a-fA-F]{6}$")
+    middle: str = Field(default="#310B49", pattern=r"^#[0-9a-fA-F]{6}$")
+    end: str = Field(default="#17296B", pattern=r"^#[0-9a-fA-F]{6}$")
+    style: str = Field(default="Преміальний винно-фіолетово-синій градієнт, золоті акценти, молочний текст, шрифт із зарубками, центральна композиція.", max_length=2000)
 
 def brand_kit(db):
     db.execute("CREATE TABLE IF NOT EXISTS marketing_brand_kit_v1 (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)")
     row=db.execute("SELECT payload FROM marketing_brand_kit_v1 WHERE id=1").fetchone()
-    return BrandKit.model_validate_json(row[0]) if row else None
+    return BrandKit.model_validate_json(row[0]) if row else BrandKit()
 
 class CardInput(BaseModel):
     headline_animation: Animation | None = None
@@ -84,7 +86,7 @@ def schema(db):
             "ADD COLUMN kind TEXT NOT NULL DEFAULT 'image'"
         )
 
-def font(size):
+def font(size, serif=False):
     from PIL import ImageFont
     choices = [
         os.getenv("MARKETING_STUDIO_FONT_PATH", "").strip(),
@@ -95,6 +97,8 @@ def font(size):
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "DejaVuSans.ttf",
     ]
+    if serif:
+        choices = ["/System/Library/Fonts/Supplemental/Georgia.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", "DejaVuSerif.ttf"] + choices
     for path in choices:
         if not path:
             continue
@@ -139,14 +143,23 @@ def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animati
         from PIL import ImageColor
         bg, accent, fg = (ImageColor.getrgb(v) for v in (brand.background,brand.accent,brand.foreground))
     im = Image.new("RGB", (1080, 1350), bg)
+    if brand:
+        from PIL import ImageColor
+        mid,end=(ImageColor.getrgb(v) for v in (brand.middle,brand.end))
+        small=Image.new("RGB",(108,192 if vertical else 135))
+        small.putdata([tuple(round(a+(b-a)*p) for a,b in zip(bg if q<.5 else mid,mid if q<.5 else end)) for yy in range(small.height) for xx in range(108) for q in [(xx/107+yy/(small.height-1))/2] for p in [q*2 if q<.5 else (q-.5)*2]])
+        full=small.resize((1080,1920 if vertical else 1350),Image.Resampling.BILINEAR)
+        im=full.crop((0,285,1080,1635)) if vertical else full.copy()
     draw = ImageDraw.Draw(im)
-    draw.ellipse((690, -190, 1350, 470), outline=accent, width=14)
-    draw.ellipse((760, -110, 1280, 410), outline=accent, width=4)
-    draw.rounded_rectangle((64, 88, 1016, 1262), radius=48, outline=accent, width=3)
+    if not brand:
+        draw.ellipse((690, -190, 1350, 470), outline=accent, width=14)
+        draw.ellipse((760, -110, 1280, 410), outline=accent, width=4)
+        draw.rounded_rectangle((64, 88, 1016, 1262), radius=48, outline=accent, width=3)
     draw.rectangle((109, 176, 183, 188), fill=fg)
     ink = fg
     import math
     def animated_text(x,y,line,face,offset=0,block="headline"):
+        if brand: x=(1080-draw.textlength(line,font=face))/2
         animation_mode=(animations or {}).get(block) or animation
         p=max(0,min(1,(elapsed-offset)/1.2))
         if animation_mode=='none': p=1
@@ -156,7 +169,7 @@ def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animati
             for j,word in enumerate(words[:count]):
                 size=face.size
                 if animation_mode=='zoom' and j==count-1 and p<1: size=max(1,int(size*(0.5+0.5*((p*len(words))%1))))
-                draw.text((x,y),word,font=font(size),fill=ink)
+                draw.text((x,y),word,font=font(size,bool(brand)),fill=ink)
                 x+=draw.textlength(word+' ',font=face)
             return
         if animation_mode=='left': x-=int(1080*(1-p))
@@ -164,7 +177,7 @@ def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animati
         if animation_mode=='bottom': y+=int(1350*(1-p))
         color=tuple(int(b+(c-b)*p) for b,c in zip(bg,ink)) if animation_mode=='fade' else ink
         draw.text((x,y),line,font=face,fill=color)
-    face_label, face_title, face_sub, face_cta = font(37), font(73), font(38), font(34)
+    face_label, face_title, face_sub, face_cta = font(37,bool(brand)), font(73,bool(brand)), font(38,bool(brand)), font(34,bool(brand))
     label = wrapped(draw, product, face_label, 805, 2)
     for i, line in enumerate(label):
         draw.text((112, 223 + i * 54), line, font=face_label, fill=ink)
@@ -174,10 +187,12 @@ def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animati
     title_height = 90 * len(headline_lines)
     y = max(395, 670 - title_height // 2)
     for line in headline_lines:
+        ink = accent if brand and line == headline_lines[-1] else fg
         animated_text(108,y,line,face_title,0)
         y += 90
     if y > 1005:
         raise ValueError("headline_too_tall")
+    ink=fg
     if subtitle.strip():
         sub_lines = wrapped(draw, subtitle, face_sub, 840, 4)
         if y + len(sub_lines) * 56 > 1142:
@@ -191,7 +206,7 @@ def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animati
             animated_text(112,1164+i*41,line,face_cta,1.5,"cta")
     draw.rectangle((110, 1129, 184, 1134), fill=accent)
     if vertical:
-        canvas = Image.new("RGB", (1080, 1920), bg)
+        canvas = full.copy() if brand else Image.new("RGB", (1080, 1920), bg)
         canvas.paste(im, (0, 285))
         im = canvas
     output = io.BytesIO()
