@@ -66,7 +66,13 @@ class TextLayer(BaseModel):
     start: float = Field(default=0,ge=0,le=60)
     speed: float = Field(default=1.2,ge=.1,le=60)
 
+class GradientColors(BaseModel):
+    background: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    middle: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    end: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+
 class CardInput(BaseModel):
+    gradient: GradientColors | None = None
     layers: list[TextLayer] | None = Field(default=None,max_length=12)
     headline_animation: Animation | None = None
     subtitle_animation: Animation | None = None
@@ -329,6 +335,12 @@ def create_card(db, cid, tid, body):
     if not row:
         raise HTTPException(409, "product_missing_or_inactive")
     brand=brand_kit(db)
+    if body.gradient:
+        brand=brand.model_copy(update=body.gradient.model_dump())
+    elif body.palette != "burgundy":
+        shades={"navy":("#17296B","#310B49","#650D39"),"ivory":("#EEE5D4","#D8C3E5","#B9BCE1")}
+        a,b,c=shades[body.palette]
+        brand=brand.model_copy(update={"background":a,"middle":b,"end":c,**({"foreground":"#310B49"} if body.palette=="ivory" else {})})
     animations={k:getattr(body,k+"_animation") for k in ("headline","subtitle","cta")}
     headline = body.headline.strip() or task["brief"]["hook"]
     subtitle = body.subtitle.strip() or task["brief"]["topic"]
