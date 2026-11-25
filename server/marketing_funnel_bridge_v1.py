@@ -1,4 +1,6 @@
 """Prepare existing CRM funnel candidates; never dispatch or bypass stage_funnel."""
+import os
+import logging
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel
 from marketing_campaign_events_v1 import schema as event_schema
@@ -7,18 +9,21 @@ from marketing_campaign_core_v1 import read, now
 class Mapping(BaseModel):
     product_id: str
     crm_campaign_id: str
+    auto_prepare: bool = False
 
 def schema(db):
     event_schema(db)
     db.execute("""CREATE TABLE IF NOT EXISTS marketing_funnel_mapping_v1 (
         campaign_id TEXT NOT NULL, product_id TEXT NOT NULL, crm_campaign_id TEXT NOT NULL,
         PRIMARY KEY(campaign_id,product_id))""")
+    if "auto_prepare" not in {r[1] for r in db.execute("PRAGMA table_info(marketing_funnel_mapping_v1)")}:
+        db.execute("ALTER TABLE marketing_funnel_mapping_v1 ADD COLUMN auto_prepare INTEGER NOT NULL DEFAULT 0")
     db.execute("""CREATE TABLE IF NOT EXISTS marketing_funnel_candidate_v1 (
         event_id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL, crm_campaign_id TEXT NOT NULL,
         contact_id TEXT NOT NULL, created_at TEXT NOT NULL,
         UNIQUE(campaign_id,crm_campaign_id,contact_id))""")
 
-def collect(db,cid):
+def collect(db,cid,automatic=False):
     from crm_instagram_outbox_v1 import _eligible
     schema(db)
     with db:
@@ -29,7 +34,8 @@ def collect(db,cid):
         for e in db.execute("""SELECT e.*,m.crm_campaign_id FROM marketing_event_v1 e
           JOIN marketing_funnel_mapping_v1 m ON m.campaign_id=e.campaign_id AND m.product_id=e.product_id
           WHERE e.campaign_id=? AND e.platform='instagram' AND e.event_type='comment'
-          AND e.status='ATTRIBUTED_REVIEW_REQUIRED' AND e.actor_id IS NOT NULL""",(cid,)).fetchall():
+          AND e.status='ATTRIBUTED_REVIEW_REQUIRED' AND e.actor_id IS NOT NULL
+          AND (?=0 OR m.auto_prepare=1)""",(cid,int(automatic))).fetchall():
             ids=db.execute("""SELECT DISTINCT i.contact_id FROM crm_identities i
               JOIN crm_contacts c ON c.id=i.contact_id
               WHERE lower(i.platform) LIKE 'instagram%' AND i.external_id=?""",(e["actor_id"],)).fetchall()
@@ -58,7 +64,7 @@ def register(router,auth,connect):
                     raise HTTPException(422,"incompatible_crm_campaign")
                 if not c["draft"]["all_products"] and body.product_id not in c["draft"]["product_ids"]:
                     raise HTTPException(422,"product_outside_campaign")
-                db.execute("INSERT INTO marketing_funnel_mapping_v1 VALUES(?,?,?) ON CONFLICT(campaign_id,product_id) DO UPDATE SET crm_campaign_id=excluded.crm_campaign_id",(cid,body.product_id,body.crm_campaign_id))
+                db.execute("INSERT INTO marketing_funnel_mapping_v1(campaign_id,product_id,crm_campaign_id,auto_prepare) VALUES(?,?,?,?) ON CONFLICT(campaign_id,product_id) DO UPDATE SET crm_campaign_id=excluded.crm_campaign_id,auto_prepare=excluded.auto_prepare",(cid,body.product_id,body.crm_campaign_id,int(body.auto_prepare)))
                 return {"mapped":True,"outbound":False}
         finally: db.close()
 
@@ -68,3 +74,21 @@ def register(router,auth,connect):
         try:
             return {"candidates":collect(db,cid),"approval_required":True,"outbound":False}
         finally: db.close()
+
+def collect_automatic(connect):
+    if os.getenv("MARKETING_FUNNEL_AUTO_PREPARE_ENABLED","0")!="1":
+        return
+    db=connect()
+    try:
+        schema(db)
+        ids=[r[0] for r in db.execute("""SELECT DISTINCT m.campaign_id FROM marketing_funnel_mapping_v1 m
+          JOIN marketing_campaign_v1 c ON c.id=m.campaign_id
+          WHERE m.auto_prepare=1 AND c.status='ACTIVE'""")]
+        db.commit()
+        for cid in ids:
+            try:
+                collect(db,cid,automatic=True)
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Funnel candidate preparation: %s",type(exc).__name__)
+    finally:
+        db.close()
