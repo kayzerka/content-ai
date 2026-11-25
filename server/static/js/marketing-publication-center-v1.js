@@ -104,9 +104,9 @@ root.innerHTML=`<h3>Маркетингові кампанії · AI</h3>
 <label>Додаткове завдання для AI</label><textarea id="mp-task" rows="3"></textarea>
 <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" id="mp-save">Зберегти кампанію</button><button class="btn" id="mp-strategy">Створити AI-стратегію</button><button class="btn" id="mp-plan">Створити контент-план</button></div>
 <p id="mp-status" role="status"></p><div id="mp-output" style="overflow-x:auto"></div>`;
-el("mp-refresh").onclick=()=>action(async()=>{products=await api("/products");options();await list();fill(current);await artifacts();});
-el("mp-new").onclick=()=>action(async()=>{fill(null);el("mp-list").value="";});
-el("mp-list").onchange=()=>action(async()=>{fill(campaigns.find(c=>c.id===el("mp-list").value)||null);await artifacts();});
+el("mp-refresh").onclick=()=>action(async()=>{products=await api("/products");options();await list();fill(current);await renderTab();});
+el("mp-new").onclick=()=>action(async()=>{fill(null);el("mp-list").value="";tab=0;await renderTab();});
+el("mp-list").onchange=()=>action(async()=>{fill(campaigns.find(c=>c.id===el("mp-list").value)||null);await renderTab();});
 el("mp-save").onclick=()=>action(save);
 for(const kind of ["strategy","plan"])el("mp-"+kind).onclick=()=>action(async()=>{
   if(!current)throw new Error("Спочатку збережіть кампанію");
@@ -150,6 +150,24 @@ const tabs=node("div","");tabs.style.cssText="display:flex;gap:8px;flex-wrap:wra
 const panel=node("section","");panel.style.cssText="padding:12px;border:1px solid #cbd5e1;border-radius:10px";
 root.prepend(tabs);root.append(panel);
 const original=Array.from(root.children).filter(n=>n!==tabs&&n!==panel&&n.id!=="mp-status");
+const style=node("style",`
+#marketing-publication-root [hidden]{display:none!important}
+#marketing-publication-root input:not([type=checkbox]):not([type=radio]):not([hidden]),
+#marketing-publication-root textarea:not([hidden]),
+#marketing-publication-root select:not([hidden]){display:block!important;visibility:visible!important;opacity:1!important;width:100%;max-width:760px;min-height:38px;padding:8px;border:1px solid #aab2bf;border-radius:6px;box-sizing:border-box;background:#fff;color:#17202c}
+#marketing-publication-root select[multiple]{min-height:130px}
+#marketing-publication-root input[type=date],#marketing-publication-root input[type=number]{width:auto}
+#marketing-publication-root button[aria-pressed=true]{background:#17202c;color:white;border-color:#17202c}
+`);
+root.prepend(style);
+const campaignPicker=node("div","");
+campaignPicker.style.cssText="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0";
+const listLabel=el("mp-list").previousElementSibling;
+const refreshBar=el("mp-refresh").parentElement;
+campaignPicker.append(refreshBar,listLabel,el("mp-list"));
+root.insertBefore(campaignPicker,tabs.nextSibling);
+const formNodes=original.filter(n=>n!==refreshBar&&n!==listLabel&&n!==el("mp-list"));
+
 const sections=["Кампанії","AI-стратегія","Контент-план","AI Studio","Бібліотека","Календар","Реакції та воронки","Аналітика","Інтеграції"];
 let tab=0, studioLimit=10;
 const pathFor=()=>{if(!current)throw Error("Оберіть кампанію");return "/campaigns/"+current.id};
@@ -157,7 +175,7 @@ const btn=(label,fn)=>{const b=node("button",label);b.type="button";b.className=
 const refreshCurrent=async()=>{await list();current=campaigns.find(c=>c.id===current?.id)||null;if(current)status(current.status+" · версія "+current.revision)};
 const showRecords=(records,fields)=>{const table=node("table","");const h=node("tr","");fields.forEach(k=>h.append(node("th",k)));table.append(h);for(const r of records){const tr=node("tr","");fields.forEach(k=>tr.append(node("td",String(r[k]??"—"))));table.append(tr)}panel.append(table)};
 async function renderTab(){
- original.forEach(n=>n.hidden=tab!==0);panel.hidden=tab===0;panel.replaceChildren();
+ formNodes.forEach(n=>{n.hidden=tab!==0;if(tab!==0)n.style.setProperty("display","none","important");else n.style.removeProperty("display");});panel.hidden=tab===0;if(tab===0)panel.style.setProperty("display","none","important");else panel.style.removeProperty("display");panel.replaceChildren();
  tabs.querySelectorAll("button").forEach((b,i)=>b.setAttribute("aria-pressed",String(i===tab)));
  if(!tab)return;
  panel.append(node("h3",sections[tab]));
@@ -333,5 +351,7 @@ async function renderTab(){
  else {const a=await api(p+"/analytics");panel.append(node("p","Підтверджені публікації: "+a.confirmed_publications));const o=await api(p+"/optimization");showRecords(o.groups,["platform","dimension","value","comparable_samples","interaction_rate","evidence"]);const ex=await api(p+"/experiments");panel.append(node("p","Експерименти: "+ex.length))}
 }
 sections.forEach((name,i)=>tabs.append(btn(name,async()=>{tab=i;await renderTab()})));
+renderTab().catch(e=>status("Помилка вкладки: "+e.message));
+action(async()=>{products=await api("/products");options();await list();await renderTab();status("Кампанії завантажено. Оберіть кампанію або створіть нову.");});
 
 })();
