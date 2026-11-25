@@ -51,6 +51,17 @@ def validate_plan(value, dates, products, platforms):
         clean.append({k:item[k] for k in keys})
     if {i["date"] for i in clean} != set(dates):
         raise HTTPException(502,"incomplete_ai_plan")
+    # The scheduler and worker can execute only known published formats.
+    # A text-only draft may be prepared for other platforms, but unsupported
+    # types must not be offered as executable publication slots.
+    from marketing_campaign_preflight_v1 import TEXT_FORMATS, IMAGE_FORMATS
+    for item in clean:
+        fmt=item["format"].strip().casefold()
+        supported = (fmt in IMAGE_FORMATS if item["platform"]=="instagram"
+                     else fmt in TEXT_FORMATS if item["platform"] in ("facebook","telegram")
+                     else True)
+        if not supported:
+            item["requires_manual_format_review"]=True
     return clean
 
 def planner_schema(db):
