@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi import FastAPI
+from fastapi import FastAPI, APIRouter
 from fastapi.testclient import TestClient
 
 from crm_context_memory_v1 import init, upsert_product
@@ -58,10 +58,12 @@ class StudioCardsTest(unittest.TestCase):
                         ("content", 1, "Хорар: 5 питань", now()))
         self.db.commit()
         app = FastAPI()
-        register(app, lambda: None, self.connect)
+        router = APIRouter(prefix="/api/crm")
+        register(router, lambda: None, self.connect)
+        app.include_router(router)
         register_public(app, self.connect)
         self.client = TestClient(app)
-        self.url = "/marketing/v1/campaigns/campaign/content/content"
+        self.url = "/api/crm/marketing/v1/campaigns/campaign/content/content"
         self.body = {"revision": 1, "palette": "burgundy",
                      "headline": "Хорар: 5 питань",
                      "subtitle": "Як працює метод"}
@@ -77,6 +79,7 @@ class StudioCardsTest(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             result = response.json()
             self.assertEqual(result["status"], "PREVIEW_ONLY")
+            self.assertEqual(result["preview_url"], self.url + "/studio-assets/" + result["asset_id"])
             preview = self.client.get(result["preview_url"])
             self.assertEqual(preview.status_code, 200)
             self.assertTrue(preview.content.startswith(b"\xff\xd8"))
@@ -192,9 +195,9 @@ class StudioCardsTest(unittest.TestCase):
                                  json=dict(self.body, revision=2))
         self.assertEqual(wrong.status_code, 409)
         self.assertEqual(self.client.get(
-            "/marketing/v1/campaigns/other/content/content/studio-assets").status_code, 404)
+            "/api/crm/marketing/v1/campaigns/other/content/content/studio-assets").status_code, 404)
         self.assertEqual(self.client.get(
-            "/marketing/v1/campaigns/campaign/content/content/studio-assets/../../etc").status_code, 404)
+            "/api/crm/marketing/v1/campaigns/campaign/content/content/studio-assets/../../etc").status_code, 404)
 
     def test_invalid_public_host_is_preview_only(self):
         config = {"MARKETING_STUDIO_PUBLIC_ENABLED": "1",
