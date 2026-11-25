@@ -24,7 +24,7 @@ def collect(connect, limit=20):
         for pid,external,finished in rows:
             age=(datetime.now(timezone.utc)-datetime.fromisoformat(finished)).total_seconds()/3600
             existing={r[0] for r in db.execute("SELECT window_hours FROM marketing_metric_snapshot_v1 WHERE publication_id=?",(pid,))}
-            due=[w for w in WINDOWS if w<=age and w not in existing]
+            due=[w for w in WINDOWS if w<=age<w+min(1,w/4) and w not in existing]
             if due and str(external).isdigit():
                 jobs.append((pid,external,max(due)))
         count=0
