@@ -64,6 +64,28 @@ class HoraryCampaignFullRouteTest(unittest.TestCase):
         self.assertEqual(result.status_code,200,(method,url,result.status_code,result.text))
         return result.json()
 
+    def test_regenerate_preserves_history_and_rebuilds_plan(self):
+        def ai(context,kind):
+            if kind=="strategy":
+                return {k:context.get("clarification") or "Початкова стратегія" for k in ("positioning","audience","goal","pillars","approach","metrics")}
+            return {"items":[{"date":day,"platform":"instagram","product_id":"horary_five","format":"image_post","topic":context["strategy"]["approach"],"hook":"Питання","cta":"Direct"} for day in context["dates"]]}
+        with patch("marketing_campaign_planner_v1.generate",side_effect=ai), patch("marketing_campaign_planner_v1.audit_strategy",return_value=[]) as audit:
+            c=self.request("POST",self.base+"/campaigns",json=self.draft)
+            url=self.base+"/campaigns/"+c["id"]
+            first=self.request("POST",url+"/strategy",json={"revision":c["revision"]})
+            plan=self.request("POST",url+"/plan",json={"revision":first["campaign"]["revision"]})
+            body={"revision":plan["campaign"]["revision"],"clarification":"Почати з інтриги"}
+            updated=self.request("POST",url+"/strategy/regenerate",json=body)
+            self.assertEqual(updated["campaign"]["id"],c["id"])
+            self.assertEqual(updated["campaign"]["status"],"PLAN_READY")
+            self.assertEqual(updated["plan"][0]["topic"],"Почати з інтриги")
+            self.assertEqual(audit.call_args.args[0]["clarification"],"Почати з інтриги")
+            history=self.request("GET",url+"/artifacts")
+            self.assertEqual(len(history),4)
+            self.assertEqual(self.client.post(url+"/strategy/regenerate",json=body).status_code,409)
+            self.request("POST",url+"/content",json={"revision":updated["campaign"]["revision"]})
+            self.assertEqual(self.client.post(url+"/strategy/regenerate",json={"revision":updated["campaign"]["revision"]}).status_code,409)
+
     def test_full_seven_day_route_has_no_external_send(self):
         config={
             "MARKETING_WORKER_ENABLED":"0",
@@ -87,7 +109,7 @@ class HoraryCampaignFullRouteTest(unittest.TestCase):
             return "Хорар допомагає розглянути конкретне питання. Деталі уточнюйте особисто."
         with patch.dict(os.environ,config),patch(
             "marketing_campaign_planner_v1.generate",side_effect=ai),patch(
-            "marketing_content_generation_v1.generate_copy",side_effect=copy):
+            "marketing_content_generation_v1.generate_copy",side_effect=copy),patch("marketing_campaign_planner_v1.audit_strategy",return_value=[]):
             campaign=self.request("POST",self.base+"/campaigns",json=self.draft)
             cid=campaign["id"]
             url=self.base+"/campaigns/"+cid
