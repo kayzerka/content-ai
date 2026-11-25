@@ -39,11 +39,11 @@ def transport(resolve_verified_asset):
                 raise ValueError("instagram_graph_error")
             return data
         fmt=str(item.get("brief",{}).get("format","image_post")).strip().casefold()
-        if fmt in ("reel","reels"):
+        if fmt in ("reel","reels","рілс"):
             if asset["kind"]!="video":
                 raise ValueError("verified_video_required")
             payload={"media_type":"REELS","video_url":url,"caption":caption}
-        elif fmt in ("story","stories"):
+        elif fmt in ("story","stories","сторіс"):
             payload={"media_type":"STORIES",("image_url" if asset["kind"]=="image" else "video_url"):url}
         elif fmt in ("image","image_post","photo","фото","зображення","фотопост","пост","post"):
             if asset["kind"]!="image":

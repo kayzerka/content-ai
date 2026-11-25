@@ -44,20 +44,33 @@ def inspect(db, cid):
         if p["platform"] not in available:
             block("PLATFORM_TRANSPORT_UNIMPLEMENTED")
         elif p["platform"] == "instagram":
-            if fmt not in IMAGE_FORMATS:
+            reel = fmt in {"reel", "reels", "рілс"}
+            story = fmt in {"story", "stories", "сторіс"}
+            if fmt not in IMAGE_FORMATS and not reel and not story:
                 block("INSTAGRAM_FORMAT_UNSUPPORTED")
             if len(task["text"]) > 2200:
                 block("INSTAGRAM_CAPTION_EXCEEDS_LIMIT")
             chosen = db.execute("""SELECT asset_id FROM marketing_selected_asset_v1
                    WHERE content_id=? AND revision=?""",
                                 (item, p["content_revision"])).fetchone()
-            assets = db.execute("""SELECT asset_id,url FROM marketing_verified_asset_v1
-                WHERE content_id=? AND revision=? AND kind='image'""",
+            assets = db.execute("""SELECT asset_id,url,kind FROM marketing_verified_asset_v1
+                WHERE content_id=? AND revision=?""",
                                 (item, p["content_revision"])).fetchall()
             valid = ([a for a in assets if a["asset_id"] == chosen[0]]
                      if chosen else list(assets))
             if len(valid) != 1:
                 block("VERIFIED_IMAGE_SELECTION_REQUIRED")
+                continue
+            kind = valid[0]["kind"]
+            if reel and kind != "video":
+                block("INSTAGRAM_FORMAT_UNSUPPORTED")
+                block("VERIFIED_VIDEO_REQUIRED")
+                continue
+            if not reel and not story and kind != "image":
+                block("VERIFIED_IMAGE_SELECTION_REQUIRED")
+                continue
+            if kind not in ("image", "video"):
+                block("INVALID_MEDIA_KIND")
                 continue
             url = urlsplit(valid[0]["url"])
             try:
@@ -74,7 +87,8 @@ def inspect(db, cid):
             local = db.execute("SELECT 1 FROM marketing_studio_card_v1 WHERE asset_id=?",
                                (valid[0]["asset_id"],)).fetchone()
             if local:
-                expected = (public_base() or "") + "/marketing-media/v1/" + valid[0]["asset_id"] + ".jpg"
+                expected = (public_base() or "") + "/marketing-media/v1/" + valid[0]["asset_id"] + (
+                    ".mp4" if kind=="video" else ".jpg")
                 if valid[0]["url"] != expected or public_base() is None:
                     block("LOCAL_STUDIO_PUBLIC_HOST_DISABLED_OR_CHANGED")
                 else:

@@ -58,9 +58,9 @@ def validate_plan(value, dates, products, platforms):
     IMAGE_FORMATS={"image","image_post","photo","фото","зображення","фотопост","пост","post"}
     for item in clean:
         fmt=item["format"].strip().casefold()
-        supported = (fmt in IMAGE_FORMATS if item["platform"]=="instagram"
+        supported = (fmt in IMAGE_FORMATS | {"story", "stories", "сторіс", "reel", "reels", "рілс"} if item["platform"]=="instagram"
                      else fmt in TEXT_FORMATS if item["platform"] in ("facebook","telegram")
-                     else True)
+                     else False)
         if not supported:
             item["requires_manual_format_review"]=True
     return clean

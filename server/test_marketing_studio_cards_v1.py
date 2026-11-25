@@ -209,5 +209,114 @@ class StudioCardsTest(unittest.TestCase):
             self.assertEqual(result.json()["status"], "PREVIEW_ONLY")
 
 
+    def video_config(self):
+        return {
+            "MARKETING_STUDIO_PUBLIC_ENABLED": "1",
+            "MARKETING_STUDIO_PUBLIC_BASE_URL": "https://studio.example.org",
+            "MARKETING_MEDIA_PUBLIC_HOSTS": "studio.example.org",
+            "MARKETING_PUBLICATION_LIVE_ENABLED": "0",
+            "MARKETING_WORKER_ENABLED": "0"
+        }
+
+    def test_real_reel_full_media_route(self):
+        self.schedule_task(fmt="reels")
+
+        with patch.dict(os.environ, self.video_config()):
+            response = self.client.post(
+                self.url + "/render-card",
+                json=dict(self.body, kind="video", duration=3)
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            asset = response.json()
+
+            self.assertEqual(asset["kind"], "video")
+            self.assertEqual(asset["status"], "VERIFIED_PUBLIC")
+            self.assertFalse(asset["outbound"])
+
+            preview = self.client.get(asset["preview_url"])
+            self.assertEqual(preview.status_code, 200)
+            self.assertEqual(preview.headers["content-type"], "video/mp4")
+            self.assertEqual(preview.content[4:8], b"ftyp")
+
+            public = self.client.get(
+                "/marketing-media/v1/" + asset["asset_id"] + ".mp4"
+            )
+            self.assertEqual(public.status_code, 200)
+            self.assertEqual(public.content, preview.content)
+
+            selected = self.client.post(
+                self.url + "/studio-assets/" +
+                asset["asset_id"] + "/select"
+            )
+            self.assertEqual(selected.status_code, 200, selected.text)
+
+            resolved = resolver(self.connect)("content", 1)
+            self.assertEqual(resolved["kind"], "video")
+            self.assertEqual(resolved["asset_id"], asset["asset_id"])
+
+            report = preflight(self.db, "campaign")
+            self.assertTrue(report["content_ready"], report["blockers"])
+            self.assertFalse(report["publishing_enabled"])
+
+            transition(
+                self.db, "campaign", "activate",
+                Command(revision=3, confirm=True)
+            )
+
+            from marketing_publication_worker_v1 import claim
+            self.assertIsNone(claim(self.db, {"instagram"}))
+
+    def test_video_preview_only_no_public_leak(self):
+        self.schedule_task(fmt="reels")
+
+        with patch.dict(os.environ, {
+            "MARKETING_STUDIO_PUBLIC_ENABLED": "0"
+        }):
+            response = self.client.post(
+                self.url + "/render-card",
+                json=dict(self.body, kind="video", duration=3)
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            asset = response.json()
+
+            self.assertEqual(asset["status"], "PREVIEW_ONLY")
+            self.assertIsNone(asset["public_url"])
+
+            self.assertEqual(
+                self.client.get(asset["preview_url"]).status_code,
+                200
+            )
+            self.assertEqual(
+                self.client.get(
+                    "/marketing-media/v1/" + asset["asset_id"] + ".mp4"
+                ).status_code,
+                404
+            )
+            self.assertIsNone(resolver(self.connect)("content", 1))
+            self.assertFalse(preflight(self.db, "campaign")["content_ready"])
+
+    def test_vertical_story_full_media_route(self):
+        from PIL import Image
+
+        self.schedule_task(fmt="stories")
+
+        with patch.dict(os.environ, self.video_config()):
+            response = self.client.post(
+                self.url + "/render-card", json=self.body
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            asset = response.json()
+
+            preview = self.client.get(asset["preview_url"])
+            self.assertEqual(preview.status_code, 200)
+
+            with Image.open(io.BytesIO(preview.content)) as image:
+                self.assertEqual(image.size, (1080, 1920))
+
+            report = preflight(self.db, "campaign")
+            self.assertTrue(report["content_ready"], report["blockers"])
+            self.assertFalse(report["publishing_enabled"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -168,9 +168,30 @@ class HoraryCampaignFullRouteTest(unittest.TestCase):
         d=(date.today()+timedelta(days=4)).isoformat()
         result=validate_plan({"items":[
             {"date":d,"platform":"instagram","product_id":"horary_five",
-             "format":"reels","topic":"Ознайомлення","hook":"Хорар","cta":"Напишіть"}]},
+             "format":"carousel","topic":"Ознайомлення","hook":"Хорар","cta":"Напишіть"}]},
             [d],{"horary_five"},{"instagram"})
         self.assertTrue(result[0]["requires_manual_format_review"])
+
+
+    def test_supported_instagram_formats(self):
+        from marketing_campaign_planner_v1 import validate_plan
+        d = (date.today()+timedelta(days=4)).isoformat()
+
+        for fmt in ("image_post", "reels", "stories"):
+            with self.subTest(format=fmt):
+                result = validate_plan({"items":[{
+                    "date": d,
+                    "platform": "instagram",
+                    "product_id": "horary_five",
+                    "format": fmt,
+                    "topic": "Ознайомлення",
+                    "hook": "Хорар",
+                    "cta": "Напишіть"
+                }]}, [d], {"horary_five"}, {"instagram"})
+
+                self.assertFalse(
+                    result[0].get("requires_manual_format_review", False)
+                )
 
 
 if __name__=="__main__":

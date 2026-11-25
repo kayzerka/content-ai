@@ -30,6 +30,8 @@ PALETTES = {
 
 class CardInput(BaseModel):
     revision: int = Field(ge=1)
+    kind: Literal["image", "video"] = "image"
+    duration: int = Field(default=8, ge=3, le=60)
     palette: Literal["burgundy", "navy", "ivory"] = "burgundy"
     headline: str = Field(default="", max_length=150)
     subtitle: str = Field(default="", max_length=350)
@@ -45,6 +47,15 @@ def schema(db):
         UNIQUE(content_id,revision,asset_id)
     )""")
 
+
+    columns = {r[1] for r in db.execute(
+        "PRAGMA table_info(marketing_studio_card_v1)"
+    )}
+    if "kind" not in columns:
+        db.execute(
+            "ALTER TABLE marketing_studio_card_v1 "
+            "ADD COLUMN kind TEXT NOT NULL DEFAULT 'image'"
+        )
 
 def font(size):
     from PIL import ImageFont
@@ -93,7 +104,7 @@ def wrapped(draw, text, face, max_width, max_lines):
     return result
 
 
-def card_jpeg(product, headline, subtitle, cta, palette):
+def card_jpeg(product, headline, subtitle, cta, palette, vertical=False):
     """Original graphic generated deterministically from editorial source text."""
     from PIL import Image, ImageDraw
     bg, accent, fg = PALETTES[palette]
@@ -130,6 +141,10 @@ def card_jpeg(product, headline, subtitle, cta, palette):
         for i, line in enumerate(cta_lines):
             draw.text((112, 1164 + i * 41), line, font=face_cta, fill=ink)
     draw.rectangle((110, 1129, 184, 1134), fill=accent)
+    if vertical:
+        canvas = Image.new("RGB", (1080, 1920), bg)
+        canvas.paste(im, (0, 285))
+        im = canvas
     output = io.BytesIO()
     im.save(output, format="JPEG", quality=91, optimize=True, subsampling=0)
     return output.getvalue()
@@ -154,10 +169,14 @@ def public_base():
     return base
 
 
-def asset_path(asset_id):
+def asset_path(asset_id, kind="image"):
     if not re.fullmatch(r"[a-f0-9]{32}", asset_id):
         raise HTTPException(404, "media_not_found")
-    return ASSET_ROOT / (asset_id + ".jpg")
+    if kind not in ("image", "video"):
+        raise HTTPException(404, "media_not_found")
+    return ASSET_ROOT / (asset_id + (
+        ".mp4" if kind == "video" else ".jpg"
+    ))
 
 
 def load_file(db, asset_id, cid=None, tid=None):
@@ -173,7 +192,7 @@ def load_file(db, asset_id, cid=None, tid=None):
     row = db.execute(sql, args).fetchone()
     if not row:
         raise HTTPException(404, "media_not_found")
-    path = asset_path(asset_id)
+    path = asset_path(asset_id, row["kind"])
     if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != row["sha256"]:
         raise HTTPException(404, "media_integrity_failure")
     return path
@@ -206,15 +225,36 @@ def create_card(db, cid, tid, body):
     if not (headline.strip() and subtitle.strip()):
         raise HTTPException(422, "card_text_missing")
     try:
-        data = card_jpeg(row["name"], headline, subtitle, cta, body.palette)
+        fmt = str(task["brief"].get("format", "")).strip().casefold()
+        data = card_jpeg(
+            row["name"], headline, subtitle, cta, body.palette,
+            vertical=fmt in {"story", "stories", "сторіс"}
+        )
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(422, str(exc)) from exc
     if len(data) > 8_000_000:
         raise HTTPException(422, "card_image_too_large")
+    kind = body.kind
+    if kind == "video":
+        if fmt not in {"reel", "reels", "рілс", "story", "stories", "сторіс"}:
+            raise HTTPException(422, "video_format_mismatch")
+        from tempfile import TemporaryDirectory
+        from marketing_video_renderer_v1 import render_reel
+        try:
+            with TemporaryDirectory() as directory:
+                source = Path(directory) / "source.jpg"
+                output = Path(directory) / "video.mp4"
+                source.write_bytes(data)
+                render_reel(source, output, body.duration)
+                data = output.read_bytes()
+        except Exception as exc:
+            raise HTTPException(422, "video_render_failed") from exc
+
+    extension = ".mp4" if kind == "video" else ".jpg"
     asset_id = uuid4().hex
     digest = hashlib.sha256(data).hexdigest()
     ASSET_ROOT.mkdir(parents=True, exist_ok=True)
-    path = asset_path(asset_id)
+    path = asset_path(asset_id, kind)
     tmp = ASSET_ROOT / (asset_id + ".tmp")
     try:
         with tmp.open("xb") as f:
@@ -223,7 +263,7 @@ def create_card(db, cid, tid, body):
             os.fsync(f.fileno())
         tmp.replace(path)
         base = public_base()
-        url = base + "/marketing-media/v1/" + asset_id + ".jpg" if base else None
+        url = base + "/marketing-media/v1/" + asset_id + extension if base else None
         with db:
             db.execute("BEGIN IMMEDIATE")
             fresh, actual = read(db, cid), get(db, cid, tid)
@@ -233,20 +273,22 @@ def create_card(db, cid, tid, body):
                 fresh["status"] != campaign["status"] or
                 fresh["product_digest"] != campaign["product_digest"]):
                 raise HTTPException(409, "card_draft_changed_during_render")
-            db.execute("INSERT INTO marketing_studio_card_v1 VALUES(?,?,?,?,?,?,?)",
-                       (asset_id, cid, tid, body.revision, digest, body.palette, now()))
+            db.execute("""INSERT INTO marketing_studio_card_v1
+                (asset_id,campaign_id,content_id,revision,sha256,palette,created_at,kind)
+                VALUES(?,?,?,?,?,?,?,?)""",
+                (asset_id,cid,tid,body.revision,digest,body.palette,now(),kind))
             db.execute("""INSERT INTO marketing_media_reference_v1 VALUES(?,?,?,?,?,?)""",
                        (tid, body.revision, "local-card:" + asset_id,
-                        asset_id, "image", now()))
+                        asset_id, kind, now()))
             if url:
                 db.execute("INSERT INTO marketing_verified_asset_v1 VALUES(?,?,?,?,?,?,?,?)",
                            (tid, body.revision, asset_id, "local-card:" + asset_id,
-                            "image", url, digest, now()))
+                            kind, url, digest, now()))
                 db.execute("""INSERT OR IGNORE INTO marketing_selected_asset_v1
                     (content_id,revision,asset_id,selected_at) VALUES(?,?,?,?)""",
                     (tid,body.revision,asset_id,now()))
         return {
-            "asset_id": asset_id, "revision": body.revision, "kind": "image",
+            "asset_id": asset_id, "revision": body.revision, "kind": kind,
             "status": "VERIFIED_PUBLIC" if url else "PREVIEW_ONLY",
             "public_url": url,
             "preview_url": "/api/crm/marketing/v1/campaigns/" + cid +
@@ -289,13 +331,14 @@ def select_card(db, cid, tid, asset_id):
         c, t = read(db,cid), get(db,cid,tid)
         if c["product_stale"] or not editable_media(c,t):
             raise HTTPException(409,"card_selection_requires_current_review")
-        r=db.execute("""SELECT s.asset_id,v.url FROM marketing_studio_card_v1 s
+        r=db.execute("""SELECT s.asset_id,s.kind,v.url FROM marketing_studio_card_v1 s
             JOIN marketing_verified_asset_v1 v ON v.asset_id=s.asset_id
                 AND v.content_id=s.content_id AND v.revision=s.revision
             WHERE s.asset_id=? AND s.campaign_id=? AND s.content_id=? AND s.revision=?""",
             (asset_id,cid,tid,t["revision"])).fetchone()
         base=public_base()
-        if not r or not base or r["url"]!=base+"/marketing-media/v1/"+asset_id+".jpg":
+        if not r or not base or r["url"]!=base+"/marketing-media/v1/"+asset_id+(
+            ".mp4" if r["kind"]=="video" else ".jpg"):
             raise HTTPException(409,"verified_public_asset_required")
         load_file(db,asset_id,cid,tid)
         db.execute("""INSERT INTO marketing_selected_asset_v1 VALUES(?,?,?,?)
@@ -341,12 +384,15 @@ def register(router, auth, connect):
             path = load_file(db, asset_id, cid, tid)
         finally:
             db.close()
-        return FileResponse(path, media_type="image/jpeg",
+        return FileResponse(path,
+                            media_type="video/mp4" if path.suffix==".mp4" else "image/jpeg",
                             headers={"Cache-Control": "private, max-age=60"})
 
 def register_public(app, connect):
-    @app.get("/marketing-media/v1/{asset_id}.jpg", include_in_schema=False)
-    def public_media(asset_id: str):
+    @app.get("/marketing-media/v1/{asset_id}.{extension}", include_in_schema=False)
+    def public_media(asset_id: str, extension: str):
+        if extension not in ("jpg", "mp4"):
+            raise HTTPException(404, "media_not_available")
         if not public_base():
             raise HTTPException(404, "media_not_available")
         db = connect()
@@ -354,12 +400,15 @@ def register_public(app, connect):
             schema(db)
             row = db.execute("""SELECT 1 FROM marketing_verified_asset_v1
                   WHERE asset_id=? AND url=?""",
-                  (asset_id, public_base() + "/marketing-media/v1/" + asset_id + ".jpg")).fetchone()
+                  (asset_id, public_base() + "/marketing-media/v1/" + asset_id + "." + extension)).fetchone()
             if not row:
                 raise HTTPException(404, "media_not_verified")
             path = load_file(db, asset_id)
         finally:
             db.close()
-        return FileResponse(path, media_type="image/jpeg",
+        if path.suffix != "." + extension:
+            raise HTTPException(404, "media_not_available")
+        return FileResponse(path,
+                            media_type="video/mp4" if extension=="mp4" else "image/jpeg",
                             headers={"Cache-Control": "public, max-age=31536000, immutable",
                                      "X-Content-Type-Options": "nosniff"})
