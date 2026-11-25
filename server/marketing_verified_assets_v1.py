@@ -12,6 +12,9 @@ def schema(db):
       studio_job_id TEXT NOT NULL, kind TEXT NOT NULL, url TEXT NOT NULL,
       sha256 TEXT NOT NULL, verified_at TEXT NOT NULL,
       PRIMARY KEY(content_id,revision,asset_id))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS marketing_selected_asset_v1 (
+      content_id TEXT NOT NULL, revision INTEGER NOT NULL, asset_id TEXT NOT NULL,
+      selected_at TEXT NOT NULL, PRIMARY KEY(content_id,revision))""")
 
 def register_verified(db,cid,tid,revision,asset_id,studio_job_id,kind,url,sha256):
     """Caller must verify actual stored bytes, job ownership and immutable public URL."""
@@ -45,6 +48,10 @@ def resolver(connect):
             rows=db.execute("""SELECT a.* FROM marketing_verified_asset_v1 a
               JOIN marketing_content_v1 t ON t.id=a.content_id AND t.revision=a.revision
               WHERE a.content_id=? AND a.revision=? AND a.kind='image' AND t.status='APPROVED'""",(tid,revision)).fetchall()
+            selected=db.execute("SELECT asset_id FROM marketing_selected_asset_v1 WHERE content_id=? AND revision=?",(tid,revision)).fetchone()
+            if selected:
+                matches=[r for r in rows if r["asset_id"]==selected[0]]
+                return dict(matches[0],verified=True) if len(matches)==1 else None
             return dict(rows[0],verified=True) if len(rows)==1 else None
         finally:
             db.close()
