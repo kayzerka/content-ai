@@ -47,7 +47,7 @@ def resolver(connect):
             schema(db)
             rows=db.execute("""SELECT a.* FROM marketing_verified_asset_v1 a
               JOIN marketing_content_v1 t ON t.id=a.content_id AND t.revision=a.revision
-              WHERE a.content_id=? AND a.revision=? AND a.kind='image' AND t.status='APPROVED'""",(tid,revision)).fetchall()
+              WHERE a.content_id=? AND a.revision=? AND a.kind IN ('image','video') AND t.status='APPROVED'""",(tid,revision)).fetchall()
             selected=db.execute("SELECT asset_id FROM marketing_selected_asset_v1 WHERE content_id=? AND revision=?",(tid,revision)).fetchone()
             if selected:
                 matches=[r for r in rows if r["asset_id"]==selected[0]]
