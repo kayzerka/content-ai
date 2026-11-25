@@ -32,8 +32,8 @@ def ingest_verified(db, *, platform, account_id, event_key, external_post_id,
           FROM marketing_publication_v1 p
           JOIN marketing_publication_attempt_v1 a ON a.publication_id=p.id
           JOIN marketing_content_v1 c ON c.id=p.content_id
-          WHERE p.platform=? AND a.external_id=? AND p.status='PUBLISHED'""",
-          (platform,external_post_id)).fetchall()
+          WHERE p.platform=? AND a.external_id=? AND a.account_id=? AND p.status='PUBLISHED'""",
+          (platform,external_post_id,account_id)).fetchall()
         publication_id=campaign_id=product_id=None
         status="UNMATCHED"
         if len(matches)==1:
