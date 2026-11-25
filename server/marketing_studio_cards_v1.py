@@ -411,7 +411,33 @@ def select_card(db, cid, tid, asset_id):
         return {"asset_id":asset_id,"revision":t["revision"],"selected":True,"outbound":False}
 
 
+def delete_card(db,cid,tid,asset_id):
+    schema(db)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        read(db,cid)
+        get(db,cid,tid)
+        row=db.execute("SELECT kind FROM marketing_studio_card_v1 WHERE asset_id=? AND campaign_id=? AND content_id=?",(asset_id,cid,tid)).fetchone()
+        if not row:
+            raise HTTPException(404,"media_not_found")
+        for table in ("marketing_selected_asset_v1","marketing_verified_asset_v1"):
+            if db.execute("SELECT 1 FROM "+table+" WHERE asset_id=?",(asset_id,)).fetchone():
+                raise HTTPException(409,"published_or_selected_media_protected")
+        path=asset_path(asset_id,row["kind"])
+        db.execute("DELETE FROM marketing_studio_card_v1 WHERE asset_id=? AND campaign_id=? AND content_id=?",(asset_id,cid,tid))
+    path.unlink(missing_ok=True)
+    return {"deleted":True,"asset_id":asset_id}
+
+
 def register(router, auth, connect):
+    @router.delete("/marketing/v1/campaigns/{cid}/content/{tid}/studio-assets/{asset_id}",dependencies=[Depends(auth)])
+    def delete_asset(cid:str,tid:str,asset_id:str):
+        db=connect()
+        try:
+            return delete_card(db,cid,tid,asset_id)
+        finally:
+            db.close()
+
     @router.get("/marketing/v1/brand-kit",dependencies=[Depends(auth)])
     def get_brand():
         db=connect()
