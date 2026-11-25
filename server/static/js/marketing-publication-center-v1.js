@@ -383,7 +383,7 @@ el("mp-title").before(guide);formNodes.push(guide);
 const sections=["Кампанії","AI-стратегія","Контент-план","AI Studio","Бібліотека","Календар","Реакції та воронки","Аналітика","Інтеграції","Фірмовий стиль"];
 let tab=0, studioLimit=10;
 const pathFor=()=>{if(!current)throw Error("Оберіть кампанію");return "/campaigns/"+current.id};
-const btn=(label,fn)=>{const b=node("button",label);b.type="button";b.className="btn";const generation=/^(Перегенерувати|Згенерувати|AI-генерація|Створити (AI-стратегію|контент-план|завдання з плану|JPEG|MP4))/.test(label);b.onclick=()=>action(fn,generation?b:null);return b};
+const btn=(label,fn)=>{const b=node("button",label);b.type="button";b.className="btn";const generation=/^(Рендеринг|Перегенерувати|Згенерувати|AI-генерація|Створити (AI-стратегію|контент-план|завдання з плану|JPEG|MP4))/.test(label);b.onclick=()=>action(fn,generation?b:null);return b};
 const refreshCurrent=async()=>{await list();current=campaigns.find(c=>c.id===current?.id)||null;if(current)status(current.status+" · версія "+current.revision)};
 const showRecords=(records,fields)=>{const table=node("table","");const h=node("tr","");fields.forEach(k=>h.append(node("th",k)));table.append(h);for(const r of records){const tr=node("tr","");fields.forEach(k=>tr.append(node("td",String(r[k]??"—"))));table.append(tr)}panel.append(table)};
 async function renderTab(){syncCampaignActions();
@@ -678,15 +678,17 @@ async function renderTab(){syncCampaignActions();
      if(kind==="video"&&(!Number.isInteger(seconds)||seconds<3||seconds>60))throw Error("Тривалість: 3–60 секунд");
      await api(endpoint+"/render-card","POST",{revision:t.revision,palette:["burgundy","navy","ivory"].includes(palette.value)?palette.value:"burgundy",gradient:gradient(),
        headline:headline.value,subtitle:subtitle.value,layers,kind,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:kind==="video"?await readTracks():[]});
-     await renderTab();status("Медіафайл створено локально. Постинг не запускався.");
+     await loadMediaAssets();status("Рендеринг завершено. Новий файл готовий; налаштування редактора збережені. AI не викликався.");
    };
    if(mediaEditable&&supported){
-     if(image||story)studio.append(btn("Створити JPEG",()=>renderMedia("image")));
-     if(reel||story)studio.append(btn("Створити MP4",()=>renderMedia("video")));
+     studio.append(node("p","Рендеринг поточних налаштувань без повторної AI-генерації. Кожен рендер створює новий варіант файлу."));
+     if(image||story)studio.append(btn("Рендеринг JPEG",()=>renderMedia("image")));
+     if(reel||story)studio.append(btn("Рендеринг MP4",()=>renderMedia("video")));
    }else studio.append(node("p",supported?"Медіа доступні після збереження тексту, до активації.":"Формат локального рендерингу не підтримується."));
    const mediaList=node("div","");const mediaStatus=node("p","Завантаження медіаматеріалів…");mediaList.append(mediaStatus);studio.append(mediaList);box.append(studio);
-   void (async()=>{try{
+   async function loadMediaAssets(){try{
    const assets=await api(endpoint+"/studio-assets");
+   mediaList.replaceChildren(mediaStatus);
    mediaStatus.textContent=assets.length?"":"Медіаматеріалів ще немає.";
    if(assets.length)mediaList.append(node("h4","Варіанти для перегляду"));
    for(const asset of assets){
@@ -715,7 +717,8 @@ async function renderTab(){syncCampaignActions();
      holder.append(remove);
      mediaList.append(holder);
    }
-   }catch(e){mediaStatus.textContent="Не вдалося завантажити медіа: "+e.message;}})();
+   }catch(e){mediaStatus.textContent="Не вдалося завантажити медіа: "+e.message;}}
+   void loadMediaAssets();
  }
  cards.append(box);
  }
