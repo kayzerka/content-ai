@@ -667,6 +667,30 @@ async function renderTab(){syncCampaignActions();
      paint(Number(duration.value));
      studio.append(timeline);
    }
+   if(image||story){
+     const panel=node("div","");panel.style.cssText="padding:12px;margin:12px 0;border:1px solid #aab4c3;border-radius:8px";
+     const live=node("canvas","");live.width=540;live.height=675;live.style.cssText="display:block;width:100%;max-width:400px;height:auto;margin:12px auto;border-radius:6px;touch-action:none;cursor:move";
+     panel.append(node("strong","Попередній перегляд JPEG · LIVE · 4:5"),node("p","Натисніть текст для редагування або перетягніть його. Анімації не застосовуються до статичного прев’ю."),live);
+     let imageHits=[],drag=null;
+     const paintImage=()=>{
+       const ctx=live.getContext("2d"),w=live.width,h=live.height,g=ctx.createLinearGradient(0,0,w,h);
+       gradientInputs.forEach((input,i)=>g.addColorStop(i/2,input.value));ctx.fillStyle=g;ctx.fillRect(0,0,w,h);imageHits=[];
+       layers.forEach((l,index)=>{
+         ctx.font=l.size+"px "+(l.serif?"Georgia, serif":"Arial, sans-serif");ctx.textBaseline="top";ctx.fillStyle=l.color;
+         const lines=[];for(const para of l.text.split("\n")){let line="";for(const word of para.split(/\s+/)){const next=line?line+" "+word:word;if(line&&ctx.measureText(next).width>420){lines.push(line);line=word;}else line=next;}if(line)lines.push(line);}
+         const factor={left:0,center:.5,right:1}[l.align],x=l.x*w,y=l.y*h,width=Math.max(30,...lines.map(line=>ctx.measureText(line).width));
+         lines.slice(0,20).forEach((line,i)=>ctx.fillText(line,x-ctx.measureText(line).width*factor,y+i*l.size*1.25));
+         if(lines.length)imageHits.push({index,x:x-width*factor,y,width,height:Math.min(20,lines.length)*l.size*1.25});
+       });
+       const hit=imageHits.find(v=>v.index===selected);if(hit){ctx.strokeStyle="#E7BC70";ctx.setLineDash([5,4]);ctx.strokeRect(hit.x-5,hit.y-5,hit.width+10,hit.height+10);ctx.setLineDash([]);}
+     };
+     const previousRedraw=redraw;redraw=()=>{previousRedraw();paintImage();};
+     const point=e=>{const r=live.getBoundingClientRect();return {x:(e.clientX-r.left)/r.width*live.width,y:(e.clientY-r.top)/r.height*live.height};};
+     live.onpointerdown=e=>{const p=point(e),hit=[...imageHits].reverse().find(v=>p.x>=v.x-8&&p.x<=v.x+v.width+8&&p.y>=v.y-8&&p.y<=v.y+v.height+8);if(!hit)return;selected=hit.index;editLayer();drag={p,x:layers[selected].x,y:layers[selected].y};live.setPointerCapture(e.pointerId);redraw();};
+     live.onpointermove=e=>{if(!drag)return;const p=point(e),l=layers[selected];l.x=Math.max(0,Math.min(1,drag.x+(p.x-drag.p.x)/live.width));l.y=Math.max(0,Math.min(1,drag.y+(p.y-drag.p.y)/live.height));redraw();};
+     live.onpointerup=live.onpointercancel=()=>{drag=null;};
+     studio.insertBefore(panel,layerPanel);paintImage();
+   }
    async function readTracks(){
      const tracks=[];
      for(const c of audioControls){const file=c.file.files[0];if(!file)continue;if(file.size>10000000)throw Error("Аудіофайл має бути до 10 МБ");
