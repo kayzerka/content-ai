@@ -209,14 +209,18 @@ async function renderTab(){
    const palette=node("select","");
    for(const [v,label] of [["burgundy","Бордовий"],["navy","Темно-синій"],["ivory","Світлий"]]){const opt=node("option",label);opt.value=v;palette.append(opt)}
    studio.append(node("p","Заголовок"),headline,node("p","Підзаголовок"),subtitle,node("p","Палітра"),palette);
-   if(t.revision>0&&t.status==="REVIEW_REQUIRED"){
+   const mediaEditable=t.revision>0&&(
+     (t.status==="REVIEW_REQUIRED"&&current.status==="REVIEW_REQUIRED")||
+     (t.status==="APPROVED"&&["REVIEW_REQUIRED","READY","SCHEDULED"].includes(current.status))
+   );
+   if(mediaEditable){
      studio.append(btn("Згенерувати JPEG-картку",async()=>{
        await api(endpoint+"/render-card","POST",{revision:t.revision,
          palette:palette.value,headline:headline.value,subtitle:subtitle.value});
        await renderTab();status("Зображення створено локально. Публікацію не запускали.");
      }));
    }else{
-     studio.append(node("p","Створення картки доступне для матеріалу в статусі REVIEW_REQUIRED після генерації або збереження тексту."));
+     studio.append(node("p","Зображення можна створити після збереження тексту, до активації кампанії."));
    }
    const assets=await api(endpoint+"/studio-assets");
    if(assets.length)studio.append(node("h4","Варіанти для перегляду"));
@@ -225,7 +229,7 @@ async function renderTab(){
      const img=node("img","");img.src=asset.preview_url;img.alt="Візуальна картка "+asset.palette;
      img.style.cssText="max-width:210px;aspect-ratio:4/5;object-fit:cover;border-radius:6px";
      holder.append(img,node("p",asset.status+(asset.selected?" · обрано":"")+(asset.revision!==t.revision?" · попередня версія":"")));
-     if(asset.status==="VERIFIED_PUBLIC"&&!asset.selected&&asset.revision===t.revision&&t.status==="REVIEW_REQUIRED")
+     if(asset.status==="VERIFIED_PUBLIC"&&!asset.selected&&asset.revision===t.revision&&mediaEditable)
        holder.append(btn("Обрати для поста",async()=>{
          await api(endpoint+"/studio-assets/"+asset.asset_id+"/select","POST");
          await renderTab();status("Верифіковану картку обрано, автоматичний постинг не запускався.");
