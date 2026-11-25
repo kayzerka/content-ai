@@ -587,17 +587,11 @@ async function renderTab(){syncCampaignActions();
    if(reel||story){
      studio.append(node("p","Анімація заголовка"),animation,node("p","Анімація підзаголовка"),subtitleAnimation,node("p","Анімація CTA"),ctaAnimation);
      const timeline=node("div","");timeline.style.cssText="background:#18212e;color:#e7edf5;padding:12px;border-radius:10px;margin:12px 0;max-width:900px";
-     const player=node("video","");player.controls=true;player.playsInline=true;player.preload="metadata";player.style.cssText="display:block;max-height:360px;max-width:100%;margin:0 auto 12px";
-     const empty=node("p","Створіть MP4 для перегляду");timeline.append(player,empty);
-     player.hidden=true;
      const ruler=node("div","");ruler.style.cssText="display:flex;justify-content:space-between;font:12px monospace;padding:8px 0";
      const updateRuler=()=>{ruler.replaceChildren();for(let i=0;i<=4;i++)ruler.append(node("span",(Number(duration.value)*i/4).toFixed(1)+" с"));};updateRuler();duration.addEventListener("input",updateRuler);
      timeline.append(node("strong","Монтажна шкала"),ruler);
-     const videoLane=node("div","Відео · 0 с");videoLane.style.cssText="background:#394b68;border-radius:5px;padding:8px;position:relative;overflow:hidden";
+     const videoLane=node("div","");const videoLabel=node("span","");videoLane.append(videoLabel);videoLane.style.cssText="background:#394b68;border-radius:5px;padding:8px;position:relative;overflow:hidden";
      const playhead=node("div","");playhead.style.cssText="position:absolute;top:0;bottom:0;width:2px;background:#fff;left:0;pointer-events:none";videoLane.append(playhead);timeline.append(videoLane);
-     player.addEventListener("timeupdate",()=>{playhead.style.left=(100*player.currentTime/Math.max(1,player.duration))+"%";});
-     videoLane.onclick=e=>{if(Number.isFinite(player.duration))player.currentTime=Math.max(0,Math.min(player.duration,(e.clientX-videoLane.getBoundingClientRect().left)/videoLane.clientWidth*player.duration));};
-     studio._timelinePlayer=player;studio._timelineEmpty=empty;
      for(const [label,vol] of [["Голос",1],["Музика",0.25]]){
        const area=node("div","");area.style.cssText="margin-top:10px;padding:8px;background:#253244;border-radius:6px";
        const file=node("input","");file.type="file";file.accept="audio/*,.m4a";file.style.cssText="display:none";
@@ -648,7 +642,7 @@ async function renderTab(){syncCampaignActions();
          lines.forEach((line,i)=>{let xx=x-ctx.measureText(line).width*factor,yy=y+i*size*1.25;if(mode==="typing")ctx.fillText(line.slice(0,Math.floor(line.length*p)),xx,yy);else if(mode==="word"||mode==="zoom"){const words=line.split(" "),n=p*words.length;words.forEach((word,j)=>{const width=ctx.measureText(word+" ").width;if(j<n){ctx.save();ctx.translate(xx,yy);if(mode==="zoom"){const z=.5+.5*Math.min(1,n-j);ctx.scale(z,z);}ctx.fillText(word,0,0);ctx.restore();}xx+=width;});}else ctx.fillText(line,xx,yy);});}ctx.restore();
        });
        if(!playing){const hit=hits.find(v=>v.index===selected);if(hit){ctx.strokeStyle="#E7BC70";ctx.setLineDash([5,4]);ctx.strokeRect(hit.x-5,hit.y-5,hit.width+10,hit.height+10);ctx.setLineDash([]);}}
-       seek.max=String(Number(duration.value)||8);seek.value=String(time);for(const c of audioControls)c.drawLane(time);clock.textContent=time.toFixed(1)+" с";playhead.style.left=(100*time/Math.max(1,Number(duration.value)))+"%";
+       videoLabel.textContent="Відео · "+Number(duration.value).toFixed(1)+" с";seek.max=String(Number(duration.value)||8);seek.value=String(time);for(const c of audioControls)c.drawLane(time);clock.textContent=time.toFixed(1)+" с";playhead.style.left=(100*time/Math.max(1,Number(duration.value)))+"%";
      }
      function stop(){playing=false;cancelAnimationFrame(raf);play.textContent="▶ Live preview";for(const c of audioControls)c.preview?.pause();}
      function tick(now){if(!playing||!live.isConnected){stop();return;}const time=(now-origin)/1000;if(time>=Number(duration.value)){paint(Number(duration.value));stop();return;}paint(time);syncAudio(time);raf=requestAnimationFrame(tick);}
@@ -689,8 +683,6 @@ async function renderTab(){syncCampaignActions();
    const assets=await api(endpoint+"/studio-assets");
    mediaStatus.textContent=assets.length?"":"Медіаматеріалів ще немає.";
    if(assets.length)mediaList.append(node("h4","Варіанти для перегляду"));
-   const latestVideo=assets.find(a=>a.kind==="video");
-   if(latestVideo&&studio._timelinePlayer){studio._timelinePlayer.src=latestVideo.preview_url;studio._timelinePlayer.hidden=false;studio._timelineEmpty.hidden=true;}
    for(const asset of assets){
      const holder=node("div","");holder.style.cssText="display:inline-flex;flex-direction:column;gap:6px;padding:8px;margin:6px;border:1px solid #ddd;border-radius:8px;vertical-align:top;max-width:240px";
      const video=asset.kind==="video";
@@ -711,7 +703,6 @@ async function renderTab(){syncCampaignActions();
      const remove=btn("🗑 Видалити",async()=>{
        if(!window.confirm("Видалити цей медіафайл? Текст публікації залишиться."))return;
        await api(endpoint+"/studio-assets/"+asset.asset_id,"DELETE");
-       if(studio._timelinePlayer?.getAttribute("src")===asset.preview_url){studio._timelinePlayer.pause();studio._timelinePlayer.removeAttribute("src");studio._timelinePlayer.load();studio._timelinePlayer.hidden=true;studio._timelineEmpty.hidden=false;}
        holder.remove();status("Медіафайл видалено.");
      });
      if(asset.selected||asset.status==="VERIFIED_PUBLIC"){remove.disabled=true;remove.title="Захищений медіафайл";}
