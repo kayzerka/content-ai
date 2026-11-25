@@ -47,7 +47,7 @@ def ingest_verified(db, *, platform, account_id, event_key, external_post_id,
             status="AMBIGUOUS"
         db.execute("INSERT OR IGNORE INTO marketing_event_v1(id,platform,account_id,event_key,external_post_id,event_type,actor_id,publication_id,campaign_id,product_id,received_at,status,comment_text) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
           (uuid4().hex,platform,account_id,event_key,external_post_id,event_type,actor_id,
-           publication_id,campaign_id,product_id,now(),status,comment_text[:2200] if event_type=="comment" and isinstance(comment_text,str) else None))
+           publication_id,campaign_id,product_id,now(),status,comment_text[:2200] if event_type in ("comment","message") and isinstance(comment_text,str) else None))
         return dict(db.execute("SELECT * FROM marketing_event_v1 WHERE platform=? AND account_id=? AND event_key=?",
           (platform,account_id,event_key)).fetchone())
 
