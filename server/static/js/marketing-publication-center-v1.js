@@ -410,11 +410,24 @@ async function renderTab(){syncCampaignActions();
  if(kind==="strategy"&&latest&&["STRATEGY_READY","PLAN_READY"].includes(current.status)){
    const clarification=node("textarea","");clarification.rows=3;clarification.placeholder="Що змінити у стратегії? (необов’язково)";
    panel.append(node("h4","Уточнення до стратегії"),clarification,node("p","Попередні версії збережуться. Якщо контент-план вже існує, він буде оновлений разом зі стратегією."));
-   panel.append(btn("Перегенерувати стратегію",async()=>{
-     status("AI генерує та перевіряє стратегію…");
-     const r=await api(p+"/strategy/regenerate","POST",{revision:current.revision,clarification:clarification.value.trim()});
-     current=r.campaign;await refreshCurrent();await renderTab();status(r.plan?"Стратегію та контент-план оновлено.":"Стратегію оновлено.");
-   }));
+   const regen=btn("Перегенерувати стратегію",async()=>{
+     const started=Date.now();
+     const spinner=node("span","");spinner.setAttribute("aria-hidden","true");
+     spinner.style.cssText="display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;vertical-align:middle;margin-right:8px;animation:mp-regen-spin .8s linear infinite";
+     const spinStyle=node("style","@keyframes mp-regen-spin{to{transform:rotate(360deg)}} @media(prefers-reduced-motion:reduce){#mp-regenerate-strategy span{animation:none!important}}");
+     const progress=node("span","");
+     const tick=()=>{progress.textContent="AI працює… "+Math.floor((Date.now()-started)/1000)+" с";};
+     regen.disabled=true;regen.setAttribute("aria-busy","true");regen.replaceChildren(spinner,progress);regen.append(spinStyle);tick();
+     const timer=setInterval(tick,1000);
+     clarification.disabled=true;
+     try{
+       status("AI генерує та перевіряє стратегію…");
+       const r=await api(p+"/strategy/regenerate","POST",{revision:current.revision,clarification:clarification.value.trim()});
+       current=r.campaign;await refreshCurrent();await renderTab();status(r.plan?"Стратегію та контент-план оновлено.":"Стратегію оновлено.");
+     }finally{
+       clearInterval(timer);regen.removeAttribute("aria-busy");regen.textContent="Перегенерувати стратегію";clarification.disabled=false;
+     }
+   });regen.id="mp-regenerate-strategy";panel.append(regen);
  }else if(!latest&&((kind==="strategy"&&current.status==="DRAFT")||(kind==="plan"&&current.status==="STRATEGY_READY"))){
    panel.append(btn(kind==="strategy"?"Створити AI-стратегію":"Створити контент-план",async()=>{const r=await api(p+"/"+kind,"POST",{revision:current.revision});current=r.campaign;await refreshCurrent();await renderTab()}));
  }else if(kind==="strategy"&&latest){panel.append(node("p","Перегенерація недоступна після створення матеріалів або активації."));}
