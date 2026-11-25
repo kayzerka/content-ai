@@ -678,6 +678,14 @@ async function renderTab(){syncCampaignActions();
          await api(endpoint+"/studio-assets/"+asset.asset_id+"/select","POST");
          await renderTab();status("Верифікований медіафайл обрано. Постинг не запускався.");
        }));
+     const remove=btn("🗑 Видалити",async()=>{
+       if(!window.confirm("Видалити цей медіафайл? Текст публікації залишиться."))return;
+       await api(endpoint+"/studio-assets/"+asset.asset_id,"DELETE");
+       if(studio._timelinePlayer?.getAttribute("src")===asset.preview_url){studio._timelinePlayer.pause();studio._timelinePlayer.removeAttribute("src");studio._timelinePlayer.load();studio._timelinePlayer.hidden=true;studio._timelineEmpty.hidden=false;}
+       holder.remove();status("Медіафайл видалено.");
+     });
+     if(asset.selected||asset.status==="VERIFIED_PUBLIC"){remove.disabled=true;remove.title="Захищений медіафайл";}
+     holder.append(remove);
      mediaList.append(holder);
    }
    }catch(e){mediaStatus.textContent="Не вдалося завантажити медіа: "+e.message;}})();
