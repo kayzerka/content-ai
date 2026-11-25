@@ -572,17 +572,42 @@ async function renderTab(){syncCampaignActions();
    const audioControls=[];
    if(reel||story){
      studio.append(node("p","Анімація заголовка"),animation,node("p","Анімація підзаголовка"),subtitleAnimation,node("p","Анімація CTA"),ctaAnimation);
-     for(const [label,vol] of [["Голосова доріжка",1],["Фонова музика",0.25]]){
-       const area=node("div","");area.style.cssText="padding:12px;border:1px solid #ddd;margin:8px 0";
-       const file=node("input","");file.type="file";file.accept="audio/*,.m4a";
-       const preview=node("audio","");preview.controls=true;preview.preload="metadata";
-       let url;file.onchange=()=>{if(url)URL.revokeObjectURL(url);if(file.files[0]){url=URL.createObjectURL(file.files[0]);preview.src=url;}};
-       const number=(label,value,min,max,step)=>{const i=node("input","");i.type="number";i.value=String(value);i.min=String(min);i.max=String(max);i.step=String(step);area.append(node("p",label),i);return i;};
-       area.append(node("h4",label),file,preview);
-       const start=number("Початок фрагмента, сек.",0,0,36000,0.1),length=number("Довжина фрагмента, сек.",8,0.1,60,0.1),volume=number("Гучність (1 = 100%)",vol,0,2,0.05),fade_in=number("Fade in, сек.",0.5,0,10,0.1),fade_out=number("Fade out, сек.",1,0,10,0.1);
-       const listen=node("button","Прослухати від початку фрагмента");listen.type="button";listen.onclick=()=>{preview.currentTime=Number(start.value);preview.play().catch(()=>{});};area.append(listen);preview.ontimeupdate=()=>{if(preview.currentTime>=Number(start.value)+Number(length.value))preview.pause();};
-       audioControls.push({file,start,length,volume,fade_in,fade_out});studio.append(area);
+     const timeline=node("div","");timeline.style.cssText="background:#18212e;color:#e7edf5;padding:12px;border-radius:10px;margin:12px 0;max-width:900px";
+     const player=node("video","");player.controls=true;player.playsInline=true;player.preload="metadata";player.style.cssText="display:block;max-height:360px;max-width:100%;margin:0 auto 12px";
+     const empty=node("p","Створіть MP4 для перегляду");timeline.append(player,empty);
+     player.hidden=true;
+     const ruler=node("div","");ruler.style.cssText="display:flex;justify-content:space-between;font:12px monospace;padding:8px 0";
+     const updateRuler=()=>{ruler.replaceChildren();for(let i=0;i<=4;i++)ruler.append(node("span",(Number(duration.value)*i/4).toFixed(1)+" с"));};updateRuler();duration.addEventListener("input",updateRuler);
+     timeline.append(node("strong","Монтажна шкала"),ruler);
+     const videoLane=node("div","Відео · 0 с");videoLane.style.cssText="background:#394b68;border-radius:5px;padding:8px;position:relative;overflow:hidden";
+     const playhead=node("div","");playhead.style.cssText="position:absolute;top:0;bottom:0;width:2px;background:#fff;left:0;pointer-events:none";videoLane.append(playhead);timeline.append(videoLane);
+     player.addEventListener("timeupdate",()=>{playhead.style.left=(100*player.currentTime/Math.max(1,player.duration))+"%";});
+     videoLane.onclick=e=>{if(Number.isFinite(player.duration))player.currentTime=Math.max(0,Math.min(player.duration,(e.clientX-videoLane.getBoundingClientRect().left)/videoLane.clientWidth*player.duration));};
+     studio._timelinePlayer=player;studio._timelineEmpty=empty;
+     for(const [label,vol] of [["Голос",1],["Музика",0.25]]){
+       const area=node("div","");area.style.cssText="margin-top:10px;padding:8px;background:#253244;border-radius:6px";
+       const file=node("input","");file.type="file";file.accept="audio/*,.m4a";file.style.cssText="display:none";
+       const upload=node("button","+ "+label);upload.type="button";upload.onclick=()=>file.click();
+       const info=node("span"," Аудіо не вибрано");const preview=node("audio","");preview.preload="metadata";
+       const canvas=node("canvas","");canvas.width=1000;canvas.height=84;canvas.style.cssText="width:100%;height:72px;display:block;touch-action:none;cursor:ew-resize;background:#111827;border-radius:4px;margin:6px 0";
+       const number=(value,min,max,step)=>{const i=node("input","");i.type="number";i.value=String(value);i.min=String(min);i.max=String(max);i.step=String(step);i.style.cssText="width:64px!important;padding:3px";return i;};
+       const start=number(0,0,36000,0.1),length=number(8,0.1,60,0.1),volume=number(vol,0,2,0.05),fade_in=number(0.5,0,10,0.1),fade_out=number(1,0,10,0.1);
+       let total=0,peaks=[],url,drag=null;
+       const draw=()=>{const ctx=canvas.getContext("2d"),w=canvas.width,h=canvas.height;ctx.fillStyle="#111827";ctx.fillRect(0,0,w,h);ctx.fillStyle="#8198b8";peaks.forEach((p,i)=>ctx.fillRect(i*w/peaks.length,h/2-p*h*.44,Math.max(1,w/peaks.length-1),p*h*.88));if(total){const x=Number(start.value)/total*w,end=(Number(start.value)+Number(length.value))/total*w;ctx.fillStyle="#46b6a64d";ctx.fillRect(x,0,end-x,h);ctx.fillStyle="#5eead4";ctx.fillRect(x,0,5,h);ctx.fillRect(end-5,0,5,h);ctx.fillStyle="#fff";ctx.font="14px sans-serif";ctx.fillText(Number(start.value).toFixed(1)+" – "+(Number(start.value)+Number(length.value)).toFixed(1)+" с",Math.min(x+8,w-160),16);}};
+       const clamp=()=>{if(total){start.value=String(Math.max(0,Math.min(total-.1,Number(start.value))).toFixed(1));length.value=String(Math.max(.1,Math.min(60,total-Number(start.value),Number(length.value))).toFixed(1));}draw();};
+       file.onchange=async()=>{const selected=file.files[0];if(!selected)return;if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(selected);preview.src=url;info.textContent=" "+selected.name+" · декодування…";try{const ac=new AudioContext();try{const buffer=await ac.decodeAudioData(await selected.arrayBuffer());total=buffer.duration;const data=buffer.getChannelData(0);peaks=Array.from({length:500},(_,i)=>{let p=0;const lo=Math.floor(i*data.length/500),hi=Math.floor((i+1)*data.length/500);for(let j=lo;j<hi;j++)p=Math.max(p,Math.abs(data[j]));return p;});start.value="0";length.value=String(Math.min(total,Number(duration.value)).toFixed(1));info.textContent=" "+selected.name+" · "+total.toFixed(1)+" с";clamp();}finally{await ac.close();}}catch(e){info.textContent=" Не вдалося декодувати аудіо: "+e.message;}};
+       const position=e=>(e.clientX-canvas.getBoundingClientRect().left)/canvas.clientWidth*total;
+       canvas.onpointerdown=e=>{if(!total)return;const x=position(e),l=Number(start.value),r=l+Number(length.value),tol=total*0.025;drag={mode:Math.abs(x-l)<tol?"left":Math.abs(x-r)<tol?"right":"move",x,l,r};canvas.setPointerCapture(e.pointerId);};
+       canvas.onpointermove=e=>{if(!drag)return;const d=position(e)-drag.x;if(drag.mode==="left"){const l=Math.max(0,Math.min(drag.r-.1,drag.l+d));start.value=l.toFixed(1);length.value=(drag.r-l).toFixed(1);}else if(drag.mode==="right"){length.value=Math.max(.1,Math.min(total-drag.l,drag.r+d-drag.l)).toFixed(1);}else start.value=Math.max(0,Math.min(total-(drag.r-drag.l),drag.l+d)).toFixed(1);clamp();};
+       canvas.onpointerup=canvas.onpointercancel=()=>{drag=null;};
+       start.oninput=length.oninput=clamp;
+       const listen=node("button","▶ Фрагмент");listen.type="button";listen.onclick=()=>{if(!file.files[0])return;if(!preview.paused){preview.pause();return;}preview.volume=Math.min(1,Number(volume.value));preview.currentTime=Number(start.value);preview.play().catch(e=>info.textContent=e.message);};preview.ontimeupdate=()=>{if(preview.currentTime>=Number(start.value)+Number(length.value))preview.pause();};
+       const controls=node("div","");controls.style.cssText="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px";
+       for(const [label,input] of [["Старт",start],["Довжина",length],["Гучність",volume],["Fade in",fade_in],["Fade out",fade_out]])controls.append(node("span",label),input);
+       controls.append(listen);area.append(upload,file,info,canvas,controls);timeline.append(area);draw();
+       audioControls.push({file,start,length,volume,fade_in,fade_out});
      }
+     studio.append(timeline);
    }
    async function readTracks(){
      const tracks=[];
@@ -607,6 +632,8 @@ async function renderTab(){syncCampaignActions();
    const assets=await api(endpoint+"/studio-assets");
    mediaStatus.textContent=assets.length?"":"Медіаматеріалів ще немає.";
    if(assets.length)mediaList.append(node("h4","Варіанти для перегляду"));
+   const latestVideo=assets.find(a=>a.kind==="video");
+   if(latestVideo&&studio._timelinePlayer){studio._timelinePlayer.src=latestVideo.preview_url;studio._timelinePlayer.hidden=false;studio._timelineEmpty.hidden=true;}
    for(const asset of assets){
      const holder=node("div","");holder.style.cssText="display:inline-flex;flex-direction:column;gap:6px;padding:8px;margin:6px;border:1px solid #ddd;border-radius:8px;vertical-align:top;max-width:240px";
      const video=asset.kind==="video";
