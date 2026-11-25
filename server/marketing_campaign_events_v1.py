@@ -57,9 +57,15 @@ def reconcile_unmatched(db, limit=200):
     updated=0
     with db:
         db.execute("BEGIN IMMEDIATE")
-        rows=db.execute("""SELECT id,platform,account_id,external_post_id,actor_id
-            FROM marketing_event_v1 WHERE status='UNMATCHED'
-            ORDER BY received_at LIMIT ?""",(limit,)).fetchall()
+        rows=db.execute("""SELECT e.id,e.platform,e.account_id,e.external_post_id,e.actor_id
+            FROM marketing_event_v1 e
+            WHERE e.status='UNMATCHED' AND EXISTS (
+              SELECT 1 FROM marketing_publication_v1 p
+              JOIN marketing_publication_attempt_v1 a ON a.publication_id=p.id
+              WHERE p.platform=e.platform AND a.external_id=e.external_post_id
+              AND a.account_id=e.account_id AND p.status='PUBLISHED'
+            )
+            ORDER BY e.received_at LIMIT ?""",(limit,)).fetchall()
         for row in rows:
             matches=db.execute("""SELECT p.id,p.campaign_id,c.brief_json
                 FROM marketing_publication_v1 p
