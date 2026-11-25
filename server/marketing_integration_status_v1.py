@@ -52,6 +52,14 @@ def status():
                 "verification":"CONFIG_ONLY",
             },
         },
+        "creative_studio": {
+            "native_jpeg_cards_implemented": True,
+            "public_media_enabled": enabled("MARKETING_STUDIO_PUBLIC_ENABLED"),
+            "public_base_configured": present("MARKETING_STUDIO_PUBLIC_BASE_URL"),
+            "external_reachability_tested": False,
+            "generated_images_are_ai_photographs": False,
+            "approval_required": True,
+        },
         "instagram_events": {
             "signed_webhook_configuration_present":present("META_APP_SECRET"),
             "marketing_bridge_enabled":enabled("MARKETING_META_BRIDGE_ENABLED"),
@@ -62,6 +70,7 @@ def status():
         "notes":[
             "Configuration presence does not verify API scopes, token validity or network delivery.",
             "Instagram image publishing requires an immutable, independently verified studio asset.",
+            "Local JPEG cards are real image files; external HTTPS reachability must be verified separately.",
             "Comment candidates do not send direct messages; CRM staging requires operator approval.",
             "Reels, Stories, video, carousel and direct-message webhook triggers are not implemented.",
         ],
