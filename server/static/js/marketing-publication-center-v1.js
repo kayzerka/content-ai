@@ -605,8 +605,35 @@ async function renderTab(){syncCampaignActions();
        const controls=node("div","");controls.style.cssText="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px";
        for(const [label,input] of [["Старт",start],["Довжина",length],["Гучність",volume],["Fade in",fade_in],["Fade out",fade_out]])controls.append(node("span",label),input);
        controls.append(listen);area.append(upload,file,info,canvas,controls);timeline.append(area);draw();
-       audioControls.push({file,start,length,volume,fade_in,fade_out});
+       audioControls.push({file,start,length,volume,fade_in,fade_out,preview});
      }
+     const live=node("canvas","");live.width=540;live.height=960;live.style.cssText="display:block;height:360px;max-width:100%;object-fit:contain;margin:auto;border-radius:6px";
+     const transport=node("div","");transport.style.cssText="display:flex;align-items:center;gap:8px;margin:8px 0";
+     const play=node("button","▶ Live preview");play.type="button";
+     const seek=node("input","");seek.type="range";seek.min="0";seek.step=".02";seek.value="0";seek.style.cssText="flex:1;min-width:0";
+     const clock=node("span","0.0 с");transport.append(play,seek,clock);
+     timeline.prepend(node("strong","Попередній перегляд ефектів · LIVE"),live,transport);
+     let playing=false,origin=0,raf=0;
+     function paint(time){
+       const ctx=live.getContext("2d"),w=540,h=960;
+       const colors=brand?.configured?[brand.kit.background,brand.kit.accent,brand.kit.foreground]:({burgundy:["#2B1029","#742544","#F5CFAB"],navy:["#14263e","#536b92","#f5e2c4"],ivory:["#eee5d4","#742544","#39222a"]}[palette.value]);
+       ctx.fillStyle=colors[0];ctx.fillRect(0,0,w,h);ctx.strokeStyle=colors[1];ctx.lineWidth=2;ctx.strokeRect(30,45,480,870);
+       function block(value,y,size,mode,offset){
+         const p=Math.max(0,Math.min(1,(time-offset)/1.2));ctx.save();ctx.fillStyle=colors[2];ctx.font=size+"px sans-serif";ctx.textBaseline="top";
+         const lines=[];let line="";for(const word of String(value||"").split(/\s+/)){const next=line?line+" "+word:word;if(line&&ctx.measureText(next).width>420){lines.push(line);line=word;}else line=next;}if(line)lines.push(line);
+         if(mode==="left")ctx.translate(-540*(1-p),0);if(mode==="right")ctx.translate(540*(1-p),0);if(mode==="bottom")ctx.translate(675*(1-p),0);if(mode==="fade")ctx.globalAlpha=p;
+         lines.forEach((line,i)=>{let x=54;const yy=y+i*size*1.25;if(mode==="typing")ctx.fillText(line.slice(0,Math.floor(line.length*p)),x,yy);else if(mode==="word"||mode==="zoom"){const words=line.split(" "),n=p*words.length;words.forEach((word,j)=>{const width=ctx.measureText(word+" ").width;if(j<n){ctx.save();ctx.translate(x,yy);if(mode==="zoom"){const z=.5+.5*Math.min(1,n-j);ctx.scale(z,z);}ctx.fillText(word,0,0);ctx.restore();}x+=width;});}else ctx.fillText(line,x,yy);});ctx.restore();
+       }
+       block(current?.draft?.title||"",85,18,"none",0);block(headline.value,245,34,animation.value,0);block(subtitle.value,565,23,subtitleAnimation.value,.8);block(t.brief.cta||"",805,20,ctaAnimation.value,1.5);
+       seek.max=String(Number(duration.value)||8);seek.value=String(time);clock.textContent=time.toFixed(1)+" с";playhead.style.left=(100*time/Math.max(1,Number(duration.value)))+"%";
+     }
+     function stop(){playing=false;cancelAnimationFrame(raf);play.textContent="▶ Live preview";for(const c of audioControls)c.preview?.pause();}
+     function tick(now){if(!playing||!live.isConnected){stop();return;}const time=(now-origin)/1000;if(time>=Number(duration.value)){paint(Number(duration.value));stop();return;}paint(time);raf=requestAnimationFrame(tick);}
+     play.onclick=()=>{if(playing){stop();return;}let time=Number(seek.value);if(time>=Number(duration.value))time=0;origin=performance.now()-time*1000;playing=true;play.textContent="Ⅱ Пауза";for(const c of audioControls){if(!c.file.files[0]||time>=Number(c.length.value))continue;const a=c.preview;a.currentTime=Number(c.start.value)+time;a.volume=Math.min(1,Number(c.volume.value));a.play().catch(()=>{});}raf=requestAnimationFrame(tick);};
+     seek.oninput=()=>{stop();paint(Number(seek.value));};
+     videoLane.onclick=e=>{stop();paint(Math.max(0,Math.min(Number(duration.value),(e.clientX-videoLane.getBoundingClientRect().left)/videoLane.clientWidth*Number(duration.value))));};
+     for(const input of [headline,subtitle,palette,animation,subtitleAnimation,ctaAnimation,duration])input.addEventListener("input",()=>{stop();paint(0);play.click();});
+     paint(0);
      studio.append(timeline);
    }
    async function readTracks(){
