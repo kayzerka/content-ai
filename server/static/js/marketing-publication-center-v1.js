@@ -392,9 +392,36 @@ async function renderTab(){
  const p=pathFor();
  if(tab===1||tab===2){
  const kind=tab===1?"strategy":"plan";
- panel.append(btn("Створити "+sections[tab],async()=>{const r=await api(p+"/"+kind,"POST",{revision:current.revision});current=r.campaign;await refreshCurrent();await renderTab()}));
- const a=(await api(p+"/artifacts")).filter(x=>x.kind===kind).at(-1);
- if(a){if(kind==="plan")showRecords(a.payload,["date","platform","product_id","format","topic","hook","cta"]);else for(const [k,v] of Object.entries(a.payload))panel.append(node("h4",k),node("p",v))}
+ const versions=(await api(p+"/artifacts")).filter(x=>x.kind===kind);
+ const latest=versions.at(-1);
+ if(kind==="strategy"&&latest&&["STRATEGY_READY","PLAN_READY"].includes(current.status)){
+   const clarification=node("textarea","");clarification.rows=3;clarification.placeholder="Що змінити у стратегії? (необов’язково)";
+   panel.append(node("h4","Уточнення до стратегії"),clarification,node("p","Попередні версії збережуться. Якщо контент-план вже існує, він буде оновлений разом зі стратегією."));
+   panel.append(btn("Перегенерувати стратегію",async()=>{
+     status("AI генерує та перевіряє стратегію…");
+     const r=await api(p+"/strategy/regenerate","POST",{revision:current.revision,clarification:clarification.value.trim()});
+     current=r.campaign;await refreshCurrent();await renderTab();status(r.plan?"Стратегію та контент-план оновлено.":"Стратегію оновлено.");
+   }));
+ }else if(!latest&&((kind==="strategy"&&current.status==="DRAFT")||(kind==="plan"&&current.status==="STRATEGY_READY"))){
+   panel.append(btn(kind==="strategy"?"Створити AI-стратегію":"Створити контент-план",async()=>{const r=await api(p+"/"+kind,"POST",{revision:current.revision});current=r.campaign;await refreshCurrent();await renderTab()}));
+ }else if(kind==="strategy"&&latest){panel.append(node("p","Перегенерація недоступна після створення матеріалів або активації."));}
+ if(latest){
+   const history=node("select","");for(const v of versions.slice().reverse()){const o=node("option","Версія "+v.revision+(v===latest?" · актуальна":" · архів"));o.value=String(v.revision);history.append(o);}
+   const detail=node("div","");panel.append(node("h4","Історія версій"),history,detail);
+   function displayVersion(){
+     const v=versions.find(x=>String(x.revision)===history.value)||latest;detail.replaceChildren();
+     if(kind==="plan"){
+       const table=node("table","");const keys=["date","platform","product_id","format","topic","hook","cta"];const head=node("tr","");keys.forEach(k=>head.append(node("th",k)));table.append(head);
+       for(const item of v.payload){const tr=node("tr","");keys.forEach(k=>tr.append(node("td",String(item[k]??""))));table.append(tr);}detail.append(table);
+     }else{
+       for(const [k,value] of Object.entries(v.payload)){
+         if(k==="editorial_audit"){detail.append(node("h4","Незалежний аудит"));for(const r of value)detail.append(node("p",(r.passed?"✓ ":"✗ ")+r.requirement+" — "+r.reason+" · "+(r.evidence||""))); }
+         else detail.append(node("h4",k==="clarification"?"Уточнення оператора":k),node("p",String(value)));
+       }
+     }
+   }
+   history.onchange=displayVersion;displayVersion();
+ }
  }else if(tab===3||tab===4){
  if(tab===3)panel.append(btn("Створити завдання з плану",async()=>{await api(p+"/content","POST",{revision:current.revision});await renderTab()}),btn("Згенерувати наступні 5 матеріалів",async()=>{const r=await api(p+"/content/generate-batch","POST");await refreshCurrent();await renderTab();status("Залишилось: "+r.remaining+"; помилок: "+r.results.filter(x=>x.status==="FAILED").length)}));
  const tasks=await api(p+"/content");
