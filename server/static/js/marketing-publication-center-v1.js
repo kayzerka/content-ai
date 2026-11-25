@@ -556,9 +556,15 @@ async function renderTab(){syncCampaignActions();
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
    const palette=node("select","");
-   for(const [v,label] of [["burgundy","Бордовий"],["navy","Темно-синій"],["ivory","Світлий"]]){const opt=node("option",label);opt.value=v;palette.append(opt)}
+   for(const [v,label] of [["burgundy","Фірмовий оригінал"],["navy","Синій → винний"],["ivory","Світлий лавандовий"],["wine","Винний"],["violet","Фіолетовий"],["night","Нічний синій"],["custom","Власний градієнт"]]){const opt=node("option",label);opt.value=v;palette.append(opt)}
    studio.append(node("p","Заголовок"),headline,node("p","Підзаголовок"),subtitle,node("p","Палітра"),palette);
-   if(brand?.configured){palette.disabled=true;studio.append(node("p","Застосовується збережена корпоративна палітра: "+brand.kit.background+" / "+brand.kit.accent+" / "+brand.kit.foreground));}
+   const baseGradient=[brand?.kit.background||"#650D39",brand?.kit.middle||"#310B49",brand?.kit.end||"#17296B"];
+   const presets={burgundy:baseGradient,navy:["#17296B","#310B49","#650D39"],ivory:["#EEE5D4","#D8C3E5","#B9BCE1"],wine:["#801A45","#510D39","#310B49"],violet:["#59236E","#310B49","#17296B"],night:["#310B49","#20245C","#101B45"]};
+   const gradientInputs=["Початок","Середина","Кінець"].map((label,i)=>{const input=node("input","");input.type="color";input.value=baseGradient[i];input.style.cssText="width:54px;height:36px;padding:2px";const wrap=node("label",label+" ");wrap.style.cssText="display:inline-flex;align-items:center;gap:6px;margin:6px";wrap.append(input);studio.append(wrap);return input;});
+   const gradient=()=>Object.fromEntries(["background","middle","end"].map((k,i)=>[k,gradientInputs[i].value]));
+   palette.addEventListener("input",()=>{if(presets[palette.value])gradientInputs.forEach((input,i)=>input.value=presets[palette.value][i]);const old=layers._defaultInk||brand?.kit.foreground||"#FFF5E9",ink=palette.value==="ivory"?"#310B49":brand?.kit.foreground||"#FFF5E9";layers.forEach(l=>{if(l.color.toLowerCase()===old.toLowerCase())l.color=ink;});layers._defaultInk=ink;editLayer();redraw();});
+   gradientInputs.forEach(input=>input.addEventListener("input",()=>{palette.value="custom";redraw();}));
+   studio.append(node("p","Кольори змінюються лише для цього матеріалу. Фірмовий стиль залишається незмінним."));
    const mediaEditable=t.revision>0&&(
      (t.status==="REVIEW_REQUIRED"&&current.status==="REVIEW_REQUIRED")||
      (t.status==="APPROVED"&&["REVIEW_REQUIRED","READY","SCHEDULED"].includes(current.status))
@@ -632,7 +638,7 @@ async function renderTab(){syncCampaignActions();
      function paint(time){
        const ctx=live.getContext("2d"),w=540,h=960;
        const colors=brand?.configured?[brand.kit.background,brand.kit.accent,brand.kit.foreground]:({burgundy:["#2B1029","#742544","#F5CFAB"],navy:["#14263e","#536b92","#f5e2c4"],ivory:["#eee5d4","#742544","#39222a"]}[palette.value]);
-       const gradient=ctx.createLinearGradient(0,0,w,h);gradient.addColorStop(0,colors[0]);gradient.addColorStop(.5,brand?.kit.middle||"#310B49");gradient.addColorStop(1,brand?.kit.end||"#17296B");ctx.fillStyle=gradient;ctx.fillRect(0,0,w,h);ctx.strokeStyle=colors[1];ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(160,760);ctx.lineTo(380,760);ctx.stroke();
+       const gradient=ctx.createLinearGradient(0,0,w,h);gradient.addColorStop(0,gradientInputs[0].value);gradient.addColorStop(.5,gradientInputs[1].value);gradient.addColorStop(1,gradientInputs[2].value);ctx.fillStyle=gradient;ctx.fillRect(0,0,w,h);ctx.strokeStyle=colors[1];ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(160,760);ctx.lineTo(380,760);ctx.stroke();
        hits=[];
        layers.forEach((l,index)=>{
          const {size,animation:mode}=l,p=mode==="none"?1:Math.max(0,Math.min(1,(time-l.start)/l.speed));ctx.save();ctx.fillStyle=l.color;ctx.font=size+"px "+(l.serif?"Georgia, serif":"Arial, sans-serif");ctx.textBaseline="top";
@@ -670,7 +676,7 @@ async function renderTab(){syncCampaignActions();
    const renderMedia=async(kind)=>{
      const seconds=Number(duration.value);
      if(kind==="video"&&(!Number.isInteger(seconds)||seconds<3||seconds>60))throw Error("Тривалість: 3–60 секунд");
-     await api(endpoint+"/render-card","POST",{revision:t.revision,palette:palette.value,
+     await api(endpoint+"/render-card","POST",{revision:t.revision,palette:["burgundy","navy","ivory"].includes(palette.value)?palette.value:"burgundy",gradient:gradient(),
        headline:headline.value,subtitle:subtitle.value,layers,kind,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:kind==="video"?await readTracks():[]});
      await renderTab();status("Медіафайл створено локально. Постинг не запускався.");
    };
