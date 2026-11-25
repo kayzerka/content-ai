@@ -36,9 +36,9 @@ function status(s) { el("mp-status").textContent = s; }
 async function action(fn) {
   if (busy || autosaveRunning) return;
   if(autosavePending){await flushAutosave();if(autosavePending)return;}
-  busy=true; root.querySelectorAll("button").forEach(b=>b.disabled=true);
+  busy=true; root.querySelectorAll("button:not([data-mp-navigation])").forEach(b=>b.disabled=true);
   try { await fn(); } catch(e) { status("Помилка: "+e.message); }
-  finally { busy=false; root.querySelectorAll("button").forEach(b=>b.disabled=false); }
+  finally { busy=false; root.querySelectorAll("button:not([data-mp-navigation])").forEach(b=>b.disabled=false); }
 }
 function options() {
   const select=el("mp-products"); select.replaceChildren();
@@ -135,7 +135,7 @@ async function flushAutosave(){
  status("Автозбереження: заповніть обов’язкові поля");return;
  }
  autosaveRunning=true;autosavePending=false;
- const controls=root.querySelectorAll("button, #mp-list");
+ const controls=root.querySelectorAll("button:not([data-mp-navigation]), #mp-list");
  controls.forEach(b=>b.disabled=true);
  try{
  const saved=await api("/campaigns/"+id,"PUT",{revision,draft:snapshot});
@@ -147,7 +147,7 @@ draftFields.forEach(id=>el(id).addEventListener("input",queueAutosave));
 root.querySelectorAll("[name=mp-platform],#mp-products,#mp-all").forEach(n=>n.addEventListener("change",queueAutosave));
 
 const tabs=node("div","");tabs.style.cssText="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0";
-const panel=node("section","");panel.style.cssText="padding:12px;border:1px solid #cbd5e1;border-radius:10px";
+const panel=node("div","");panel.style.cssText="padding:12px;border:1px solid #cbd5e1;border-radius:10px";
 root.prepend(tabs);root.append(panel);
 const original=Array.from(root.children).filter(n=>n!==tabs&&n!==panel&&n.id!=="mp-status");
 const style=node("style",`
@@ -175,7 +175,7 @@ const btn=(label,fn)=>{const b=node("button",label);b.type="button";b.className=
 const refreshCurrent=async()=>{await list();current=campaigns.find(c=>c.id===current?.id)||null;if(current)status(current.status+" · версія "+current.revision)};
 const showRecords=(records,fields)=>{const table=node("table","");const h=node("tr","");fields.forEach(k=>h.append(node("th",k)));table.append(h);for(const r of records){const tr=node("tr","");fields.forEach(k=>tr.append(node("td",String(r[k]??"—"))));table.append(tr)}panel.append(table)};
 async function renderTab(){
- formNodes.forEach(n=>{n.hidden=tab!==0;if(tab!==0)n.style.setProperty("display","none","important");else n.style.removeProperty("display");});panel.hidden=tab===0;if(tab===0)panel.style.setProperty("display","none","important");else panel.style.removeProperty("display");panel.replaceChildren();
+ formNodes.forEach(n=>{n.hidden=tab!==0;if(tab!==0)n.style.setProperty("display","none","important");else n.style.removeProperty("display");});panel.hidden=tab===0;if(tab===0)panel.style.setProperty("display","none","important");else panel.style.setProperty("display","block","important");panel.replaceChildren();
  tabs.querySelectorAll("button").forEach((b,i)=>b.setAttribute("aria-pressed",String(i===tab)));
  if(!tab)return;
  panel.append(node("h3",sections[tab]));
@@ -350,7 +350,19 @@ async function renderTab(){
  }
  else {const a=await api(p+"/analytics");panel.append(node("p","Підтверджені публікації: "+a.confirmed_publications));const o=await api(p+"/optimization");showRecords(o.groups,["platform","dimension","value","comparable_samples","interaction_rate","evidence"]);const ex=await api(p+"/experiments");panel.append(node("p","Експерименти: "+ex.length))}
 }
-sections.forEach((name,i)=>tabs.append(btn(name,async()=>{tab=i;await renderTab()})));
+let navigationPending=false;
+sections.forEach((name,i)=>{
+ const b=node("button",name);b.type="button";b.className="btn";b.dataset.mpNavigation="1";
+ b.addEventListener("click",async(event)=>{
+   event.preventDefault();event.stopPropagation();
+   if(navigationPending)return;
+   navigationPending=true;
+   try{tab=i;await renderTab();}
+   catch(e){status("Помилка вкладки: "+e.message);}
+   finally{navigationPending=false;}
+ });
+ tabs.append(b);
+});
 renderTab().catch(e=>status("Помилка вкладки: "+e.message));
 action(async()=>{products=await api("/products");options();await list();await renderTab();status("Кампанії завантажено. Оберіть кампанію або створіть нову.");});
 
