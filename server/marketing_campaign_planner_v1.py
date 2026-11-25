@@ -54,7 +54,8 @@ def validate_plan(value, dates, products, platforms):
     # The scheduler and worker can execute only known published formats.
     # A text-only draft may be prepared for other platforms, but unsupported
     # types must not be offered as executable publication slots.
-    from marketing_campaign_preflight_v1 import TEXT_FORMATS, IMAGE_FORMATS
+    TEXT_FORMATS={"text","post","текст","пост","текстовий пост"}
+    IMAGE_FORMATS={"image","image_post","photo","фото","зображення","фотопост","пост","post"}
     for item in clean:
         fmt=item["format"].strip().casefold()
         supported = (fmt in IMAGE_FORMATS if item["platform"]=="instagram"
