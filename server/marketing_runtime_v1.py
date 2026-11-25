@@ -10,6 +10,26 @@ from marketing_telegram_transport_v1 import transports as telegram
 
 log=logging.getLogger(__name__)
 
+def maintenance(connect,stop):
+    from marketing_instagram_insights_v1 import collect
+    from marketing_meta_bridge_v1 import replay
+    while not stop.is_set():
+        try:
+            collect(connect)
+        except Exception as exc:
+            log.warning("Marketing insights cycle: %s",type(exc).__name__)
+        if os.getenv("MARKETING_META_BRIDGE_ENABLED","0")=="1":
+            db=None
+            try:
+                db=connect()
+                replay(db)
+            except Exception as exc:
+                log.warning("Marketing webhook cycle: %s",type(exc).__name__)
+            finally:
+                if db is not None:
+                    db.close()
+        stop.wait(60)
+
 def start(app,connect):
     if os.getenv("MARKETING_WORKER_ENABLED","0")!="1":
         return
@@ -23,14 +43,17 @@ def start(app,connect):
             log.warning("Marketing adapter unavailable")
     stop=threading.Event()
     worker=threading.Thread(target=run_forever,args=(connect,adapters,stop),daemon=True,name="marketing-publication-v1")
-    app.state.marketing_worker_v1=(stop,worker)
+    monitor=threading.Thread(target=maintenance,args=(connect,stop),daemon=True,name="marketing-maintenance-v1")
+    app.state.marketing_worker_v1=(stop,worker,monitor)
     worker.start()
+    monitor.start()
 
 def shutdown(app):
     runtime=getattr(app.state,"marketing_worker_v1",None)
     if runtime:
-        stop,worker=runtime
+        stop,worker,monitor=runtime
         stop.set()
         worker.join(timeout=2)
-        if not worker.is_alive():
+        monitor.join(timeout=2)
+        if not worker.is_alive() and not monitor.is_alive():
             app.state.marketing_worker_v1=None
