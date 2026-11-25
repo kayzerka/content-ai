@@ -36,7 +36,7 @@ def keyword_matches(keyword, comment):
     if not isinstance(comment, str):
         return False
     content = unicodedata.normalize("NFKC", comment).casefold()
-    return re.search(r"(?<!\\w)" + re.escape(key) + r"(?!\\w)", content) is not None
+    return re.search(r"(?<!\w)" + re.escape(key) + r"(?!\w)", content) is not None
 
 def collect(db,cid,automatic=False):
     from crm_instagram_outbox_v1 import _eligible
