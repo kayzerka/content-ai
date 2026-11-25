@@ -380,7 +380,7 @@ guide.style.cssText="padding:10px;background:#eef3fa;color:#173b78;border-radius
 el("mp-title").before(guide);formNodes.push(guide);
 
 
-const sections=["Кампанії","AI-стратегія","Контент-план","AI Studio","Бібліотека","Календар","Реакції та воронки","Аналітика","Інтеграції"];
+const sections=["Кампанії","AI-стратегія","Контент-план","AI Studio","Бібліотека","Календар","Реакції та воронки","Аналітика","Інтеграції","Фірмовий стиль"];
 let tab=0, studioLimit=10;
 const pathFor=()=>{if(!current)throw Error("Оберіть кампанію");return "/campaigns/"+current.id};
 const btn=(label,fn)=>{const b=node("button",label);b.type="button";b.className="btn";const generation=/^(Перегенерувати|Згенерувати|AI-генерація|Створити (AI-стратегію|контент-план|завдання з плану|JPEG|MP4))/.test(label);b.onclick=()=>action(fn,generation?b:null);return b};
@@ -393,6 +393,15 @@ async function renderTab(){syncCampaignActions();
  tabs.querySelectorAll("button").forEach((b,i)=>b.setAttribute("aria-pressed",String(i===tab)));
  if(!tab)return;
  panel.append(node("h3",sections[tab]));
+ if(tab===9){
+   const data=await api("/brand-kit");const fields={};
+   for(const [key,label] of [["background","Фон"],["accent","Акцент"],["foreground","Текст"],["style","Правила фірмового стилю"]]){
+     const input=node(key==="style"?"textarea":"input","");if(key!=="style")input.type="color";else input.rows=5;
+     input.value=data.kit[key];fields[key]=input;panel.append(node("p",label),input);
+   }
+   panel.append(btn("Зберегти фірмовий стиль",async()=>{await api("/brand-kit","PUT",Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value])));status("Фірмовий стиль збережено.");}));
+   return;
+ }
  if(tab===8){
    const readiness=await api("/integrations");
    panel.append(node("p","Показана лише наявність налаштувань і прапорців. Токени, права API та успішні публікації тут не перевіряються."));
@@ -524,6 +533,7 @@ async function renderTab(){syncCampaignActions();
  }else if(tab===3||tab===4){
  if(tab===3)panel.append(btn("Створити завдання з плану",async()=>{await api(p+"/content","POST",{revision:current.revision});await refreshCurrent();await renderTab();const created=await api(p+"/content");if(!created.length)throw Error("Сервер не повернув жодного завдання після створення.");status("Завдань у AI Studio: "+created.length)}),btn("Згенерувати наступні 5 матеріалів",async()=>{const r=await api(p+"/content/generate-batch","POST");await refreshCurrent();await renderTab();status("Залишилось: "+r.remaining+"; помилок: "+r.results.filter(x=>x.status==="FAILED").length)}));
  const tasks=await api(p+"/content");
+ const brand=tab===3?await api("/brand-kit"):null;
  const cards=node("div","");cards.style.cssText="display:block!important;visibility:visible!important;width:100%;min-width:0";
  if(tab===3)panel.append(node("p",tasks.length?"Завдань у кампанії: "+tasks.length:"Завдань ще немає. Натисніть «Створити завдання з плану»."));
  const visibleTasks=tab===3?tasks.slice(0,studioLimit):tasks;
@@ -548,6 +558,7 @@ async function renderTab(){syncCampaignActions();
    const palette=node("select","");
    for(const [v,label] of [["burgundy","Бордовий"],["navy","Темно-синій"],["ivory","Світлий"]]){const opt=node("option",label);opt.value=v;palette.append(opt)}
    studio.append(node("p","Заголовок"),headline,node("p","Підзаголовок"),subtitle,node("p","Палітра"),palette);
+   if(brand?.configured){palette.disabled=true;studio.append(node("p","Застосовується збережена корпоративна палітра: "+brand.kit.background+" / "+brand.kit.accent+" / "+brand.kit.foreground));}
    const mediaEditable=t.revision>0&&(
      (t.status==="REVIEW_REQUIRED"&&current.status==="REVIEW_REQUIRED")||
      (t.status==="APPROVED"&&["REVIEW_REQUIRED","READY","SCHEDULED"].includes(current.status))
@@ -557,9 +568,10 @@ async function renderTab(){syncCampaignActions();
    if(reel||story)studio.append(node("p","Тривалість MP4, секунд"),duration);
    const animation=node("select","");
    for(const [value,label] of [["word","Поява по словах"],["zoom","Зум слів"],["left","Виїзд зліва"],["right","Виїзд справа"],["bottom","Виїзд знизу"],["fade","Плавна поява"],["typing","Друкарська машинка"],["none","Без анімації"]]){const o=node("option",label);o.value=value;animation.append(o);}
+   const subtitleAnimation=animation.cloneNode(true),ctaAnimation=animation.cloneNode(true);
    const audioControls=[];
    if(reel||story){
-     studio.append(node("p","Анімація тексту"),animation);
+     studio.append(node("p","Анімація заголовка"),animation,node("p","Анімація підзаголовка"),subtitleAnimation,node("p","Анімація CTA"),ctaAnimation);
      for(const [label,vol] of [["Голосова доріжка",1],["Фонова музика",0.25]]){
        const area=node("div","");area.style.cssText="padding:12px;border:1px solid #ddd;margin:8px 0";
        const file=node("input","");file.type="file";file.accept="audio/*,.m4a";
@@ -583,7 +595,7 @@ async function renderTab(){syncCampaignActions();
      const seconds=Number(duration.value);
      if(kind==="video"&&(!Number.isInteger(seconds)||seconds<3||seconds>60))throw Error("Тривалість: 3–60 секунд");
      await api(endpoint+"/render-card","POST",{revision:t.revision,palette:palette.value,
-       headline:headline.value,subtitle:subtitle.value,kind,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",audio:kind==="video"?await readTracks():[]});
+       headline:headline.value,subtitle:subtitle.value,kind,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:kind==="video"?await readTracks():[]});
      await renderTab();status("Медіафайл створено локально. Постинг не запускався.");
    };
    if(mediaEditable&&supported){
