@@ -49,6 +49,7 @@ function fill(c) {
   el("mp-title").value=d?.title||"";
   el("mp-audience").value=d?.audience||"";
   el("mp-goal").value=d?.goal||"";
+  if(typeof restoreGoals==="function")restoreGoals();
   el("mp-date").value=d?.start_date||new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Berlin",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
   el("mp-days").value=d?.days||7;
   el("mp-task").value=d?.task||"";
@@ -59,7 +60,7 @@ function fill(c) {
   status(c ? c.status+" · версія "+c.revision+(c.product_stale?" · Дані продукту змінилися":"") : "Нова кампанія");
 }
 function draft() {
-  return {title:el("mp-title").value.trim(),audience:el("mp-audience").value.trim(),goal:el("mp-goal").value.trim(),
+  return {title:el("mp-title").value.trim(),audience:el("mp-audience").value.trim(),goal:collectGoals(),
     start_date:el("mp-date").value,days:Number(el("mp-days").value),timezone:"Europe/Berlin",task:el("mp-task").value,
     all_products:el("mp-all").checked,product_ids:el("mp-all").checked?[]:Array.from(el("mp-products").selectedOptions,o=>o.value),
     platforms:Array.from(root.querySelectorAll("[name=mp-platform]:checked"),o=>o.value)};
@@ -221,7 +222,29 @@ async function loadAudienceGroups(){
  }catch(e){audienceNote.textContent="Групи CRM недоступні: "+e.message+". Базові сегменти залишаються доступними.";}
 }
 
-formHint("mp-goal","Звернення в Direct, продажі, знайомство з продуктом…","Якого результату очікуємо від кампанії. AI використає цю мету у стратегії.");
+const goalBox=node("div","");
+goalBox.id="mp-goal-options";
+goalBox.style.cssText="display:flex;flex-wrap:wrap;gap:8px 18px;margin:8px 0;max-width:760px";
+for(const value of ["Продаж продукту","Прогрів аудиторії","Залучення нових клієнтів","Звернення в Direct","Збільшення охоплення","Знайомство з продуктом","Формування довіри","Повторні продажі","Повернення неактивних клієнтів","Збір заявок на консультацію"]){
+ const label=node("label","");label.style.cssText="display:flex;align-items:center;gap:6px;cursor:pointer";
+ const check=node("input","");check.type="checkbox";check.value=value;check.name="mp-goal-preset";
+ check.addEventListener("change",queueAutosave);label.append(check,document.createTextNode(value));goalBox.append(label);
+}
+el("mp-goal").before(goalBox);formNodes.push(goalBox);
+formHint("mp-goal","Додаткова або специфічна мета (необов’язково)","Оберіть одну чи кілька цілей галочками. Власний текст можна додати або залишити порожнім.");
+function collectGoals(){
+ const selected=Array.from(root.querySelectorAll("[name=mp-goal-preset]:checked"),n=>n.value);
+ const custom=el("mp-goal").value.trim();
+ return [...selected,...(custom?[custom]:[])].join("\n");
+}
+function restoreGoals(){
+ const field=el("mp-goal"),checks=Array.from(root.querySelectorAll("[name=mp-goal-preset]"));
+ if(!checks.length)return;
+ const lines=field.value.split("\n");
+ checks.forEach(c=>c.checked=lines.includes(c.value));
+ field.value=lines.filter(line=>!checks.some(c=>c.value===line)).join("\n");
+}
+restoreGoals();
 formHint("mp-task","Формати, стиль, ключове слово, обмеження…","Необов’язково: додаткові вимоги до контенту, CTA, прогріву та стилю.");
 const selection=node("div","");
 selection.style.cssText="padding:10px;margin:8px 0;border:1px solid #aab2bf;border-radius:8px";
@@ -246,7 +269,7 @@ example.onclick=()=>{
  const names=chosen.map(p=>p.name).join(", ");
  const horary=chosen.length===1&&/хорар/i.test(names);
  const values={"mp-title":names+" — холодний старт","mp-audience":horary?"Холодна аудиторія Instagram, яка шукає ясності у питаннях стосунків, роботи, фінансів та життєвих рішень.":"Холодна аудиторія, яка ще не знайома зі спеціалістом і цікавиться продуктом: "+names+".","mp-goal":"Познайомити аудиторію з продуктом, сформувати довіру, отримати цільові звернення в Direct та продажі.","mp-task":"Побудувати послідовний прогрів через Reels, Stories та пости. Пояснити продукт, показати приклади, опрацювати заперечення. "+(horary?"CTA: напишіть ХОРАР у Direct. ":"")+"Без гарантій результату та агресивних продажів."};
- for(const [id,value] of Object.entries(values)){if(!el(id).value.trim())el(id).value=value;}
+ for(const [id,value] of Object.entries(values)){if(id==="mp-goal"? !collectGoals():!el(id).value.trim())el(id).value=value;}
  syncAudience();queueAutosave();status("Приклад заповнено лише у порожніх полях. Перевірте та збережіть кампанію.");
 };
 el("mp-title").before(example);formNodes.push(example);
