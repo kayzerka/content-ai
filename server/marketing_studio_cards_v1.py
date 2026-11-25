@@ -72,6 +72,7 @@ class GradientColors(BaseModel):
     end: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
 
 class CardInput(BaseModel):
+    background_asset_id: str | None = None
     aspect_ratio: Literal['1:1','4:5','3:4','9:16'] | None = None
     gradient: GradientColors | None = None
     layers: list[TextLayer] | None = Field(default=None,max_length=12)
@@ -157,7 +158,7 @@ def wrapped(draw, text, face, max_width, max_lines):
     return result
 
 
-def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animation='none', elapsed=60, brand=None, animations=None, layers=None, aspect_ratio=None):
+def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animation='none', elapsed=60, brand=None, animations=None, layers=None, aspect_ratio=None, background=None):
     """Original graphic generated deterministically from editorial source text."""
     from PIL import Image, ImageDraw
     bg, accent, fg = PALETTES[palette]
@@ -176,6 +177,9 @@ def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animati
     if layers is not None:
         from PIL import ImageColor
         im=full.copy() if brand else Image.new("RGB",(1080,height),bg)
+        if background is not None:
+            from PIL import ImageOps
+            im=ImageOps.fit(background, (1080,height), method=Image.Resampling.LANCZOS)
         for layer in layers:
             if not layer.text.strip() or elapsed<layer.start: continue
             overlay=Image.new("RGBA",im.size)
@@ -343,6 +347,15 @@ def create_card(db, cid, tid, body):
         shades={"navy":("#17296B","#310B49","#650D39"),"ivory":("#EEE5D4","#D8C3E5","#B9BCE1")}
         a,b,c=shades[body.palette]
         brand=brand.model_copy(update={"background":a,"middle":b,"end":c,**({"foreground":"#310B49"} if body.palette=="ivory" else {})})
+    background=None
+    if body.background_asset_id:
+        source=load_file(db,body.background_asset_id,cid,tid)
+        asset=db.execute("SELECT kind,revision,palette FROM marketing_studio_card_v1 WHERE asset_id=?",(body.background_asset_id,)).fetchone()
+        if asset["kind"]!="image" or asset["revision"]!=body.revision or asset["palette"]!="uploaded" or body.layers is None:
+            raise HTTPException(422,"invalid_background_asset")
+        from PIL import Image
+        with Image.open(source) as picture:
+            background=picture.convert("RGB")
     animations={k:getattr(body,k+"_animation") for k in ("headline","subtitle","cta")}
     headline = body.headline.strip() or task["brief"]["hook"]
     subtitle = body.subtitle.strip() or task["brief"]["topic"]
@@ -354,7 +367,7 @@ def create_card(db, cid, tid, body):
         data = card_jpeg(
             row["name"], headline, subtitle, cta, body.palette,
             vertical=fmt in {"story", "stories", "сторіс"} or (body.layers is not None and body.kind=="video"), brand=brand, layers=body.layers,
-            aspect_ratio=body.aspect_ratio if body.kind=='image' else None
+            aspect_ratio=body.aspect_ratio if body.kind=='image' else None, background=background
         )
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -385,7 +398,7 @@ def create_card(db, cid, tid, body):
                         audio_path=Path(directory)/("audio"+str(i))
                         audio_path.write_bytes(raw)
                         tracks.append(dict(track.model_dump(exclude={"data"}),path=audio_path))
-                    render_animated(output,body.duration,lambda elapsed: card_jpeg(row["name"],headline,subtitle,cta,body.palette,vertical=True,animation=body.animation,elapsed=elapsed,brand=brand,animations=animations,layers=body.layers),tracks)
+                    render_animated(output,body.duration,lambda elapsed: card_jpeg(row["name"],headline,subtitle,cta,body.palette,vertical=True,animation=body.animation,elapsed=elapsed,brand=brand,animations=animations,layers=body.layers,background=background),tracks)
                 data = output.read_bytes()
         except Exception as exc:
             raise HTTPException(422, "video_render_failed") from exc
