@@ -100,6 +100,7 @@ class HoraryCampaignFullRouteTest(unittest.TestCase):
             items=self.request("POST",url+"/content",
                                json={"revision":plan["campaign"]["revision"]})
             self.assertEqual(len(items),7)
+            self.assertEqual(len(self.request("GET",url+"/content")),7)
             generated=self.request("POST",url+"/content/generate-batch?limit=5")
             self.assertEqual(generated["remaining"],2)
             self.assertEqual(calls["copy"],5)
