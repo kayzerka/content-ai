@@ -72,6 +72,7 @@ class GradientColors(BaseModel):
     end: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
 
 class CardInput(BaseModel):
+    aspect_ratio: Literal['1:1','4:5','3:4','9:16'] | None = None
     gradient: GradientColors | None = None
     layers: list[TextLayer] | None = Field(default=None,max_length=12)
     headline_animation: Animation | None = None
@@ -156,24 +157,25 @@ def wrapped(draw, text, face, max_width, max_lines):
     return result
 
 
-def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animation='none', elapsed=60, brand=None, animations=None, layers=None):
+def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animation='none', elapsed=60, brand=None, animations=None, layers=None, aspect_ratio=None):
     """Original graphic generated deterministically from editorial source text."""
     from PIL import Image, ImageDraw
     bg, accent, fg = PALETTES[palette]
     if brand:
         from PIL import ImageColor
         bg, accent, fg = (ImageColor.getrgb(v) for v in (brand.background,brand.accent,brand.foreground))
+    height = {'1:1':1080,'4:5':1350,'3:4':1440,'9:16':1920}.get(aspect_ratio,1920 if vertical else 1350)
     im = Image.new("RGB", (1080, 1350), bg)
     if brand:
         from PIL import ImageColor
         mid,end=(ImageColor.getrgb(v) for v in (brand.middle,brand.end))
         small=Image.new("RGB",(108,192 if vertical else 135))
         small.putdata([tuple(round(a+(b-a)*p) for a,b in zip(bg if q<.5 else mid,mid if q<.5 else end)) for yy in range(small.height) for xx in range(108) for q in [(xx/107+yy/(small.height-1))/2] for p in [q*2 if q<.5 else (q-.5)*2]])
-        full=small.resize((1080,1920 if vertical else 1350),Image.Resampling.BILINEAR)
+        full=small.resize((1080,height if layers is not None else (1920 if vertical else 1350)),Image.Resampling.BILINEAR)
         im=full.crop((0,285,1080,1635)) if vertical else full.copy()
     if layers is not None:
         from PIL import ImageColor
-        im=full.copy() if brand else Image.new("RGB",(1080,1920 if vertical else 1350),bg)
+        im=full.copy() if brand else Image.new("RGB",(1080,height),bg)
         for layer in layers:
             if not layer.text.strip() or elapsed<layer.start: continue
             overlay=Image.new("RGBA",im.size)
@@ -351,10 +353,13 @@ def create_card(db, cid, tid, body):
         fmt = str(task["brief"].get("format", "")).strip().casefold()
         data = card_jpeg(
             row["name"], headline, subtitle, cta, body.palette,
-            vertical=fmt in {"story", "stories", "сторіс"} or (body.layers is not None and body.kind=="video"), brand=brand, layers=body.layers
+            vertical=fmt in {"story", "stories", "сторіс"} or (body.layers is not None and body.kind=="video"), brand=brand, layers=body.layers,
+            aspect_ratio=body.aspect_ratio if body.kind=='image' else None
         )
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(422, str(exc)) from exc
+    if body.kind == "image" and body.aspect_ratio and body.layers is None:
+        raise HTTPException(422, "aspect_ratio_requires_layers")
     if len(data) > 8_000_000:
         raise HTTPException(422, "card_image_too_large")
     kind = body.kind
