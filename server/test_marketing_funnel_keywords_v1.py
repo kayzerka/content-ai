@@ -80,6 +80,28 @@ class IntegrationReadinessTest(unittest.TestCase):
             self.assertNotIn("TOKEN_SHOULD_NOT_LEAK",raw)
             self.assertNotIn("SECRET_SHOULD_NOT_LEAK",raw)
 
+class IntegrationSettingsPersistenceTest(unittest.TestCase):
+    def test_settings_are_guarded_and_restored_at_start(self):
+        from marketing_integration_status_v1 import register as register_settings
+        import marketing_integration_status_v1 as settings
+        import marketing_runtime_v1 as runtime
+        with tempfile.TemporaryDirectory() as folder, patch.object(settings, "CONFIG", Path(folder)/"flags.json"):
+            app=FastAPI()
+            register_settings(app,lambda:None,lambda:None)
+            client=TestClient(app)
+            endpoint="/marketing/v1/integrations"
+            self.assertEqual(client.put(endpoint,json={"flags":{"UNKNOWN":True}}).status_code,422)
+            self.assertEqual(client.put(endpoint,json={"flags":{"MARKETING_PUBLICATION_LIVE_ENABLED":True}}).status_code,422)
+            saved=client.put(endpoint,json={"flags":{"MARKETING_WORKER_ENABLED":False}})
+            self.assertEqual(saved.status_code,200,saved.text)
+            with patch.dict(os.environ,{"MARKETING_WORKER_ENABLED":"1"}):
+                from types import SimpleNamespace
+                instance=SimpleNamespace(state=SimpleNamespace())
+                runtime.start(instance,lambda:None)
+                self.assertEqual(os.environ["MARKETING_WORKER_ENABLED"],"0")
+                self.assertFalse(hasattr(instance.state,"marketing_worker_v1"))
+
+
 class FunnelRoutingTest(unittest.TestCase):
     def setUp(self):
         self.dir=tempfile.TemporaryDirectory()
