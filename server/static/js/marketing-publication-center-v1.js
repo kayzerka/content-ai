@@ -224,12 +224,28 @@ async function loadAudienceGroups(){
 
 const goalBox=node("div","");
 goalBox.id="mp-goal-options";
-goalBox.style.cssText="display:flex;flex-wrap:wrap;gap:8px 18px;margin:8px 0;max-width:760px";
-for(const value of ["Продаж продукту","Прогрів аудиторії","Залучення нових клієнтів","Звернення в Direct","Збільшення охоплення","Знайомство з продуктом","Формування довіри","Повторні продажі","Повернення неактивних клієнтів","Збір заявок на консультацію"]){
- const label=node("label","");label.style.cssText="display:flex;align-items:center;gap:6px;cursor:pointer";
- const check=node("input","");check.type="checkbox";check.value=value;check.name="mp-goal-preset";
- check.addEventListener("change",queueAutosave);label.append(check,document.createTextNode(value));goalBox.append(label);
+goalBox.style.cssText="position:relative;width:100%;max-width:760px;margin:8px 0";
+const goalToggle=node("button","Оберіть цілі");goalToggle.type="button";
+goalToggle.style.cssText="display:flex;width:100%;justify-content:space-between;text-align:left;padding:9px;border:1px solid #aab2bf;border-radius:6px;background:white;color:#17202c";
+goalToggle.setAttribute("aria-expanded","false");
+const goalMenu=node("div","");
+goalMenu.style.cssText="position:absolute;top:100%;left:0;right:0;z-index:30;background:white;color:#17202c;border:1px solid #aab2bf;border-radius:6px;box-shadow:0 6px 18px #0002;max-height:260px;overflow:auto;padding:6px";
+goalMenu.hidden=true;
+function closeGoalMenu(){goalMenu.hidden=true;goalToggle.setAttribute("aria-expanded","false");}
+function refreshGoalToggle(){
+ const values=Array.from(goalMenu.querySelectorAll("input:checked"),c=>c.value);
+ goalToggle.textContent=(values.length?values.join(", "):"Оберіть цілі")+" ▾";
 }
+goalToggle.onclick=()=>{goalMenu.hidden=!goalMenu.hidden;goalToggle.setAttribute("aria-expanded",String(!goalMenu.hidden));};
+document.addEventListener("click",e=>{if(!goalBox.contains(e.target))closeGoalMenu();});
+goalBox.addEventListener("keydown",e=>{if(e.key==="Escape"){closeGoalMenu();goalToggle.focus();}});
+for(const value of ["Продаж продукту","Прогрів аудиторії","Залучення нових клієнтів","Звернення в Direct","Збільшення охоплення","Знайомство з продуктом","Формування довіри","Повторні продажі","Повернення неактивних клієнтів","Збір заявок на консультацію"]){
+ const label=node("label","");label.style.cssText="display:flex!important;align-items:center;justify-content:flex-start!important;gap:9px;width:100%;padding:6px;box-sizing:border-box;cursor:pointer";
+ const check=node("input","");check.type="checkbox";check.value=value;check.name="mp-goal-preset";
+ check.style.cssText="width:16px!important;min-width:16px!important;max-width:16px!important;flex:0 0 16px!important;margin:0!important";
+ check.addEventListener("change",()=>{refreshGoalToggle();queueAutosave();});label.append(check,node("span",value));goalMenu.append(label);
+}
+goalBox.append(goalToggle,goalMenu);
 el("mp-goal").before(goalBox);formNodes.push(goalBox);
 formHint("mp-goal","Додаткова або специфічна мета (необов’язково)","Оберіть одну чи кілька цілей галочками. Власний текст можна додати або залишити порожнім.");
 function collectGoals(){
@@ -242,6 +258,7 @@ function restoreGoals(){
  if(!checks.length)return;
  const lines=field.value.split("\n");
  checks.forEach(c=>c.checked=lines.includes(c.value));
+ refreshGoalToggle();
  field.value=lines.filter(line=>!checks.some(c=>c.value===line)).join("\n");
 }
 restoreGoals();
