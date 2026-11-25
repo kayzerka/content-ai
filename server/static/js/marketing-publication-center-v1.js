@@ -15,7 +15,7 @@ async function api(path, method="GET", body) {
     if (session.ok) response = await fetch(base+path,options);
   }
   const data = await response.json();
-  if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail || data));
+  if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : Array.isArray(data.detail) ? data.detail.map(e=>({title:"Назва кампанії",audience:"Аудиторія",goal:"Мета",days:"Тривалість",start_date:"Дата початку",platforms:"Платформи",task:"Додаткове завдання"}[e.loc?.at(-1)]||"Поле")+" — "+e.msg).join("; ") : "Не вдалося виконати запит (HTTP "+response.status+")");
   return data;
 }
 async function crmStageCandidate(candidate) {
@@ -35,7 +35,7 @@ async function crmStageCandidate(candidate) {
 function status(s) { el("mp-status").textContent = s; }
 async function action(fn) {
   if (busy || autosaveRunning) return;
-  if(autosavePending){await flushAutosave();if(autosavePending)return;}
+  if(autosavePending){await flushAutosave();if(autosavePending){try{validateDraft(draft());}catch(e){status(e.message);}return;}}
   busy=true; root.querySelectorAll("button:not([data-mp-navigation])").forEach(b=>b.disabled=true);
   try { await fn(); } catch(e) { status("Помилка: "+e.message); }
   finally { busy=false; root.querySelectorAll("button:not([data-mp-navigation])").forEach(b=>b.disabled=false); }
@@ -87,8 +87,25 @@ async function artifacts() {
     }
   }
 }
+function validateDraft(d){
+ const checks=[
+ [!d.title||d.title.length>200,"mp-title","Введіть назву кампанії (1–200 символів)."],
+ [!d.all_products&&!d.product_ids.length,"mp-products","Оберіть хоча б один продукт."],
+ [!d.audience||d.audience.length>2000,"mp-audience","Оберіть аудиторію або введіть власний опис (до 2000 символів)."],
+ [!d.goal||d.goal.length>1000,"mp-goal-options","Оберіть мету кампанії або введіть власну (до 1000 символів)."],
+ [!d.start_date,"mp-date","Оберіть дату початку."],
+ [!Number.isInteger(d.days)||d.days<1||d.days>365,"mp-days","Вкажіть тривалість від 1 до 365 днів."],
+ [!d.platforms.length,"mp-date","Оберіть хоча б одну платформу."],
+ [d.task.length>10000,"mp-task","Додаткове завдання має містити до 10000 символів."]
+ ];
+ const issue=checks.find(c=>c[0]);if(!issue)return;
+ let field=el(issue[1]);if(issue[1]==="mp-audience"&&audienceSelect.value!=="custom")field=audienceSelect;
+ if(issue[1]==="mp-goal-options")field=field.querySelector("button");
+ if(!d.platforms.length&&issue[2]==="Оберіть хоча б одну платформу.")field=root.querySelector("[name=mp-platform]");
+ field.scrollIntoView({block:"center"});field.focus();throw Error(issue[2]);
+}
 async function save() {
-  const d=draft();
+  const d=draft();validateDraft(d);
   current=current?await api("/campaigns/"+current.id,"PUT",{revision:current.revision,draft:d}):await api("/campaigns","POST",d);
   fill(current);await list();updateSelection();syncAudience();
 }
