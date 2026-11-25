@@ -195,7 +195,42 @@ async function renderTab(){
  box.append(node("h4",t.brief.date+" · "+t.brief.topic),node("p",t.status+" · "+t.brief.platform+" · версія "+t.revision));
  const input=node("textarea","");input.rows=5;input.style.width="100%";input.value=t.text||"";box.append(input);
  const endpoint=p+"/content/"+t.id;
- box.append(btn("AI-генерація",async()=>{await api(endpoint+"/generate","POST",{revision:t.revision});await refreshCurrent();await renderTab()}),btn("Зберегти версію",async()=>{await api(endpoint,"PUT",{revision:t.revision+1,text:input.value});await refreshCurrent();await renderTab()}),btn("Погодити",async()=>{if(input.value!==(t.text||""))throw Error("Спочатку збережіть зміни");await api(endpoint+"/approve","POST",{revision:t.revision});await refreshCurrent();await renderTab()}));panel.append(box);
+ box.append(btn("AI-генерація тексту",async()=>{await api(endpoint+"/generate","POST",{revision:t.revision});await refreshCurrent();await renderTab()}),btn("Зберегти версію",async()=>{await api(endpoint,"PUT",{revision:t.revision+1,text:input.value});await refreshCurrent();await renderTab()}),btn("Погодити",async()=>{if(input.value!==(t.text||""))throw Error("Спочатку збережіть зміни");await api(endpoint+"/approve","POST",{revision:t.revision});await refreshCurrent();await renderTab()}));
+ if(tab===3){
+   const studio=node("div","");studio.style.cssText="margin:12px 0;padding:12px;border:1px solid #b3b7c7;border-radius:8px";
+   studio.append(node("h4","Візуальна студія · авторська JPEG-картка"));
+   studio.append(node("p","Шаблонна графіка з контент-плану, не AI-фотографія. Постинг не запускається."));
+   const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
+   const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
+   const palette=node("select","");
+   for(const [v,label] of [["burgundy","Бордовий"],["navy","Темно-синій"],["ivory","Світлий"]]){const opt=node("option",label);opt.value=v;palette.append(opt)}
+   studio.append(node("p","Заголовок"),headline,node("p","Підзаголовок"),subtitle,node("p","Палітра"),palette);
+   if(t.revision>0&&t.status==="REVIEW_REQUIRED"){
+     studio.append(btn("Згенерувати JPEG-картку",async()=>{
+       await api(endpoint+"/render-card","POST",{revision:t.revision,
+         palette:palette.value,headline:headline.value,subtitle:subtitle.value});
+       await renderTab();status("Зображення створено локально. Публікацію не запускали.");
+     }));
+   }else{
+     studio.append(node("p","Створення картки доступне для матеріалу в статусі REVIEW_REQUIRED після генерації або збереження тексту."));
+   }
+   const assets=await api(endpoint+"/studio-assets");
+   if(assets.length)studio.append(node("h4","Варіанти для перегляду"));
+   for(const asset of assets){
+     const holder=node("div","");holder.style.cssText="display:inline-flex;flex-direction:column;gap:6px;padding:8px;margin:6px;border:1px solid #ddd;border-radius:8px;vertical-align:top;max-width:240px";
+     const img=node("img","");img.src=asset.preview_url;img.alt="Візуальна картка "+asset.palette;
+     img.style.cssText="max-width:210px;aspect-ratio:4/5;object-fit:cover;border-radius:6px";
+     holder.append(img,node("p",asset.status+(asset.selected?" · обрано":"")+(asset.revision!==t.revision?" · попередня версія":"")));
+     if(asset.status==="VERIFIED_PUBLIC"&&!asset.selected&&asset.revision===t.revision&&t.status==="REVIEW_REQUIRED")
+       holder.append(btn("Обрати для поста",async()=>{
+         await api(endpoint+"/studio-assets/"+asset.asset_id+"/select","POST");
+         await renderTab();status("Верифіковану картку обрано, автоматичний постинг не запускався.");
+       }));
+     studio.append(holder);
+   }
+   box.append(studio);
+ }
+ panel.append(box);
  }
  }else if(tab===5){
  const data=await api(p+"/schedule");
