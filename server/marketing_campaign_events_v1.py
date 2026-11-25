@@ -12,10 +12,13 @@ def schema(db):
       event_key TEXT NOT NULL, external_post_id TEXT NOT NULL,
       event_type TEXT NOT NULL, actor_id TEXT, publication_id TEXT,
       campaign_id TEXT, product_id TEXT, received_at TEXT NOT NULL,
-      status TEXT NOT NULL, UNIQUE(platform,account_id,event_key))""")
+      status TEXT NOT NULL, comment_text TEXT, UNIQUE(platform,account_id,event_key))""")
+
+    if "comment_text" not in {r[1] for r in db.execute("PRAGMA table_info(marketing_event_v1)")}:
+        db.execute("ALTER TABLE marketing_event_v1 ADD COLUMN comment_text TEXT")
 
 def ingest_verified(db, *, platform, account_id, event_key, external_post_id,
-                    event_type, actor_id=None):
+                    event_type, actor_id=None, comment_text=None):
     """Call only after adapter signature and account verification.
     Never infer identities from aggregate counts or display names."""
     if not all(isinstance(v,str) and v.strip() for v in
@@ -42,9 +45,9 @@ def ingest_verified(db, *, platform, account_id, event_key, external_post_id,
             status="ATTRIBUTED_REVIEW_REQUIRED" if actor_id else "ANALYTICS_ONLY"
         elif len(matches)>1:
             status="AMBIGUOUS"
-        db.execute("INSERT OR IGNORE INTO marketing_event_v1 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        db.execute("INSERT OR IGNORE INTO marketing_event_v1(id,platform,account_id,event_key,external_post_id,event_type,actor_id,publication_id,campaign_id,product_id,received_at,status,comment_text) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
           (uuid4().hex,platform,account_id,event_key,external_post_id,event_type,actor_id,
-           publication_id,campaign_id,product_id,now(),status))
+           publication_id,campaign_id,product_id,now(),status,comment_text[:2200] if event_type=="comment" and isinstance(comment_text,str) else None))
         return dict(db.execute("SELECT * FROM marketing_event_v1 WHERE platform=? AND account_id=? AND event_key=?",
           (platform,account_id,event_key)).fetchone())
 
