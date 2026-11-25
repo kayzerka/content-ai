@@ -24,7 +24,7 @@ def normalize(payload, allowed_accounts):
             if not comment or not media:
                 continue
             yield dict(platform="instagram",account_id=account,event_key="comment:"+comment,
-                       external_post_id=media,event_type="comment",actor_id=actor or None)
+                       external_post_id=media,event_type="comment",actor_id=actor or None,comment_text=value.get("text"))
 
 def replay(db, limit=100):
     if os.getenv("MARKETING_META_BRIDGE_ENABLED","0")!="1":
