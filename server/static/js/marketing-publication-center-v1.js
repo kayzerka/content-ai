@@ -788,6 +788,7 @@ async function renderTab(){syncCampaignActions();
  else if(tab===6){
  const data=await api(p+"/events");showRecords(data,["platform","event_type","status","product_id"]);
  const config=await api(p+"/funnel-mapping");
+ const funnelName=id=>{const t=config.targets.find(x=>x.id===id);return t?.title?.trim()?t.title+" · "+t.channel:"Воронка "+String(id).slice(0,8)+(t?" · "+t.channel:"");};
  panel.append(node("h4","Тригери Instagram · коментарі"));
  const product=node("select",""), target=node("select",""), auto=node("input",""), keyword=node("input","");
  keyword.type="text";keyword.maxLength=100;keyword.placeholder="Напр. ХОРАР, ЦІНА (через кому; порожньо = будь-який коментар)";
@@ -797,7 +798,7 @@ async function renderTab(){syncCampaignActions();
  function sync(){
  target.replaceChildren();
  const saved=config.mappings.find(m=>m.product_id===product.value);
- for(const t of config.targets.filter(t=>t.product_id===product.value)){const o=node("option",t.id+" · "+t.channel);o.value=t.id;target.append(o)}
+ for(const t of config.targets.filter(t=>t.product_id===product.value)){const o=node("option",funnelName(t.id));o.value=t.id;target.append(o)}
  if(saved)target.value=saved.crm_campaign_id;
  auto.checked=!!saved?.auto_prepare;
  keyword.value=saved?.keyword||"";
@@ -808,13 +809,13 @@ async function renderTab(){syncCampaignActions();
  node("p","Тригер: коментар під публікацією цього продукту. Розсилка потребує окремого погодження."),
  btn("Зберегти тригер",async()=>{if(!product.value||!target.value)throw Error("Оберіть продукт і воронку");await api(p+"/funnel-mapping","PUT",{product_id:product.value,crm_campaign_id:target.value,auto_prepare:auto.checked,keyword:keyword.value.trim()});await renderTab()}),
  btn("Зібрати кандидатів воронки",async()=>{await api(p+"/funnel-candidates","POST");await renderTab();status("Кандидатів оброблено; розсилки не запускалися.")}));
- panel.append(node("h4","Налаштовані тригери"));showRecords(config.mappings,["product_id","crm_campaign_id","keyword","auto_prepare"]);
+ panel.append(node("h4","Налаштовані тригери"));showRecords(config.mappings.map(m=>({...m,product:products.find(x=>x.id===m.product_id)?.name||m.product_id,funnel:funnelName(m.crm_campaign_id)})),["product","funnel","keyword","auto_prepare"]);
  panel.append(node("h4","Кандидати на погодження"));
- showRecords(config.candidates,["contact_id","crm_campaign_id","created_at"]);
+ showRecords(config.candidates.map(c=>({...c,funnel:funnelName(c.crm_campaign_id)})),["contact_id","funnel","created_at"]);
  for(const candidate of config.candidates){
    const line=node("div","");
    line.style.cssText="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0";
-   line.append(node("span",candidate.contact_id+" · "+candidate.crm_campaign_id),
+   line.append(node("span",candidate.contact_id+" · "+funnelName(candidate.crm_campaign_id)),
      btn("Передати на погодження",async()=>{
        if(current?.status!=="ACTIVE")throw Error("Спочатку активуйте маркетингову кампанію");
        if(!window.confirm("Передати один перевірений контакт воронки на окреме погодження оператора? Клієнту зараз нічого не надсилатиметься."))return;
