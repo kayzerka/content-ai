@@ -20,6 +20,7 @@ from marketing_studio_cards_v1 import (
 from marketing_verified_assets_v1 import resolver
 from marketing_campaign_preflight_v1 import inspect as preflight
 from marketing_campaign_lifecycle_v1 import transition, Command
+from marketing_campaign_schedule_v1 import schema as schedule_schema
 from fastapi import HTTPException
 
 
@@ -110,6 +111,7 @@ class StudioCardsTest(unittest.TestCase):
             self.assertEqual(resolved["asset_id"], b["asset_id"])
 
     def schedule_task(self, fmt="image_post"):
+        schedule_schema(self.db)
         brief=self.db.execute("SELECT brief_json FROM marketing_content_v1 WHERE id='content'").fetchone()[0]
         value=json.loads(brief)
         value["format"]=fmt
@@ -156,6 +158,34 @@ class StudioCardsTest(unittest.TestCase):
             self.assertTrue(check["content_ready"],check["blockers"])
             self.assertFalse(check["publishing_enabled"])
             self.assertEqual(check["blockers"],[])
+
+    def test_can_add_media_after_content_approval_and_schedule(self):
+        self.schedule_task()
+        config={"MARKETING_STUDIO_PUBLIC_ENABLED":"1",
+                "MARKETING_STUDIO_PUBLIC_BASE_URL":"https://studio.example.org",
+                "MARKETING_MEDIA_PUBLIC_HOSTS":"studio.example.org"}
+        with patch.dict(os.environ,config):
+            response=self.client.post(self.url+"/render-card",json=self.body)
+            self.assertEqual(response.status_code,200,response.text)
+            self.assertTrue(preflight(self.db,"campaign")["content_ready"])
+            transition(self.db,"campaign","activate",Command(revision=3,confirm=True))
+            denied=self.client.post(self.url+"/render-card",json=self.body)
+            self.assertEqual(denied.status_code,409)
+
+    def test_corrupted_asset_is_not_served_or_approved(self):
+        config={"MARKETING_STUDIO_PUBLIC_ENABLED":"1",
+                "MARKETING_STUDIO_PUBLIC_BASE_URL":"https://studio.example.org",
+                "MARKETING_MEDIA_PUBLIC_HOSTS":"studio.example.org"}
+        with patch.dict(os.environ,config):
+            result=self.client.post(self.url+"/render-card",json=self.body)
+            self.assertEqual(result.status_code,200,result.text)
+            asset_id=result.json()["asset_id"]
+            from marketing_studio_cards_v1 import asset_path
+            asset_path(asset_id).write_bytes(b"invalid-image")
+            self.assertEqual(self.client.get("/marketing-media/v1/"+asset_id+".jpg").status_code,404)
+            self.schedule_task()
+            self.assertIn("LOCAL_STUDIO_ASSET_INTEGRITY_FAILURE",
+                          {x["code"] for x in preflight(self.db,"campaign")["blockers"]})
 
     def test_revision_fencing_and_foreign_path(self):
         wrong = self.client.post(self.url + "/render-card",
