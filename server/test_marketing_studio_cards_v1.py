@@ -1,0 +1,129 @@
+"""Offline native JPEG creative tests: preview, revision fencing and public opt-in."""
+import hashlib
+import io
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from crm_context_memory_v1 import init, upsert_product
+from marketing_campaign_core_v1 import Draft, digest, facts, now
+from marketing_studio_cards_v1 import (
+    CardInput, create_card, schema, register, register_public, select_card
+)
+from marketing_verified_assets_v1 import resolver
+
+
+class StudioCardsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "crm.sqlite"
+        self.patch_root = patch("marketing_studio_cards_v1.ASSET_ROOT",
+                                Path(self.tmp.name) / "cards")
+        self.patch_root.start()
+        self.addCleanup(self.patch_root.stop)
+        self.db = self.connect()
+        self.addCleanup(self.db.close)
+        init(self.db)
+        upsert_product(self.db, product_id="horary_five", name="Хорар 5 питань",
+                       description="Індивідуальна консультація", audience="both",
+                       tags=[], active=True, price_minor=5000, currency="EUR")
+        schema(self.db)
+        draft = Draft(title="Хорар 7 днів", product_ids=["horary_five"],
+                      audience="Зацікавлені", goal="Пояснити продукт",
+                      start_date="2026-12-01", days=7,
+                      platforms=["instagram"])
+        self.db.execute("INSERT INTO marketing_campaign_v1 VALUES(?,?,?,?,?,?)",
+                        ("campaign", draft.model_dump_json(),
+                         digest(facts(self.db, draft)), "REVIEW_REQUIRED", 2, now()))
+        brief = {"date": "2026-12-01", "product_id": "horary_five",
+                 "platform": "instagram", "format": "image_post",
+                 "topic": "Що таке хорар?", "hook": "Хорар: 5 питань",
+                 "cta": "Напишіть ХОРАР"}
+        self.db.execute("INSERT INTO marketing_content_v1 VALUES(?,?,?,?,?,?,?)",
+                        ("content", "campaign", 2, 0, json.dumps(brief, ensure_ascii=False),
+                         1, "REVIEW_REQUIRED"))
+        self.db.execute("INSERT INTO marketing_content_version_v1 VALUES(?,?,?,?)",
+                        ("content", 1, "Хорар: 5 питань", now()))
+        self.db.commit()
+        app = FastAPI()
+        register(app, lambda: None, self.connect)
+        register_public(app, self.connect)
+        self.client = TestClient(app)
+        self.url = "/marketing/v1/campaigns/campaign/content/content"
+        self.body = {"revision": 1, "palette": "burgundy",
+                     "headline": "Хорар: 5 питань",
+                     "subtitle": "Як працює метод"}
+
+    def connect(self):
+        db = sqlite3.connect(self.path)
+        db.row_factory = sqlite3.Row
+        return db
+
+    def test_card_preview_only_no_public_leak(self):
+        with patch.dict(os.environ, {"MARKETING_STUDIO_PUBLIC_ENABLED": "0"}):
+            response = self.client.post(self.url + "/render-card", json=self.body)
+            self.assertEqual(response.status_code, 200, response.text)
+            result = response.json()
+            self.assertEqual(result["status"], "PREVIEW_ONLY")
+            preview = self.client.get(result["preview_url"])
+            self.assertEqual(preview.status_code, 200)
+            self.assertTrue(preview.content.startswith(b"\xff\xd8"))
+            self.assertEqual(self.client.get("/marketing-media/v1/" +
+                             result["asset_id"] + ".jpg").status_code, 404)
+            self.assertIsNone(resolver(self.connect)("content", 1))
+
+    def test_public_verified_card_and_selection(self):
+        config = {"MARKETING_STUDIO_PUBLIC_ENABLED": "1",
+                  "MARKETING_STUDIO_PUBLIC_BASE_URL": "https://studio.example.org",
+                  "MARKETING_MEDIA_PUBLIC_HOSTS": "studio.example.org"}
+        with patch.dict(os.environ, config):
+            first = self.client.post(self.url + "/render-card", json=self.body)
+            self.assertEqual(first.status_code, 200, first.text)
+            a = first.json()
+            self.assertEqual(a["status"], "VERIFIED_PUBLIC")
+            image = self.client.get("/marketing-media/v1/" + a["asset_id"] + ".jpg")
+            self.assertEqual(image.status_code, 200)
+            self.assertEqual(image.headers["content-type"], "image/jpeg")
+            second = self.client.post(self.url + "/render-card",
+                                      json=dict(self.body, palette="navy"))
+            self.assertEqual(second.status_code, 200, second.text)
+            b = second.json()
+            assets = self.client.get(self.url + "/studio-assets").json()
+            self.assertEqual(len(assets), 2)
+            self.assertTrue(next(x for x in assets if x["asset_id"] == a["asset_id"])["selected"])
+            chosen = self.client.post(self.url + "/studio-assets/" + b["asset_id"] + "/select")
+            self.assertEqual(chosen.status_code, 200, chosen.text)
+            self.db.execute("UPDATE marketing_content_v1 SET status='APPROVED' WHERE id='content'")
+            self.db.commit()
+            resolved = resolver(self.connect)("content", 1)
+            self.assertEqual(resolved["asset_id"], b["asset_id"])
+
+    def test_revision_fencing_and_foreign_path(self):
+        wrong = self.client.post(self.url + "/render-card",
+                                 json=dict(self.body, revision=2))
+        self.assertEqual(wrong.status_code, 409)
+        self.assertEqual(self.client.get(
+            "/marketing/v1/campaigns/other/content/content/studio-assets").status_code, 404)
+        self.assertEqual(self.client.get(
+            "/marketing/v1/campaigns/campaign/content/content/studio-assets/../../etc").status_code, 404)
+
+    def test_invalid_public_host_is_preview_only(self):
+        config = {"MARKETING_STUDIO_PUBLIC_ENABLED": "1",
+                  "MARKETING_STUDIO_PUBLIC_BASE_URL": "https://unexpected.invalid",
+                  "MARKETING_MEDIA_PUBLIC_HOSTS": "studio.example.org"}
+        with patch.dict(os.environ, config):
+            result = self.client.post(self.url + "/render-card", json=self.body)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(result.json()["status"], "PREVIEW_ONLY")
+
+
+if __name__ == "__main__":
+    unittest.main()
