@@ -235,6 +235,11 @@ async function renderTab(){
  }else if(tab===5){
  const data=await api(p+"/schedule");
  showRecords(data,["scheduled_utc","platform","status","content_id"]);
+ const check=await api(p+"/preflight");
+ panel.append(node("h4","Перевірка перед запуском"));
+ panel.append(node("p",check.content_ready?"Матеріали та формати перевірено.":"Перед публікацією потрібно усунути блокування або заповнити розклад."));
+ if(check.blockers.length)showRecords(check.blockers,["content_id","code"]);
+ if(!check.publishing_enabled)panel.append(node("p","Зовнішній постинг вимкнений у конфігурації. Активний статус кампанії сам по собі не публікує матеріали."));
  panel.append(node("p","Часовий пояс: "+current.draft.timezone+"; збережений розклад відображається в UTC."));
  if(current.status==="READY"){
  const slots=[];
