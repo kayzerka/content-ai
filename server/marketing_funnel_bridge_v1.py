@@ -30,13 +30,18 @@ def schema(db):
 
 def keyword_matches(keyword, comment):
     """Unicode-aware, case-insensitive full-phrase matching; no substring triggers."""
-    key = unicodedata.normalize("NFKC", keyword).casefold().strip()
-    if not key:
+    raw = keyword.strip()
+    if not raw:
         return True
     if not isinstance(comment, str):
         return False
+    keys = [unicodedata.normalize("NFKC", k).casefold().strip()
+            for k in raw.split(",") if k.strip()]
+    if not keys:
+        return False
     content = unicodedata.normalize("NFKC", comment).casefold()
-    return re.search(r"(?<!\w)" + re.escape(key) + r"(?!\w)", content) is not None
+    return any(re.search(r"(?<!\w)" + re.escape(key) + r"(?!\w)", content) is not None
+               for key in keys)
 
 def collect(db,cid,automatic=False):
     from crm_instagram_outbox_v1 import _eligible
