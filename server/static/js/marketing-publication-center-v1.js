@@ -606,9 +606,16 @@ async function renderTab(){syncCampaignActions();
        const canvas=node("canvas","");canvas.width=1000;canvas.height=84;canvas.style.cssText="width:100%;height:72px;display:block;touch-action:none;cursor:ew-resize;background:#111827;border-radius:4px;margin:6px 0";
        const number=(value,min,max,step)=>{const i=node("input","");i.type="number";i.value=String(value);i.min=String(min);i.max=String(max);i.step=String(step);i.style.cssText="width:64px!important;padding:3px";return i;};
        const start=number(0,0,36000,0.1),length=number(8,0.1,60,0.1),volume=number(vol,0,2,0.05),fade_in=number(0.5,0,10,0.1),fade_out=number(1,0,10,0.1);
-       let total=0,peaks=[],url,drag=null;
+       const offset=number(0,0,60,.1),rate=number(1,.5,2,.05);
+       const lane=node("canvas","");lane.width=1000;lane.height=64;lane.style.cssText="width:100%;height:52px;display:block;touch-action:none;cursor:grab;background:#111827;border-radius:4px";
+       let total=0,peaks=[],url,drag=null,clipDrag=null;
+       const drawLane=(time=0)=>{const ctx=lane.getContext("2d"),w=lane.width,h=lane.height,d=Number(duration.value)||8,x=Number(offset.value)/d*w,cw=Number(length.value)/Number(rate.value)/d*w;ctx.fillStyle="#111827";ctx.fillRect(0,0,w,h);if(total){ctx.save();ctx.beginPath();ctx.rect(x,0,cw,h);ctx.clip();ctx.fillStyle="#24545c";ctx.fillRect(x,0,cw,h);ctx.fillStyle="#86d5cd";for(let i=0;i<500;i++){const source=Number(start.value)+i/500*Number(length.value),p=peaks[Math.min(499,Math.floor(source/total*500))]||0;ctx.fillRect(x+i*cw/500,h/2-p*h*.4,Math.max(1,cw/500-1),p*h*.8);}ctx.fillStyle="#fff";ctx.font="14px sans-serif";ctx.fillText(Number(offset.value).toFixed(1)+" с · "+Number(rate.value).toFixed(2)+"×",x+6,15);ctx.restore();}ctx.fillStyle="#fff";ctx.fillRect(time/d*w,0,2,h);};
+       lane.onpointerdown=e=>{if(!total)return;const d=Number(duration.value),p=(e.clientX-lane.getBoundingClientRect().left)/lane.clientWidth*d,o=Number(offset.value),end=o+Number(length.value)/Number(rate.value);if(p<o||p>end)return;clipDrag={p,o};lane.setPointerCapture(e.pointerId);};
+       lane.onpointermove=e=>{if(!clipDrag)return;const d=Number(duration.value),p=(e.clientX-lane.getBoundingClientRect().left)/lane.clientWidth*d;offset.value=Math.max(0,Math.min(d-.1,clipDrag.o+p-clipDrag.p)).toFixed(1);drawLane();};
+       lane.onpointerup=lane.onpointercancel=()=>{clipDrag=null;};
+       offset.oninput=rate.oninput=()=>drawLane();duration.addEventListener("input",()=>drawLane());
        const draw=()=>{const ctx=canvas.getContext("2d"),w=canvas.width,h=canvas.height;ctx.fillStyle="#111827";ctx.fillRect(0,0,w,h);ctx.fillStyle="#8198b8";peaks.forEach((p,i)=>ctx.fillRect(i*w/peaks.length,h/2-p*h*.44,Math.max(1,w/peaks.length-1),p*h*.88));if(total){const x=Number(start.value)/total*w,end=(Number(start.value)+Number(length.value))/total*w;ctx.fillStyle="#46b6a64d";ctx.fillRect(x,0,end-x,h);ctx.fillStyle="#5eead4";ctx.fillRect(x,0,5,h);ctx.fillRect(end-5,0,5,h);ctx.fillStyle="#fff";ctx.font="14px sans-serif";ctx.fillText(Number(start.value).toFixed(1)+" – "+(Number(start.value)+Number(length.value)).toFixed(1)+" с",Math.min(x+8,w-160),16);}};
-       const clamp=()=>{if(total){start.value=String(Math.max(0,Math.min(total-.1,Number(start.value))).toFixed(1));length.value=String(Math.max(.1,Math.min(60,total-Number(start.value),Number(length.value))).toFixed(1));}draw();};
+       const clamp=()=>{if(total){start.value=String(Math.max(0,Math.min(total-.1,Number(start.value))).toFixed(1));length.value=String(Math.max(.1,Math.min(60,total-Number(start.value),Number(length.value))).toFixed(1));}draw();drawLane();};
        file.onchange=async()=>{const selected=file.files[0];if(!selected)return;if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(selected);preview.src=url;info.textContent=" "+selected.name+" · декодування…";try{const ac=new AudioContext();try{const buffer=await ac.decodeAudioData(await selected.arrayBuffer());total=buffer.duration;const data=buffer.getChannelData(0);peaks=Array.from({length:500},(_,i)=>{let p=0;const lo=Math.floor(i*data.length/500),hi=Math.floor((i+1)*data.length/500);for(let j=lo;j<hi;j++)p=Math.max(p,Math.abs(data[j]));return p;});start.value="0";length.value=String(Math.min(total,Number(duration.value)).toFixed(1));info.textContent=" "+selected.name+" · "+total.toFixed(1)+" с";clamp();}finally{await ac.close();}}catch(e){info.textContent=" Не вдалося декодувати аудіо: "+e.message;}};
        const position=e=>(e.clientX-canvas.getBoundingClientRect().left)/canvas.clientWidth*total;
        canvas.onpointerdown=e=>{if(!total)return;const x=position(e),l=Number(start.value),r=l+Number(length.value),tol=total*0.025;drag={mode:Math.abs(x-l)<tol?"left":Math.abs(x-r)<tol?"right":"move",x,l,r};canvas.setPointerCapture(e.pointerId);};
@@ -617,9 +624,9 @@ async function renderTab(){syncCampaignActions();
        start.oninput=length.oninput=clamp;
        const listen=node("button","▶ Фрагмент");listen.type="button";listen.onclick=()=>{if(!file.files[0])return;if(!preview.paused){preview.pause();return;}preview.volume=Math.min(1,Number(volume.value));preview.currentTime=Number(start.value);preview.play().catch(e=>info.textContent=e.message);};preview.ontimeupdate=()=>{if(preview.currentTime>=Number(start.value)+Number(length.value))preview.pause();};
        const controls=node("div","");controls.style.cssText="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px";
-       for(const [label,input] of [["Старт",start],["Довжина",length],["Гучність",volume],["Fade in",fade_in],["Fade out",fade_out]])controls.append(node("span",label),input);
-       controls.append(listen);area.append(upload,file,info,canvas,controls);timeline.append(area);draw();
-       audioControls.push({file,start,length,volume,fade_in,fade_out,preview});
+       for(const [label,input] of [["Старт у файлі",start],["Довжина",length],["Позиція на відео",offset],["Швидкість ×",rate],["Гучність",volume],["Fade in",fade_in],["Fade out",fade_out]])controls.append(node("span",label),input);
+       controls.append(listen);area.append(upload,file,info,node("span","Обрізка джерела"),canvas,node("span","Монтажна доріжка · перетягніть кліп"),lane,controls);timeline.append(area);draw();
+       audioControls.push({file,start,length,volume,fade_in,fade_out,preview,offset,rate,drawLane});
      }
      const live=node("canvas","");live.width=540;live.height=960;live.style.cssText="display:block;height:360px;max-width:100%;object-fit:contain;margin:auto;border-radius:6px";
      const transport=node("div","");transport.style.cssText="display:flex;align-items:center;gap:8px;margin:8px 0";
@@ -641,11 +648,12 @@ async function renderTab(){syncCampaignActions();
          lines.forEach((line,i)=>{let xx=x-ctx.measureText(line).width*factor,yy=y+i*size*1.25;if(mode==="typing")ctx.fillText(line.slice(0,Math.floor(line.length*p)),xx,yy);else if(mode==="word"||mode==="zoom"){const words=line.split(" "),n=p*words.length;words.forEach((word,j)=>{const width=ctx.measureText(word+" ").width;if(j<n){ctx.save();ctx.translate(xx,yy);if(mode==="zoom"){const z=.5+.5*Math.min(1,n-j);ctx.scale(z,z);}ctx.fillText(word,0,0);ctx.restore();}xx+=width;});}else ctx.fillText(line,xx,yy);});}ctx.restore();
        });
        if(!playing){const hit=hits.find(v=>v.index===selected);if(hit){ctx.strokeStyle="#E7BC70";ctx.setLineDash([5,4]);ctx.strokeRect(hit.x-5,hit.y-5,hit.width+10,hit.height+10);ctx.setLineDash([]);}}
-       seek.max=String(Number(duration.value)||8);seek.value=String(time);clock.textContent=time.toFixed(1)+" с";playhead.style.left=(100*time/Math.max(1,Number(duration.value)))+"%";
+       seek.max=String(Number(duration.value)||8);seek.value=String(time);for(const c of audioControls)c.drawLane(time);clock.textContent=time.toFixed(1)+" с";playhead.style.left=(100*time/Math.max(1,Number(duration.value)))+"%";
      }
      function stop(){playing=false;cancelAnimationFrame(raf);play.textContent="▶ Live preview";for(const c of audioControls)c.preview?.pause();}
-     function tick(now){if(!playing||!live.isConnected){stop();return;}const time=(now-origin)/1000;if(time>=Number(duration.value)){paint(Number(duration.value));stop();return;}paint(time);raf=requestAnimationFrame(tick);}
-     play.onclick=()=>{if(playing){stop();return;}let time=Number(seek.value);if(time>=Number(duration.value))time=0;origin=performance.now()-time*1000;playing=true;play.textContent="Ⅱ Пауза";for(const c of audioControls){if(!c.file.files[0]||time>=Number(c.length.value))continue;const a=c.preview;a.currentTime=Number(c.start.value)+time;a.volume=Math.min(1,Number(c.volume.value));a.play().catch(()=>{});}raf=requestAnimationFrame(tick);};
+     function tick(now){if(!playing||!live.isConnected){stop();return;}const time=(now-origin)/1000;if(time>=Number(duration.value)){paint(Number(duration.value));stop();return;}paint(time);syncAudio(time);raf=requestAnimationFrame(tick);}
+     function syncAudio(time){for(const c of audioControls){c.drawLane(time);const a=c.preview,r=Number(c.rate.value),local=time-Number(c.offset.value),len=Number(c.length.value)/r;if(!c.file.files[0]||local<0||local>=len){a.pause();continue;}const target=Number(c.start.value)+local*r;if(Math.abs(a.currentTime-target)>.2)a.currentTime=target;a.playbackRate=r;a.preservesPitch=true;const fi=Number(c.fade_in.value),fo=Number(c.fade_out.value);a.volume=Math.min(1,Number(c.volume.value)*Math.min(1,fi?local/fi:1,fo?(len-local)/fo:1));if(a.paused)a.play().catch(()=>{});}}
+     play.onclick=()=>{if(playing){stop();return;}let time=Number(seek.value);if(time>=Number(duration.value))time=0;origin=performance.now()-time*1000;playing=true;play.textContent="Ⅱ Пауза";syncAudio(time);raf=requestAnimationFrame(tick);};
      seek.oninput=()=>{stop();paint(Number(seek.value));};
      videoLane.onclick=e=>{stop();paint(Math.max(0,Math.min(Number(duration.value),(e.clientX-videoLane.getBoundingClientRect().left)/videoLane.clientWidth*Number(duration.value))));};
      for(const input of [headline,subtitle,palette,animation,subtitleAnimation,ctaAnimation,duration])input.addEventListener("input",()=>{stop();paint(0);play.click();});
@@ -662,7 +670,7 @@ async function renderTab(){syncCampaignActions();
      const tracks=[];
      for(const c of audioControls){const file=c.file.files[0];if(!file)continue;if(file.size>10000000)throw Error("Аудіофайл має бути до 10 МБ");
        const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]);reader.onerror=reject;reader.readAsDataURL(file);});
-       const track={data};for(const key of ["start","length","volume","fade_in","fade_out"]){if(!c[key].checkValidity())throw Error("Перевірте параметри аудіо");track[key]=Number(c[key].value);}tracks.push(track);
+       const track={data};for(const key of ["start","length","volume","fade_in","fade_out","offset","rate"]){if(!c[key].checkValidity())throw Error("Перевірте параметри аудіо");track[key]=Number(c[key].value);}tracks.push(track);
      }return tracks;
    }
    const renderMedia=async(kind)=>{
