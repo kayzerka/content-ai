@@ -131,7 +131,30 @@ async function renderTab(){
  const endpoint=p+"/content/"+t.id;
  box.append(btn("AI-генерація",async()=>{await api(endpoint+"/generate","POST",{revision:t.revision});await refreshCurrent();await renderTab()}),btn("Зберегти версію",async()=>{await api(endpoint,"PUT",{revision:t.revision+1,text:input.value});await refreshCurrent();await renderTab()}),btn("Погодити",async()=>{if(input.value!==(t.text||""))throw Error("Спочатку збережіть зміни");await api(endpoint+"/approve","POST",{revision:t.revision});await refreshCurrent();await renderTab()}));panel.append(box);
  }
- }else if(tab===5){const data=await api(p+"/schedule");showRecords(Array.isArray(data)?data:data.publications||[],["scheduled_utc","platform","status","content_id"]);panel.append(node("p","Планування та запуск потребують окремого погодження."))}
+ }else if(tab===5){
+ const data=await api(p+"/schedule");
+ showRecords(data,["scheduled_utc","platform","status","content_id"]);
+ panel.append(node("p","Часовий пояс: "+current.draft.timezone+"; збережений розклад відображається в UTC."));
+ if(current.status==="READY"){
+ const slots=[];
+ for(const t of await api(p+"/content")){
+ const line=node("div","");line.style.cssText="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0";
+ const time=node("input","");time.type="time";time.required=true;
+ const fold=node("select","");for(const [v,l] of [["","Автоматично"],["0","Перша година"],["1","Друга година"]]){const o=node("option",l);o.value=v;fold.append(o)}
+ line.append(node("span",t.brief.date+" · "+t.brief.platform+" · "+t.brief.topic),time,fold);panel.append(line);slots.push({t,time,fold});
+ }
+ panel.append(btn("Зберегти розклад",async()=>{
+ if(!slots.length||slots.some(x=>!x.time.value))throw Error("Вкажіть час для кожного матеріалу");
+ const result=await api(p+"/schedule","POST",{revision:current.revision,slots:slots.map(({t,time,fold})=>({content_id:t.id,content_revision:t.revision,local_time:t.brief.date+"T"+time.value+":00",fold:fold.value===""?null:Number(fold.value)}))});
+ current=result.campaign;await refreshCurrent();await renderTab();
+ }));
+ }
+ const commands={SCHEDULED:[["activate","Запустити кампанію"],["cancel","Скасувати"]],ACTIVE:[["pause","Пауза"],["cancel","Скасувати"]],PAUSED:[["resume","Відновити"],["cancel","Скасувати"]]};
+ for(const [cmd,label] of commands[current.status]||[])panel.append(btn(label,async()=>{
+ if(!window.confirm(label+"? За ввімкнених інтеграцій запуск або відновлення може дозволити зовнішні публікації."))return;
+ current=await api(p+"/lifecycle/"+cmd,"POST",{revision:current.revision,confirm:true});await refreshCurrent();await renderTab();
+ }));
+ }
  else if(tab===6){const data=await api(p+"/events");showRecords(Array.isArray(data)?data:data.events||[],["platform","event_type","status","product_id"]);panel.append(btn("Зібрати кандидатів воронки",async()=>{await api(p+"/funnel-candidates","POST");status("Кандидатів оброблено; розсилки не запускалися.")}))}
  else {const a=await api(p+"/analytics");panel.append(node("p","Підтверджені публікації: "+a.confirmed_publications));const o=await api(p+"/optimization");showRecords(o.groups,["platform","dimension","value","comparable_samples","interaction_rate","evidence"]);const ex=await api(p+"/experiments");panel.append(node("p","Експерименти: "+ex.length))}
 }
