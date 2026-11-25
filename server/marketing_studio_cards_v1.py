@@ -227,6 +227,9 @@ def create_card(db, cid, tid, body):
                 db.execute("INSERT INTO marketing_verified_asset_v1 VALUES(?,?,?,?,?,?,?,?)",
                            (tid, body.revision, asset_id, "local-card:" + asset_id,
                             "image", url, digest, now()))
+                db.execute("""INSERT OR IGNORE INTO marketing_selected_asset_v1
+                    (content_id,revision,asset_id,selected_at) VALUES(?,?,?,?)""",
+                    (tid,body.revision,asset_id,now()))
         return {
             "asset_id": asset_id, "revision": body.revision, "kind": "image",
             "status": "VERIFIED_PUBLIC" if url else "PREVIEW_ONLY",
@@ -254,11 +257,37 @@ def list_cards(db, cid, tid):
                       (cid, tid)).fetchall()
     for r in rows:
         item = dict(r)
+        selected=db.execute("SELECT asset_id FROM marketing_selected_asset_v1 WHERE content_id=? AND revision=?",
+                            (tid,item["revision"])).fetchone()
+        item["selected"]=bool(selected and selected[0]==item["asset_id"])
         item["status"] = "VERIFIED_PUBLIC" if item["url"] else "PREVIEW_ONLY"
         item["preview_url"] = "/api/crm/marketing/v1/campaigns/" + cid + \
             "/content/" + tid + "/studio-assets/" + item["asset_id"]
         result.append(item)
     return result
+
+
+def select_card(db, cid, tid, asset_id):
+    schema(db)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        c, t = read(db,cid), get(db,cid,tid)
+        if c["product_stale"] or c["status"]!="REVIEW_REQUIRED" or t["status"]!="REVIEW_REQUIRED":
+            raise HTTPException(409,"card_selection_requires_current_review")
+        r=db.execute("""SELECT s.asset_id,v.url FROM marketing_studio_card_v1 s
+            JOIN marketing_verified_asset_v1 v ON v.asset_id=s.asset_id
+                AND v.content_id=s.content_id AND v.revision=s.revision
+            WHERE s.asset_id=? AND s.campaign_id=? AND s.content_id=? AND s.revision=?""",
+            (asset_id,cid,tid,t["revision"])).fetchone()
+        base=public_base()
+        if not r or not base or r["url"]!=base+"/marketing-media/v1/"+asset_id+".jpg":
+            raise HTTPException(409,"verified_public_asset_required")
+        load_file(db,asset_id,cid,tid)
+        db.execute("""INSERT INTO marketing_selected_asset_v1 VALUES(?,?,?,?)
+            ON CONFLICT(content_id,revision) DO UPDATE SET
+            asset_id=excluded.asset_id,selected_at=excluded.selected_at""",
+            (tid,t["revision"],asset_id,now()))
+        return {"asset_id":asset_id,"revision":t["revision"],"selected":True,"outbound":False}
 
 
 def register(router, auth, connect):
@@ -277,6 +306,15 @@ def register(router, auth, connect):
         db = connect()
         try:
             return list_cards(db, cid, tid)
+        finally:
+            db.close()
+
+    @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/studio-assets/{asset_id}/select",
+                 dependencies=[Depends(auth)])
+    def select(cid: str, tid: str, asset_id: str):
+        db = connect()
+        try:
+            return select_card(db,cid,tid,asset_id)
         finally:
             db.close()
 
