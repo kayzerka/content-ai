@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from typing import Literal
@@ -390,6 +390,10 @@ def create_card(db, cid, tid, body):
         except Exception as exc:
             raise HTTPException(422, "video_render_failed") from exc
 
+    return persist_media(db,cid,tid,body.revision,body.palette,kind,data,campaign,task)
+
+
+def persist_media(db,cid,tid,revision,palette,kind,data,campaign,task):
     extension = ".mp4" if kind == "video" else ".jpg"
     asset_id = uuid4().hex
     digest = hashlib.sha256(data).hexdigest()
@@ -408,7 +412,7 @@ def create_card(db, cid, tid, body):
             db.execute("BEGIN IMMEDIATE")
             fresh, actual = read(db, cid), get(db, cid, tid)
             if (fresh["product_stale"] or not editable_media(fresh,actual) or
-                actual["revision"] != body.revision or
+                actual["revision"] != revision or
                 actual["status"] != task["status"] or
                 fresh["status"] != campaign["status"] or
                 fresh["product_digest"] != campaign["product_digest"]):
@@ -416,19 +420,19 @@ def create_card(db, cid, tid, body):
             db.execute("""INSERT INTO marketing_studio_card_v1
                 (asset_id,campaign_id,content_id,revision,sha256,palette,created_at,kind)
                 VALUES(?,?,?,?,?,?,?,?)""",
-                (asset_id,cid,tid,body.revision,digest,body.palette,now(),kind))
+                (asset_id,cid,tid,revision,digest,palette,now(),kind))
             db.execute("""INSERT INTO marketing_media_reference_v1 VALUES(?,?,?,?,?,?)""",
-                       (tid, body.revision, "local-card:" + asset_id,
+                       (tid, revision, "local-card:" + asset_id,
                         asset_id, kind, now()))
             if url:
                 db.execute("INSERT INTO marketing_verified_asset_v1 VALUES(?,?,?,?,?,?,?,?)",
-                           (tid, body.revision, asset_id, "local-card:" + asset_id,
+                           (tid, revision, asset_id, "local-card:" + asset_id,
                             kind, url, digest, now()))
                 db.execute("""INSERT OR IGNORE INTO marketing_selected_asset_v1
                     (content_id,revision,asset_id,selected_at) VALUES(?,?,?,?)""",
-                    (tid,body.revision,asset_id,now()))
+                    (tid,revision,asset_id,now()))
         return {
-            "asset_id": asset_id, "revision": body.revision, "kind": kind,
+            "asset_id": asset_id, "revision": revision, "kind": kind,
             "status": "VERIFIED_PUBLIC" if url else "PREVIEW_ONLY",
             "public_url": url,
             "preview_url": "/api/crm/marketing/v1/campaigns/" + cid +
@@ -507,6 +511,60 @@ def delete_card(db,cid,tid,asset_id):
 
 
 def register(router, auth, connect):
+    @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/studio-assets/upload", dependencies=[Depends(auth)])
+    async def upload_asset(cid: str, tid: str, revision: int, request: Request):
+        from starlette.concurrency import run_in_threadpool
+        mime = request.headers.get("content-type","").split(";")[0].lower()
+        if mime not in ("image/jpeg","image/png","image/webp","video/mp4"):
+            raise HTTPException(415,"unsupported_media_type")
+        limit = 100_000_000 if mime == "video/mp4" else 8_000_000
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw)+len(chunk)>limit:
+                raise HTTPException(413,"media_too_large")
+            raw.extend(chunk)
+        def store():
+            db=connect()
+            try:
+                schema(db)
+                campaign,task=read(db,cid),get(db,cid,tid)
+                if campaign["product_stale"] or not editable_media(campaign,task) or task["revision"]!=revision:
+                    raise HTTPException(409,"card_requires_current_reviewed_draft")
+                kind="video" if mime=="video/mp4" else "image"
+                fmt=str(task["brief"].get("format","")).strip().casefold()
+                if kind=="video" and fmt not in {"reel","reels","рілс","story","stories","сторіс"}:
+                    raise HTTPException(422,"video_format_mismatch")
+                if kind=="image" and fmt in {"reel","reels","рілс"}:
+                    raise HTTPException(422,"image_format_mismatch")
+                try:
+                    if kind=="image":
+                        from PIL import Image, ImageOps
+                        with Image.open(io.BytesIO(raw)) as im:
+                            if im.format not in ("JPEG","PNG","WEBP") or im.width*im.height>25_000_000:
+                                raise ValueError("invalid_image")
+                            im=ImageOps.exif_transpose(im).convert("RGB")
+                            out=io.BytesIO()
+                            im.save(out,format="JPEG",quality=91)
+                            data=out.getvalue()
+                        if len(data)>8_000_000: raise ValueError("image_too_large")
+                    else:
+                        import subprocess, json
+                        from tempfile import TemporaryDirectory
+                        with TemporaryDirectory() as directory:
+                            source=Path(directory)/"upload.mp4"
+                            source.write_bytes(raw)
+                            probe=subprocess.run(["ffprobe","-v","error","-show_format","-show_streams","-of","json",str(source)],capture_output=True,check=True,timeout=30)
+                            meta=json.loads(probe.stdout)
+                            if "mp4" not in meta["format"]["format_name"].split(",") or not any(x.get("codec_type")=="video" and x.get("codec_name")=="h264" for x in meta["streams"]):
+                                raise ValueError("invalid_mp4")
+                        data=bytes(raw)
+                except Exception as exc:
+                    raise HTTPException(422,"invalid_media_or_ffprobe_unavailable") from exc
+                return persist_media(db,cid,tid,revision,"uploaded",kind,data,campaign,task)
+            finally:
+                db.close()
+        return await run_in_threadpool(store)
+
     @router.delete("/marketing/v1/campaigns/{cid}/content/{tid}/studio-assets/{asset_id}",dependencies=[Depends(auth)])
     def delete_asset(cid:str,tid:str,asset_id:str):
         db=connect()
