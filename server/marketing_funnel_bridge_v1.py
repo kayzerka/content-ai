@@ -51,6 +51,18 @@ def candidates(db,cid):
       JOIN crm_contacts c ON c.id=x.contact_id WHERE x.campaign_id=? ORDER BY x.created_at""",(cid,))]
 
 def register(router,auth,connect):
+    @router.get("/marketing/v1/campaigns/{cid}/funnel-mapping",dependencies=[Depends(auth)])
+    def list_mapping(cid:str):
+        db=connect()
+        try:
+            schema(db)
+            c=read(db,cid)
+            targets=[dict(r) for r in db.execute("SELECT id,product_id,channel FROM crm_marketing_campaign_drafts_v3 WHERE channel IN ('instagram','all')")]
+            if not c["draft"]["all_products"]:
+                targets=[t for t in targets if t["product_id"] in c["draft"]["product_ids"]]
+            return {"targets":targets,"mappings":[dict(r) for r in db.execute("SELECT * FROM marketing_funnel_mapping_v1 WHERE campaign_id=?",(cid,))],"candidates":candidates(db,cid)}
+        finally: db.close()
+
     @router.put("/marketing/v1/campaigns/{cid}/funnel-mapping",dependencies=[Depends(auth)])
     def mapping(cid:str,body:Mapping):
         db=connect()
