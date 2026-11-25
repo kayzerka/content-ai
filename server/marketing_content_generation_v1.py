@@ -65,3 +65,31 @@ def register(router,auth,connect):
                 db.execute("UPDATE marketing_campaign_v1 SET status='REVIEW_REQUIRED',revision=revision+1,updated_at=? WHERE id=?",(now(),cid))
                 return get(db,cid,tid)
         finally: db.close()
+
+
+    @router.post("/marketing/v1/campaigns/{cid}/content/generate-batch",dependencies=[Depends(auth)])
+    def generate_batch(cid:str,limit:int=5):
+        if not 1<=limit<=10:
+            raise HTTPException(422,"batch_limit_outside_range")
+        db=connect()
+        try:
+            schema(db)
+            c=read(db,cid)
+            if c["product_stale"] or c["status"] not in ("PLAN_READY","REVIEW_REQUIRED"):
+                raise HTTPException(409,"campaign_not_ready_for_generation")
+            ids=[r[0] for r in db.execute("SELECT id FROM marketing_content_v1 WHERE campaign_id=? AND revision=0 ORDER BY item_index LIMIT ?",(cid,limit))]
+        finally: db.close()
+        results=[]
+        for tid in ids:
+            try:
+                item=generate(cid,tid,Generate(revision=0))
+                results.append({"id":tid,"status":"REVIEW_REQUIRED","revision":item["revision"]})
+            except HTTPException as exc:
+                results.append({"id":tid,"status":"FAILED","detail":exc.detail})
+                if exc.status_code==503:
+                    break
+        db=connect()
+        try:
+            remaining=db.execute("SELECT COUNT(*) FROM marketing_content_v1 WHERE campaign_id=? AND revision=0",(cid,)).fetchone()[0]
+            return {"results":results,"remaining":remaining,"campaign":read(db,cid),"outbound":False}
+        finally: db.close()
