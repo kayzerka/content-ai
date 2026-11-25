@@ -53,6 +53,7 @@ function fill(c) {
   el("mp-date").value=d?.start_date||new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Berlin",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
   el("mp-days").value=d?.days||7;
   el("mp-task").value=d?.task||"";
+  restoreTasks();
   el("mp-all").checked=!!d?.all_products;
   Array.from(el("mp-products").options).forEach(o=>o.selected=!!d?.product_ids.includes(o.value));
   root.querySelectorAll("[name=mp-platform]").forEach(o=>o.checked=d?d.platforms.includes(o.value):o.value==="instagram");
@@ -61,7 +62,7 @@ function fill(c) {
 }
 function draft() {
   return {title:el("mp-title").value.trim(),audience:el("mp-audience").value.trim(),goal:collectGoals(),
-    start_date:el("mp-date").value,days:Number(el("mp-days").value),timezone:"Europe/Berlin",task:el("mp-task").value,
+    start_date:el("mp-date").value,days:Number(el("mp-days").value),timezone:"Europe/Berlin",task:collectTasks(),
     all_products:el("mp-all").checked,product_ids:el("mp-all").checked?[]:Array.from(el("mp-products").selectedOptions,o=>o.value),
     platforms:Array.from(root.querySelectorAll("[name=mp-platform]:checked"),o=>o.value)};
 }
@@ -262,7 +263,47 @@ function restoreGoals(){
  field.value=lines.filter(line=>!checks.some(c=>c.value===line)).join("\n");
 }
 restoreGoals();
-formHint("mp-task","Формати, стиль, ключове слово, обмеження…","Необов’язково: додаткові вимоги до контенту, CTA, прогріву та стилю.");
+const taskBox=node("div","");
+taskBox.id="mp-task-options";
+taskBox.style.cssText="position:relative;width:100%;max-width:760px;margin:8px 0";
+const taskToggle=node("button","Оберіть додаткові завдання");taskToggle.type="button";
+taskToggle.style.cssText="display:flex;width:100%;justify-content:space-between;text-align:left;padding:9px;border:1px solid #aab2bf;border-radius:6px;background:white;color:#17202c";
+taskToggle.setAttribute("aria-expanded","false");
+const taskMenu=node("div","");
+taskMenu.style.cssText="position:absolute;top:100%;left:0;right:0;z-index:30;background:white;color:#17202c;border:1px solid #aab2bf;border-radius:6px;box-shadow:0 6px 18px #0002;max-height:260px;overflow:auto;padding:6px";
+taskMenu.hidden=true;
+function closeTaskMenu(){taskMenu.hidden=true;taskToggle.setAttribute("aria-expanded","false");}
+function refreshTaskToggle(){
+ const values=Array.from(taskMenu.querySelectorAll("input:checked"),c=>c.value);
+ taskToggle.textContent=(values.length?values.join(", "):"Оберіть додаткові завдання")+" ▾";
+}
+taskToggle.onclick=()=>{taskMenu.hidden=!taskMenu.hidden;taskToggle.setAttribute("aria-expanded",String(!taskMenu.hidden));};
+document.addEventListener("click",e=>{if(!taskBox.contains(e.target))closeTaskMenu();});
+taskBox.addEventListener("keydown",e=>{if(e.key==="Escape"){closeTaskMenu();taskToggle.focus();}});
+for(const value of ["Акцент на проблемах клієнта","Опрацювання заперечень","Демонстрація експертності","Освітній контент","Історії та відгуки клієнтів (лише реальні)","Емоційне залучення","М’які продажі","Прямі продажі","Інтригуючі заголовки","Стимулювання коментарів та звернень у Direct"]){
+ const label=node("label","");label.style.cssText="display:flex!important;align-items:center;justify-content:flex-start!important;gap:9px;width:100%;padding:6px;box-sizing:border-box;cursor:pointer";
+ const check=node("input","");check.type="checkbox";check.value=value;check.name="mp-task-preset";
+ check.style.cssText="width:16px!important;min-width:16px!important;max-width:16px!important;flex:0 0 16px!important;margin:0!important";
+ check.addEventListener("change",()=>{refreshTaskToggle();queueAutosave();});label.append(check,node("span",value));taskMenu.append(label);
+}
+taskBox.append(taskToggle,taskMenu);
+el("mp-task").before(taskBox);formNodes.push(taskBox);
+formHint("mp-task","Специфічне завдання для AI (необов’язково)","Оберіть потрібні завдання галочками або залиште порожнім.");
+function collectTasks(){
+ const selected=Array.from(root.querySelectorAll("[name=mp-task-preset]:checked"),n=>n.value);
+ const custom=el("mp-task").value.trim();
+ return [...selected,...(custom?[custom]:[])].join("\n");
+}
+function restoreTasks(){
+ const field=el("mp-task"),checks=Array.from(root.querySelectorAll("[name=mp-task-preset]"));
+ if(!checks.length)return;
+ const lines=field.value.split("\n");
+ checks.forEach(c=>c.checked=lines.includes(c.value));
+ refreshTaskToggle();
+ field.value=lines.filter(line=>!checks.some(c=>c.value===line)).join("\n");
+}
+restoreTasks();
+
 const selection=node("div","");
 selection.style.cssText="padding:10px;margin:8px 0;border:1px solid #aab2bf;border-radius:8px";
 el("mp-products").after(selection);formNodes.push(selection);
@@ -286,7 +327,7 @@ example.onclick=()=>{
  const names=chosen.map(p=>p.name).join(", ");
  const horary=chosen.length===1&&/хорар/i.test(names);
  const values={"mp-title":names+" — холодний старт","mp-audience":horary?"Холодна аудиторія Instagram, яка шукає ясності у питаннях стосунків, роботи, фінансів та життєвих рішень.":"Холодна аудиторія, яка ще не знайома зі спеціалістом і цікавиться продуктом: "+names+".","mp-goal":"Познайомити аудиторію з продуктом, сформувати довіру, отримати цільові звернення в Direct та продажі.","mp-task":"Побудувати послідовний прогрів через Reels, Stories та пости. Пояснити продукт, показати приклади, опрацювати заперечення. "+(horary?"CTA: напишіть ХОРАР у Direct. ":"")+"Без гарантій результату та агресивних продажів."};
- for(const [id,value] of Object.entries(values)){if(id==="mp-goal"? !collectGoals():!el(id).value.trim())el(id).value=value;}
+ for(const [id,value] of Object.entries(values)){if(id==="mp-goal"? !collectGoals():id==="mp-task"? !collectTasks():!el(id).value.trim())el(id).value=value;}
  syncAudience();queueAutosave();status("Приклад заповнено лише у порожніх полях. Перевірте та збережіть кампанію.");
 };
 el("mp-title").before(example);formNodes.push(example);
