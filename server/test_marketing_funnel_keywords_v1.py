@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from marketing_funnel_bridge_v1 import keyword_matches, schema, collect, Mapping, register
 from marketing_campaign_events_v1 import reconcile_unmatched, ingest_verified
 from marketing_meta_bridge_v1 import normalize
+from marketing_integration_status_v1 import status as integration_readiness
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -42,6 +43,30 @@ class KeywordMatchingTest(unittest.TestCase):
         self.assertEqual(found[0]["comment_text"],"ХОРАР")
         self.assertEqual(found[0]["actor_id"],"123")
 
+
+class IntegrationReadinessTest(unittest.TestCase):
+    def test_fails_closed_and_never_exposes_tokens(self):
+        clear = {key:"" for key in (
+            "MARKETING_WORKER_ENABLED","MARKETING_PUBLICATION_LIVE_ENABLED",
+            "IG_USER_ID","IG_ACCESS_TOKEN","MARKETING_INSTAGRAM_ENABLED",
+            "MARKETING_MEDIA_PUBLIC_HOSTS","FB_PAGE_ID","FB_PAGE_ACCESS_TOKEN",
+            "FB_PAGE_TOKEN_V2","MARKETING_FACEBOOK_ENABLED",
+            "MARKETING_TELEGRAM_ENABLED","MARKETING_TELEGRAM_CHANNEL_ID",
+            "TELEGRAM_BOT_TOKEN","BOT_TOKEN","TG_BOT_TOKEN",
+            "META_APP_SECRET","MARKETING_META_ACCOUNT_IDS",
+            "MARKETING_META_BRIDGE_ENABLED","MARKETING_FUNNEL_AUTO_PREPARE_ENABLED",
+            "MARKETING_INSTAGRAM_INSIGHTS_ENABLED"
+        )}
+        with patch.dict(os.environ,clear):
+            output=integration_readiness()
+            self.assertTrue(output["no_external_side_effects"])
+            self.assertFalse(output["platforms"]["instagram"]["ready_to_attempt"])
+            self.assertFalse(output["instagram_events"]["automated_candidate_preparation_enabled"])
+        with patch.dict(os.environ,dict(clear,IG_ACCESS_TOKEN="TOKEN_SHOULD_NOT_LEAK",
+                                         META_APP_SECRET="SECRET_SHOULD_NOT_LEAK")):
+            raw=json.dumps(integration_readiness())
+            self.assertNotIn("TOKEN_SHOULD_NOT_LEAK",raw)
+            self.assertNotIn("SECRET_SHOULD_NOT_LEAK",raw)
 
 class FunnelRoutingTest(unittest.TestCase):
     def setUp(self):
