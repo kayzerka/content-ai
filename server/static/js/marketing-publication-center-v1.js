@@ -18,6 +18,20 @@ async function api(path, method="GET", body) {
   if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail || data));
   return data;
 }
+async function crmStageCandidate(candidate) {
+  const url="/api/crm/marketing-wizard/v3/drafts/"+encodeURIComponent(candidate.crm_campaign_id)+"/stage-funnel";
+  const options={method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({channel:"instagram",contact_ids:[candidate.contact_id],
+      expected_updated_at:candidate.expected_updated_at,confirm:true})};
+  let response=await fetch(url,options);
+  if(response.status===401){
+    const session=await fetch("/api/crm/local-session",{method:"POST",credentials:"same-origin",headers:{"X-CRM-Local-Session":"1"}});
+    if(session.ok)response=await fetch(url,options);
+  }
+  const result=await response.json();
+  if(!response.ok)throw new Error(typeof result.detail==="string"?result.detail:JSON.stringify(result.detail||result));
+  return result;
+}
 function status(s) { el("mp-status").textContent = s; }
 async function action(fn) {
   if (busy || autosaveRunning) return;
@@ -211,7 +225,20 @@ async function renderTab(){
  btn("Зберегти тригер",async()=>{if(!product.value||!target.value)throw Error("Оберіть продукт і воронку");await api(p+"/funnel-mapping","PUT",{product_id:product.value,crm_campaign_id:target.value,auto_prepare:auto.checked,keyword:keyword.value.trim()});await renderTab()}),
  btn("Зібрати кандидатів воронки",async()=>{await api(p+"/funnel-candidates","POST");await renderTab();status("Кандидатів оброблено; розсилки не запускалися.")}));
  panel.append(node("h4","Налаштовані тригери"));showRecords(config.mappings,["product_id","crm_campaign_id","keyword","auto_prepare"]);
- panel.append(node("h4","Кандидати на погодження"));showRecords(config.candidates,["contact_id","crm_campaign_id","created_at"]);
+ panel.append(node("h4","Кандидати на погодження"));
+ showRecords(config.candidates,["contact_id","crm_campaign_id","created_at"]);
+ for(const candidate of config.candidates){
+   const line=node("div","");
+   line.style.cssText="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0";
+   line.append(node("span",candidate.contact_id+" · "+candidate.crm_campaign_id),
+     btn("Передати на погодження",async()=>{
+       if(current?.status!=="ACTIVE")throw Error("Спочатку активуйте маркетингову кампанію");
+       if(!window.confirm("Передати один перевірений контакт воронки на окреме погодження оператора? Клієнту зараз нічого не надсилатиметься."))return;
+       await crmStageCandidate(candidate);
+       status("Запит на погодження створено у штатному CRM. Клієнту нічого не надіслано.");
+     }));
+   panel.append(line);
+ }
  }
  else {const a=await api(p+"/analytics");panel.append(node("p","Підтверджені публікації: "+a.confirmed_publications));const o=await api(p+"/optimization");showRecords(o.groups,["platform","dimension","value","comparable_samples","interaction_rate","evidence"]);const ex=await api(p+"/experiments");panel.append(node("p","Експерименти: "+ex.length))}
 }
