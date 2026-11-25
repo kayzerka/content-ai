@@ -296,6 +296,18 @@ async def _horary_startup():
 async def _horary_shutdown():
     await stop_horary(app)
 
+@app.on_event("startup")
+def _marketing_runtime_startup_v1():
+    from marketing_runtime_v1 import start
+    start(app, db_connect)
+
+
+@app.on_event("shutdown")
+def _marketing_runtime_shutdown_v1():
+    from marketing_runtime_v1 import shutdown
+    shutdown(app)
+
+
 MODEL_PATH = "/Volumes/B/Regresolog/content_ai/models/model.gguf"
 DB_PATH = os.getenv("CONTENT_AI_DB_PATH", os.path.join(os.getcwd(), "data", "content.db"))
 
