@@ -175,8 +175,8 @@ async function renderTab(){
      ["Meta: обробка коментарів",readiness.instagram_events.marketing_bridge_enabled],
      ["Instagram: статистика",readiness.instagram_events.insights_collection_enabled],
      ["CRM: автопідготовка кандидатів",readiness.instagram_events.automated_candidate_preparation_enabled],
-     ["AI Studio: генератор JPEG-карток",readiness.creative_studio.native_jpeg_cards_implemented],
-     ["AI Studio: публічний HTTPS-доступ",readiness.creative_studio.public_media_enabled&&readiness.creative_studio.public_base_configured],
+     ["AI Studio: встановлено Pillow",readiness.creative_studio.pillow_available],
+     ["AI Studio: HTTPS-конфігурація коректна",readiness.creative_studio.public_media_config_valid],
    ];
    showRecords(simple.map(([component,flag])=>({component,status:flag?"Налаштовано / увімкнено":"Не налаштовано / вимкнено"})),["component","status"]);
    panel.append(node("h4","Обмеження"));
