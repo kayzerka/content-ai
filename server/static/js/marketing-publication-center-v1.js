@@ -46,7 +46,8 @@ function startGenerationProgress(button){
  return ()=>{clearInterval(timer);button.removeAttribute("aria-busy");button.replaceChildren(...original);activeProgressButton=null;};
 }
 async function action(fn,progressButton=null) {
-  if (busy || autosaveRunning) return;
+  if (busy || autosaveRunning) {status("Триває попередня операція. Дочекайтеся завершення.");return;}
+  if(current&&current.status!=="DRAFT"){clearTimeout(autosaveTimer);autosavePending=false;}
   if(autosavePending){await flushAutosave();if(autosavePending){try{validateDraft(draft());}catch(e){status(e.message);}return;}}
   if(busy||autosaveRunning)return;
   busy=true; const stopProgress=progressButton?startGenerationProgress(progressButton):null; root.querySelectorAll("button:not([data-mp-navigation])").forEach(b=>b.disabled=true);
@@ -521,12 +522,13 @@ async function renderTab(){syncCampaignActions();
    history.onchange=displayVersion;displayVersion();
  }
  }else if(tab===3||tab===4){
- if(tab===3)panel.append(btn("Створити завдання з плану",async()=>{await api(p+"/content","POST",{revision:current.revision});await renderTab()}),btn("Згенерувати наступні 5 матеріалів",async()=>{const r=await api(p+"/content/generate-batch","POST");await refreshCurrent();await renderTab();status("Залишилось: "+r.remaining+"; помилок: "+r.results.filter(x=>x.status==="FAILED").length)}));
+ if(tab===3)panel.append(btn("Створити завдання з плану",async()=>{await api(p+"/content","POST",{revision:current.revision});await refreshCurrent();await renderTab();const created=await api(p+"/content");if(!created.length)throw Error("Сервер не повернув жодного завдання після створення.");status("Завдань у AI Studio: "+created.length)}),btn("Згенерувати наступні 5 матеріалів",async()=>{const r=await api(p+"/content/generate-batch","POST");await refreshCurrent();await renderTab();status("Залишилось: "+r.remaining+"; помилок: "+r.results.filter(x=>x.status==="FAILED").length)}));
  const tasks=await api(p+"/content");
+ if(tab===3)panel.append(node("p",tasks.length?"Завдань у кампанії: "+tasks.length:"Завдань ще немає. Натисніть «Створити завдання з плану»."));
  const visibleTasks=tab===3?tasks.slice(0,studioLimit):tasks;
  for(const t of visibleTasks){
  const box=node("section","");box.style.cssText="padding:12px;border-bottom:1px solid #ddd";
- box.append(node("h4",t.brief.date+" · "+t.brief.topic),node("p",t.status+" · "+t.brief.platform+" · версія "+t.revision));
+ box.append(node("h4",t.brief.date+" · "+t.brief.topic),node("p",t.status+" · "+t.brief.platform+" · "+t.brief.format+" · версія "+t.revision));
  const input=node("textarea","");input.rows=5;input.style.width="100%";input.value=t.text||"";box.append(input);
  const endpoint=p+"/content/"+t.id;
  box.append(btn("AI-генерація тексту",async()=>{await api(endpoint+"/generate","POST",{revision:t.revision});await refreshCurrent();await renderTab()}),btn("Зберегти версію",async()=>{await api(endpoint,"PUT",{revision:t.revision+1,text:input.value});await refreshCurrent();await renderTab()}),btn("Погодити",async()=>{if(input.value!==(t.text||""))throw Error("Спочатку збережіть зміни");await api(endpoint+"/approve","POST",{revision:t.revision});await refreshCurrent();await renderTab()}));
