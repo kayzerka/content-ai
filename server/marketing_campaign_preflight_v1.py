@@ -60,11 +60,15 @@ def inspect(db, cid):
                 block("VERIFIED_IMAGE_SELECTION_REQUIRED")
                 continue
             url = urlsplit(valid[0]["url"])
+            try:
+                url_port = url.port
+            except ValueError:
+                url_port = -1
             hosts = {v.strip().casefold() for v in
                      os.getenv("MARKETING_MEDIA_PUBLIC_HOSTS", "").split(",") if v.strip()}
             if (url.scheme != "https" or not url.hostname or
                 url.hostname.casefold() not in hosts or url.username or url.password or
-                url.port not in (None, 443)):
+                url_port not in (None, 443)):
                 block("VERIFIED_IMAGE_PUBLIC_HOST_NOT_ALLOWED")
             from marketing_studio_cards_v1 import public_base, load_file
             local = db.execute("SELECT 1 FROM marketing_studio_card_v1 WHERE asset_id=?",
