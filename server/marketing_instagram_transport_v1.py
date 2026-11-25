@@ -22,7 +22,7 @@ def transport(resolve_verified_asset):
             raise ValueError("instagram_disabled")
         account,token,hosts=cfg
         asset=resolve_verified_asset(job["content_id"],job["content_revision"])
-        if not asset or asset.get("kind")!="image" or asset.get("verified") is not True or asset.get("content_id")!=job["content_id"] or asset.get("revision")!=job["content_revision"]:
+        if not asset or asset.get("kind") not in ("image","video") or asset.get("verified") is not True or asset.get("content_id")!=job["content_id"] or asset.get("revision")!=job["content_revision"]:
             raise ValueError("verified_image_required")
         url=asset["url"]
         parsed=urlsplit(url)
@@ -38,7 +38,20 @@ def transport(resolve_verified_asset):
             if not r.ok or "error" in data:
                 raise ValueError("instagram_graph_error")
             return data
-        container=request("POST",account+"/media",data={"image_url":url,"caption":caption}).get("id")
+        fmt=str(item.get("brief",{}).get("format","image_post")).strip().casefold()
+        if fmt in ("reel","reels"):
+            if asset["kind"]!="video":
+                raise ValueError("verified_video_required")
+            payload={"media_type":"REELS","video_url":url,"caption":caption}
+        elif fmt in ("story","stories"):
+            payload={"media_type":"STORIES",("image_url" if asset["kind"]=="image" else "video_url"):url}
+        elif fmt in ("image","image_post","photo","фото","зображення","фотопост","пост","post"):
+            if asset["kind"]!="image":
+                raise ValueError("verified_image_required")
+            payload={"image_url":url,"caption":caption}
+        else:
+            raise ValueError("unsupported_instagram_format")
+        container=request("POST",account+"/media",data=payload).get("id")
         if not isinstance(container,str) or not container.isdigit():
             raise ValueError("container_id_missing")
         for _ in range(20):
