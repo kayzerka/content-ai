@@ -175,12 +175,22 @@ def load_file(db, asset_id, cid=None, tid=None):
     return path
 
 
+def editable_media(campaign, task):
+    """Permit completing a scheduled but not yet active creative safely."""
+    status = campaign["status"]
+    if status == "REVIEW_REQUIRED":
+        return task["status"] == "REVIEW_REQUIRED"
+    if status in ("READY", "SCHEDULED"):
+        return task["status"] == "APPROVED"
+    return False
+
+
 def create_card(db, cid, tid, body):
     schema(db)
     campaign = read(db, cid)
     task = get(db, cid, tid)
-    if (campaign["product_stale"] or campaign["status"] != "REVIEW_REQUIRED" or
-        task["status"] != "REVIEW_REQUIRED" or task["revision"] != body.revision):
+    if (campaign["product_stale"] or not editable_media(campaign,task) or
+        task["revision"] != body.revision):
         raise HTTPException(409, "card_requires_current_reviewed_draft")
     product_id = task["brief"]["product_id"]
     row = db.execute("SELECT name FROM crm_products WHERE id=? AND active=1", (product_id,)).fetchone()
@@ -213,9 +223,10 @@ def create_card(db, cid, tid, body):
         with db:
             db.execute("BEGIN IMMEDIATE")
             fresh, actual = read(db, cid), get(db, cid, tid)
-            if (fresh["product_stale"] or fresh["status"] != "REVIEW_REQUIRED" or
-                actual["status"] != "REVIEW_REQUIRED" or
+            if (fresh["product_stale"] or not editable_media(fresh,actual) or
                 actual["revision"] != body.revision or
+                actual["status"] != task["status"] or
+                fresh["status"] != campaign["status"] or
                 fresh["product_digest"] != campaign["product_digest"]):
                 raise HTTPException(409, "card_draft_changed_during_render")
             db.execute("INSERT INTO marketing_studio_card_v1 VALUES(?,?,?,?,?,?,?)",
@@ -272,7 +283,7 @@ def select_card(db, cid, tid, asset_id):
     with db:
         db.execute("BEGIN IMMEDIATE")
         c, t = read(db,cid), get(db,cid,tid)
-        if c["product_stale"] or c["status"]!="REVIEW_REQUIRED" or t["status"]!="REVIEW_REQUIRED":
+        if c["product_stale"] or not editable_media(c,t):
             raise HTTPException(409,"card_selection_requires_current_review")
         r=db.execute("""SELECT s.asset_id,v.url FROM marketing_studio_card_v1 s
             JOIN marketing_verified_asset_v1 v ON v.asset_id=s.asset_id
