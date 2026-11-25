@@ -5,14 +5,16 @@ from urllib.parse import urlsplit
 from fastapi import Depends
 from marketing_campaign_core_v1 import read
 from marketing_campaign_content_v1 import get
-from marketing_verified_assets_v1 import schema as verified_schema
+from marketing_studio_cards_v1 import schema as studio_schema
+from marketing_campaign_schedule_v1 import schema as schedule_schema
 
 TEXT_FORMATS = {"text", "post", "текст", "пост", "текстовий пост"}
 IMAGE_FORMATS = {"image", "image_post", "photo", "фото", "зображення", "фотопост", "пост", "post"}
 
 
 def inspect(db, cid):
-    verified_schema(db)
+    schedule_schema(db)
+    studio_schema(db)
     campaign = read(db, cid)
     slots = db.execute("""SELECT * FROM marketing_publication_v1
         WHERE campaign_id=? AND status='SCHEDULED' ORDER BY scheduled_utc,id""",
