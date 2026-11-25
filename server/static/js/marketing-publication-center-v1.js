@@ -202,8 +202,13 @@ async function renderTab(){
  box.append(btn("AI-генерація тексту",async()=>{await api(endpoint+"/generate","POST",{revision:t.revision});await refreshCurrent();await renderTab()}),btn("Зберегти версію",async()=>{await api(endpoint,"PUT",{revision:t.revision+1,text:input.value});await refreshCurrent();await renderTab()}),btn("Погодити",async()=>{if(input.value!==(t.text||""))throw Error("Спочатку збережіть зміни");await api(endpoint+"/approve","POST",{revision:t.revision});await refreshCurrent();await renderTab()}));
  if(tab===3){
    const studio=node("div","");studio.style.cssText="margin:12px 0;padding:12px;border:1px solid #b3b7c7;border-radius:8px";
-   studio.append(node("h4","Візуальна студія · авторська JPEG-картка"));
-   studio.append(node("p","Шаблонна графіка з контент-плану, не AI-фотографія. Постинг не запускається."));
+   const fmt=String(t.brief.format||"").trim().toLowerCase();
+   const reel=["reel","reels","рілс"].includes(fmt);
+   const story=["story","stories","сторіс"].includes(fmt);
+   const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
+   const supported=t.brief.platform==="instagram"&&(reel||story||image);
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")));
+   studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
    const palette=node("select","");
@@ -213,26 +218,38 @@ async function renderTab(){
      (t.status==="REVIEW_REQUIRED"&&current.status==="REVIEW_REQUIRED")||
      (t.status==="APPROVED"&&["REVIEW_REQUIRED","READY","SCHEDULED"].includes(current.status))
    );
-   if(mediaEditable){
-     studio.append(btn("Згенерувати JPEG-картку",async()=>{
-       await api(endpoint+"/render-card","POST",{revision:t.revision,
-         palette:palette.value,headline:headline.value,subtitle:subtitle.value});
-       await renderTab();status("Зображення створено локально. Публікацію не запускали.");
-     }));
-   }else{
-     studio.append(node("p","Зображення можна створити після збереження тексту, до активації кампанії."));
-   }
+   const duration=node("input","");
+   duration.type="number";duration.min="3";duration.max="60";duration.step="1";duration.value="8";
+   if(reel||story)studio.append(node("p","Тривалість MP4, секунд"),duration);
+   const renderMedia=async(kind)=>{
+     const seconds=Number(duration.value);
+     if(kind==="video"&&(!Number.isInteger(seconds)||seconds<3||seconds>60))throw Error("Тривалість: 3–60 секунд");
+     await api(endpoint+"/render-card","POST",{revision:t.revision,palette:palette.value,
+       headline:headline.value,subtitle:subtitle.value,kind,duration:kind==="video"?seconds:8});
+     await renderTab();status("Медіафайл створено локально. Постинг не запускався.");
+   };
+   if(mediaEditable&&supported){
+     if(image||story)studio.append(btn("Створити JPEG",()=>renderMedia("image")));
+     if(reel||story)studio.append(btn("Створити MP4",()=>renderMedia("video")));
+   }else studio.append(node("p",supported?"Медіа доступні після збереження тексту, до активації.":"Формат локального рендерингу не підтримується."));
    const assets=await api(endpoint+"/studio-assets");
    if(assets.length)studio.append(node("h4","Варіанти для перегляду"));
    for(const asset of assets){
      const holder=node("div","");holder.style.cssText="display:inline-flex;flex-direction:column;gap:6px;padding:8px;margin:6px;border:1px solid #ddd;border-radius:8px;vertical-align:top;max-width:240px";
-     const img=node("img","");img.src=asset.preview_url;img.alt="Візуальна картка "+asset.palette;
-     img.style.cssText="max-width:210px;aspect-ratio:4/5;object-fit:cover;border-radius:6px";
-     holder.append(img,node("p",asset.status+(asset.selected?" · обрано":"")+(asset.revision!==t.revision?" · попередня версія":"")));
-     if(asset.status==="VERIFIED_PUBLIC"&&!asset.selected&&asset.revision===t.revision&&mediaEditable)
-       holder.append(btn("Обрати для поста",async()=>{
+     const video=asset.kind==="video";
+     const media=node(video?"video":"img","");
+     media.style.cssText="width:100%;max-width:210px;object-fit:contain;border-radius:6px";
+     if(video){media.controls=true;media.preload="metadata";media.playsInline=true;}
+     else{media.alt="Візуальна картка "+asset.palette;media.loading="lazy";}
+     const error=node("p","");
+     media.addEventListener("error",()=>{error.textContent="Не вдалося завантажити медіа.";});
+     media.src=asset.preview_url;
+     holder.append(media,error,node("p",(video?"MP4":"JPEG")+" · "+asset.status+(asset.selected?" · обрано":"")+(asset.revision!==t.revision?" · попередня версія":"")));
+     const compatible=supported&&(story||(reel?video:!video));
+     if(asset.status==="VERIFIED_PUBLIC"&&!asset.selected&&asset.revision===t.revision&&mediaEditable&&compatible)
+       holder.append(btn("Обрати для публікації",async()=>{
          await api(endpoint+"/studio-assets/"+asset.asset_id+"/select","POST");
-         await renderTab();status("Верифіковану картку обрано, автоматичний постинг не запускався.");
+         await renderTab();status("Верифікований медіафайл обрано. Постинг не запускався.");
        }));
      studio.append(holder);
    }
