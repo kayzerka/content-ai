@@ -40,6 +40,12 @@ def claim(db, supported_platforms):
             p=dict(row)
             if p["platform"] not in supported_platforms or read(db,p["campaign_id"])["product_stale"]:
                 continue
+            # Check media and content readiness again at claim time. Changes
+            # after activation must never turn an approved slot into a send.
+            from marketing_campaign_preflight_v1 import inspect
+            preflight=inspect(db,p["campaign_id"])
+            if not preflight["content_ready"]:
+                continue
             token=uuid4().hex
             lease=(datetime.now(timezone.utc)+timedelta(minutes=10)).isoformat()
             db.execute("INSERT INTO marketing_publication_attempt_v1(publication_id,token,claimed_at,lease_until) VALUES(?,?,?,?)",
