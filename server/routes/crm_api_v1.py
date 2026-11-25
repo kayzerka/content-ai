@@ -1032,6 +1032,8 @@ from marketing_campaign_schedule_v1 import register as _register_marketing_campa
 _register_marketing_campaign_schedule_v1(router, admin_auth, db_connect)
 from marketing_campaign_lifecycle_v1 import register as _register_marketing_campaign_lifecycle_v1
 _register_marketing_campaign_lifecycle_v1(router, admin_auth, db_connect)
+from marketing_campaign_analytics_v1 import register as _register_marketing_campaign_analytics_v1
+_register_marketing_campaign_analytics_v1(router, admin_auth, db_connect)
 
 # CRM_CAMPAIGN_FUNNEL_INTEGRATION_V1
 from crm_campaign_funnel_integration_v1 import register as _register_campaign_funnel_v1
