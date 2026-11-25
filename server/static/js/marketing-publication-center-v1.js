@@ -33,12 +33,25 @@ async function crmStageCandidate(candidate) {
   return result;
 }
 function status(s) { el("mp-status").textContent = s; }
-async function action(fn) {
+let activeProgressButton=null;
+function startGenerationProgress(button){
+ const original=Array.from(button.childNodes), started=Date.now();
+ const spinner=node("span","");spinner.setAttribute("aria-hidden","true");
+ spinner.style.cssText="display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;vertical-align:middle;margin-right:8px;animation:mp-generation-spin .8s linear infinite";
+ const css=node("style","@keyframes mp-generation-spin{to{transform:rotate(360deg)}} @media(prefers-reduced-motion:reduce){[aria-busy=true] span{animation:none!important}}");
+ const progress=node("span","");
+ const tick=()=>{progress.textContent="AI працює… "+Math.floor((Date.now()-started)/1000)+" с";};
+ activeProgressButton=button;button.disabled=true;button.setAttribute("aria-busy","true");button.replaceChildren(spinner,progress,css);tick();
+ const timer=setInterval(tick,1000);
+ return ()=>{clearInterval(timer);button.removeAttribute("aria-busy");button.replaceChildren(...original);activeProgressButton=null;};
+}
+async function action(fn,progressButton=null) {
   if (busy || autosaveRunning) return;
   if(autosavePending){await flushAutosave();if(autosavePending){try{validateDraft(draft());}catch(e){status(e.message);}return;}}
-  busy=true; root.querySelectorAll("button:not([data-mp-navigation])").forEach(b=>b.disabled=true);
+  if(busy||autosaveRunning)return;
+  busy=true; const stopProgress=progressButton?startGenerationProgress(progressButton):null; root.querySelectorAll("button:not([data-mp-navigation])").forEach(b=>b.disabled=true);
   try { await fn(); } catch(e) { status("Помилка: "+e.message); }
-  finally { busy=false; root.querySelectorAll("button:not([data-mp-navigation])").forEach(b=>b.disabled=false); syncCampaignActions(); }
+  finally { if(stopProgress)stopProgress(); busy=false; root.querySelectorAll("button:not([data-mp-navigation])").forEach(b=>b.disabled=false); syncCampaignActions(); }
 }
 function options() {
   const select=el("mp-products"); select.replaceChildren();
@@ -47,8 +60,8 @@ function options() {
 function syncCampaignActions(){
  const state=current?.status;
  el("mp-save").disabled=busy||!!current&&state!=="DRAFT";
- el("mp-strategy").textContent=state&&state!=="DRAFT"?"Переглянути / перегенерувати стратегію":"Створити AI-стратегію";
- el("mp-plan").textContent=state==="PLAN_READY"||state&& !["DRAFT","STRATEGY_READY"].includes(state)?"Переглянути контент-план":"Створити контент-план";
+ if(activeProgressButton!==el("mp-strategy"))el("mp-strategy").textContent=state&&state!=="DRAFT"?"Переглянути / перегенерувати стратегію":"Створити AI-стратегію";
+ if(activeProgressButton!==el("mp-plan"))el("mp-plan").textContent=state==="PLAN_READY"||state&& !["DRAFT","STRATEGY_READY"].includes(state)?"Переглянути контент-план":"Створити контент-план";
 }
 function fill(c) {
   current=c; syncCampaignActions(); const d=c?.draft;
@@ -144,7 +157,7 @@ for(const kind of ["strategy","plan"])el("mp-"+kind).onclick=()=>action(async()=
   }
   status("AI працює…");const result=await api("/campaigns/"+current.id+"/"+kind,"POST",{revision:current.revision});
   fill(result.campaign);await list();tab=kind==="strategy"?1:2;await renderTab();
-});
+},el("mp-"+kind));
 fill(null);
 
 let autosaveTimer=null, autosaveRunning=false, autosavePending=false;
@@ -369,7 +382,7 @@ el("mp-title").before(guide);formNodes.push(guide);
 const sections=["Кампанії","AI-стратегія","Контент-план","AI Studio","Бібліотека","Календар","Реакції та воронки","Аналітика","Інтеграції"];
 let tab=0, studioLimit=10;
 const pathFor=()=>{if(!current)throw Error("Оберіть кампанію");return "/campaigns/"+current.id};
-const btn=(label,fn)=>{const b=node("button",label);b.type="button";b.className="btn";b.onclick=()=>action(fn);return b};
+const btn=(label,fn)=>{const b=node("button",label);b.type="button";b.className="btn";const generation=/^(Перегенерувати|Згенерувати|AI-генерація|Створити (AI-стратегію|контент-план|завдання з плану|JPEG|MP4))/.test(label);b.onclick=()=>action(fn,generation?b:null);return b};
 const refreshCurrent=async()=>{await list();current=campaigns.find(c=>c.id===current?.id)||null;if(current)status(current.status+" · версія "+current.revision)};
 const showRecords=(records,fields)=>{const table=node("table","");const h=node("tr","");fields.forEach(k=>h.append(node("th",k)));table.append(h);for(const r of records){const tr=node("tr","");fields.forEach(k=>tr.append(node("td",String(r[k]??"—"))));table.append(tr)}panel.append(table)};
 async function renderTab(){syncCampaignActions();
@@ -411,21 +424,13 @@ async function renderTab(){syncCampaignActions();
    const clarification=node("textarea","");clarification.rows=3;clarification.placeholder="Що змінити у стратегії? (необов’язково)";
    panel.append(node("h4","Уточнення до стратегії"),clarification,node("p","Попередні версії збережуться. Якщо контент-план вже існує, він буде оновлений разом зі стратегією."));
    const regen=btn("Перегенерувати стратегію",async()=>{
-     const started=Date.now();
-     const spinner=node("span","");spinner.setAttribute("aria-hidden","true");
-     spinner.style.cssText="display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;vertical-align:middle;margin-right:8px;animation:mp-regen-spin .8s linear infinite";
-     const spinStyle=node("style","@keyframes mp-regen-spin{to{transform:rotate(360deg)}} @media(prefers-reduced-motion:reduce){#mp-regenerate-strategy span{animation:none!important}}");
-     const progress=node("span","");
-     const tick=()=>{progress.textContent="AI працює… "+Math.floor((Date.now()-started)/1000)+" с";};
-     regen.disabled=true;regen.setAttribute("aria-busy","true");regen.replaceChildren(spinner,progress);regen.append(spinStyle);tick();
-     const timer=setInterval(tick,1000);
      clarification.disabled=true;
      try{
        status("AI генерує та перевіряє стратегію…");
        const r=await api(p+"/strategy/regenerate","POST",{revision:current.revision,clarification:clarification.value.trim()});
        current=r.campaign;await refreshCurrent();await renderTab();status(r.plan?"Стратегію та контент-план оновлено.":"Стратегію оновлено.");
      }finally{
-       clearInterval(timer);regen.removeAttribute("aria-busy");regen.textContent="Перегенерувати стратегію";clarification.disabled=false;
+       clarification.disabled=false;
      }
    });regen.id="mp-regenerate-strategy";panel.append(regen);
  }else if(!latest&&((kind==="strategy"&&current.status==="DRAFT")||(kind==="plan"&&current.status==="STRATEGY_READY"))){
