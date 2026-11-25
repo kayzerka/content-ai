@@ -793,11 +793,6 @@ async function renderTab(){syncCampaignActions();
      picture.onerror=()=>{activePreview.textContent="Не вдалося завантажити фон.";};
      picture.src=source.preview_url;
      activePreview.append(node("p","Завантажене зображення · фон для текстових шарів. Рендеринг створить готовий файл."));
-   }else if(active){
-     const media=node(active.kind==="video"?"video":"img","");
-     media.src=active.preview_url;media.style.cssText="display:block;max-width:100%;max-height:400px;margin:8px auto";
-     if(active.kind==="video"){media.controls=true;media.playsInline=true;}
-     activePreview.append(node("strong","Готовий медіафайл"),media);
    }
    redraw();
    mediaList.replaceChildren(mediaStatus);
