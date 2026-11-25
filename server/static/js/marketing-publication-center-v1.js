@@ -38,14 +38,20 @@ async function action(fn) {
   if(autosavePending){await flushAutosave();if(autosavePending){try{validateDraft(draft());}catch(e){status(e.message);}return;}}
   busy=true; root.querySelectorAll("button:not([data-mp-navigation])").forEach(b=>b.disabled=true);
   try { await fn(); } catch(e) { status("Помилка: "+e.message); }
-  finally { busy=false; root.querySelectorAll("button:not([data-mp-navigation])").forEach(b=>b.disabled=false); }
+  finally { busy=false; root.querySelectorAll("button:not([data-mp-navigation])").forEach(b=>b.disabled=false); syncCampaignActions(); }
 }
 function options() {
   const select=el("mp-products"); select.replaceChildren();
   products.forEach(p=>{const o=node("option",p.name);o.value=p.id;select.append(o);});
 }
+function syncCampaignActions(){
+ const state=current?.status;
+ el("mp-save").disabled=busy||!!current&&state!=="DRAFT";
+ el("mp-strategy").textContent=state&&state!=="DRAFT"?"Переглянути / перегенерувати стратегію":"Створити AI-стратегію";
+ el("mp-plan").textContent=state==="PLAN_READY"||state&& !["DRAFT","STRATEGY_READY"].includes(state)?"Переглянути контент-план":"Створити контент-план";
+}
 function fill(c) {
-  current=c; const d=c?.draft;
+  current=c; syncCampaignActions(); const d=c?.draft;
   el("mp-title").value=d?.title||"";
   el("mp-audience").value=d?.audience||"";
   el("mp-goal").value=d?.goal||"";
@@ -123,14 +129,21 @@ root.innerHTML=`<h3>Маркетингові кампанії · AI</h3>
 <label>Додаткове завдання для AI</label><textarea id="mp-task" rows="3"></textarea>
 <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" id="mp-save">Зберегти кампанію</button><button class="btn" id="mp-strategy">Створити AI-стратегію</button><button class="btn" id="mp-plan">Створити контент-план</button></div>
 <p id="mp-status" role="status"></p><div id="mp-output" style="overflow-x:auto"></div>`;
-el("mp-refresh").onclick=()=>action(async()=>{products=await api("/products");options();await list();fill(current);await renderTab();});
+el("mp-refresh").onclick=()=>action(async()=>{products=await api("/products");options();await list();fill(campaigns.find(c=>c.id===current?.id)||null);await renderTab();});
 el("mp-new").onclick=()=>action(async()=>{fill(null);el("mp-list").value="";tab=0;await renderTab();});
 el("mp-list").onchange=()=>action(async()=>{fill(campaigns.find(c=>c.id===el("mp-list").value)||null);await renderTab();});
 el("mp-save").onclick=()=>action(save);
 for(const kind of ["strategy","plan"])el("mp-"+kind).onclick=()=>action(async()=>{
   if(!current)throw new Error("Спочатку збережіть кампанію");
+  await refreshCurrent();
+  if(!current)throw Error("Кампанію не знайдено.");
+  if(current.product_stale)throw Error("Дані продукту змінилися. Потрібно узгодити кампанію з актуальним каталогом.");
+  if(kind==="strategy"&&current.status!=="DRAFT" || kind==="plan"&&current.status!=="STRATEGY_READY"){
+    if(kind==="plan"&&current.status==="DRAFT")throw Error("Спочатку створіть AI-стратегію.");
+    tab=kind==="strategy"?1:2;await renderTab();return;
+  }
   status("AI працює…");const result=await api("/campaigns/"+current.id+"/"+kind,"POST",{revision:current.revision});
-  fill(result.campaign);await list();await artifacts();
+  fill(result.campaign);await list();tab=kind==="strategy"?1:2;await renderTab();
 });
 fill(null);
 
@@ -359,7 +372,7 @@ const pathFor=()=>{if(!current)throw Error("Оберіть кампанію");re
 const btn=(label,fn)=>{const b=node("button",label);b.type="button";b.className="btn";b.onclick=()=>action(fn);return b};
 const refreshCurrent=async()=>{await list();current=campaigns.find(c=>c.id===current?.id)||null;if(current)status(current.status+" · версія "+current.revision)};
 const showRecords=(records,fields)=>{const table=node("table","");const h=node("tr","");fields.forEach(k=>h.append(node("th",k)));table.append(h);for(const r of records){const tr=node("tr","");fields.forEach(k=>tr.append(node("td",String(r[k]??"—"))));table.append(tr)}panel.append(table)};
-async function renderTab(){
+async function renderTab(){syncCampaignActions();
  updateSelection();
  formNodes.forEach(n=>{n.hidden=tab!==0;if(tab!==0)n.style.setProperty("display","none","important");else n.style.removeProperty("display");});panel.hidden=tab===0;if(tab===0)panel.style.setProperty("display","none","important");else panel.style.setProperty("display","block","important");panel.replaceChildren();
  if(tab===0)syncAudience();
