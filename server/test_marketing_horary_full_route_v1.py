@@ -69,7 +69,11 @@ class HoraryCampaignFullRouteTest(unittest.TestCase):
             if kind=="strategy":
                 return {k:context.get("clarification") or "Початкова стратегія" for k in ("positioning","audience","goal","pillars","approach","metrics")}
             return {"items":[{"date":day,"platform":"instagram","product_id":"horary_five","format":"image_post","topic":context["strategy"]["approach"],"hook":"Питання","cta":"Direct"} for day in context["dates"]]}
-        with patch("marketing_campaign_planner_v1.generate",side_effect=ai), patch("marketing_campaign_planner_v1.audit_strategy",return_value=[]) as audit:
+        calls=[]
+        def tracked_ai(context,kind):
+            calls.append(kind)
+            return ai(context,kind)
+        with patch("marketing_campaign_planner_v1.generate",side_effect=tracked_ai), patch("marketing_campaign_planner_v1.audit_strategy",return_value=[]) as audit:
             c=self.request("POST",self.base+"/campaigns",json=self.draft)
             url=self.base+"/campaigns/"+c["id"]
             first=self.request("POST",url+"/strategy",json={"revision":c["revision"]})
@@ -79,12 +83,38 @@ class HoraryCampaignFullRouteTest(unittest.TestCase):
             self.assertEqual(updated["campaign"]["id"],c["id"])
             self.assertEqual(updated["campaign"]["status"],"PLAN_READY")
             self.assertEqual(updated["plan"][0]["topic"],"Почати з інтриги")
+            self.assertEqual(calls,["strategy","plan","strategy","plan"])
             self.assertEqual(audit.call_args.args[0]["clarification"],"Почати з інтриги")
             history=self.request("GET",url+"/artifacts")
             self.assertEqual(len(history),4)
             self.assertEqual(self.client.post(url+"/strategy/regenerate",json=body).status_code,409)
             self.request("POST",url+"/content",json={"revision":updated["campaign"]["revision"]})
             self.assertEqual(self.client.post(url+"/strategy/regenerate",json={"revision":updated["campaign"]["revision"]}).status_code,409)
+
+    def test_failed_regeneration_keeps_previous_strategy_and_plan(self):
+        def ai(context,kind):
+            if kind=="strategy":
+                return {k:"Підхід" for k in ("positioning","audience","goal","pillars","approach","metrics")}
+            return {"items":[{"date":day,"platform":"instagram","product_id":"horary_five",
+                              "format":"image_post","topic":"Збережений план","hook":"Запитання","cta":"Direct"}
+                             for day in context["dates"]]}
+        def audit(context,strategy):
+            if context.get("clarification"):
+                return [{"passed":False,"requirement":"Інтрига","reason":"Вимога не виконана"}]
+            return []
+        with patch("marketing_campaign_planner_v1.generate",side_effect=ai),patch("marketing_campaign_planner_v1.audit_strategy",side_effect=audit):
+            campaign=self.request("POST",self.base+"/campaigns",json=self.draft)
+            url=self.base+"/campaigns/"+campaign["id"]
+            initial=self.request("POST",url+"/strategy",json={"revision":campaign["revision"]})
+            planned=self.request("POST",url+"/plan",json={"revision":initial["campaign"]["revision"]})
+            old_revision=planned["campaign"]["revision"]
+            old_artifacts=self.request("GET",url+"/artifacts")
+            rejected=self.client.post(url+"/strategy/regenerate",json={"revision":old_revision,"clarification":"Інтрига"})
+            self.assertEqual(rejected.status_code,422,rejected.text)
+            persisted=self.request("GET",url+"/artifacts")
+            self.assertEqual(persisted,old_artifacts)
+            after=self.request("GET",self.base+"/campaigns")
+            self.assertEqual(next(c for c in after if c["id"]==campaign["id"])["revision"],old_revision)
 
     def test_full_seven_day_route_has_no_external_send(self):
         config={
