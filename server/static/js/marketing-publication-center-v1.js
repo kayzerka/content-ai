@@ -88,7 +88,7 @@ async function artifacts() {
 async function save() {
   const d=draft();
   current=current?await api("/campaigns/"+current.id,"PUT",{revision:current.revision,draft:d}):await api("/campaigns","POST",d);
-  fill(current);await list();
+  fill(current);await list();updateSelection();
 }
 root.innerHTML=`<h3>Маркетингові кампанії · AI</h3>
 <p>Продукти CRM → стратегія → контент-план. Публікації не запускаються автоматично.</p>
@@ -167,6 +167,46 @@ const refreshBar=el("mp-refresh").parentElement;
 campaignPicker.append(refreshBar,listLabel,el("mp-list"));
 root.insertBefore(campaignPicker,tabs.nextSibling);
 const formNodes=original.filter(n=>n!==refreshBar&&n!==listLabel&&n!==el("mp-list"));
+function formHint(id,placeholder,description){
+ const field=el(id);field.placeholder=placeholder;
+ const hint=node("p",description);hint.style.cssText="font-size:13px;color:#526174;margin:4px 0 12px";
+ field.after(hint);formNodes.push(hint);
+}
+formHint("mp-title","Наприклад: Хорар — холодний старт","Внутрішня назва кампанії, щоб знайти її у списку.");
+formHint("mp-audience","Холодна аудиторія Instagram, потреби та інтереси…","Кому продаємо: холодна чи тепла аудиторія, потреби, інтереси, рівень знайомства з продуктом.");
+formHint("mp-goal","Звернення в Direct, продажі, знайомство з продуктом…","Якого результату очікуємо від кампанії. AI використає цю мету у стратегії.");
+formHint("mp-task","Формати, стиль, ключове слово, обмеження…","Необов’язково: додаткові вимоги до контенту, CTA, прогріву та стилю.");
+const selection=node("div","");
+selection.style.cssText="padding:10px;margin:8px 0;border:1px solid #aab2bf;border-radius:8px";
+el("mp-products").after(selection);formNodes.push(selection);
+function updateSelection(){
+ selection.replaceChildren();
+ const chosen=el("mp-all").checked?products:products.filter(p=>Array.from(el("mp-products").selectedOptions).some(o=>o.value===String(p.id)));
+ selection.append(node("strong","Обрано продуктів: "+chosen.length));
+ for(const p of chosen){
+   const chip=node("span",p.name);chip.style.cssText="display:inline-block;background:#e7efff;color:#173b78;border:1px solid #a6bde9;border-radius:6px;padding:5px 9px;margin:5px";
+   selection.append(chip);
+ }
+ if(!chosen.length)selection.append(node("p","Оберіть продукт зі списку. Для кількох продуктів утримуйте Cmd (Mac) або Ctrl (Windows)."));
+ el("mp-products").disabled=el("mp-all").checked;
+}
+el("mp-products").addEventListener("change",updateSelection);
+el("mp-all").addEventListener("change",updateSelection);
+const example=node("button","Заповнити приклад холодної кампанії");example.type="button";example.className="btn";
+example.onclick=()=>{
+ const chosen=el("mp-all").checked?products:products.filter(p=>Array.from(el("mp-products").selectedOptions).some(o=>o.value===String(p.id)));
+ if(!chosen.length){status("Спочатку оберіть продукт.");return;}
+ const names=chosen.map(p=>p.name).join(", ");
+ const horary=chosen.length===1&&/хорар/i.test(names);
+ const values={"mp-title":names+" — холодний старт","mp-audience":horary?"Холодна аудиторія Instagram, яка шукає ясності у питаннях стосунків, роботи, фінансів та життєвих рішень.":"Холодна аудиторія, яка ще не знайома зі спеціалістом і цікавиться продуктом: "+names+".","mp-goal":"Познайомити аудиторію з продуктом, сформувати довіру, отримати цільові звернення в Direct та продажі.","mp-task":"Побудувати послідовний прогрів через Reels, Stories та пости. Пояснити продукт, показати приклади, опрацювати заперечення. "+(horary?"CTA: напишіть ХОРАР у Direct. ":"")+"Без гарантій результату та агресивних продажів."};
+ for(const [id,value] of Object.entries(values)){if(!el(id).value.trim())el(id).value=value;}
+ queueAutosave();status("Приклад заповнено лише у порожніх полях. Перевірте та збережіть кампанію.");
+};
+el("mp-title").before(example);formNodes.push(example);
+const guide=node("p","1. Оберіть продукт → 2. Заповніть аудиторію та мету → 3. Збережіть кампанію → 4. Створіть AI-стратегію → 5. Створіть контент-план → 6. AI Studio.");
+guide.style.cssText="padding:10px;background:#eef3fa;color:#173b78;border-radius:8px";
+el("mp-title").before(guide);formNodes.push(guide);
+
 
 const sections=["Кампанії","AI-стратегія","Контент-план","AI Studio","Бібліотека","Календар","Реакції та воронки","Аналітика","Інтеграції"];
 let tab=0, studioLimit=10;
@@ -175,6 +215,7 @@ const btn=(label,fn)=>{const b=node("button",label);b.type="button";b.className=
 const refreshCurrent=async()=>{await list();current=campaigns.find(c=>c.id===current?.id)||null;if(current)status(current.status+" · версія "+current.revision)};
 const showRecords=(records,fields)=>{const table=node("table","");const h=node("tr","");fields.forEach(k=>h.append(node("th",k)));table.append(h);for(const r of records){const tr=node("tr","");fields.forEach(k=>tr.append(node("td",String(r[k]??"—"))));table.append(tr)}panel.append(table)};
 async function renderTab(){
+ updateSelection();
  formNodes.forEach(n=>{n.hidden=tab!==0;if(tab!==0)n.style.setProperty("display","none","important");else n.style.removeProperty("display");});panel.hidden=tab===0;if(tab===0)panel.style.setProperty("display","none","important");else panel.style.setProperty("display","block","important");panel.replaceChildren();
  tabs.querySelectorAll("button").forEach((b,i)=>b.setAttribute("aria-pressed",String(i===tab)));
  if(!tab)return;
