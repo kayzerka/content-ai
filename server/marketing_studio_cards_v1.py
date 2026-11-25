@@ -37,7 +37,23 @@ class AudioTrack(BaseModel):
     fade_out: float = Field(default=0, ge=0, le=10)
 
 
+Animation = Literal["none","word","zoom","left","right","bottom","fade","typing"]
+
+class BrandKit(BaseModel):
+    background: str = Field(default="#2B1029", pattern=r"^#[0-9a-fA-F]{6}$")
+    accent: str = Field(default="#742544", pattern=r"^#[0-9a-fA-F]{6}$")
+    foreground: str = Field(default="#F5CFAB", pattern=r"^#[0-9a-fA-F]{6}$")
+    style: str = Field(default="", max_length=2000)
+
+def brand_kit(db):
+    db.execute("CREATE TABLE IF NOT EXISTS marketing_brand_kit_v1 (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)")
+    row=db.execute("SELECT payload FROM marketing_brand_kit_v1 WHERE id=1").fetchone()
+    return BrandKit.model_validate_json(row[0]) if row else None
+
 class CardInput(BaseModel):
+    headline_animation: Animation | None = None
+    subtitle_animation: Animation | None = None
+    cta_animation: Animation | None = None
     animation: Literal["none","word","zoom","left","right","bottom","fade","typing"] = "none"
     audio: list[AudioTrack] = Field(default_factory=list,max_length=2)
     revision: int = Field(ge=1)
@@ -115,10 +131,13 @@ def wrapped(draw, text, face, max_width, max_lines):
     return result
 
 
-def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animation='none', elapsed=60):
+def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animation='none', elapsed=60, brand=None, animations=None):
     """Original graphic generated deterministically from editorial source text."""
     from PIL import Image, ImageDraw
     bg, accent, fg = PALETTES[palette]
+    if brand:
+        from PIL import ImageColor
+        bg, accent, fg = (ImageColor.getrgb(v) for v in (brand.background,brand.accent,brand.foreground))
     im = Image.new("RGB", (1080, 1350), bg)
     draw = ImageDraw.Draw(im)
     draw.ellipse((690, -190, 1350, 470), outline=accent, width=14)
@@ -127,22 +146,23 @@ def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animati
     draw.rectangle((109, 176, 183, 188), fill=fg)
     ink = fg
     import math
-    def animated_text(x,y,line,face,offset=0):
+    def animated_text(x,y,line,face,offset=0,block="headline"):
+        animation_mode=(animations or {}).get(block) or animation
         p=max(0,min(1,(elapsed-offset)/1.2))
-        if animation=='none': p=1
-        if animation=='typing': line=line[:int(len(line)*p)]
-        if animation in ('word','zoom'):
+        if animation_mode=='none': p=1
+        if animation_mode=='typing': line=line[:int(len(line)*p)]
+        if animation_mode in ('word','zoom'):
             words=line.split(); count=min(len(words),int(p*len(words))+1) if p>0 else 0
             for j,word in enumerate(words[:count]):
                 size=face.size
-                if animation=='zoom' and j==count-1 and p<1: size=max(1,int(size*(0.5+0.5*((p*len(words))%1))))
+                if animation_mode=='zoom' and j==count-1 and p<1: size=max(1,int(size*(0.5+0.5*((p*len(words))%1))))
                 draw.text((x,y),word,font=font(size),fill=ink)
                 x+=draw.textlength(word+' ',font=face)
             return
-        if animation=='left': x-=int(1080*(1-p))
-        if animation=='right': x+=int(1080*(1-p))
-        if animation=='bottom': y+=int(1350*(1-p))
-        color=tuple(int(b+(c-b)*p) for b,c in zip(bg,ink)) if animation=='fade' else ink
+        if animation_mode=='left': x-=int(1080*(1-p))
+        if animation_mode=='right': x+=int(1080*(1-p))
+        if animation_mode=='bottom': y+=int(1350*(1-p))
+        color=tuple(int(b+(c-b)*p) for b,c in zip(bg,ink)) if animation_mode=='fade' else ink
         draw.text((x,y),line,font=face,fill=color)
     face_label, face_title, face_sub, face_cta = font(37), font(73), font(38), font(34)
     label = wrapped(draw, product, face_label, 805, 2)
@@ -163,12 +183,12 @@ def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animati
         if y + len(sub_lines) * 56 > 1142:
             raise ValueError("subtitle_too_tall")
         for line in sub_lines:
-            animated_text(112,y+27,line,face_sub,0.8)
+            animated_text(112,y+27,line,face_sub,0.8,"subtitle")
             y += 56
     if cta.strip():
         cta_lines = wrapped(draw, cta, face_cta, 836, 2)
         for i, line in enumerate(cta_lines):
-            animated_text(112,1164+i*41,line,face_cta,1.5)
+            animated_text(112,1164+i*41,line,face_cta,1.5,"cta")
     draw.rectangle((110, 1129, 184, 1134), fill=accent)
     if vertical:
         canvas = Image.new("RGB", (1080, 1920), bg)
@@ -248,6 +268,8 @@ def create_card(db, cid, tid, body):
     row = db.execute("SELECT name FROM crm_products WHERE id=? AND active=1", (product_id,)).fetchone()
     if not row:
         raise HTTPException(409, "product_missing_or_inactive")
+    brand=brand_kit(db)
+    animations={k:getattr(body,k+"_animation") for k in ("headline","subtitle","cta")}
     headline = body.headline.strip() or task["brief"]["hook"]
     subtitle = body.subtitle.strip() or task["brief"]["topic"]
     cta = task["brief"]["cta"]
@@ -257,7 +279,7 @@ def create_card(db, cid, tid, body):
         fmt = str(task["brief"].get("format", "")).strip().casefold()
         data = card_jpeg(
             row["name"], headline, subtitle, cta, body.palette,
-            vertical=fmt in {"story", "stories", "сторіс"}
+            vertical=fmt in {"story", "stories", "сторіс"}, brand=brand
         )
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -274,7 +296,7 @@ def create_card(db, cid, tid, body):
                 source = Path(directory) / "source.jpg"
                 output = Path(directory) / "video.mp4"
                 source.write_bytes(data)
-                if body.animation=="none" and not body.audio:
+                if body.animation=="none" and not body.audio and all(v in (None,"none") for v in animations.values()):
                     render_reel(source, output, body.duration)
                 else:
                     import base64
@@ -286,7 +308,7 @@ def create_card(db, cid, tid, body):
                         audio_path=Path(directory)/("audio"+str(i))
                         audio_path.write_bytes(raw)
                         tracks.append(dict(track.model_dump(exclude={"data"}),path=audio_path))
-                    render_animated(output,body.duration,lambda elapsed: card_jpeg(row["name"],headline,subtitle,cta,body.palette,vertical=True,animation=body.animation,elapsed=elapsed),tracks)
+                    render_animated(output,body.duration,lambda elapsed: card_jpeg(row["name"],headline,subtitle,cta,body.palette,vertical=True,animation=body.animation,elapsed=elapsed,brand=brand,animations=animations),tracks)
                 data = output.read_bytes()
         except Exception as exc:
             raise HTTPException(422, "video_render_failed") from exc
@@ -390,6 +412,26 @@ def select_card(db, cid, tid, asset_id):
 
 
 def register(router, auth, connect):
+    @router.get("/marketing/v1/brand-kit",dependencies=[Depends(auth)])
+    def get_brand():
+        db=connect()
+        try:
+            kit=brand_kit(db)
+            return {"configured":kit is not None,"kit":(kit or BrandKit()).model_dump()}
+        finally:
+            db.close()
+
+    @router.put("/marketing/v1/brand-kit",dependencies=[Depends(auth)])
+    def save_brand(body:BrandKit):
+        db=connect()
+        try:
+            with db:
+                brand_kit(db)
+                db.execute("INSERT INTO marketing_brand_kit_v1 VALUES(1,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",(body.model_dump_json(),))
+            return {"configured":True,"kit":body.model_dump()}
+        finally:
+            db.close()
+
     @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/render-card",
                  dependencies=[Depends(auth)])
     def render(cid: str, tid: str, body: CardInput):
