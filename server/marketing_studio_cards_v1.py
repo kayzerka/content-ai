@@ -140,11 +140,15 @@ def public_base():
         return None
     base = os.getenv("MARKETING_STUDIO_PUBLIC_BASE_URL", "").strip().rstrip("/")
     parsed = urlsplit(base)
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
     hosts = {v.strip().casefold() for v in
              os.getenv("MARKETING_MEDIA_PUBLIC_HOSTS", "").split(",") if v.strip()}
     if (parsed.scheme != "https" or not parsed.hostname or
         parsed.hostname.casefold() not in hosts or parsed.username or
-        parsed.password or parsed.port not in (None, 443) or
+        parsed.password or port not in (None, 443) or
         parsed.path not in ("", "/") or parsed.query or parsed.fragment):
         return None
     return base
