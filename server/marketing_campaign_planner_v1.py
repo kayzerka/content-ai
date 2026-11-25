@@ -13,7 +13,7 @@ class Regenerate(Revision):
     clarification: str = Field(default="", max_length=4000)
 
 def editorial_requirements(context):
-    task = str(context.get("draft", {}).get("task", "")).strip()
+    task = "\n".join([str(context.get("draft", {}).get("task", "")), str(context.get("clarification", ""))]).strip()
     rules = ["Виконуй усі вибрані редакційні завдання та конкретні побажання оператора як обов'язкові вимоги до результату, у межах фактів каталогу та безпеки. Не підмінюй їх типовим шаблоном."]
     if "інтригуючі заголовки" in task.casefold():
         rules.append("Початок кампанії: спочатку інтрига, відкриті питання, життєві ситуації та цікавість. Перші два дні (або перший день короткої кампанії) присвяти інтригуючим хукам і залученню, а не визначенням чи лекціям. Для Instagram використовуй Reels, Stories або пости. Пояснення методу та продукту перенеси на наступні дні, потім довіра і продаж. Для плану враховуй campaign_day_offset: початкові дні означають початок усієї кампанії, а не кожного семиденного пакета. Не використовуй неправдиві обіцянки або вигадані результати. У strategy.approach явно опиши цю послідовність; у plan кожен початковий hook має бути готовим інтригуючим заголовком або питанням, а не описом майбутнього заголовка.")
@@ -199,7 +199,7 @@ def register(router, auth, connect):
             plan_payload = []
             for offset in range(0,draft.days,7):
                 dates = [(draft.start_date+timedelta(days=i)).isoformat() for i in range(offset,min(offset+7,draft.days))]
-                plan_payload.extend(validate_plan(generate(dict(context,dates=dates,campaign_day_offset=offset, campaign_total_days=draft.days),kind),dates,{p["id"] for p in products},set(draft.platforms)))
+                plan_payload.extend(validate_plan(generate(dict(context,dates=dates,campaign_day_offset=offset, campaign_total_days=draft.days),"plan"),dates,{p["id"] for p in products},set(draft.platforms)))
         if kind=="plan":
             payload = plan_payload
         db = connect()
