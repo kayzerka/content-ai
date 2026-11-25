@@ -764,8 +764,29 @@ async function renderTab(){syncCampaignActions();
      });};
      studio.insertBefore(uploadButton,mediaList);studio.insertBefore(uploadInput,mediaList);
    }
+   const activePreview=node("div","");
+   activePreview.style.cssText="text-align:center;margin:12px auto";
+   const templateCanvas=studio.querySelector('canvas[width="540"]');
+   if(templateCanvas)templateCanvas.after(activePreview);else studio.prepend(activePreview);
    async function loadMediaAssets(){try{
-   const assets=await api(endpoint+"/studio-assets");
+   let assets=await api(endpoint+"/studio-assets");
+   const eligible=assets.filter(a=>a.revision===t.revision&&supported&&(story||(reel?a.kind==="video":a.kind==="image")));
+   let active=eligible.find(a=>a.selected)||eligible[0];
+   if(active&&!active.selected&&active.status==="VERIFIED_PUBLIC"&&mediaEditable){
+     await api(endpoint+"/studio-assets/"+active.asset_id+"/select","POST");
+     assets=await api(endpoint+"/studio-assets");
+     active=assets.find(a=>a.revision===t.revision&&a.selected)||active;
+   }
+   activePreview.replaceChildren();
+   if(templateCanvas)templateCanvas.hidden=!!active;
+   if(active){
+     const media=node(active.kind==="video"?"video":"img","");
+     media.src=active.preview_url;media.style.cssText="display:block;max-width:100%;max-height:600px;margin:8px auto;border-radius:6px";
+     if(active.kind==="video"){media.controls=true;media.playsInline=true;media.preload="metadata";}
+     else media.alt="Активний медіаматеріал";
+     activePreview.append(node("strong",active.palette==="uploaded"?"Активний файл · завантажений":"Активний файл · згенерований"),media,node("p",active.selected?"Обрано для публікації":"Локальне прев’ю · публічний доступ ще не підтверджено"));
+     if(templateCanvas){const toggle=node("button","Показати редактор шаблону");toggle.type="button";toggle.onclick=()=>{templateCanvas.hidden=!templateCanvas.hidden;toggle.textContent=templateCanvas.hidden?"Показати редактор шаблону":"Приховати редактор шаблону";};activePreview.append(toggle);}
+   }
    mediaList.replaceChildren(mediaStatus);
    mediaStatus.textContent=assets.length?"":"Медіаматеріалів ще немає.";
    if(assets.length)mediaList.append(node("h4","Варіанти для перегляду"));
@@ -789,7 +810,7 @@ async function renderTab(){syncCampaignActions();
      const remove=btn("🗑 Видалити",async()=>{
        if(!window.confirm("Видалити цей медіафайл? Текст публікації залишиться."))return;
        await api(endpoint+"/studio-assets/"+asset.asset_id,"DELETE");
-       holder.remove();status("Медіафайл видалено.");
+       await loadMediaAssets();status("Медіафайл видалено. Активне прев’ю оновлено.");
      });
      if(asset.selected||asset.status==="VERIFIED_PUBLIC"){remove.disabled=true;remove.title="Захищений медіафайл";}
      holder.append(remove);
