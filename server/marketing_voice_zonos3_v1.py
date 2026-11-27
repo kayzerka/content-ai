@@ -71,7 +71,7 @@ class Generate(BaseModel):
     remember_stress: bool = False
     use_saved_pronunciations: bool = True
     phrase_phonetics: bool = False
-    auto_ipa_uk: bool = True
+    auto_ipa_uk: bool = False
     phrase_stress_overrides: list[StressOverride] = Field(default_factory=list, max_length=3)
     layer: LayerSnapshot | None = None
     revision: int = Field(ge=0)
@@ -1167,9 +1167,9 @@ def register(router, auth, connect):
                 applied = replace_rule(rules, rule)
                 if body.remember_stress:
                     rules = applied
-            if body.phrase_phonetics:
-                # The full mixed IPA prompt caused language drift in actual
-                # auditions. Do not spend inference on this unvalidated path.
+            if body.phrase_phonetics or body.auto_ipa_uk:
+                # Both bulk phonemization paths worsened actual auditions.
+                # Preserve the dictionary preview, never run bulk IPA inference.
                 raise ValueError("phrase_ipa_synthesis_disabled")
             contextual=None
             stored=rules if body.use_saved_pronunciations or body.remember_stress else saved_rules(old,body.text)
@@ -1178,18 +1178,9 @@ def register(router, auth, connect):
                 selected={(r["start"],r["end"]) for r in manual}
                 stored=[r for r in stored if (r["start"],r["end"]) not in selected]+manual
                 applied=manual
-            automatic=None
-            if body.auto_ipa_uk:
-                overrides={(r["start"],r["end"]):r for r in applied}
-                for r in stored:
-                    if "ipa_uk_vowel" in r:
-                        overrides.setdefault((r["start"],r["end"]),r)
-                applied,automatic=automatic_ipa_uk_plan(body.text,list(overrides.values()))
             with TemporaryDirectory() as d:
                 output = Path(d)/"generated.wav"
                 engine = synth(spoken_text(body.text, applied), body.settings, output)
-                if automatic is not None:
-                    engine["automatic_ipa_uk"]=automatic
                 if contextual is not None:
                     engine["contextual_ipa"]={"method":"ipa_uk_allophones_v1","words":contextual,
                                               "lexical_stress_guaranteed":False}

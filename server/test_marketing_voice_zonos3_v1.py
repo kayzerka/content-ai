@@ -290,6 +290,6 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(report["dictionary_applied"],2)
         self.assertEqual(report["mode"],"uk_dictionary_ipa_uk_allophones_v1")
         self.assertEqual(report["applied"][0]["source"],"dictionary_ipa_uk_allophones")
-        self.assertTrue(Generate(revision=1,layer_key="a",text=text).auto_ipa_uk)
+        self.assertFalse(Generate(revision=1,layer_key="a",text=text).auto_ipa_uk)
 if __name__=="__main__":
     unittest.main()
