@@ -71,6 +71,7 @@ class Generate(BaseModel):
     remember_stress: bool = False
     use_saved_pronunciations: bool = True
     phrase_phonetics: bool = False
+    phrase_stress_overrides: list[StressOverride] = Field(default_factory=list, max_length=3)
     layer: LayerSnapshot | None = None
     revision: int = Field(ge=0)
     layer_key: str = Field(pattern=KEY)
@@ -249,6 +250,59 @@ def ukrainian_lengthened_ipa(word, vowel_index, raw_ipa=None):
     return {"base_ipa":ipa,"ipa":modified,"letter":word[vowel_index],
             "letter_index":vowel_index,"phone_index":index,
             "method":"uk_espeak_native_length_v1","lexical_stress_guaranteed":False}
+
+
+def ukrainian_allophone_ipa(word, vowel_index, raw_ipa=None):
+    """Use HolosTTS IPA-UK and retain its stress-dependent allophones."""
+    if vowel_index < 0 or vowel_index >= len(word) or word[vowel_index].casefold() not in "аеєиіїоуюя":
+        raise ValueError("stress_select_ukrainian_vowel")
+    marked=word[:vowel_index+1]+"\u0301"+word[vowel_index+1:]
+    if raw_ipa is None:
+        exe=Path(os.getenv("ZONOS3_IPA_UK_PYTHON",
+                          "/Volumes/B/Regresolog/holos_tts_engine/venv/bin/python"))
+        if not exe.is_file():
+            raise ValueError("ipa_uk_python_missing")
+        try:
+            proc=subprocess.run([str(exe),"-c",
+                "import sys; from ipa_uk import ipa; print(ipa(sys.argv[1],check_accent=True))",
+                marked],capture_output=True,text=True,timeout=10)
+        except (OSError,subprocess.SubprocessError) as exc:
+            raise ValueError("ipa_uk_phonemizer_failed") from exc
+        if proc.returncode:
+            print("ZONOS3 IPA-UK:",proc.stderr[-1500:],flush=True)
+            raise ValueError("ipa_uk_phonemizer_failed")
+        raw_ipa=proc.stdout
+    raw_ipa=raw_ipa.strip()
+    phones=raw_ipa.replace("ˈ","").replace("ˌ","")
+    inventory=set("abcdefhijklmnopqrstuvwxyz²³¹ãäæçïðõøħĩŋœũɐɑɒɓɔɕɖɗɘəɚɛɜɝɟɡɣɤɥɦɧɨɪɫɭɯɰɱɲɳɴɵɸɹɻɽʀʁʂʃʈʉʊʋʌʍʎʏʐʑʒʔʕʝʰʱʲʷʼˀːˣˤ˥˦˧˨˩̝̞̟̠̥̩̪̯̹͈̃̊̍̚͡βθχᵝẽỹ⁴⁵⁻⁽⁾")
+    if not phones or any(c not in inventory for c in phones):
+        raise ValueError("ukrainian_ipa_unsupported")
+    return {"ipa":phones,"raw_ipa":raw_ipa,"marked_word":marked,
+            "letter_index":vowel_index,"method":"ipa_uk_allophones_v1",
+            "lexical_stress_guaranteed":False}
+
+
+def contextual_ipa_rules(text, overrides, *, phonemize=None):
+    phonemize=phonemize or ukrainian_allophone_ipa
+    tokens=words(text)
+    if not overrides or len(overrides)>3 or len(overrides)>=len(tokens):
+        raise ValueError("contextual_ipa_requires_plain_context")
+    rules=[]
+    seen=set()
+    report=[]
+    for override in overrides:
+        override=StressOverride.model_validate(override)
+        rule=stress_rule(text,override)
+        a,b=rule["start"],rule["end"]
+        if (a,b) in seen:
+            raise ValueError("contextual_ipa_duplicate_word")
+        seen.add((a,b))
+        native=phonemize(text[a:b],override.vowel)
+        rules.append({"start":a,"end":b,"word":rule["word"],
+                      "pronunciation":{"mode":"ipa","value":native["ipa"]},
+                      "ipa_uk_vowel":override.vowel})
+        report.append({"start":a,"end":b,"word":text[a:b],**native})
+    return rules,report
 
 
 def dictionary_stressed_text(text):
@@ -1103,13 +1157,23 @@ def register(router, auth, connect):
                 # The full mixed IPA prompt caused language drift in actual
                 # auditions. Do not spend inference on this unvalidated path.
                 raise ValueError("phrase_ipa_synthesis_disabled")
+            contextual=None
+            if body.phrase_stress_overrides:
+                applied,contextual=contextual_ipa_rules(body.text,body.phrase_stress_overrides)
             with TemporaryDirectory() as d:
                 output = Path(d)/"generated.wav"
                 engine = synth(spoken_text(body.text, applied), body.settings, output)
+                if contextual is not None:
+                    engine["contextual_ipa"]={"method":"ipa_uk_allophones_v1","words":contextual,
+                                              "lexical_stress_guaranteed":False}
                 guard(cid, tid, body.revision, True)
                 # Preserve confirmed rules even when the user temporarily
                 # requests a plain Cyrillic baseline.
                 stored=rules if body.use_saved_pronunciations or body.remember_stress else saved_rules(old,body.text)
+                if contextual is not None:
+                    selected={(r["start"],r["end"]) for r in applied}
+                    stored=[r for r in saved_rules(old,body.text) if "ipa_uk_vowel" not in r and
+                            (r["start"],r["end"]) not in selected]+applied
                 return persist(directory, body, output, rules=stored, engine=engine)
         return locked(work)
 

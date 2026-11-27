@@ -261,5 +261,24 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(report["applied"][0]["source"],"confirmed_override")
         with self.assertRaisesRegex(ValueError,"ukrainian_stress_dictionary_text_changed"):
             phrase_phonetic_plan(text,[],stressify=lambda s:"інший текст")
+    def test_ipa_uk_preserves_allophones_without_lengthening(self):
+        from marketing_voice_zonos3_v1 import ukrainian_allophone_ipa
+        first=ukrainian_allophone_ipa("подумки",1,raw_ipa="ˈpɔdʊmkɪ")
+        middle=ukrainian_allophone_ipa("подумки",3,raw_ipa="poˈdumkɪ")
+        self.assertEqual(first["ipa"],"pɔdʊmkɪ")
+        self.assertEqual(middle["ipa"],"podumkɪ")
+        self.assertEqual(first["marked_word"],"по́думки")
+        with self.assertRaisesRegex(ValueError,"ukrainian_ipa_unsupported"):
+            ukrainian_allophone_ipa("подумки",1,raw_ipa="☃")
+    def test_contextual_ipa_only_selected_words(self):
+        from marketing_voice_zonos3_v1 import contextual_ipa_rules, ukrainian_allophone_ipa
+        text="Я подумки уявляю своє майбутнє."
+        rules,report=contextual_ipa_rules(text,[{"start":2,"end":9,"vowel":1}],
+            phonemize=lambda w,i:ukrainian_allophone_ipa(w,i,raw_ipa="ˈpɔdʊmkɪ"))
+        self.assertEqual(spoken_text(text,rules),"Я \ue000pɔdʊmkɪ\ue001 уявляю своє майбутнє.")
+        self.assertEqual(rules[0]["ipa_uk_vowel"],1)
+        self.assertEqual(len(report),1)
+        with self.assertRaisesRegex(ValueError,"contextual_ipa_requires_plain_context"):
+            contextual_ipa_rules("подумки",[{"start":0,"end":7,"vowel":1}])
 if __name__=="__main__":
     unittest.main()
