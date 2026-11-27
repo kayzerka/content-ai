@@ -346,5 +346,25 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(list(array("h",gain_pcm16(raw,12))),[32767,-32768,3981,0])
         with self.assertRaisesRegex(ValueError,"invalid_timeline_gain"):
             gain_pcm16(raw,100)
+    def test_independent_clip_fades(self):
+        from marketing_voice_zonos3_v1 import compose_voice_montage, clip_fade_lengths
+        sr=44100
+        base=array("h",[1000]*sr).tobytes()
+        source=array("h",[2000]*4410).tobytes()
+        clip={"id":"clip","source_id":"take","cut_start":4410,"cut_end":8820,
+              "position":4410,"length":4410,"source_start":0,"source_end":4410,
+              "fade_in_samples":1000,"fade_out_samples":500}
+        with tempfile.TemporaryDirectory() as d:
+            rendered=compose_voice_montage(base,[clip],lambda _:source,sr,Path(d))
+            values=array("h",rendered)
+            self.assertEqual(values[4409],1000)
+            self.assertEqual(values[4410],2)
+            self.assertEqual(values[5410],2000)
+            self.assertEqual(values[8319],2000)
+            self.assertEqual(values[8819],4)
+            self.assertEqual(values[8820],1000)
+            self.assertEqual(len(rendered),len(base))
+            self.assertEqual(clip_fade_lengths({**clip,"length":750}),(500,250))
+            self.assertEqual(clip_fade_lengths({"length":4410}),(176,176))
 if __name__=="__main__":
     unittest.main()

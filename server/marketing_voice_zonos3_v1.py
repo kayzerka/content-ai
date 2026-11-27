@@ -140,6 +140,8 @@ class TimelineEdit(BaseModel):
     length: int = Field(gt=0, le=220500)
     source_start: int = Field(ge=0, le=2646000)
     source_end: int = Field(gt=0, le=2646000)
+    fade_in_samples: int | None = Field(None, ge=0, le=220500)
+    fade_out_samples: int | None = Field(None, ge=0, le=220500)
 
 class TimelineDelete(BaseModel):
     revision: int = Field(ge=0)
@@ -1107,6 +1109,30 @@ def montage_with_gain(manifest, clip_id, gain_db):
     return result
 
 
+def clip_fade_lengths(clip, sr=44100):
+    """Legacy clips retain the previous 4 ms anti-click ramps."""
+    length=clip["length"]
+    default=min(round(sr*.004),length//4)
+    a=clip.get("fade_in_samples",default)
+    b=clip.get("fade_out_samples",default)
+    if not isinstance(a,int) or not isinstance(b,int) or a<0 or b<0:
+        raise ValueError("invalid_clip_fade")
+    # Trimming may shorten an existing envelope. Scale only if needed.
+    if a+b>length:
+        a=round(length*a/(a+b))
+        b=length-a
+    return a,b
+
+
+def apply_clip_fades(samples, fade_in, fade_out):
+    """Linear ramps applied only to the clip, never to the adjacent base."""
+    for i in range(fade_in):
+        samples[i]=round(samples[i]*(i+1)/(fade_in+1))
+    for i in range(fade_out):
+        samples[-1-i]=round(samples[-1-i]*(i+1)/(fade_out+1))
+    return samples
+
+
 def compose_voice_montage(base, clips, source_reader, sr, temp, base_gain_db=0):
     """Fixed timeline; cut original ranges and place independently editable clips."""
     total=len(base)//2
@@ -1135,11 +1161,8 @@ def compose_voice_montage(base, clips, source_reader, sr, temp, base_gain_db=0):
         fitted=source if v-u==n else fit_word(source,sr,n,temp)
         # Fade only inside the placed clip; do not touch neighbouring samples.
         samples=array("h",gain_pcm16(fitted,c.get("gain_db",0)))
-        fade=min(round(sr*.004),len(samples)//4)
-        for i in range(fade):
-            w=(i+1)/(fade+1)
-            samples[i]=round(samples[i]*w)
-            samples[-1-i]=round(samples[-1-i]*w)
+        fade_in,fade_out=clip_fade_lengths(c,sr)
+        apply_clip_fades(samples,fade_in,fade_out)
         output[p*2:(p+n)*2]=samples.tobytes()
     return bytes(output)
 
@@ -1651,6 +1674,12 @@ def register(router, auth, connect):
             if body.source_end>clip["source_count"]:
                 raise ValueError("clip_source_out_of_range")
             clip.update(position=body.position,length=body.length,source_start=body.source_start,source_end=body.source_end)
+            if body.fade_in_samples is not None:
+                clip["fade_in_samples"]=body.fade_in_samples
+            if body.fade_out_samples is not None:
+                clip["fade_out_samples"]=body.fade_out_samples
+            if "fade_in_samples" in clip or "fade_out_samples" in clip:
+                clip["fade_in_samples"],clip["fade_out_samples"]=clip_fade_lengths(clip)
             if clip.get("cut_follows_clip"):
                 if body.length!=body.source_end-body.source_start:
                     raise ValueError("clip_trim_must_preserve_speed")
