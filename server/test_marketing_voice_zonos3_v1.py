@@ -187,5 +187,13 @@ class VoiceTests(unittest.TestCase):
         other,e2=stress_prominence(pcm,intervals,1,1.25)
         self.assertEqual(len(other)-len(pcm),3000)
         self.assertGreater(e2["relative_rms_db_after"],e2["relative_rms_db_before"]+3)
+    def test_native_ukrainian_ipa_selected_vowels(self):
+        from marketing_voice_zonos3_v1 import ukrainian_lengthened_ipa
+        for index,expected in [(1,"poːdumkɪ"),(3,"poduːmkɪ"),(6,"podumkɪː")]:
+            result=ukrainian_lengthened_ipa("подумки",index,"podˈumkɪ")
+            self.assertEqual(result["ipa"],expected)
+            self.assertEqual(result["base_ipa"],"podumkɪ")
+        with self.assertRaisesRegex(ValueError,"ukrainian_vowel_mapping_uncertain"):
+            ukrainian_lengthened_ipa("подумки",1,"pod")
 if __name__=="__main__":
     unittest.main()

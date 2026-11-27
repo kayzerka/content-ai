@@ -586,7 +586,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · єдина монтажна доріжка v6.9.9"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · українська фонетика v6.10.0"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -756,6 +756,7 @@ async function renderTab(){syncCampaignActions();
      let selection=null,stressVowel=null,requestEpoch=0;
       const takeCounter=voiceWordCounters.get(voiceKey(l))||{seed:Number(config.seed??42),count:0};voiceWordCounters.set(voiceKey(l),takeCounter);
      const wordState={originalAssetId:null,take:null};
+     const takeHistory=[];
      // Audition immutable WAV assets directly, independently of the timeline mix.
      const auditionPlayer=node("audio","");auditionPlayer.controls=true;auditionPlayer.preload="none";
      auditionPlayer.style.cssText="display:block;width:min(100%,520px);margin:6px 0";
@@ -803,7 +804,7 @@ async function renderTab(){syncCampaignActions();
      const stressPanel=node("div",""),vowels=node("div",""),stressPreview=node("strong",""),method=node("select",""),takeLabel=node("span","");
      stressPanel.style.cssText="margin:8px 0;padding:8px;border:1px solid #aab4c3;border-radius:6px";
      vowels.style.cssText="display:flex;gap:4px;flex-wrap:wrap;margin:8px 0";
-     for(const [v,label] of [["acoustic","Акустична корекція наголосу"],["acute","Знак наголосу (текстова підказка)"]]){const opt=node("option",label);opt.value=v;method.append(opt);}
+     for(const [v,label] of [["acoustic","Українська фонетика · ZONOS3 EDIT"],["acute","Знак наголосу (текстова підказка)"]]){const opt=node("option",label);opt.value=v;method.append(opt);}
      const isVowel=c=>/[аеєиіїоуюя]/iu.test(c);
      function stressValue(){
        if(!selection||stressVowel===null)return "";
@@ -822,14 +823,15 @@ async function renderTab(){syncCampaignActions();
          b.onclick=()=>{stressVowel=i;resetCandidate();drawVowels();};vowels.append(b);
        });
        vowelDurationTitle.textContent="Тривалість вибраної голосної"+(stressVowel===null?"":" «"+Array.from(selection.word)[stressVowel]+"»");
-       stressPreview.textContent=method.value==="acoustic"?(stressVowel===null?"Виберіть голосну":"Озвучення: "+stressValue()+" · акустичне підсилення наголосу"):"Підказка моделі: "+(stressValue()||"виберіть голосну");
+       stressPreview.textContent=method.value==="acoustic"?(stressVowel===null?"Виберіть голосну":"Озвучення: "+stressValue()+" · нативне фонетичне подовження"):"Підказка моделі: "+(stressValue()||"виберіть голосну");
      }
      const seedRow=node("div","");takeLabel.textContent="Дубль № "+takeCounter.count;seedRow.append(takeLabel);
+     const historySelect=node("select","");historySelect.hidden=true;historySelect.title="Вибрати попередній дубль цього слова";
      stressPanel.append(node("p","Натисніть голосну, на яку падає наголос"),vowels,stressPreview,node("p","Спосіб передачі наголосу"),method,seedRow);
      method.onchange=()=>{resetCandidate();drawVowels();syncStressMode();};
      mode.onchange=()=>{
        pron.hidden=!["text","ipa"].includes(mode.value);stressPanel.hidden=mode.value!=="stress";
-       help.textContent=mode.value==="stress"?"Акустичний режим працює з WAV, текстова підказка лише впливає на TTS.":mode.value==="ipa"?"IPA не гарантує наголосу.":mode.value==="text"?"Введіть бажаний варіант вимови.":"Кожен природний дубль отримує новий seed.";
+       help.textContent=mode.value==="stress"?"Українська фонетика подається до моделі EDIT; текстова підказка працює через звичайний TTS.":mode.value==="ipa"?"IPA не гарантує наголосу.":mode.value==="text"?"Введіть бажаний варіант вимови.":"Кожен природний дубль отримує новий seed.";
        resetCandidate();drawVowels();syncStressMode();
      };
      pron.addEventListener("input",()=>resetCandidate());
@@ -861,12 +863,12 @@ async function renderTab(){syncCampaignActions();
      }
      acousticControls.append(node("strong","Обробка всього дубля слова"),acousticSlider("duration_factor","Тривалість слова",.65,1.8,.05,"%"),acousticSlider("gain_db","Гучність слова",-6,6,.5," дБ"),acousticSlider("pitch_semitones","Висота тону слова",-3,3,.25," півт."),vowelDurationTitle,acousticSlider("vowel_duration_factor","Протяжність голосної",.65,1.8,.05,"%"),acousticNote);
      stressPanel.insertBefore(acousticControls,seedRow);
-     wordPanel.append(dubInfo,insertStatus);
+     wordPanel.append(historySelect,dubInfo,insertStatus);
      function syncStressMode(){
        const acoustic=mode.value==="stress"&&method.value==="acoustic";
        fullPhrase.hidden=true;remember.disabled=acoustic;acousticControls.hidden=!acoustic;seedRow.hidden=false;
        tryWord.textContent="▶ Згенерувати слово";
-       if(acoustic){remember.checked=false;help.textContent="Вибрана голосна акустично підсилюється відносно інших. Повзунок протяжності окремо змінює її тривалість; 100% не вимикає корекцію наголосу. Кожне натискання створює новий дубль.";}
+       if(acoustic){remember.checked=false;help.textContent="Вибрана голосна отримує фонетичний знак подовження ː перед синтезом. Повзунок протяжності окремо обробляє WAV. 100% — без додаткового DSP. Наголос перевіряйте на слух.";}
        else if(mode.value==="stress")help.textContent="Знак наголосу — текстова підказка; модель може її ігнорувати.";
      }
      trace.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px";
@@ -876,17 +878,21 @@ async function renderTab(){syncCampaignActions();
        stopAudition();++requestEpoch;dubPlayer.pause();dubPlayer.removeAttribute("src");dubPlayer.load();
        Object.assign(wordState,{originalAssetId:null,take:null});syncWordActions();
        wordPanel.hidden=false;dubPlayer.hidden=true;traceDetails.open=false;acousticNote.textContent="";
+       syncTakeHistory();
        insertStatus.textContent=candidateInfo.textContent=trace.textContent=dubInfo.textContent="";
      }
      disposeVoiceAudition=()=>resetCandidate();
+     function matchingTakes(){const old=matchingVoice(l);return selection&&old?takeHistory.filter(x=>x.old===old.asset_id&&x.take.patch?.start===selection.start&&x.take.patch?.end===selection.end):[];}
+     function syncTakeHistory(){const items=matchingTakes();historySelect.replaceChildren();const blank=node("option","Попередні дублі");blank.value="";historySelect.append(blank);for(const x of items){const opt=node("option","Дубль № "+x.number+" · "+(x.take.engine?.native_phonetics?.ipa||x.take.patch?.source_word||"")+" · "+x.take.duration.toFixed(2)+" с");opt.value=x.take.asset_id;historySelect.append(opt);}historySelect.hidden=!items.length;historySelect.value=wordState.take?.asset_id||"";}
+     historySelect.onchange=()=>{const x=matchingTakes().find(x=>x.take.asset_id===historySelect.value);if(x){dubPlayer.pause();showCandidate(x.take,matchingVoice(l));}};
      function showCandidate(m,old){
        const engine=m.engine||{},p=m.patch||{};
-       trace.textContent=JSON.stringify({version:engine.version,text_sent_to_model:engine.spoken_text,scope:p.take_scope,word_effects:engine.word_effects,vowel_duration:engine.vowel_duration,vowel_duration_warning:engine.vowel_duration_warning,acoustic_stress:engine.acoustic_stress,seed:engine.settings?.seed??p.settings?.seed,insert_bounds:engine.insert_bounds,insert_bounds_error:engine.insert_bounds_error,asset:m.asset_id,duration:m.duration},null,2);
+       trace.textContent=JSON.stringify({version:engine.version,text_sent_to_model:engine.spoken_text,scope:p.take_scope,word_effects:engine.word_effects,vowel_duration:engine.vowel_duration,vowel_duration_warning:engine.vowel_duration_warning,native_phonetics:engine.native_phonetics,seed:engine.settings?.seed??p.settings?.seed,insert_bounds:engine.insert_bounds,insert_bounds_error:engine.insert_bounds_error,asset:m.asset_id,duration:m.duration},null,2);
        if(engine.scope!=="word"||p.take_scope!=="word"||p.kind!=="take")throw Error("Сервер не повернув окремий дубль слова");
-       wordState.originalAssetId=old.asset_id;wordState.take=m;syncWordActions();dubPlayer.src=voiceUrl(m);
+       wordState.originalAssetId=old.asset_id;wordState.take=m;syncWordActions();syncTakeHistory();dubPlayer.src=voiceUrl(m);
        dubInfo.textContent=" · "+m.duration.toFixed(3)+" с";wordPanel.hidden=false;
-       const warning=engine.vowel_duration_warning,stress=engine.acoustic_stress;
-       candidateInfo.textContent=warning?"Дубль готовий, але акустичну корекцію голосної «"+warning.letter+"» НЕ виконано. "+(warning.code==="vowel_alignment_uncertain"?"Не вдалося надійно визначити межі голосної.":"Помилка акустичної обробки: "+warning.code+".")+" Можна прослухати та вставити природний дубль.":"Окремий дубль готовий. "+(engine.vowel_duration?"Голосна «"+engine.vowel_duration.letter+"»: "+Math.round(engine.vowel_duration.actual_duration_factor*100)+"%. ":"")+(stress?.applied?"Акустичне підсилення наголосу виконано. ":"")+"Прослухайте та вставте у проєкт.";
+       const warning=engine.vowel_duration_warning,native=engine.native_phonetics;
+       candidateInfo.textContent=warning?"Дубль готовий, але акустичну корекцію голосної «"+warning.letter+"» НЕ виконано. "+(warning.code==="vowel_alignment_uncertain"?"Не вдалося надійно визначити межі голосної.":"Помилка акустичної обробки: "+warning.code+".")+" Можна прослухати та вставити фонетично згенерований дубль.":"Окремий дубль готовий. "+(engine.vowel_duration?"Голосна «"+engine.vowel_duration.letter+"»: "+Math.round(engine.vowel_duration.actual_duration_factor*100)+"%. ":"")+(native?"IPA: "+native.ipa+" · перевірте наголос на слух. ":"")+"Прослухайте та вставте у проєкт.";
        insertStatus.textContent="";
      }
      insert.onclick=()=>void action(async()=>{
@@ -947,11 +953,11 @@ async function renderTab(){syncCampaignActions();
        const epoch=requestEpoch;voiceLoading=true;msg.textContent=edit?" Генерація окремого слова…":" Генерація голосу…";
        try{
          const m=await api(endpoint+"/voice/"+(edit?"replace-word":"generate"),"POST",body);
-         if(edit){if(epoch!==requestEpoch||!phonetics.isConnected)return;if(body.generate_acoustic_take&&!m.engine?.acoustic_stress)throw Error("vowel_duration_backend_not_updated");showCandidate(m,old);msg.textContent=m.engine?.vowel_duration_warning?" Дубль готовий без корекції голосної.":" Дубль готовий; вставте його.";}
+         if(edit){if(epoch!==requestEpoch||!phonetics.isConnected)return;if(body.generate_acoustic_take&&!m.engine?.native_phonetics)throw Error("vowel_duration_backend_not_updated");takeHistory.push({old:old.asset_id,take:m,number:takeCounter.count});showCandidate(m,old);msg.textContent=m.engine?.vowel_duration_warning?" Дубль готовий без корекції голосної.":" Дубль готовий; вставте його.";}
          else{resetCandidate();voiceRecords.set(key,m);await refreshVoiceMix();const same=old?.pcm?.pcm_sha256&&old.pcm.pcm_sha256===m.pcm?.pcm_sha256;
            msg.textContent=m.engine?.version==="delivery-v6"?(same?" Модель повернула ідентичний звук.":" Голос оновлено · "+m.duration.toFixed(2)+" с · "+m.asset_id.slice(0,8)):" Голос збережено, але бекенд v6 не підтверджено.";
            appliedInfo();if(wholeStress){trace.textContent=JSON.stringify({version:m.engine?.version,text_sent_to_model:m.engine?.spoken_text,settings:m.engine?.settings,pcm:m.pcm?.pcm_sha256,identical:same||false},null,2);candidateInfo.textContent=msg.textContent;}}
-       }catch(e){if(edit)candidateInfo.textContent="Не вдалося створити дубль: "+({word_generation_timeout:"ZONOS3 перевищив 40 секунд. Спробуйте інший seed.",word_generation_no_eos:"Модель не завершила слово в межах ліміту. Спробуйте інший seed.",word_pitch_processing_failed:"Не вдалося змінити висоту тону. Перевірте FFmpeg rubberband або встановіть тон 0.",word_dsp_processing_failed:"Помилка обробки тривалості чи гучності FFmpeg.",local_voice_command_failed:"Помилка локальної команди; дивіться ZONOS3 studio command failed у журналі сервера.",vowel_alignment_uncertain:"Не вдалося надійно відокремити вибрану голосну. Спробуйте інший seed або 100%.",prosody_rubberband_failed:"FFmpeg не підтримує або не виконав rubberband.",prosody_duration_mismatch:"Не вдалося розтягнути голосну до заданої тривалості.",vowel_duration_backend_not_updated:"Перезапустіть сервер з оновленим голосовим модулем.",word_engine_command_failed:"ZONOS3 CLI завершився з помилкою. Перевірте stderr/stdout у журналі сервера.",word_delivery_command_failed:"FFmpeg не зміг обробити дубль. Перевірте журнал сервера."}[e.message]||e.message);msg.textContent=" Помилка: "+e.message;throw e;}finally{voiceLoading=false;}
+       }catch(e){if(edit)candidateInfo.textContent="Не вдалося створити дубль: "+({word_generation_timeout:"ZONOS3 перевищив 40 секунд. Спробуйте інший seed.",word_generation_no_eos:"Модель не завершила слово в межах ліміту. Спробуйте інший seed.",word_pitch_processing_failed:"Не вдалося змінити висоту тону. Перевірте FFmpeg rubberband або встановіть тон 0.",word_dsp_processing_failed:"Помилка обробки тривалості чи гучності FFmpeg.",local_voice_command_failed:"Помилка локальної команди; дивіться ZONOS3 studio command failed у журналі сервера.",vowel_alignment_uncertain:"Не вдалося надійно відокремити вибрану голосну. Створіть новий дубль або встановіть 100%.",ukrainian_phonemizer_missing:"Не знайдено локальний espeak-ng.",ukrainian_phonemizer_failed:"Помилка української фонетизації.",ukrainian_ipa_unsupported:"Фонетизатор повернув символи, яких немає у моделі EDIT.",ukrainian_vowel_mapping_uncertain:"Не вдалося зіставити українські літери з фонемами. Використайте ручний IPA.",prosody_rubberband_failed:"FFmpeg не підтримує або не виконав rubberband.",prosody_duration_mismatch:"Не вдалося розтягнути голосну до заданої тривалості.",vowel_duration_backend_not_updated:"Перезапустіть сервер з оновленим голосовим модулем.",word_engine_command_failed:"ZONOS3 CLI завершився з помилкою. Перевірте stderr/stdout у журналі сервера.",word_delivery_command_failed:"FFmpeg не зміг обробити дубль. Перевірте журнал сервера."}[e.message]||e.message);msg.textContent=" Помилка: "+e.message;throw e;}finally{voiceLoading=false;}
      };
      generate.onclick=()=>void action(()=>execute(false),generate);
      applySettings.onclick=()=>void action(()=>execute(false),applySettings);

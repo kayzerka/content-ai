@@ -201,6 +201,49 @@ def render_pronunciation(rule):
         raise ValueError("invalid_pronunciation_text")
     return value
 
+def ukrainian_lengthened_ipa(word, vowel_index, raw_ipa=None):
+    """Native EDIT conditioning: use Ukrainian eSpeak phones and the
+    checkpoint's existing length symbol. Never invent stress-token IDs."""
+    vowels="аеєиіїоуюя"
+    letters=[i for i,c in enumerate(word) if c.casefold() in vowels]
+    if vowel_index not in letters:
+        raise ValueError("stress_select_ukrainian_vowel")
+    if raw_ipa is None:
+        exe=os.getenv("ZONOS3_ESPEAK_CLI") or shutil.which("espeak-ng")
+        if not exe:
+            exe=next((str(p) for p in (Path("/usr/local/bin/espeak-ng"),Path("/opt/homebrew/bin/espeak-ng")) if p.is_file()),None)
+        if not exe:
+            raise ValueError("ukrainian_phonemizer_missing")
+        try:
+            proc=subprocess.run([exe,"-q","--ipa","-v","uk",word],
+                                capture_output=True,text=True,timeout=8)
+        except (OSError,subprocess.SubprocessError) as exc:
+            raise ValueError("ukrainian_phonemizer_failed") from exc
+        if proc.returncode:
+            raise ValueError("ukrainian_phonemizer_failed")
+        raw_ipa=proc.stdout
+    ipa=unicodedata.normalize("NFC",raw_ipa)
+    ipa="".join(c for c in ipa if c not in "ˈˌ.‿'-_\u200d\u200c" and not c.isspace())
+    ipa=ipa.replace("g","ɡ").replace(":","ː")
+    # Match the inventory supplied by the installed EDIT model. Unknown
+    # symbols must not turn into unintended BPE or zero embeddings.
+    inventory=set("abcdefhijklmnopqrstuvwxyz²³¹ãäæçïðõøħĩŋœũɐɑɒɓɔɕɖɗɘəɚɛɜɝɟɡɣɤɥɦɧɨɪɫɭɯɰɱɲɳɴɵɸɹɻɽʀʁʂʃʈʉʊʋʌʍʎʏʐʑʒʔʕʝʰʱʲʷʼˀːˣˤ˥˦˧˨˩̝̞̟̠̥̩̪̯̹͈̃̊̍̚͡βθχᵝẽỹ⁴⁵⁻⁽⁾")
+    if not ipa or any(c not in inventory for c in ipa):
+        raise ValueError("ukrainian_ipa_unsupported")
+    # The iotation glide j is not a vowel. Count the phonetic nuclei.
+    nuclei=[i for i,c in enumerate(ipa) if c in "aeiouyɐɑɒæɔəɚɛɜɝɘɨɪɯɵɤʉʊʌʏøœãĩõũẽỹ"]
+    if len(nuclei)!=len(letters):
+        raise ValueError("ukrainian_vowel_mapping_uncertain")
+    index=nuclei[letters.index(vowel_index)]
+    after=index+1
+    while after<len(ipa) and unicodedata.combining(ipa[after]):
+        after+=1
+    modified=ipa if ipa[after:after+1]=="ː" else ipa[:after]+"ː"+ipa[after:]
+    return {"base_ipa":ipa,"ipa":modified,"letter":word[vowel_index],
+            "letter_index":vowel_index,"phone_index":index,
+            "method":"uk_espeak_native_length_v1","lexical_stress_guaranteed":False}
+
+
 def word_take_text(text, start, end, pronunciation=None):
     if not any((a,b)==(start,end) for _,a,b in words(text)):
         raise ValueError("select_exactly_one_complete_word")
@@ -923,9 +966,15 @@ def register(router, auth, connect):
                     raise ValueError("acoustic_prompt_must_be_original_word")
             if body.vowel_duration_factor != 1 and (not body.generate_acoustic_take or not body.stress_override):
                 raise ValueError("vowel_duration_requires_acoustic_stress")
+            native=None
+            if body.generate_acoustic_take:
+                native=ukrainian_lengthened_ipa(source_word,body.stress_override.vowel)
+                spoken="\ue000"+native["ipa"]+"\ue001"
             with TemporaryDirectory() as d:
                 take = Path(d)/"take.wav"
                 engine = synth(spoken, body.settings, take, max_frames=word_frame_limit(source_word), timeout=40, word_only=True)
+                if native:
+                    engine["native_phonetics"]=native
                 # Match unprocessed take before any duration or pitch changes.
                 try:
                     engine["insert_bounds"]=deterministic_take_bounds(directory,old,{"start":body.start,"end":body.end},audio(take)[1])
@@ -935,8 +984,8 @@ def register(router, auth, connect):
                     engine["word_effects"]=body.word_effects.model_dump()
                     engine["word_effect_filters"]=process_whole_word(take,body.word_effects)
                     engine["output"]=pcm_metrics(take)
-                if body.generate_acoustic_take:
-                    apply_acoustic_stress(take,source_word,body.stress_override.vowel,body.vowel_duration_factor,engine)
+                if body.generate_acoustic_take and body.vowel_duration_factor != 1:
+                    apply_optional_vowel_duration(take,source_word,body.stress_override.vowel,body.vowel_duration_factor,engine)
                 guard(cid, tid, body.revision, True)
                 take_meta = persist(directory,body,take,old,{"kind":"take","start":body.start,"end":body.end,
                     "word":tokens[index][0],"pronunciation":pronunciation.model_dump() if pronunciation else None,
