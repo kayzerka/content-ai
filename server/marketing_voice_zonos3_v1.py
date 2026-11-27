@@ -500,7 +500,7 @@ def align(path, text, timeout=300):
     return intervals
 
 def selected_word_bounds(directory, meta, start, end):
-    """Align the immutable current WAV once, then reuse its word timestamps."""
+    """Align the immutable backing WAV once; montage edits must not change its word timestamps."""
     tokens=words(meta["text"])
     index=next((i for i,(_,a,b) in enumerate(tokens) if (a,b)==(start,end)),None)
     if index is None:
@@ -509,7 +509,7 @@ def selected_word_bounds(directory, meta, start, end):
         if (clip["word_start"],clip["word_end"])==(start,end):
             # Preserve the cut in the original backing track when replacing an existing clip.
             return {"start":clip["cut_start"]/44100,"end":clip["cut_end"]/44100,"source":"existing_clip"}
-    asset=meta["asset_id"]
+    asset=(meta.get("montage") or {}).get("base_asset_id") or meta["asset_id"]
     cache=directory/(asset+".word-bounds-v1.json")
     intervals=None
     if cache.is_file():
@@ -1000,6 +1000,10 @@ def register(router, auth, connect):
             old=latest(directory,body.layer_key)
             take=read_meta(directory,body.take_id)
             patch=take.get("patch") or {}
+            if (old and old.get("previous_asset_id")==body.asset_id and take.get("previous_asset_id")==body.asset_id
+                and take.get("layer_key")==body.layer_key and take.get("text")==old["text"]
+                and any(c["source_id"]==body.take_id for c in (old.get("montage") or {}).get("clips",[]))):
+                return old
             if (not old or old["asset_id"]!=body.asset_id or take.get("previous_asset_id")!=body.asset_id
                 or take.get("layer_key")!=body.layer_key or take.get("text")!=old["text"]
                 or patch.get("kind")!="take" or patch.get("take_scope")!="word"):

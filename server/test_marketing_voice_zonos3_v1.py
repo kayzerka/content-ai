@@ -102,5 +102,29 @@ class VoiceTests(unittest.TestCase):
     def test_defaults(self):
         self.assertEqual(Settings().similarity,2.4)
         self.assertEqual(Settings().speed,1)
+    def test_alignment_uses_original_backing_after_montage(self):
+        from unittest.mock import patch
+        from marketing_voice_zonos3_v1 import selected_word_bounds
+        meta={"asset_id":"b"*32,"text":"Яке слово","duration":1,"montage":{"base_asset_id":"a"*32,"clips":[]}}
+        intervals=[{"start":0,"end":3,"a":0,"b":10000,"probability":.9},{"start":4,"end":9,"a":12000,"b":24000,"probability":.9}]
+        with tempfile.TemporaryDirectory() as d:
+            directory=Path(d)
+            with patch("marketing_voice_zonos3_v1.align",return_value=intervals) as aligner:
+                result=selected_word_bounds(directory,meta,4,9)
+                self.assertEqual(result["start"],12000/44100)
+                aligner.assert_called_once_with(directory/("a"*32+".wav"),meta["text"],timeout=90)
+                selected_word_bounds(directory,meta,0,3)
+                self.assertEqual(aligner.call_count,1)
+    def test_direct_montage_preserves_outside_pcm(self):
+        from marketing_voice_zonos3_v1 import compose_voice_montage
+        sr=44100
+        base=array("h",[100]*12000).tobytes()
+        take=array("h",[800]*3000).tobytes()
+        clip={"cut_start":4000,"cut_end":7000,"position":4000,"length":3000,"source_start":0,"source_end":3000,"source_id":"take"}
+        with tempfile.TemporaryDirectory() as d:
+            result=compose_voice_montage(base,[clip],lambda _:take,sr,Path(d))
+        self.assertEqual(result[:8000],base[:8000])
+        self.assertEqual(result[14000:],base[14000:])
+        self.assertNotEqual(result[8000:14000],base[8000:14000])
 if __name__=="__main__":
     unittest.main()
