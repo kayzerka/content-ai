@@ -191,3 +191,66 @@ def stretch_vowel(pcm,a,b,factor):
     result=pcm[:a*2]+data+pcm[b*2:]
     assert result[:a*2]==pcm[:a*2] and result[(a+target)*2:]==pcm[b*2:]
     return result,target/len(x)
+
+
+def stress_prominence(pcm, intervals, selected, duration_factor=1.0):
+    """Increase selected vowel prominence relative to other vowel nuclei.
+    Duration factor is independent; no change to consonant samples. The result
+    is acoustic emphasis, not proof of correct lexical stress perception.
+    """
+    if not .65<=duration_factor<=1.8 or selected not in intervals:
+        raise ValueError("invalid_prosody_parameters")
+    x=np.frombuffer(pcm,dtype="<i2").astype(np.float64)
+    ordered=sorted((int(lo),int(hi),i) for i,(lo,hi) in intervals.items())
+    last=0
+    levels={}
+    for lo,hi,i in ordered:
+        if not last<=lo<hi<=len(x) or hi-lo<round(SR*.04):
+            raise ValueError("vowel_alignment_uncertain")
+        last=hi
+        levels[i]=float(np.sqrt(np.mean(x[lo:hi]**2)))
+        if levels[i]<20:
+            raise ValueError("vowel_alignment_uncertain")
+    lo,hi=intervals[selected]
+    peak=float(np.max(np.abs(x[lo:hi])))
+    target_gain=min(10**(4/20),32760/max(1,peak))
+    other=[v for i,v in levels.items() if i!=selected]
+    # At least 4 dB relative RMS prominence if attainable with bounded gain.
+    wanted=levels[selected]*target_gain/(10**(4/20))
+    gains={selected:target_gain}
+    for i,rms in levels.items():
+        if i!=selected:
+            gains[i]=max(10**(-9/20),min(10**(-2/20),wanted/rms))
+    y=x.copy()
+    for lo,hi,i in ordered:
+        gain=gains[i]
+        envelope=np.full(hi-lo,gain)
+        fade=min(round(SR*.006),(hi-lo)//5)
+        if fade:
+            envelope[:fade]=np.linspace(1,gain,fade)
+            envelope[-fade:]=np.linspace(gain,1,fade)
+        y[lo:hi]*=envelope
+    gained=np.clip(np.rint(y),-32768,32767).astype("<i2").tobytes()
+    if gained==pcm and duration_factor==1:
+        raise ValueError("stress_audio_identical")
+    lo,hi=intervals[selected]
+    result,actual=stretch_vowel(gained,lo,hi,duration_factor)
+    # Measure output vowel RMS in the actual shifted intervals.
+    out=np.frombuffer(result,dtype="<i2").astype(np.float64)
+    delta=round((hi-lo)*actual)-(hi-lo)
+    after={}
+    for l,r,i in ordered:
+        if i==selected:
+            r+=delta
+        elif l>=hi:
+            l+=delta;r+=delta
+        after[i]=float(np.sqrt(np.mean(out[l:r]**2)))
+    before_ratio=20*math.log10(levels[selected]/max(other)) if other else None
+    after_other=[v for i,v in after.items() if i!=selected]
+    after_ratio=20*math.log10(after[selected]/max(after_other)) if after_other else None
+    if after_ratio is not None and after_ratio<=before_ratio+.25:
+        raise ValueError("stress_prominence_not_improved")
+    return result,{"selected_index":selected,"intervals":{str(i):list(v) for i,v in intervals.items()},
+                   "gain_db":{str(i):round(20*math.log10(g),3) for i,g in gains.items()},
+                   "relative_rms_db_before":before_ratio,"relative_rms_db_after":after_ratio,
+                   "actual_duration_factor":actual,"processing":"relative_vowel_prominence_wsola_v1"}

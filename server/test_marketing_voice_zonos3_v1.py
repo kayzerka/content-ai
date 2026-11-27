@@ -171,5 +171,21 @@ class VoiceTests(unittest.TestCase):
         self.assertAlmostEqual(factor,1.25)
         self.assertEqual(out[:24000],pcm[:24000])
         self.assertEqual(out[36500:],pcm[34000:])
+    def test_acoustic_stress_changes_relative_prominence_at_100_percent(self):
+        import numpy as np
+        from marketing_voice_acoustic_v1 import stress_prominence
+        sr=44100
+        x=np.arange(6000)/sr
+        v=(3000*np.sin(2*np.pi*180*x)).astype("<i2")
+        pcm=np.concatenate([v,np.zeros(3000,dtype="<i2"),v]).tobytes()
+        intervals={1:(0,6000),3:(9000,15000)}
+        result,e=stress_prominence(pcm,intervals,3,1.)
+        self.assertEqual(len(result),len(pcm))
+        self.assertEqual(result[12000:18000],pcm[12000:18000])
+        self.assertGreater(e["relative_rms_db_after"],e["relative_rms_db_before"]+3)
+        self.assertNotEqual(result,pcm)
+        other,e2=stress_prominence(pcm,intervals,1,1.25)
+        self.assertEqual(len(other)-len(pcm),3000)
+        self.assertGreater(e2["relative_rms_db_after"],e2["relative_rms_db_before"]+3)
 if __name__=="__main__":
     unittest.main()

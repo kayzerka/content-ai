@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from typing import Literal
 from marketing_voice_prosody_v1 import correct_vowel
-from marketing_voice_acoustic_v1 import locate_word, vowel_bounds, stretch_vowel
+from marketing_voice_acoustic_v1 import locate_word, vowel_bounds, stretch_vowel, stress_prominence
 
 ROOT = Path(os.getenv("ZONOS3_ROOT", "/Volumes/B/Regresolog/zonos3_voice_engine"))
 VOICE = Path(os.getenv("ZONOS3_VOICE", str(ROOT / "output/raw_reference_20261127_150040/Dasha_voice_codes.npy")))
@@ -493,6 +493,34 @@ def apply_optional_vowel_duration(path, word, vowel_index, factor, engine):
     engine["output"]=pcm_metrics(path)
 
 
+def apply_acoustic_stress(path, word, vowel_index, factor, engine):
+    """Process stress on every acoustic stress request, including 100% duration."""
+    sr,pcm=audio(path)
+    try:
+        indices=[i for i,ch in enumerate(word) if ch.casefold() in "аеєиіїоуюя"]
+        intervals={i:vowel_bounds(pcm,word,i) for i in indices}
+        result,evidence=stress_prominence(pcm,intervals,vowel_index,factor)
+        lo,hi=intervals[vowel_index]
+        actual=evidence["actual_duration_factor"]
+        temp=path.with_name(path.stem+".stress.wav")
+        write_wav(temp,sr,result)
+        audio(temp)
+        os.replace(temp,path)
+        engine["acoustic_stress"]={**evidence,"letter":word[vowel_index],"applied":True}
+        engine["vowel_duration"]={"letter":word[vowel_index],"letter_index":vowel_index,
+                                  "vowel_start_sample":lo,"vowel_end_sample":hi,
+                                  "new_vowel_end_sample":lo+round((hi-lo)*actual),
+                                  "duration_factor":factor,"actual_duration_factor":actual,
+                                  "processing":"wsola_duration_only"}
+    except (ValueError,OSError,subprocess.SubprocessError) as exc:
+        code=str(exc) if isinstance(exc,ValueError) and re.fullmatch(r"[a-z0-9_]+",str(exc)) else "vowel_processing_failed"
+        engine["acoustic_stress"]={"applied":False,"letter":word[vowel_index],"code":code}
+        engine["vowel_duration_warning"]={"code":code,"letter":word[vowel_index],"letter_index":vowel_index,
+                                          "requested_factor":factor,"applied":False}
+        print("ZONOS3 ACOUSTIC STRESS:",code,flush=True)
+    engine["output"]=pcm_metrics(path)
+
+
 def deterministic_take_bounds(directory, old, patch, raw_take):
     # Existing montage positions are authoritative for repeated corrections.
     for clip in (old.get("montage") or {}).get("clips",[]):
@@ -907,8 +935,8 @@ def register(router, auth, connect):
                     engine["word_effects"]=body.word_effects.model_dump()
                     engine["word_effect_filters"]=process_whole_word(take,body.word_effects)
                     engine["output"]=pcm_metrics(take)
-                if body.vowel_duration_factor != 1:
-                    apply_optional_vowel_duration(take,source_word,body.stress_override.vowel,body.vowel_duration_factor,engine)
+                if body.generate_acoustic_take:
+                    apply_acoustic_stress(take,source_word,body.stress_override.vowel,body.vowel_duration_factor,engine)
                 guard(cid, tid, body.revision, True)
                 take_meta = persist(directory,body,take,old,{"kind":"take","start":body.start,"end":body.end,
                     "word":tokens[index][0],"pronunciation":pronunciation.model_dump() if pronunciation else None,
