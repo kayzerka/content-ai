@@ -315,5 +315,36 @@ class VoiceTests(unittest.TestCase):
                 {"word":"інше","start":0,"end":.5,"probability":.9}])
             self.assertEqual(evidence["status"],"unverified")
             self.assertEqual(audio(path)[1],raw)
+    def test_timeline_gain_independent_and_non_destructive(self):
+        from marketing_voice_zonos3_v1 import compose_voice_montage, montage_with_gain, remove_montage_clip
+        sr=44100
+        base=array("h",[1000]*sr).tobytes()
+        source=array("h",[2000]*4410).tobytes()
+        clip={"id":"clip","source_id":"take","cut_start":4410,"cut_end":8820,
+              "position":4410,"length":4410,"source_start":0,"source_end":4410}
+        original={"base_asset_id":"base","clips":[clip]}
+        edited=montage_with_gain(original,None,-6)
+        edited=montage_with_gain(edited,"clip",6)
+        with tempfile.TemporaryDirectory() as d:
+            rendered=compose_voice_montage(base,edited["clips"],lambda _:source,sr,Path(d),edited["base_gain_db"])
+            values=array("h",rendered)
+            self.assertEqual(values[1000],501)
+            self.assertEqual(values[6600],3991)
+            self.assertEqual(len(rendered),len(base))
+            self.assertNotIn("gain_db",original["clips"][0])
+            self.assertNotIn("base_gain_db",original)
+            removed,_=remove_montage_clip(edited,"clip")
+            self.assertEqual(removed["base_gain_db"],-6)
+            restored=compose_voice_montage(base,removed["clips"],lambda _:source,sr,Path(d),removed["base_gain_db"])
+            self.assertEqual(array("h",restored)[6600],501)
+            reset=montage_with_gain(removed,None,0)
+            self.assertEqual(compose_voice_montage(base,[],lambda _:source,sr,Path(d),reset["base_gain_db"]),base)
+    def test_gain_pcm16_limits_and_zero(self):
+        from marketing_voice_zonos3_v1 import gain_pcm16
+        raw=array("h",[20000,-20000,1000,0]).tobytes()
+        self.assertEqual(gain_pcm16(raw,0),raw)
+        self.assertEqual(list(array("h",gain_pcm16(raw,12))),[32767,-32768,3981,0])
+        with self.assertRaisesRegex(ValueError,"invalid_timeline_gain"):
+            gain_pcm16(raw,100)
 if __name__=="__main__":
     unittest.main()

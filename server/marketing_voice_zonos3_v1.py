@@ -147,6 +147,14 @@ class TimelineDelete(BaseModel):
     asset_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     clip_id: str = Field(pattern=r"^[0-9a-f]{32}$")
 
+class TimelineGain(BaseModel):
+    revision: int = Field(ge=0)
+    layer_key: str = Field(pattern=KEY)
+    asset_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    clip_id: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")
+    gain_db: float = Field(ge=-24, le=12, allow_inf_nan=False)
+
+
 class OriginalProsodyRequest(BaseModel):
     revision: int = Field(ge=0)
     layer_key: str = Field(pattern=KEY)
@@ -1071,11 +1079,35 @@ def remove_montage_clip(manifest,clip_id):
     removed=next((c for c in manifest["clips"] if c["id"]==clip_id),None)
     if removed is None:
         raise ValueError("voice_clip_not_found")
-    return {"base_asset_id":manifest["base_asset_id"],
+    return {**manifest,
             "clips":[dict(c) for c in manifest["clips"] if c["id"]!=clip_id]},removed
 
 
-def compose_voice_montage(base, clips, source_reader, sr, temp):
+def gain_pcm16(pcm, gain_db):
+    if not math.isfinite(gain_db) or not -24<=gain_db<=12:
+        raise ValueError("invalid_timeline_gain")
+    if gain_db==0:
+        return pcm
+    multiplier=10**(gain_db/20)
+    samples=array("h",pcm)
+    return array("h",(max(-32768,min(32767,round(x*multiplier))) for x in samples)).tobytes()
+
+
+def montage_with_gain(manifest, clip_id, gain_db):
+    if not math.isfinite(gain_db) or not -24<=gain_db<=12:
+        raise ValueError("invalid_timeline_gain")
+    result={**manifest,"clips":[dict(c) for c in manifest["clips"]]}
+    if clip_id is None:
+        result["base_gain_db"]=gain_db
+    else:
+        clip=next((c for c in result["clips"] if c["id"]==clip_id),None)
+        if clip is None:
+            raise ValueError("voice_clip_not_found")
+        clip["gain_db"]=gain_db
+    return result
+
+
+def compose_voice_montage(base, clips, source_reader, sr, temp, base_gain_db=0):
     """Fixed timeline; cut original ranges and place independently editable clips."""
     total=len(base)//2
     if len(clips)>100:
@@ -1091,7 +1123,7 @@ def compose_voice_montage(base, clips, source_reader, sr, temp):
         if any(a<q and b>r for r,q in cuts):
             raise ValueError("voice_cuts_overlap")
         destinations.append((p,p+n));cuts.append((a,b))
-    output=bytearray(base)
+    output=bytearray(gain_pcm16(base,base_gain_db))
     for a,b in cuts:
         output[a*2:b*2]=bytes((b-a)*2)
     for c in clips:
@@ -1102,7 +1134,7 @@ def compose_voice_montage(base, clips, source_reader, sr, temp):
         source=raw[u*2:v*2]
         fitted=source if v-u==n else fit_word(source,sr,n,temp)
         # Fade only inside the placed clip; do not touch neighbouring samples.
-        samples=array("h",fitted)
+        samples=array("h",gain_pcm16(fitted,c.get("gain_db",0)))
         fade=min(round(sr*.004),len(samples)//4)
         for i in range(fade):
             w=(i+1)/(fade+1)
@@ -1501,7 +1533,7 @@ def register(router, auth, connect):
             return audio(directory/(asset+".wav"))[1]
         with TemporaryDirectory() as d:
             temp=Path(d)
-            result=compose_voice_montage(base_pcm,manifest["clips"],source_reader,sr,temp)
+            result=compose_voice_montage(base_pcm,manifest["clips"],source_reader,sr,temp,manifest.get("base_gain_db",0))
             path=temp/"montage.wav"
             write_wav(path,sr,result)
             request=Generate(revision=body.revision,layer_key=body.layer_key,text=old["text"],
@@ -1564,7 +1596,7 @@ def register(router, auth, connect):
                 rules=replace_rule(rules,patch)
             else:
                 rules=[r for r in rules if (r["start"],r["end"])!=(patch["start"],patch["end"])]
-            return commit_montage(cid,tid,body,directory,old,{"base_asset_id":previous["base_asset_id"],"clips":clips},rules)
+            return commit_montage(cid,tid,body,directory,old,{**previous,"clips":clips},rules)
         return locked(work)
 
     @router.post(BASE + "/timeline-insert", dependencies=[Depends(auth)])
@@ -1600,7 +1632,7 @@ def register(router, auth, connect):
                 rules=replace_rule(rules,patch)
             elif (patch.get("stress") or {}).get("method")=="acoustic":
                 rules=[r for r in rules if (r["start"],r["end"])!=(patch["start"],patch["end"])]
-            return commit_montage(cid,tid,body,directory,old,{"base_asset_id":previous["base_asset_id"],"clips":clips},rules)
+            return commit_montage(cid,tid,body,directory,old,{**previous,"clips":clips},rules)
         return locked(work)
 
     @router.post(BASE + "/timeline-edit", dependencies=[Depends(auth)])
@@ -1624,7 +1656,24 @@ def register(router, auth, connect):
                     raise ValueError("clip_trim_must_preserve_speed")
                 _,base_pcm=audio(directory/(manifest["base_asset_id"]+".wav"))
                 clip["cut_start"],clip["cut_end"]=exact_clip_interval(body.position,body.length,len(base_pcm)//2)
-            return commit_montage(cid,tid,body,directory,old,{"base_asset_id":manifest["base_asset_id"],"clips":clips},saved_rules(old,old["text"]))
+            return commit_montage(cid,tid,body,directory,old,{**manifest,"clips":clips},saved_rules(old,old["text"]))
+        return locked(work)
+
+    @router.post(BASE + "/timeline-gain", dependencies=[Depends(auth)])
+    def timeline_gain(cid: str, tid: str, body: TimelineGain):
+        guard(cid,tid,body.revision,True)
+        def work():
+            directory=scope(cid,tid,body.revision)
+            old=latest(directory,body.layer_key)
+            if not old or old["asset_id"]!=body.asset_id:
+                raise HTTPException(409,"voice_candidate_outdated")
+            manifest=old.get("montage") or {"base_asset_id":old["asset_id"],"clips":[]}
+            current=(manifest.get("base_gain_db",0) if body.clip_id is None else
+                     next((c.get("gain_db",0) for c in manifest["clips"] if c["id"]==body.clip_id),None))
+            changed=montage_with_gain(manifest,body.clip_id,body.gain_db)
+            if current==body.gain_db:
+                return old
+            return commit_montage(cid,tid,body,directory,old,changed,saved_rules(old,old["text"]))
         return locked(work)
 
     @router.post(BASE + "/timeline-delete", dependencies=[Depends(auth)])
