@@ -81,6 +81,7 @@ class WordEffects(BaseModel):
     pitch_semitones: float = Field(0, ge=-3, le=3)
 
 class ReplaceWord(Generate):
+    vowel_duration_factor: float = Field(1, ge=.65, le=1.8)
     word_effects: WordEffects | None = None
     preview_only: bool = False
     generate_acoustic_take: bool = False
@@ -368,6 +369,90 @@ def process_whole_word(path, effects):
             raise ValueError("word_pitch_processing_failed" if effects.pitch_semitones!=0 else "word_dsp_processing_failed") from e
         os.replace(output,path)
     return filters
+
+def estimate_vowel_nucleus(pcm, sr, word, vowel_index):
+    """Estimate voiced vowel nuclei, not a phoneme-level forced aligner.
+
+    Only map the selected letter by ordinal when the isolated waveform has
+    the expected number of distinct, sufficiently separated voiced nuclei.
+    Adjacent vowels and other ambiguous cases are intentionally unsupported.
+    """
+    vowel_chars = "аеєиіїоуюя"
+    indices = [i for i, ch in enumerate(word) if ch.casefold() in vowel_chars]
+    if vowel_index not in indices:
+        raise ValueError("stress_select_ukrainian_vowel")
+    if any(b == a+1 for a,b in zip(indices, indices[1:])):
+        raise ValueError("vowel_alignment_uncertain")
+    raw = array("h", pcm)
+    if sr != 44100 or len(raw) < sr*.07:
+        raise ValueError("vowel_alignment_uncertain")
+    # Average down to 8820 Hz. Short-time periodicity rejects stop/fricative
+    # noise; first-difference energy suppresses low-frequency nasal voicing.
+    rate = sr//5
+    x = [sum(raw[i:i+5])/5 for i in range(0,len(raw)-4,5)]
+    win, hop = round(rate*.025), round(rate*.005)
+    frames = []
+    for pos in range(0,len(x)-win+1,hop):
+        v = x[pos:pos+win]
+        mean = sum(v)/win
+        v = [z-mean for z in v]
+        e = sum(z*z for z in v)
+        rms = math.sqrt(e/win)
+        diff = math.sqrt(sum((a-b)**2 for a,b in zip(v,v[1:]))/max(e,1))
+        periodicity = 0.0
+        if rms >= 30:
+            for lag in range(round(rate/400),round(rate/65)+1,2):
+                left,right=v[:-lag:2],v[lag::2]
+                denom=math.sqrt(sum(z*z for z in left)*sum(z*z for z in right))
+                if denom:
+                    periodicity=max(periodicity,sum(a*b for a,b in zip(left,right))/denom)
+        frames.append((pos+win//2,rms,diff,periodicity))
+    if not frames:
+        raise ValueError("vowel_alignment_uncertain")
+    peak=max(f[1] for f in frames)
+    if peak < 60:
+        raise ValueError("vowel_alignment_uncertain")
+    active=[rms>=max(45,peak*.16) and diff>=.09 and periodicity>=.67
+            for _,rms,diff,periodicity in frames]
+    # Bridge at most 10 ms of detector dropout inside a nucleus.
+    for i in range(1,len(active)-2):
+        if active[i-1] and not active[i] and active[i+1]:
+            active[i]=True
+        elif active[i-1] and not active[i] and not active[i+1] and active[i+2]:
+            active[i:i+2]=[True,True]
+    runs=[]
+    i=0
+    while i<len(active):
+        if not active[i]:
+            i+=1
+            continue
+        j=i+1
+        while j<len(active) and active[j]:
+            j+=1
+        if (j-i)*hop>=rate*.06:
+            runs.append((i,j))
+        i=j
+    if len(runs)!=len(indices) or any((n[0]-p[1])*hop<rate*.02 for p,n in zip(runs,runs[1:])):
+        raise ValueError("vowel_alignment_uncertain")
+    i,j=runs[indices.index(vowel_index)]
+    # Stretch only the interior voiced nucleus; avoid consonant transitions.
+    a=round((frames[i][0]+hop/2)*sr/rate)
+    b=round((frames[j-1][0]-hop/2)*sr/rate)
+    if not 0<=a<b<=len(raw) or b-a<sr*.06:
+        raise ValueError("vowel_alignment_uncertain")
+    return a,b
+
+
+def apply_selected_vowel_duration(path, word, vowel_index, factor):
+    sr,pcm=audio(path)
+    a,b=estimate_vowel_nucleus(pcm,sr,word,vowel_index)
+    result,evidence=correct_vowel(pcm,sr,a,b,factor,0,0)
+    temp=path.with_name(path.stem+".vowel.wav")
+    write_wav(temp,sr,result)
+    audio(temp)
+    os.replace(temp,path)
+    return {**evidence,"letter":word[vowel_index],"letter_index":vowel_index,
+            "alignment":"estimated_voiced_nucleus_v1"}
 
 def exact_clip_interval(start, count, total):
     """Same number of samples removed and inserted. Never silently stretch."""
@@ -741,12 +826,17 @@ def register(router, auth, connect):
                     raise ValueError("acoustic_mode_required")
                 if spoken!=source_word:
                     raise ValueError("acoustic_prompt_must_be_original_word")
+            if body.vowel_duration_factor != 1 and (not body.generate_acoustic_take or not body.stress_override):
+                raise ValueError("vowel_duration_requires_acoustic_stress")
             with TemporaryDirectory() as d:
                 take = Path(d)/"take.wav"
                 engine = synth(spoken, body.settings, take, max_frames=word_frame_limit(source_word), timeout=40, word_only=True)
                 if body.word_effects is not None:
                     engine["word_effects"]=body.word_effects.model_dump()
                     engine["word_effect_filters"]=process_whole_word(take,body.word_effects)
+                    engine["output"]=pcm_metrics(take)
+                if body.vowel_duration_factor != 1:
+                    engine["vowel_duration"]=apply_selected_vowel_duration(take,source_word,body.stress_override.vowel,body.vowel_duration_factor)
                     engine["output"]=pcm_metrics(take)
                 guard(cid, tid, body.revision, True)
                 take_meta = persist(directory,body,take,old,{"kind":"take","start":body.start,"end":body.end,
