@@ -586,7 +586,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · прямий монтаж кліпа v6.9.7"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · єдина монтажна доріжка v6.9.8"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -1006,17 +1006,56 @@ async function renderTab(){syncCampaignActions();
        const file=node("input","");file.type="file";file.accept="audio/*,.m4a";file.style.cssText="display:none";
        const upload=node("button","+ "+label);upload.type="button";upload.onclick=()=>file.click();
        const info=node("span"," Аудіо не вибрано");const preview=node("audio","");preview.preload="metadata";
-       const canvas=node("canvas","");canvas.width=1000;canvas.height=84;canvas.style.cssText="width:100%;height:72px;display:block;touch-action:none;cursor:ew-resize;background:#111827;border-radius:4px;margin:6px 0";
        const number=(value,min,max,step)=>{const i=node("input","");i.type="number";i.value=String(value);i.min=String(min);i.max=String(max);i.step=String(step);i.style.cssText="width:64px!important;padding:3px";return i;};
-       const start=number(0,0,36000,0.1),length=number(8,0.1,60,"any"),volume=number(vol,0,2,0.05),fade_in=number(0.5,0,10,0.1),fade_out=number(1,0,10,0.1);
-       const offset=number(0,0,60,.1),rate=number(1,.5,2,.05);
-       const lane=node("canvas","");lane.width=1000;lane.height=64;lane.style.cssText="width:100%;height:52px;display:block;touch-action:none;cursor:grab;background:#111827;border-radius:4px";
-       let total=0,peaks=[],url,drag=null,clipDrag=null,spliceRanges=[],wordDrag=null;
+       const start=number(0,0,36000,"any"),length=number(8,0.1,60,"any"),volume=number(vol,0,2,0.05),fade_in=number(0.5,0,10,0.1),fade_out=number(1,0,10,0.1);
+       const offset=number(0,0,60,"any"),rate=number(1,.5,2,.05);
+       const lane=node("canvas","");lane.width=1000;lane.height=100;lane.style.cssText="width:100%;height:88px;display:block;touch-action:none;cursor:grab;background:#111827;border-radius:4px;margin:6px 0";
+       let total=0,peaks=[],url,clipDrag=null,spliceRanges=[],wordDrag=null,laneTime=0;
        const clipInfo=node("span","");clipInfo.style.cssText="display:block;color:#f5b942;font-size:12px";
-       const drawLane=(time=0)=>{const ctx=lane.getContext("2d"),w=lane.width,h=lane.height,d=Number(duration.value)||8,x=Number(offset.value)/d*w,cw=Number(length.value)/Number(rate.value)/d*w;ctx.fillStyle="#111827";ctx.fillRect(0,0,w,h);if(total){ctx.save();ctx.beginPath();ctx.rect(x,0,cw,h);ctx.clip();ctx.fillStyle="#24545c";ctx.fillRect(x,0,cw,h);ctx.fillStyle="#86d5cd";for(let i=0;i<500;i++){const source=Number(start.value)+i/500*Number(length.value),p=peaks[Math.min(499,Math.floor(source/total*500))]||0;ctx.fillRect(x+i*cw/500,h/2-p*h*.4,Math.max(1,cw/500-1),p*h*.8);}for(const r of spliceRanges){const left=Math.max(Number(start.value),r.start),right=Math.min(Number(start.value)+Number(length.value),r.end);if(right>left){const px=x+(left-Number(start.value))/Number(rate.value)/d*w,pw=(right-left)/Number(rate.value)/d*w;ctx.fillStyle=r.clip?"#f5b942":"#f5b94266";ctx.fillRect(px,0,pw,h);ctx.fillStyle="#ffe0a1";ctx.fillRect(px,0,pw,3);if(r.clip){const grip=Math.min(10*w/Math.max(1,lane.getBoundingClientRect().width),pw/3);ctx.fillStyle="#ffe0a1";ctx.fillRect(px,0,grip,h);ctx.fillRect(px+pw-grip,0,grip,h);if(grip>3){ctx.fillStyle="#805415";ctx.fillRect(px+grip/2, h/2-9,1.5,18);ctx.fillRect(px+pw-grip/2,h/2-9,1.5,18);}ctx.fillStyle="#111827";ctx.font="12px sans-serif";if(pw>22)ctx.fillText(r.clip.word,px+6,h-7,pw-10);ctx.strokeStyle="#fff0b8";ctx.lineWidth=1;ctx.strokeRect(px+.5,.5,Math.max(0,pw-1),h-1);}}}ctx.fillStyle="#fff";ctx.font="14px sans-serif";ctx.fillText(Number(offset.value).toFixed(1)+" с · "+Number(rate.value).toFixed(2)+"×",x+6,15);ctx.restore();}ctx.fillStyle="#fff";ctx.fillRect(time/d*w,0,2,h);};
+       const drawLane=(time=laneTime)=>{
+         laneTime=time;
+         const ctx=lane.getContext("2d"),w=lane.width,h=lane.height,d=Number(duration.value)||8,s=Number(start.value),len=Number(length.value),speed=Number(rate.value),o=Number(offset.value),x=o/d*w,cw=len/speed/d*w,header=24,body=h-header;
+         const grip=Math.min(10*w/Math.max(1,lane.getBoundingClientRect().width),cw/3);
+         ctx.fillStyle="#111827";ctx.fillRect(0,0,w,h);
+         if(total&&cw>0){
+           ctx.save();ctx.beginPath();ctx.rect(x,0,cw,h);ctx.clip();
+           ctx.fillStyle="#24545c";ctx.fillRect(x,header,cw,body);
+           ctx.fillStyle="#86d5cd";
+           for(let i=0;i<500;i++){
+             const source=s+i/500*len,p=peaks[Math.max(0,Math.min(499,Math.floor(source/total*500)))]||0;
+             ctx.fillRect(x+i*cw/500,header+body/2-p*body*.4,Math.max(1,cw/500-1),p*body*.8);
+           }
+           for(const r of spliceRanges){
+             const left=Math.max(s,r.start),right=Math.min(s+len,r.end);
+             if(right<=left)continue;
+             const px=x+(left-s)/speed/d*w,pw=(right-left)/speed/d*w;
+             ctx.fillStyle=r.clip?"#f5b942":"#f5b94266";ctx.fillRect(px,header,pw,body);
+             if(r.clip){
+               const g=Math.min(10*w/Math.max(1,lane.getBoundingClientRect().width),pw/3);
+               ctx.fillStyle="#ffe0a1";if(left===r.start)ctx.fillRect(px,header,g,body);if(right===r.end)ctx.fillRect(px+pw-g,header,g,body);
+               ctx.fillStyle="#805415";
+               if(g>3){if(left===r.start)ctx.fillRect(px+g/2,header+body/2-9,1.5,18);if(right===r.end)ctx.fillRect(px+pw-g/2,header+body/2-9,1.5,18);}
+               for(let i=0;i<Math.max(1,Math.floor(pw/2));i++){
+                 const src=left+(right-left)*i/Math.max(1,Math.floor(pw/2)),p=peaks[Math.max(0,Math.min(499,Math.floor(src/total*500)))]||0;
+                 ctx.fillRect(px+i*2,header+body/2-p*body*.34,1,p*body*.68);
+               }
+               ctx.fillStyle="#111827";ctx.font="12px sans-serif";if(pw>22)ctx.fillText(r.clip.word,px+6,h-7,pw-10);
+               ctx.strokeStyle="#fff0b8";ctx.strokeRect(px+.5,header+.5,Math.max(0,pw-1),body-1);
+             }
+           }
+           // Track trim handles and source-slip grip share this canvas, not another waveform.
+           ctx.fillStyle="#366b74";ctx.fillRect(x,0,cw,header);
+           ctx.fillStyle="#5eead4";ctx.fillRect(x,0,grip,header);ctx.fillRect(x+cw-grip,0,grip,header);
+           ctx.fillStyle="#fff";ctx.font="12px sans-serif";
+           if(cw>grip*2+12)ctx.fillText(s.toFixed(2)+" – "+(s+len).toFixed(2)+" с · "+speed.toFixed(2)+"×",x+grip+4,16,cw-grip*2-8);
+           ctx.restore();
+         }
+         ctx.fillStyle="#fff";ctx.fillRect(time/d*w,0,2,h);
+       };
        function lanePoint(e){const rect=lane.getBoundingClientRect();return (e.clientX-rect.left)/rect.width*Number(duration.value);}
        function wordHandle(e){
          const rect=lane.getBoundingClientRect(),d=Number(duration.value),speed=Number(rate.value),o=Number(offset.value),start=Number(startFieldValue()),end=start+Number(length.value);
+         if((e.clientY-rect.top)/Math.max(1,rect.height)<.24)return null;
          if(!rect.width||!d||!speed)return null;
          const x=e.clientX-rect.left;
          const hits=[];
@@ -1031,17 +1070,33 @@ async function renderTab(){syncCampaignActions();
          return hits.sort((a,b)=>a.distance-b.distance)[0]||null;
        }
        function startFieldValue(){return start.value;}
+       function trackHandle(e){
+         const rect=lane.getBoundingClientRect(),d=Number(duration.value)||8,speed=Number(rate.value),o=Number(offset.value),len=Number(length.value);
+         if(!total||!rect.width||!speed)return null;
+         const x=e.clientX-rect.left,left=o/d*rect.width,right=(o+len/speed)/d*rect.width,header=(e.clientY-rect.top)/Math.max(1,rect.height)<.24;
+         const grip=Math.min(12,Math.max(4,(right-left)/3));
+         if(header&&Math.abs(x-left)<=grip)return "left";
+         if(header&&Math.abs(x-right)<=grip)return "right";
+         if(x<left||x>right)return null;
+         return header?"slip":"move";
+       }
+       function restoreTrack(c){
+         start.value=String(c.s);length.value=String(c.len);offset.value=String(c.o);
+         drawLane();
+       }
        lane.onpointerdown=e=>{
          if(!total||busy||e.button!==0)return;
-         const p=lanePoint(e),o=Number(offset.value),speed=Number(rate.value),target=wordHandle(e);
+         const p=lanePoint(e),target=wordHandle(e);
          if(target){
            const {hit,mode}=target;
            wordDrag={hit,p,original:{...hit.clip},mode};
            lane.style.cursor=mode==="move"?"grabbing":"ew-resize";
            clipInfo.textContent="Кліп «"+hit.clip.word+"» · "+(mode==="move"?"переміщення":mode==="left"?"обрізка зліва":"обрізка справа");
          }else{
-           if(p<o||p>o+Number(length.value)/speed)return;
-           clipDrag={p,o};lane.style.cursor="grabbing";
+           const mode=trackHandle(e);
+           if(!mode)return;
+           clipDrag={p,mode,s:Number(start.value),len:Number(length.value),o:Number(offset.value),speed:Number(rate.value)};
+           lane.style.cursor=mode==="left"||mode==="right"?"ew-resize":"grabbing";
          }
          e.preventDefault();lane.setPointerCapture(e.pointerId);
        };
@@ -1061,7 +1116,23 @@ async function renderTab(){syncCampaignActions();
            hit.clip=n;hit.start=(hit.layerAt+n.position)/44100;hit.end=(hit.layerAt+n.position+n.length)/44100;
            clipInfo.textContent="«"+n.word+"» · "+hit.start.toFixed(3)+" – "+hit.end.toFixed(3)+" с · "+(n.length/44100).toFixed(3)+" с";drawLane();return;
          }
-         if(!clipDrag){const target=wordHandle(e);lane.style.cursor=target?(target.mode==="move"?"grab":"ew-resize"):"grab";lane.title=target?(target.mode==="move"?"Перетягнути кліп":target.mode==="left"?"Обрізати лівий край":"Обрізати правий край"):"";return;}const d=Number(duration.value),p=lanePoint(e);offset.value=Math.max(0,Math.min(d-.1,clipDrag.o+p-clipDrag.p)).toFixed(1);drawLane();
+         if(!clipDrag){
+           const target=wordHandle(e),mode=target?.mode||trackHandle(e);
+           lane.style.cursor=mode==="left"||mode==="right"?"ew-resize":mode?"grab":"default";
+           lane.title=target?(mode==="move"?"Перетягнути слово":mode==="left"?"Обрізати слово зліва":"Обрізати слово справа"):mode==="left"?"Обрізати початок доріжки":mode==="right"?"Обрізати кінець доріжки":mode==="slip"?"Зсунути фрагмент у джерелі":mode==="move"?"Перемістити доріжку":"";
+           return;
+         }
+         const {p,mode,s,len,o,speed}=clipDrag,d=Number(duration.value)||8,delta=lanePoint(e)-p,ds=delta*speed,min=Math.min(.1,total);
+         let nextS=s,nextLen=len,nextO=o;
+         if(mode==="move")nextO=Math.max(0,Math.min(Math.max(0,d-.1),o+delta));
+         if(mode==="slip")nextS=Math.max(0,Math.min(Math.max(0,total-len),s+ds));
+         if(mode==="left"){
+           const change=Math.max(-s,-o*speed,Math.min(len-min,ds));
+           nextS=s+change;nextLen=len-change;nextO=o+change/speed;
+         }
+         if(mode==="right")nextLen=Math.max(min,Math.min(total-s,60,len+ds));
+         start.value=String(nextS);length.value=String(nextLen);offset.value=String(nextO);drawLane();
+
        };
        lane.onpointerup=()=>{
          clipDrag=null;lane.style.cursor="grab";if(!wordDrag)return;
@@ -1080,21 +1151,16 @@ async function renderTab(){syncCampaignActions();
          });
        };
        lane.onpointerleave=()=>{if(!wordDrag&&!clipDrag){lane.style.cursor="grab";lane.title="";}};
-       lane.onpointercancel=()=>{lane.style.cursor="grab";clipDrag=null;if(wordDrag){const {hit,original}=wordDrag;hit.clip=original;hit.start=(hit.layerAt+original.position)/44100;hit.end=(hit.layerAt+original.position+original.length)/44100;wordDrag=null;drawLane();}};
+       lane.onpointercancel=()=>{lane.style.cursor="grab";if(clipDrag)restoreTrack(clipDrag);clipDrag=null;if(wordDrag){const {hit,original}=wordDrag;hit.clip=original;hit.start=(hit.layerAt+original.position)/44100;hit.end=(hit.layerAt+original.position+original.length)/44100;wordDrag=null;drawLane();}};
        offset.oninput=rate.oninput=()=>drawLane();duration.addEventListener("input",()=>drawLane());
-       const draw=()=>{const ctx=canvas.getContext("2d"),w=canvas.width,h=canvas.height;ctx.fillStyle="#111827";ctx.fillRect(0,0,w,h);ctx.fillStyle="#8198b8";peaks.forEach((p,i)=>ctx.fillRect(i*w/peaks.length,h/2-p*h*.44,Math.max(1,w/peaks.length-1),p*h*.88));if(total){const x=Number(start.value)/total*w,end=(Number(start.value)+Number(length.value))/total*w;ctx.fillStyle="#46b6a64d";ctx.fillRect(x,0,end-x,h);ctx.fillStyle="#5eead4";ctx.fillRect(x,0,5,h);ctx.fillRect(end-5,0,5,h);ctx.fillStyle="#fff";ctx.font="14px sans-serif";ctx.fillText(Number(start.value).toFixed(1)+" – "+(Number(start.value)+Number(length.value)).toFixed(1)+" с",Math.min(x+8,w-160),16);}};
-       const clamp=()=>{if(total){start.value=String(Math.max(0,Math.min(total-.1,Number(start.value))).toFixed(1));length.value=String(Math.max(.1,Math.min(60,total-Number(start.value),Number(length.value))));}draw();drawLane();};
+       const clamp=()=>{if(total){const min=Math.min(.1,total),s=Math.max(0,Math.min(Math.max(0,total-min),Number(start.value)||0));start.value=String(s);length.value=String(Math.max(min,Math.min(60,total-s,Number(length.value)||min)));}drawLane();};
        file.onchange=async(_event,strict=false)=>{const selected=file.files[0];if(!selected)return;preview.pause();spliceRanges=[];if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(selected);preview.src=url;info.textContent=" "+selected.name+" · декодування…";try{const ac=new AudioContext();try{const buffer=await ac.decodeAudioData(await selected.arrayBuffer());total=buffer.duration;const data=buffer.getChannelData(0);peaks=Array.from({length:500},(_,i)=>{let p=0;const lo=Math.floor(i*data.length/500),hi=Math.floor((i+1)*data.length/500);for(let j=lo;j<hi;j++)p=Math.max(p,Math.abs(data[j]));return p;});start.value="0";length.value=String(Math.min(total,Number(duration.value)));info.textContent=" "+selected.name+" · "+total.toFixed(1)+" с";clamp();}finally{await ac.close();}}catch(e){info.textContent=" Не вдалося декодувати аудіо: "+e.message;if(strict)throw e;}};
-       const position=e=>(e.clientX-canvas.getBoundingClientRect().left)/canvas.clientWidth*total;
-       canvas.onpointerdown=e=>{if(!total)return;const x=position(e),l=Number(start.value),r=l+Number(length.value),tol=total*0.025;drag={mode:Math.abs(x-l)<tol?"left":Math.abs(x-r)<tol?"right":"move",x,l,r};canvas.setPointerCapture(e.pointerId);};
-       canvas.onpointermove=e=>{if(!drag)return;const d=position(e)-drag.x;if(drag.mode==="left"){const l=Math.max(0,Math.min(drag.r-.1,drag.l+d));start.value=l.toFixed(1);length.value=(drag.r-l).toFixed(1);}else if(drag.mode==="right"){length.value=Math.max(.1,Math.min(total-drag.l,drag.r+d-drag.l)).toFixed(1);}else start.value=Math.max(0,Math.min(total-(drag.r-drag.l),drag.l+d)).toFixed(1);clamp();};
-       canvas.onpointerup=canvas.onpointercancel=()=>{drag=null;};
        start.oninput=length.oninput=clamp;
        const listen=node("button","▶ Фрагмент");listen.type="button";listen.onclick=()=>{if(!file.files[0])return;if(!preview.paused){preview.pause();return;}preview.volume=Math.min(1,Number(volume.value));preview.currentTime=Number(start.value);preview.play().catch(e=>info.textContent=e.message);};preview.ontimeupdate=()=>{if(preview.currentTime>=Number(start.value)+Number(length.value))preview.pause();};
        const controls=node("div","");controls.style.cssText="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px";
        for(const [label,input] of [["Старт у файлі",start],["Довжина",length],["Позиція на відео",offset],["Швидкість ×",rate],["Гучність",volume],["Fade in",fade_in],["Fade out",fade_out]])controls.append(node("span",label),input);
-       controls.append(listen);area.append(upload,file,info,node("span","Обрізка джерела"),canvas,node("span","Монтажна доріжка · жовтий кліп: тягніть за середину або краї"),lane,clipInfo,controls);timeline.append(area);draw();
-       const clearGenerated=()=>{preview.pause();preview.removeAttribute("src");preview.load();if(url)URL.revokeObjectURL(url);url=null;total=0;peaks=[];info.textContent=" Аудіо не вибрано";draw();drawLane();};
+       controls.append(listen);area.append(upload,file,info,node("div","Верхня смуга — обрізка / зсув джерела · хвиля — переміщення · жовтий кліп — монтаж слова"),lane,clipInfo,controls);timeline.append(area);drawLane();
+       const clearGenerated=()=>{preview.pause();preview.removeAttribute("src");preview.load();if(url)URL.revokeObjectURL(url);url=null;total=0;peaks=[];spliceRanges=[];info.textContent=" Аудіо не вибрано";drawLane();};
        if(label==="Голос")file.addEventListener("change",()=>{voiceManual=true;voiceMixActive=false;voiceMixSignature="";++voiceMixEpoch;});
        audioControls.push({file,start,length,volume,fade_in,fade_out,preview,offset,rate,drawLane,clearGenerated,setSpliceRanges:r=>{spliceRanges=r;drawLane();}});
      }
