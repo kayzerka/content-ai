@@ -499,7 +499,10 @@ def word_frame_limit(source_word, spoken=None):
         # Iotated vowels may contain a glide; leave room for their realization.
         phones+=sum(c in "яюєї" for c in word)
         lengths=0
-    return max(40,min(112,24+5*phones+4*syllables+4*lengths))
+    # The released codec runs at 15 Hz. Allow a conservative speaking-time
+    # estimate plus ten autoregressive rows for delayed codebook drainage.
+    seconds=max(.8,.30+.32*syllables+.05*phones+.10*lengths)
+    return max(24,min(65,10+math.ceil(15*seconds)))
 
 def require_word_eos(stdout, max_frames):
     matches = re.findall(r"tts: (\d+) frames, eos_frame=(-?\d+)", stdout.decode(errors="replace"))
@@ -865,6 +868,82 @@ r = model.transcribe(sys.argv[1], language='uk', fp16=False, word_timestamps=Tru
                      temperature=0, condition_on_previous_text=False, verbose=None)
 print(json.dumps([w for s in r['segments'] for w in s.get('words', [])], ensure_ascii=False))
 """
+
+def word_take_cleanup(path, expected, decode_report, *, verifier=None):
+    """Check suspicious short takes only, without regenerating or aligning the
+    original phrase. Crop only a confidently recognized leading target word.
+    An uncertain ASR result leaves the audition intact and reports uncertainty.
+    """
+    sr,pcm=audio(path)
+    count=len(pcm)//2
+    duration=count/sr
+    expected_tokens=words(expected)
+    if len(expected_tokens)!=1:
+        return {"status":"unverified","reason":"non_single_word_target"}
+    target=expected_tokens[0][0]
+    syllables=sum(c in "аеєиіїоуюя" for c in target)
+    # This is a suspicion threshold, not a cut location.
+    soft_limit=max(.85,.38+.32*syllables+.045*len(target))
+    if decode_report.get("complete") and duration<=soft_limit:
+        return {"status":"not_checked","reason":"short_eos_take","duration":round(duration,4)}
+    if verifier is None:
+        if not ASR.is_file() or not ASR_MODEL.is_file():
+            return {"status":"unverified","reason":"local_whisper_alignment_not_configured"}
+        def verifier(wav):
+            result=run(["nice","-n","19",ASR,"-c",ALIGN_CODE,wav,ASR_MODEL],timeout=30)
+            return json.loads(result.decode().splitlines()[-1])
+    try:
+        recognized=verifier(path)
+        entries=[]
+        for item in recognized:
+            tokens=words(item["word"])
+            if not tokens:
+                continue
+            if len(tokens)!=1:
+                return {"status":"unverified","reason":"ambiguous_asr_word"}
+            start,end,prob=float(item["start"]),float(item["end"]),float(item.get("probability",0))
+            if not all(math.isfinite(x) for x in (start,end,prob)) or not 0<=start<end<=duration+.10:
+                return {"status":"unverified","reason":"asr_timestamps_out_of_range"}
+            entries.append((tokens[0][0],start,min(end,duration),prob))
+    except (ValueError,OSError,KeyError,TypeError,IndexError,subprocess.SubprocessError) as exc:
+        print("ZONOS3 WORD VERIFY:",type(exc).__name__,str(exc)[:200],flush=True)
+        return {"status":"unverified","reason":"word_verification_failed"}
+    observed=[x[0] for x in entries]
+    if not entries or entries[0][0]!=target or entries[0][3]<.65:
+        return {"status":"unverified","reason":"target_not_confidently_recognized","observed":observed}
+    _,start,end,prob=entries[0]
+    if start>.30 or end-start<.09:
+        return {"status":"unverified","reason":"target_boundary_uncertain","observed":observed}
+    # Leave a small release after the target, but never include the next
+    # recognized word. Do not cut an overlapped/ambiguous word boundary.
+    if len(entries)>1 and entries[1][1]<end-.025:
+        return {"status":"unverified","reason":"overlapping_asr_words","observed":observed}
+    cut_end=min(duration,end+.055)
+    if len(entries)>1:
+        cut_end=min(cut_end,entries[1][1])
+    b=min(count,round(cut_end*sr))
+    if b<round(.09*sr):
+        return {"status":"unverified","reason":"target_boundary_uncertain","observed":observed}
+    report={"status":"verified","observed":observed,"probability":prob,
+            "original_duration":round(duration,4),"duration":round(duration,4)}
+    if len(entries)>1 or duration-cut_end>.18:
+        if count-b<round(.025*sr):
+            if len(entries)>1:
+                return {"status":"unverified","reason":"extra_word_boundary_uncertain","observed":observed}
+            return report
+        samples=array("h",pcm[:2*b])
+        # Only fade the last 5 ms, never compress/stretch the target here.
+        n=min(len(samples),round(sr*.005))
+        for i in range(n):
+            samples[len(samples)-n+i]=round(samples[len(samples)-n+i]*(n-1-i)/max(1,n-1))
+        temp=path.with_name(path.stem+".word-clean.wav")
+        write_wav(temp,sr,samples.tobytes())
+        audio(temp)
+        os.replace(temp,path)
+        report.update(status="trimmed",duration=round(b/sr,4),
+                      removed_seconds=round((count-b)/sr,4))
+    return report
+
 
 def align(path, text, timeout=300):
     if not ASR.is_file() or not ASR_MODEL.is_file():
@@ -1261,14 +1340,19 @@ def register(router, auth, connect):
                 raise ValueError("vowel_duration_requires_acoustic_stress")
             native=None
             if body.generate_acoustic_take:
-                native=ukrainian_lengthened_ipa(source_word,body.stress_override.vowel)
+                native=ukrainian_allophone_ipa(source_word,body.stress_override.vowel)
                 spoken="\ue000"+native["ipa"]+"\ue001"
             with TemporaryDirectory() as d:
                 take = Path(d)/"take.wav"
                 engine = synth(spoken, body.settings, take, max_frames=word_frame_limit(source_word,spoken), timeout=40, word_only=True)
                 if native:
                     engine["native_phonetics"]=native
-                # Match unprocessed take before any duration or pitch changes.
+                expected=source_word
+                if pronunciation and pronunciation.mode=="text" and not body.generate_acoustic_take:
+                    expected=pronunciation.value
+                engine["word_cleanup"]=word_take_cleanup(take,expected,engine.get("word_decode") or {})
+                engine["output"]=pcm_metrics(take)
+                # Match the cleaned take before any optional word duration or pitch changes.
                 try:
                     engine["insert_bounds"]=deterministic_take_bounds(directory,old,{"start":body.start,"end":body.end},audio(take)[1])
                 except ValueError as exc:

@@ -86,10 +86,10 @@ class VoiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             word_take_text(phrase,0,2)
     def test_word_generation_limits(self):
-        self.assertEqual(word_frame_limit("Яке"),52)
-        self.assertEqual(word_frame_limit("а"*16),112)
-        self.assertEqual(word_frame_limit("подумки","\ue000poːdumkɪ\ue001"),75)
-        self.assertEqual(word_frame_limit("а"),40)
+        self.assertEqual(word_frame_limit("Яке"),28)
+        self.assertEqual(word_frame_limit("а"*16),65)
+        self.assertEqual(word_frame_limit("подумки","\ue000poːdumkɪ\ue001"),36)
+        self.assertEqual(word_frame_limit("а"),24)
         self.assertEqual(require_word_eos(b"tts: 32 frames, eos_frame=24",56),
                          {"generated_frames":32,"eos_frame":24,"max_frames":56})
         for log in (b"tts: 96 frames, eos_frame=-1",b"tts: 96 frames, eos_frame=96",b""):
@@ -291,5 +291,29 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(report["mode"],"uk_dictionary_ipa_uk_allophones_v1")
         self.assertEqual(report["applied"][0]["source"],"dictionary_ipa_uk_allophones")
         self.assertFalse(Generate(revision=1,layer_key="a",text=text).auto_ipa_uk)
+    def test_word_cleanup_trims_confirmed_extra_word(self):
+        from marketing_voice_zonos3_v1 import word_take_cleanup
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"take.wav"
+            sr=44100
+            write_wav(path,sr,array("h",[1000]*(2*sr)).tobytes())
+            evidence=word_take_cleanup(path,"подумки",{"complete":False},verifier=lambda p:[
+                {"word":"подумки","start":0.0,"end":0.72,"probability":.95},
+                {"word":"зайве","start":0.91,"end":1.6,"probability":.95}])
+            self.assertEqual(evidence["status"],"trimmed")
+            self.assertAlmostEqual(len(audio(path)[1])/2/sr,.775,places=3)
+    def test_word_cleanup_keeps_uncertain_or_already_short(self):
+        from marketing_voice_zonos3_v1 import word_take_cleanup
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"take.wav"
+            sr=44100
+            raw=array("h",[1000]*sr).tobytes()
+            write_wav(path,sr,raw)
+            evidence=word_take_cleanup(path,"подумки",{"complete":True},verifier=lambda p:self.fail("short take should not use ASR"))
+            self.assertEqual(evidence["status"],"not_checked")
+            evidence=word_take_cleanup(path,"подумки",{"complete":False},verifier=lambda p:[
+                {"word":"інше","start":0,"end":.5,"probability":.9}])
+            self.assertEqual(evidence["status"],"unverified")
+            self.assertEqual(audio(path)[1],raw)
 if __name__=="__main__":
     unittest.main()
