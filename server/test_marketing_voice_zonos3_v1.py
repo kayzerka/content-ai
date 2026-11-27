@@ -195,5 +195,13 @@ class VoiceTests(unittest.TestCase):
             self.assertEqual(result["base_ipa"],"podumkɪ")
         with self.assertRaisesRegex(ValueError,"ukrainian_vowel_mapping_uncertain"):
             ukrainian_lengthened_ipa("подумки",1,"pod")
+    def test_insert_interval_exact_samples_and_free_gap(self):
+        from marketing_voice_zonos3_v1 import montage_insert_interval
+        self.assertEqual(montage_insert_interval(9000,2001,10000,[]),(7999,10000,True))
+        self.assertEqual(montage_insert_interval(0,2001,10000,[]),(0,2001,False))
+        clips=[{"position":3000,"length":2000,"cut_start":3000,"cut_end":5000}]
+        self.assertEqual(montage_insert_interval(4000,2001,10000,clips),(5000,7001,True))
+        with self.assertRaisesRegex(ValueError,"word_clip_no_free_interval"):
+            montage_insert_interval(4000,6000,10000,clips)
 if __name__=="__main__":
     unittest.main()

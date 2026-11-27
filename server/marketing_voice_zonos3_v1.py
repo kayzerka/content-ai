@@ -589,7 +589,21 @@ def deterministic_take_bounds(directory, old, patch, raw_take):
     sr,original=audio(directory/(base_id+".wav"))
     word=tokens[index][0]
     relative=(patch["start"]+patch["end"])/2/max(1,len(old["text"]))
-    return locate_word(original,raw_take,index,len(tokens),relative,sum(w==word for w,_,_ in tokens)>1)
+    try:
+        return locate_word(original,raw_take,index,len(tokens),relative,
+                           sum(w==word for w,_,_ in tokens)>1,allow_estimate=True)
+    except ValueError as exc:
+        if str(exc) not in ("word_acoustic_alignment_uncertain","acoustic_audio_too_short"):
+            raise
+        # Explicit approximate placement, not a purported word timestamp.
+        # Weighted textual position is only a starting point for manual dragging.
+        total=len(original)//2
+        weights=[max(1,len(w)) for w,_,_ in tokens]
+        start=round(total*sum(weights[:index])/sum(weights))
+        end=round(total*sum(weights[:index+1])/sum(weights))
+        return {"a":min(start,max(0,total-1)),"b":max(start+1,min(total,end)),
+                "source":"text_position_estimate","estimated":True,
+                "reason":str(exc)}
 
 
 def exact_clip_interval(start, count, total):
@@ -597,6 +611,27 @@ def exact_clip_interval(start, count, total):
     if not (1985<=count<=220500 and 0<=start<total and start+count<=total):
         raise ValueError("word_clip_outside_timeline")
     return start,start+count
+
+def montage_insert_interval(start, count, total, clips):
+    """Fit the entire source clip into a free interval without overwriting
+    another edit; use exact sample counts. Return whether placement moved."""
+    if not 1985<=count<=220500:
+        raise ValueError("word_clip_outside_timeline")
+    blocked=sorted((int(c[k]),int(c[k])+int(c[n]) if n=="length" else int(c[n]))
+                   for c in clips for k,n in (("position","length"),("cut_start","cut_end")))
+    gaps=[]
+    cursor=0
+    for a,b in blocked:
+        if a>cursor:
+            gaps.append((cursor,a))
+        cursor=max(cursor,b)
+    if cursor<total:
+        gaps.append((cursor,total))
+    options=[max(a,min(b-count,start)) for a,b in gaps if b-a>=count]
+    if not options:
+        raise ValueError("word_clip_no_free_interval")
+    a=min(options,key=lambda x:(abs(x-start),x))
+    return a,a+count,a!=start
 
 # This runs inside the existing Whisper environment, never downloading a model.
 ALIGN_CODE = """
@@ -843,6 +878,7 @@ def register(router, auth, connect):
             return fn()
         except (ValueError, OSError, subprocess.SubprocessError) as e:
             code = str(e) if isinstance(e, ValueError) and re.fullmatch(r"[a-z0-9_]+", str(e)) else "voice_generation_failed"
+            print("ZONOS3 VOICE ERROR:",code,repr(e),flush=True)
             raise HTTPException(422, code) from e
         finally:
             LOCK.release()
@@ -1160,16 +1196,21 @@ def register(router, auth, connect):
             if not bounds:
                 # Legacy takes or failed pre-match: local deterministic DSP only.
                 bounds=deterministic_take_bounds(directory,old,patch,audio(directory/(take["asset_id"]+".wav"))[1])
-            sr=44100
-            total=round(old["duration"]*sr)
-            count=round(take["duration"]*sr)
-            a,b=exact_clip_interval(int(bounds["a"]),count,total)
             previous=old.get("montage") or {"base_asset_id":old["asset_id"],"clips":[]}
             clips=[dict(c) for c in previous["clips"] if (c["word_start"],c["word_end"])!=(patch["start"],patch["end"])]
+            sr,base_pcm=audio(directory/(previous["base_asset_id"]+".wav"))
+            take_sr,take_pcm=audio(directory/(take["asset_id"]+".wav"))
+            if sr!=take_sr or sr!=44100:
+                raise ValueError("invalid_clip_sample_rate")
+            total,count=len(base_pcm)//2,len(take_pcm)//2
+            a,b,moved=montage_insert_interval(int(bounds["a"]),count,total,clips)
+            placement={"source":bounds.get("source","unknown"),"estimated":bool(bounds.get("estimated") or moved),
+                       "requested_start":int(bounds["a"]),"actual_start":a,"length":count}
+            print("ZONOS3 TIMELINE INSERT "+json.dumps(placement),flush=True)
             clip={"id":uuid4().hex,"source_id":take["asset_id"],"word":patch.get("source_word") or patch["word"],
                   "word_start":patch["start"],"word_end":patch["end"],"cut_start":a,"cut_end":b,
                   "position":a,"length":count,"source_start":0,"source_end":count,"source_count":count,
-                  "cut_follows_clip":True}
+                  "cut_follows_clip":True,"placement":placement}
             clips.append(clip)
             rules=saved_rules(old,old["text"])
             if body.remember and (patch.get("stress") or {}).get("method")!="acoustic":

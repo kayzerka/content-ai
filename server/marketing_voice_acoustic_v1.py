@@ -37,7 +37,7 @@ def frames(pcm):
     return feat,rms,power,freq,blocks
 
 
-def locate_word(original,take,occurrence,total_occurrences,relative_position,repeated=False):
+def locate_word(original,take,occurrence,total_occurrences,relative_position,repeated=False,allow_estimate=False):
     """Match the isolated, unprocessed word to original PCM by spectral
     template correlation over a range of speaking rates. No ASR.
     """
@@ -73,14 +73,22 @@ def locate_word(original,take,occurrence,total_occurrences,relative_position,rep
     candidates.sort(reverse=True)
     score,sim,a,b=candidates[0]
     alternate=next((c for c in candidates[1:] if c[2]>=b or c[3]<=a),None)
-    if sim<.48 or (alternate and score-alternate[0]<.025):
-        raise ValueError("word_acoustic_alignment_uncertain")
+    uncertain=sim<.48 or (alternate is not None and score-alternate[0]<.025)
+    if uncertain:
+        if not allow_estimate:
+            raise ValueError("word_acoustic_alignment_uncertain")
+        # Prefer plausible acoustic candidates near the selected text occurrence
+        # rather than jumping to a distant near-identical sound.
+        near=[c for c in candidates if abs((c[2]+c[3])/2/max(len(src),1)-relative_position)<=.25 and c[1]>=.25]
+        if not near:
+            raise ValueError("word_acoustic_alignment_uncertain")
+        score,sim,a,b=max(near,key=lambda c:c[1]-.65*abs((c[2]+c[3])/2/max(len(src),1)-relative_position))
     start=max(0,a*HOP-HOP//2)
     end=min(len(original)//2,b*HOP)
     if end-start<1985:
         raise ValueError("word_acoustic_alignment_uncertain")
-    return {"a":start,"b":end,"similarity":round(sim,4),"source":"local_spectral_template_v1",
-            "template_trim":[lo*HOP,hi*HOP],"occurrence":occurrence,"word_count":total_occurrences}
+    return {"a":start,"b":end,"similarity":round(sim,4),"source":"local_spectral_estimate_v2" if uncertain else "local_spectral_template_v1",
+            "estimated":bool(uncertain),"template_trim":[lo*HOP,hi*HOP],"occurrence":occurrence,"word_count":total_occurrences}
 
 
 def vowel_bounds(pcm,word,index):

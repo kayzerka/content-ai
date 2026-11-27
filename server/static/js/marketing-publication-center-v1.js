@@ -586,7 +586,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · українська фонетика v6.10.0"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · українська фонетика v6.10.1"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -903,15 +903,16 @@ async function renderTab(){syncCampaignActions();
           if(voiceManual)throw Error("Для заміни слова спочатку виберіть згенеровану голосову доріжку.");
          dubPlayer.pause();stopAudition();insertStatus.textContent="Вставляємо аудіокліп за семпловими координатами…";
          const m=await api(endpoint+"/voice/timeline-insert-auto","POST",{revision:t.revision,layer_key:voiceKey(l),asset_id:old.asset_id,take_id:take.asset_id,remember:remember.checked});
-         if(!m.montage?.clips?.some(c=>c.source_id===take.asset_id&&c.cut_follows_clip))throw Error("Бекенд прямого монтажу v6.9 не підтверджено");
+         const inserted=m.montage?.clips?.find(c=>c.source_id===take.asset_id&&c.cut_follows_clip);
+         if(!inserted)throw Error("Бекенд прямого монтажу не підтвердив кліп");
          voiceRecords.set(voiceKey(l),m);voiceManual=false;voiceMixSignature="";
          resetCandidate();appliedInfo();
          try{await refreshVoiceMix(take.asset_id);if(voiceManual||voiceMixSignature!==currentVoiceSignature()||!audioControls[0].file.files[0])throw Error("Монтажний WAV ще не оновлено");}
          catch(e){candidateInfo.textContent="Кліп збережено, але preview не оновлено: "+e.message;insertStatus.textContent="Оновіть сторінку, щоб відновити збережений кліп.";status(candidateInfo.textContent);return;}
-         candidateInfo.textContent="Жовтий кліп вставлено. Перетягуйте або обрізайте його на таймлайні.";
+         candidateInfo.textContent=inserted.placement?.estimated?"Жовтий кліп вставлено в оцінену позицію ("+(inserted.position/44100).toFixed(3)+" с). Перевірте на слух і перетягніть за потреби.":"Жовтий кліп вставлено. Перетягуйте або обрізайте його на таймлайні.";status(candidateInfo.textContent);
        }catch(e){
-         const errors={local_whisper_alignment_not_configured:"Whisper не налаштовано на Mac",word_alignment_transcript_mismatch:"Текст і розпізнаний запис не збігаються",word_acoustic_alignment_uncertain:"Акустичний збіг слова неоднозначний. Згенеруйте інший дубль.",acoustic_audio_too_short:"Аудіо занадто коротке для акустичного зіставлення.",word_alignment_uncertain:"Не вдалося надійно визначити слово",word_alignment_timeout:"Whisper не завершив аналіз",word_clip_outside_timeline:"Дубль не вміщується після початку слова. Скоротіть його тривалість.",voice_clips_overlap:"Дубль перекриває інший кліп. Скоротіть його тривалість.",voice_cuts_overlap:"Дубль перекриває інший виправлений фрагмент.",local_voice_command_failed:"Помилка локального Whisper. Перевірте журнал сервера."};
-         insertStatus.textContent="Вставка не завершена: "+(errors[e.message]||e.message);throw e;
+         const errors={local_whisper_alignment_not_configured:"Whisper не налаштовано на Mac",word_alignment_transcript_mismatch:"Текст і розпізнаний запис не збігаються",word_acoustic_alignment_uncertain:"Акустичний збіг слова неоднозначний. Згенеруйте інший дубль.",acoustic_audio_too_short:"Аудіо занадто коротке для акустичного зіставлення.",word_alignment_uncertain:"Не вдалося надійно визначити слово",word_alignment_timeout:"Whisper не завершив аналіз",word_clip_outside_timeline:"Дубль має недопустиму тривалість.",word_clip_no_free_interval:"Немає вільного місця для всього дубля без перекриття інших кліпів. Скоротіть дубль.",clip_source_out_of_range:"Довжина кліпу перевищує фактичний WAV.",voice_clips_overlap:"Дубль перекриває інший кліп. Скоротіть його тривалість.",voice_cuts_overlap:"Дубль перекриває інший виправлений фрагмент.",local_voice_command_failed:"Помилка локального Whisper. Перевірте журнал сервера."};
+         insertStatus.textContent="Вставка не завершена: "+(errors[e.message]||e.message)+" ["+e.message+"]";console.error("ZONOS3 timeline insert",e);throw e;
        }
      },insert);
      function openPhonetics(picked){
