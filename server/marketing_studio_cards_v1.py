@@ -524,6 +524,8 @@ def delete_card(db,cid,tid,asset_id):
 
 
 def register(router, auth, connect):
+    from marketing_voice_zonos3_v1 import register as register_voice
+    register_voice(router, auth, connect)
     @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/studio-assets/upload", dependencies=[Depends(auth)])
     async def upload_asset(cid: str, tid: str, revision: int, request: Request):
         from starlette.concurrency import run_in_threadpool

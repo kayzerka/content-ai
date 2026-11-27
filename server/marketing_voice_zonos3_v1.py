@@ -1,0 +1,1039 @@
+"""Local ZONOS3 voice clips for marketing studio; no publishing or remote TTS."""
+import hashlib
+import math
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+import unicodedata
+import wave
+from array import array
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+from fastapi import Depends, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from typing import Literal
+from marketing_voice_prosody_v1 import correct_vowel
+
+ROOT = Path(os.getenv("ZONOS3_ROOT", "/Volumes/B/Regresolog/zonos3_voice_engine"))
+VOICE = Path(os.getenv("ZONOS3_VOICE", str(ROOT / "output/raw_reference_20261127_150040/Dasha_voice_codes.npy")))
+ASR = Path(os.getenv("ZONOS3_ASR_PYTHON", "/Volumes/B/Regresolog/mova_voice_engine/asr_venv/bin/python"))
+ASR_MODEL = Path(os.getenv("ZONOS3_ASR_MODEL", "/Volumes/B/Regresolog/mova_voice_engine/models/whisper/small.pt"))
+STORE = Path(os.getenv("ZONOS3_STUDIO_STORE", str(Path(__file__).parent / "data/marketing_voice_v1")))
+BASE = "/marketing/v1/campaigns/{cid}/content/{tid}/voice"
+LOCK = threading.Lock()
+WORD = re.compile(r"[^\W_]+(?:[’'\u02bc-][^\W_]+)*", re.UNICODE)
+KEY = r"^[A-Za-z0-9_-]{1,64}$"
+ASSET = re.compile(r"^[0-9a-f]{32}$")
+REFERENCE_TEXT = "Вітаю вас. Сьогодні я хочу поділитися з вами своїм досвідом та розповісти, як наші щоденні рішення впливають на наше майбутнє."
+REFERENCE_WAV = ROOT / "output/dasha_phonetics_20261127_161042/Dasha_CFG_2.4_PLAIN.wav"
+
+class Settings(BaseModel):
+    similarity: float = Field(2.4, ge=1.8, le=2.4)
+    speed: float = Field(1, ge=.75, le=1.30)
+    expression: float = Field(0, ge=-2, le=2)
+    energy: float = Field(0, ge=-1.5, le=1.5)
+    loudness: float = Field(0, ge=-1, le=1)
+    dynamics: float = Field(0, ge=0, le=100)
+    emotion: Literal["neutral", "serene"] = "neutral"
+    seed: int = Field(42, ge=0, le=2147483647)
+
+class LayerSnapshot(BaseModel):
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    size: int = Field(ge=10, le=100)
+    color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    serif: bool = True
+    align: Literal["left","center","right"] = "center"
+    animation: Literal["none","word","zoom","left","right","bottom","fade","typing"] = "none"
+    start: float = Field(0, ge=0, le=60)
+    speed: float = Field(1.2, ge=.1, le=60)
+
+class Pronunciation(BaseModel):
+    mode: Literal["text", "ipa"]
+    value: str = Field(min_length=1, max_length=100)
+
+class StressOverride(BaseModel):
+    start: int = Field(ge=0, le=500)
+    end: int = Field(gt=0, le=500)
+    vowel: int = Field(ge=0, le=99)
+    method: Literal["acute", "acoustic"] = "acoustic"
+
+class Generate(BaseModel):
+    stress_override: StressOverride | None = None
+    remember_stress: bool = False
+    use_saved_pronunciations: bool = True
+    layer: LayerSnapshot | None = None
+    revision: int = Field(ge=0)
+    layer_key: str = Field(pattern=KEY)
+    text: str = Field(min_length=1, max_length=500)
+    settings: Settings = Field(default_factory=Settings)
+
+class WordEffects(BaseModel):
+    duration_factor: float = Field(1, ge=.65, le=1.8)
+    gain_db: float = Field(0, ge=-6, le=6)
+    pitch_semitones: float = Field(0, ge=-3, le=3)
+
+class ReplaceWord(Generate):
+    word_effects: WordEffects | None = None
+    preview_only: bool = False
+    generate_acoustic_take: bool = False
+    pronunciation: Pronunciation | None = None
+    asset_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    start: int = Field(ge=0, le=500)
+    end: int = Field(gt=0, le=500)
+
+class AcceptWord(BaseModel):
+    revision: int = Field(ge=0)
+    layer_key: str = Field(pattern=KEY)
+    asset_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    candidate_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    remember: bool = False
+
+class WordBoundsRequest(BaseModel):
+    revision: int = Field(ge=0)
+    layer_key: str = Field(pattern=KEY)
+    asset_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    start: int = Field(ge=0, le=500)
+    end: int = Field(gt=0, le=500)
+
+class TakeRequest(BaseModel):
+    revision: int = Field(ge=0)
+    layer_key: str = Field(pattern=KEY)
+    asset_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    take_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+class ProsodyRequest(TakeRequest):
+    vowel_start: float = Field(ge=0, le=60)
+    vowel_end: float = Field(gt=0, le=60)
+    duration_factor: float = Field(1.4, ge=.65, le=1.8)
+    gain_db: float = Field(3, ge=-6, le=6)
+    pitch_semitones: float = Field(1, ge=-3, le=3)
+
+class AutoTimelineInsert(TakeRequest):
+    remember: bool = False
+
+class TimelineInsert(TakeRequest):
+    old_start: float = Field(ge=0, le=60)
+    old_end: float = Field(gt=0, le=60)
+    new_start: float = Field(0, ge=0, le=60)
+    new_end: float | None = Field(None, gt=0, le=60)
+    remember: bool = False
+
+class TimelineEdit(BaseModel):
+    revision: int = Field(ge=0)
+    layer_key: str = Field(pattern=KEY)
+    asset_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    clip_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    position: int = Field(ge=0, le=2646000)
+    length: int = Field(gt=0, le=220500)
+    source_start: int = Field(ge=0, le=2646000)
+    source_end: int = Field(gt=0, le=2646000)
+
+class OriginalProsodyRequest(BaseModel):
+    revision: int = Field(ge=0)
+    layer_key: str = Field(pattern=KEY)
+    asset_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    stress_override: StressOverride
+    word_start: float = Field(ge=0, le=60)
+    word_end: float = Field(gt=0, le=60)
+    vowel_start: float = Field(ge=0, le=60)
+    vowel_end: float = Field(gt=0, le=60)
+    duration_factor: float = Field(1.4, ge=.65, le=1.8)
+    gain_db: float = Field(3, ge=-6, le=6)
+    pitch_semitones: float = Field(1, ge=-3, le=3)
+
+class ManualSplice(TakeRequest):
+    old_start: float = Field(ge=0, le=60)
+    old_end: float = Field(gt=0, le=60)
+    new_start: float = Field(ge=0, le=60)
+    new_end: float = Field(gt=0, le=60)
+
+def norm(s):
+    s = unicodedata.normalize("NFC", s).casefold().replace("’", "'").replace("\u02bc", "'")
+    return s.replace("\u0301", "")
+
+def words(text):
+    return [(norm(m.group()), m.start(), m.end()) for m in WORD.finditer(text)]
+
+def stress_rule(text, override):
+    override = StressOverride.model_validate(override)
+    a,b = override.start,override.end
+    word = next((w for w,lo,hi in words(text) if (lo,hi)==(a,b)), None)
+    if word is None:
+        raise ValueError("stress_select_exact_word")
+    source = text[a:b]
+    i = override.vowel
+    if i >= len(source) or source[i].casefold() not in "аеєиіїоуюя":
+        raise ValueError("stress_select_ukrainian_vowel")
+    if override.method == "acute":
+        value = source[:i+1] + "\u0301" + source[i+1:]
+    else:
+        # Acoustic stress uses unchanged spelling.
+        value = source
+    return {"start":a,"end":b,"word":word,
+            "pronunciation":{"mode":"text","value":value},
+            "stress":override.model_dump()}
+
+def render_pronunciation(rule):
+    rule = Pronunciation.model_validate(rule)
+    value = unicodedata.normalize("NFC", rule.value.strip())
+    if not value:
+        raise ValueError("empty_pronunciation")
+    if rule.mode == "ipa":
+        # The released phoneme inventory does not include lexical stress marks.
+        if any(c in value for c in "ˈˌ\u0301. "):
+            raise ValueError("ipa_stress_or_separator_not_supported")
+        if not all(unicodedata.category(c)[0] in "LM" or c == "ː" for c in value):
+            raise ValueError("invalid_ipa_symbols")
+        return "\ue000" + value + "\ue001"
+    # Preserve user-entered acute accent for experimental orthographic prompts.
+    # No automatic accent insertion: the base model can misread those marks.
+    if not all(c in "’'ʼ- \u0301" or unicodedata.category(c).startswith("L") for c in value):
+        raise ValueError("invalid_pronunciation_text")
+    return value
+
+def word_take_text(text, start, end, pronunciation=None):
+    if not any((a,b)==(start,end) for _,a,b in words(text)):
+        raise ValueError("select_exactly_one_complete_word")
+    source = text[start:end]
+    return (source, render_pronunciation(pronunciation) if pronunciation else source)
+
+def spoken_text(text, rules):
+    spans = {(a,b): word for word,a,b in words(text)}
+    output = text
+    seen = set()
+    for rule in sorted(rules, key=lambda x:x["start"], reverse=True):
+        a,b = rule["start"],rule["end"]
+        if (a,b) not in spans or (a,b) in seen or spans[(a,b)] != rule["word"]:
+            raise ValueError("pronunciation_rule_text_changed")
+        seen.add((a,b))
+        output = output[:a] + render_pronunciation(rule["pronunciation"]) + output[b:]
+    return output
+
+def saved_rules(meta, text):
+    return [r for r in meta.get("pronunciations", []) if (r.get("stress") or {}).get("method") not in
+            ("uppercase","lengthen","acoustic")] if meta and meta.get("text") == text else []
+
+def replace_rule(rules, patch):
+    a,b = patch["start"],patch["end"]
+    rest = [r for r in rules if (r["start"],r["end"]) != (a,b)]
+    if patch.get("pronunciation"):
+        rest.append({"start":a,"end":b,"word":patch["word"],"pronunciation":patch["pronunciation"], **({"stress":patch["stress"]} if patch.get("stress") else {})})
+    return rest
+
+def scope(cid, tid, revision):
+    return STORE / hashlib.sha256(json.dumps([cid, tid, revision]).encode()).hexdigest()
+
+def audio(path):
+    with wave.open(str(path), "rb") as w:
+        if w.getnchannels() != 1 or w.getsampwidth() != 2 or w.getcomptype() != "NONE":
+            raise ValueError("expected_mono_pcm16")
+        sr, count = w.getframerate(), w.getnframes()
+        data = w.readframes(count)
+    if sr != 44100 or not 0 < count <= sr * 60 or len(data) != count * 2:
+        raise ValueError("invalid_voice_duration_or_rate")
+    return sr, data
+
+def write_wav(path, sr, data):
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(data)
+
+def run(args, timeout=300):
+    p = subprocess.run([str(x) for x in args], capture_output=True, timeout=timeout)
+    if p.returncode:
+        # Keep local paths and arbitrary command diagnostics out of API responses.
+        print("ZONOS3 studio command failed:", p.returncode, "executable:", str(args[0]), "\nSTDERR:", p.stderr.decode(errors="replace")[-4000:], "\nSTDOUT:", p.stdout.decode(errors="replace")[-4000:], flush=True)
+        raise ValueError("local_voice_command_failed")
+    return p.stdout
+
+def pcm_metrics(path):
+    sr, pcm = audio(path)
+    samples = array("h", pcm)
+    peak = max(abs(x) for x in samples) / 32768
+    rms = math.sqrt(sum(x*x for x in samples)/len(samples)) / 32768
+    return {"duration": round(len(samples)/sr, 4), "rms": round(rms, 6),
+            "peak": round(peak, 6), "pcm_sha256": hashlib.sha256(pcm).hexdigest()}
+
+def delivery_filters(settings, metrics):
+    filters = []
+    if settings.speed != 1:
+        filters.append(f"atempo={settings.speed:.5f}")
+    if settings.dynamics:
+        threshold = max(.003, min(.1, metrics["rms"]*.7))
+        filters.append(f"acompressor=threshold={threshold:.6f}:ratio={1+3*settings.dynamics/100:.4f}:attack=10:release=120")
+    if settings.loudness:
+        # Deterministic gain, rather than a weak hidden-space loudness direction.
+        db = settings.loudness*6
+        if db > 0 and metrics["peak"] > 0:
+            db = min(db, max(0, 20*math.log10(.95/metrics["peak"])))
+        filters.append(f"volume={db:.4f}dB")
+    return filters
+
+def word_frame_limit(source_word):
+    return 96 if len(source_word) <= 15 else 150
+
+def require_word_eos(stdout, max_frames):
+    matches = re.findall(r"tts: \d+ frames, eos_frame=(-?\d+)", stdout.decode(errors="replace"))
+    if not matches or not 0 <= int(matches[-1]) < max_frames:
+        raise ValueError("word_generation_no_eos")
+
+def synth(text, settings, output, *, max_frames=1000, timeout=300, word_only=False):
+    started = time.monotonic()
+    cli, model = ROOT / "build/zonos3-cli", ROOT / "models/gguf/backbone-ptq.gguf"
+    if "\ue000" in text:
+        model = ROOT / "models/gguf/backbone-ptq-edit.gguf"
+        if not model.is_file():
+            raise ValueError("ipa_checkpoint_not_installed")
+    if not all(p.is_file() for p in (cli, model, VOICE)):
+        raise ValueError("local_zonos3_not_configured")
+    args = ["nice", "-n", "19", cli, model, "--tts", text, output,
+            "--reference-codes", VOICE, "--cfg-scale", settings.similarity,
+            "--cpu", "--seed", settings.seed, "--max", str(max_frames)]
+    # Keep pronunciation independent of quantized speaking-rate conditioning.
+    controls = {"expressive.expressive": settings.expression, "mood.arousal": settings.energy}
+    if settings.emotion != "neutral":
+        controls["emotions." + settings.emotion] = 1
+    if any(controls.values()):
+        steer = ROOT / "models/gguf/steer.gguf"
+        if not steer.is_file():
+            raise ValueError("steering_module_missing")
+        args += ["--steer", steer]
+        for key, value in controls.items():
+            if value:
+                args += ["--control", f"{key}={value}"]
+    print("ZONOS3 REQUEST " + json.dumps({"text": text, "settings": settings.model_dump(),
+          "model": model.name, "max_frames": max_frames, "scope":"word" if word_only else "phrase",
+          "controls": controls}, ensure_ascii=False), flush=True)
+    try:
+        stdout = run(args, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        if word_only:
+            raise ValueError("word_generation_timeout") from e
+        raise
+    except ValueError as e:
+        if word_only and str(e) == "local_voice_command_failed":
+            raise ValueError("word_engine_command_failed") from e
+        raise
+    if word_only:
+        require_word_eos(stdout,max_frames)
+    raw = pcm_metrics(output)
+    filters = delivery_filters(settings, raw)
+    if filters:
+        temp = output.with_name(output.stem + ".delivery.wav")
+        try:
+            run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", output,
+                 "-af", ",".join(filters), "-c:a", "pcm_s16le", temp])
+        except (ValueError, OSError, subprocess.SubprocessError) as e:
+            if word_only:
+                raise ValueError("word_delivery_command_failed") from e
+            raise
+        audio(temp)
+        os.replace(temp, output)
+    report = {"version": "delivery-v6", "model": model.name, "spoken_text": text,
+              "settings": settings.model_dump(), "controls": {k:v for k,v in controls.items() if v},
+              "filters": filters, "raw": raw, "output": pcm_metrics(output),
+              "scope":"word" if word_only else "phrase", "max_frames":max_frames,
+              "elapsed_seconds":round(time.monotonic()-started,3)}
+    print("ZONOS3 DELIVERY " + json.dumps(report, ensure_ascii=False), flush=True)
+    return report
+
+def process_whole_word(path, effects):
+    """Optional DSP on the entire isolated take; not phoneme stress control."""
+    filters=[]
+    if effects.pitch_semitones!=0:
+        # Only pitch correction needs the optional Rubber Band build.
+        filters.append(f"rubberband=tempo={1/effects.duration_factor:.8f}:pitch={2**(effects.pitch_semitones/12):.8f}:formant=preserved")
+    elif effects.duration_factor!=1:
+        filters.append(f"atempo={1/effects.duration_factor:.8f}")
+    if effects.gain_db:
+        peak=pcm_metrics(path)["peak"]
+        db=min(effects.gain_db,20*math.log10(.99/peak)) if effects.gain_db>0 and peak>0 else effects.gain_db
+        filters.append(f"volume={db:.5f}dB")
+    if filters:
+        output=path.with_name("word_effects.wav")
+        try:
+            run(["ffmpeg","-nostdin","-v","error","-y","-i",path,"-af",",".join(filters),"-c:a","pcm_s16le",output],timeout=20)
+            audio(output)
+        except (ValueError,OSError,subprocess.SubprocessError) as e:
+            raise ValueError("word_pitch_processing_failed" if effects.pitch_semitones!=0 else "word_dsp_processing_failed") from e
+        os.replace(output,path)
+    return filters
+
+def exact_clip_interval(start, count, total):
+    """Same number of samples removed and inserted. Never silently stretch."""
+    if not (1985<=count<=220500 and 0<=start<total and start+count<=total):
+        raise ValueError("word_clip_outside_timeline")
+    return start,start+count
+
+# This runs inside the existing Whisper environment, never downloading a model.
+ALIGN_CODE = """
+import json, sys, torch, whisper
+torch.set_num_threads(4)
+model = whisper.load_model(sys.argv[2], device='cpu')
+r = model.transcribe(sys.argv[1], language='uk', fp16=False, word_timestamps=True,
+                     temperature=0, condition_on_previous_text=False, verbose=None)
+print(json.dumps([w for s in r['segments'] for w in s.get('words', [])], ensure_ascii=False))
+"""
+
+def align(path, text, timeout=300):
+    if not ASR.is_file() or not ASR_MODEL.is_file():
+        raise ValueError("local_whisper_alignment_not_configured")
+    out = run(["nice", "-n", "19", ASR, "-c", ALIGN_CODE, path, ASR_MODEL], timeout=timeout)
+    observed = json.loads(out.decode().splitlines()[-1])
+    expected = words(text)
+    result = []
+    for item in observed:
+        tokens = words(item["word"])
+        if not tokens:
+            continue
+        if len(tokens) != 1:
+            raise ValueError("ambiguous_word_alignment")
+        result.append((tokens[0][0], float(item["start"]), float(item["end"]), float(item.get("probability", 0))))
+    if [v[0] for v in expected] != [v[0] for v in result]:
+        raise ValueError("word_alignment_transcript_mismatch")
+    sr, pcm = audio(path)
+    last = 0
+    intervals = []
+    for (_, lo, hi), (_, start, end, prob) in zip(expected, result):
+        a, b = round(start * sr), round(end * sr)
+        if not last <= a < b <= len(pcm)//2 or prob < .45 or b-a < sr*.045:
+            raise ValueError("word_alignment_uncertain")
+        intervals.append({"start": lo, "end": hi, "a": a, "b": b, "probability": prob})
+        last = b
+    if not intervals:
+        raise ValueError("no_aligned_words")
+    return intervals
+
+def selected_word_bounds(directory, meta, start, end):
+    """Align the immutable current WAV once, then reuse its word timestamps."""
+    tokens=words(meta["text"])
+    index=next((i for i,(_,a,b) in enumerate(tokens) if (a,b)==(start,end)),None)
+    if index is None:
+        raise ValueError("select_exactly_one_complete_word")
+    for clip in (meta.get("montage") or {}).get("clips",[]):
+        if (clip["word_start"],clip["word_end"])==(start,end):
+            # Preserve the cut in the original backing track when replacing an existing clip.
+            return {"start":clip["cut_start"]/44100,"end":clip["cut_end"]/44100,"source":"existing_clip"}
+    asset=meta["asset_id"]
+    cache=directory/(asset+".word-bounds-v1.json")
+    intervals=None
+    if cache.is_file():
+        try:
+            saved=json.loads(cache.read_text())
+            if saved["text"]==meta["text"] and saved["asset_id"]==asset:
+                intervals=saved["intervals"]
+        except (ValueError,OSError,KeyError,TypeError):
+            pass
+    if intervals is None:
+        print("ZONOS3 WORD BOUNDS "+asset,flush=True)
+        try:
+            intervals=align(directory/(asset+".wav"),meta["text"],timeout=90)
+        except subprocess.TimeoutExpired as e:
+            raise ValueError("word_alignment_timeout") from e
+        tmp=directory/(uuid4().hex+".bounds.tmp")
+        tmp.write_text(json.dumps({"asset_id":asset,"text":meta["text"],"intervals":intervals},ensure_ascii=False))
+        os.replace(tmp,cache)
+    if len(intervals)!=len(tokens):
+        raise ValueError("word_alignment_uncertain")
+    bound=intervals[index]
+    a,b=bound["a"],bound["b"]
+    if (bound["start"],bound["end"])!=(start,end) or not 0<=a<b<=round(meta["duration"]*44100) or b-a<1985:
+        raise ValueError("word_alignment_uncertain")
+    return {"start":a/44100,"end":b/44100,"source":"whisper","probability":bound["probability"]}
+
+def splice(pcm, replacement, a, b, sr):
+    """Fixed-duration replacement; outside [a,b) bytes remain identical."""
+    if not 0 <= a < b <= len(pcm)//2 or len(replacement) != (b-a)*2:
+        raise ValueError("invalid_splice")
+    old, new = array("h", pcm[a*2:b*2]), array("h", replacement)
+    n = min(round(sr*.005), len(new)//4)
+    for i in range(n):
+        weight = (i+1)/(n+1)
+        new[i] = round(old[i]*(1-weight)+new[i]*weight)
+        j = len(new)-1-i
+        new[j] = round(old[j]*(1-weight)+new[j]*weight)
+    return pcm[:a*2]+new.tobytes()+pcm[b*2:]
+
+def fit_word(raw, sr, count, temp):
+    source_count = len(raw)//2
+    ratio = source_count/count
+    if not .01 <= ratio <= 120:
+        raise ValueError("replacement_duration_out_of_range")
+    tempos=[]
+    while ratio>2:
+        tempos.append(2.0);ratio/=2
+    while ratio<.5:
+        tempos.append(.5);ratio/=.5
+    tempos.append(ratio)
+    tempo_filter=",".join(f"atempo={r:.8f}" for r in tempos)
+    inp, out = temp/"word.wav", temp/"fit.wav"
+    write_wav(inp, sr, raw)
+    run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", inp,
+         "-af", f"{tempo_filter},apad,atrim=end_sample={count}", "-c:a", "pcm_s16le", out])
+    _, data = audio(out)
+    if len(data) != count*2:
+        raise ValueError("replacement_length_mismatch")
+    return data
+
+def checked_word_splice(pcm, new, a, b, na, nb, sr, temp):
+    if not (0 <= a < b <= len(pcm)//2 and 0 <= na < nb <= len(new)//2):
+        raise ValueError("invalid_word_boundaries")
+    if not all(sr*.045 <= n <= sr*5 for n in (b-a,nb-na)):
+        raise ValueError("invalid_word_duration")
+    replacement = new[na*2:nb*2]
+    if replacement == pcm[a*2:b*2]:
+        raise ValueError("word_audio_identical")
+    # Avoid introducing processing artifacts just to manufacture a difference.
+    fitted = replacement if nb-na == b-a else fit_word(replacement, sr, b-a, temp)
+    result = splice(pcm, fitted, a, b, sr)
+    if result[:a*2] != pcm[:a*2] or result[b*2:] != pcm[b*2:] or len(result)!=len(pcm):
+        raise ValueError("outside_word_changed")
+    before, after = pcm[a*2:b*2], result[a*2:b*2]
+    changed = sum(x!=y for x,y in zip(array("h",before),array("h",after)))
+    if not changed:
+        raise ValueError("word_audio_identical")
+    return result, {"changed_samples": changed, "word_samples": b-a,
+                    "before_sha256": hashlib.sha256(before).hexdigest(),
+                    "after_sha256": hashlib.sha256(after).hexdigest(),
+                    "outside_word_unchanged": True}
+
+def compose_voice_montage(base, clips, source_reader, sr, temp):
+    """Fixed timeline; cut original ranges and place independently editable clips."""
+    total=len(base)//2
+    if len(clips)>100:
+        raise ValueError("too_many_voice_clips")
+    destinations=[]
+    cuts=[]
+    for c in clips:
+        a,b,p,n,u,v=(c[k] for k in ("cut_start","cut_end","position","length","source_start","source_end"))
+        if not (0<=a<b<=total and 0<=p<p+n<=total and sr*.045<=n<=sr*5 and 0<=u<v and sr*.045<=v-u<=sr*5):
+            raise ValueError("invalid_clip_bounds")
+        if any(p<q and p+n>r for r,q in destinations):
+            raise ValueError("voice_clips_overlap")
+        if any(a<q and b>r for r,q in cuts):
+            raise ValueError("voice_cuts_overlap")
+        destinations.append((p,p+n));cuts.append((a,b))
+    output=bytearray(base)
+    for a,b in cuts:
+        output[a*2:b*2]=bytes((b-a)*2)
+    for c in clips:
+        raw=source_reader(c["source_id"])
+        u,v,p,n=(c[k] for k in ("source_start","source_end","position","length"))
+        if v>len(raw)//2:
+            raise ValueError("clip_source_out_of_range")
+        source=raw[u*2:v*2]
+        fitted=source if v-u==n else fit_word(source,sr,n,temp)
+        # Fade only inside the placed clip; do not touch neighbouring samples.
+        samples=array("h",fitted)
+        fade=min(round(sr*.004),len(samples)//4)
+        for i in range(fade):
+            w=(i+1)/(fade+1)
+            samples[i]=round(samples[i]*w)
+            samples[-1-i]=round(samples[-1-i]*w)
+        output[p*2:(p+n)*2]=samples.tobytes()
+    return bytes(output)
+
+def original_word_prosody(pcm, sr, a, b, va, vb, factor, gain, pitch, temp):
+    if not (0 <= a <= va < vb <= b <= len(pcm)//2 and sr*.045 <= b-a <= sr*5):
+        raise ValueError("vowel_must_be_inside_word")
+    source = pcm[a*2:b*2]
+    adjusted, prosody = correct_vowel(source,sr,va-a,vb-a,factor,gain,pitch)
+    result,evidence = checked_word_splice(pcm,adjusted,a,b,0,len(adjusted)//2,sr,temp)
+    prosody["source"]="original_pcm"
+    prosody["word_timing_preserved"]=True
+    prosody["word_fit_factor"]=(b-a)/(len(adjusted)//2)
+    return result,prosody,evidence
+
+def read_meta(directory, asset):
+    if not ASSET.fullmatch(asset):
+        raise HTTPException(404, "voice_not_found")
+    try:
+        meta = json.loads((directory / (asset + ".json")).read_text())
+        if not (directory / (asset + ".wav")).is_file():
+            raise FileNotFoundError()
+        return meta
+    except (OSError, ValueError):
+        raise HTTPException(404, "voice_not_found")
+
+def latest(directory, key):
+    pointer = directory / (key + ".latest")
+    if not pointer.is_file():
+        return None
+    try:
+        return read_meta(directory, pointer.read_text().strip())
+    except FileNotFoundError:
+        return None
+
+def persist(directory, body, source, previous=None, patch=None, activate=True, rules=None, engine=None):
+    sr, pcm = audio(source)
+    asset = uuid4().hex
+    meta = {"asset_id": asset, "layer_key": body.layer_key, "revision": body.revision,
+            "text": body.text, "settings": body.settings.model_dump() if not previous else previous["settings"],
+            "duration": len(pcm)/2/sr, "previous_asset_id": previous["asset_id"] if previous else None,
+            "patch": patch, "layer": body.layer.model_dump() if body.layer else (previous or {}).get("layer"),
+            "candidate": not activate, "pronunciations": rules if rules is not None else saved_rules(previous, body.text),
+            "engine": engine, "pcm": pcm_metrics(source)}
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / (asset + ".wav")
+    shutil.copyfile(source, target)
+    (directory / (asset+".json")).write_text(json.dumps(meta, ensure_ascii=False))
+    if activate:
+        set_latest(directory, body.layer_key, asset)
+    return meta
+
+def set_latest(directory, key, asset):
+    pointer = directory / (key+".latest")
+    temp = directory / (uuid4().hex+".pointer")
+    temp.write_text(asset)
+    os.replace(temp, pointer)
+
+def register(router, auth, connect):
+    from marketing_campaign_core_v1 import read
+    from marketing_campaign_content_v1 import get
+
+    def guard(cid, tid, revision, write=False):
+        db = connect()
+        try:
+            # Local preview clips are not verified/published media. Keep auth and
+            # revision checks, but do not require campaign approval to rehearse audio.
+            read(db, cid)
+            task = get(db, cid, tid)
+            if revision < 0 or task["revision"] != revision:
+                raise HTTPException(409, "voice_revision_changed")
+        finally:
+            db.close()
+
+    def locked(fn):
+        if not LOCK.acquire(blocking=False):
+            raise HTTPException(409, "voice_engine_busy")
+        try:
+            return fn()
+        except (ValueError, OSError, subprocess.SubprocessError) as e:
+            code = str(e) if isinstance(e, ValueError) and re.fullmatch(r"[a-z0-9_]+", str(e)) else "voice_generation_failed"
+            raise HTTPException(422, code) from e
+        finally:
+            LOCK.release()
+
+    @router.get(BASE, dependencies=[Depends(auth)])
+    def list_voice(cid: str, tid: str, revision: int):
+        guard(cid, tid, revision)
+        directory = scope(cid, tid, revision)
+        return [m for p in sorted(directory.glob("*.latest")) if (m := latest(directory, p.stem)) is not None]
+
+    @router.delete(BASE + "/layers/{layer_key}", dependencies=[Depends(auth)])
+    def remove_layer(cid: str, tid: str, layer_key: str, revision: int):
+        guard(cid, tid, revision, True)
+        if not re.fullmatch(KEY, layer_key):
+            raise HTTPException(422, "invalid_voice_layer")
+        def work():
+            pointer = scope(cid, tid, revision) / (layer_key + ".latest")
+            pointer.unlink(missing_ok=True)
+            return {"removed": True}
+        return locked(work)
+
+    @router.get(BASE + "/{asset_id}/wav", dependencies=[Depends(auth)])
+    def get_voice(cid: str, tid: str, asset_id: str, revision: int):
+        guard(cid, tid, revision)
+        directory = scope(cid, tid, revision)
+        read_meta(directory, asset_id)
+        return FileResponse(directory / (asset_id+".wav"), media_type="audio/wav",
+                            headers={"Cache-Control": "private, no-store"})
+
+    @router.post(BASE + "/generate", dependencies=[Depends(auth)])
+    def generate(cid: str, tid: str, body: Generate):
+        guard(cid, tid, body.revision, True)
+        def work():
+            if not words(body.text):
+                raise ValueError("empty_voice_text")
+            directory = scope(cid, tid, body.revision)
+            old = latest(directory, body.layer_key)
+            rules = saved_rules(old, body.text) if body.use_saved_pronunciations else []
+            applied = rules
+            if body.stress_override:
+                if body.stress_override.method == "acoustic":
+                    raise ValueError("acoustic_requires_word_take")
+                rule = stress_rule(body.text, body.stress_override)
+                applied = replace_rule(rules, rule)
+                if body.remember_stress:
+                    rules = applied
+            with TemporaryDirectory() as d:
+                output = Path(d)/"generated.wav"
+                engine = synth(spoken_text(body.text, applied), body.settings, output)
+                guard(cid, tid, body.revision, True)
+                return persist(directory, body, output, rules=rules, engine=engine)
+        return locked(work)
+
+    def make_word_candidate(directory, body, old, take_meta, a,b,na,nb, alignment):
+        sr, pcm = audio(directory / (old["asset_id"]+".wav"))
+        _, new = audio(directory / (take_meta["asset_id"]+".wav"))
+        with TemporaryDirectory() as d:
+            temp = Path(d)
+            result, evidence = checked_word_splice(pcm,new,a,b,na,nb,sr,temp)
+            output = temp/"replaced.wav"
+            write_wav(output,sr,result)
+            patch = {**take_meta["patch"], "kind":"word", "take_id":take_meta["asset_id"],
+                     "sample_start":a,"sample_end":b,"take_sample_start":na,"take_sample_end":nb,
+                     "alignment":alignment, "take_duration":take_meta["duration"], **evidence}
+            return persist(directory,body,output,old,patch,activate=False,engine=take_meta["engine"])
+
+    @router.get(BASE + "/diagnostics", dependencies=[Depends(auth)])
+    def voice_diagnostics(cid: str, tid: str, revision: int):
+        guard(cid, tid, revision)
+        return {"version":"delivery-v6","word_take_scope":"word","word_alignment":"on_demand","asr_python_exists":ASR.is_file(),
+                "prosody":"original_pcm_v2","generate_acoustic_take":True,"asr_model_exists":ASR_MODEL.is_file(),"asr_python":str(ASR),
+                "asr_model":str(ASR_MODEL)}
+
+    @router.post(BASE + "/word-bounds", dependencies=[Depends(auth)])
+    def word_bounds(cid: str, tid: str, body: WordBoundsRequest):
+        guard(cid,tid,body.revision)
+        def work():
+            directory=scope(cid,tid,body.revision)
+            old=latest(directory,body.layer_key)
+            if not old or old["asset_id"]!=body.asset_id:
+                raise HTTPException(409,"voice_candidate_outdated")
+            result=selected_word_bounds(directory,old,body.start,body.end)
+            guard(cid,tid,body.revision)
+            return {"asset_id":old["asset_id"],"word_start":body.start,"word_end":body.end,**result}
+        return locked(work)
+
+    @router.post(BASE + "/replace-word", dependencies=[Depends(auth)])
+    def replace_word(cid: str, tid: str, body: ReplaceWord):
+        guard(cid, tid, body.revision, True)
+        def work():
+            directory = scope(cid, tid, body.revision)
+            old = latest(directory, body.layer_key)
+            if not old or old["asset_id"] != body.asset_id or old["text"] != body.text:
+                raise HTTPException(409, "voice_or_text_changed_regenerate_phrase")
+            tokens = words(body.text)
+            index = next((i for i, (_, a, b) in enumerate(tokens) if a == body.start and b == body.end), -1)
+            if index < 0:
+                raise ValueError("select_exactly_one_complete_word")
+            pronunciation = body.pronunciation
+            stress = None
+            if body.stress_override:
+                if (body.stress_override.start, body.stress_override.end) != (body.start, body.end):
+                    raise ValueError("stress_word_selection_mismatch")
+                if body.stress_override.method == "acoustic" and not body.generate_acoustic_take:
+                    raise ValueError("acoustic_requires_original_pcm")
+                rule = stress_rule(body.text, body.stress_override)
+                pronunciation = Pronunciation.model_validate(rule["pronunciation"])
+                stress = rule["stress"]
+            if pronunciation is None and body.use_saved_pronunciations:
+                rule = next((r for r in saved_rules(old, body.text) if r["start"]==body.start and r["end"]==body.end), None)
+                if rule:
+                    pronunciation = Pronunciation.model_validate(rule["pronunciation"])
+                    stress = rule.get("stress")
+            # Only the selected word goes to TTS. The full original phrase
+            # is used solely for locating the target and splicing its PCM.
+            source_word, spoken = word_take_text(body.text,body.start,body.end,pronunciation)
+            if body.generate_acoustic_take:
+                if not stress or stress.get("method")!="acoustic":
+                    raise ValueError("acoustic_mode_required")
+                if spoken!=source_word:
+                    raise ValueError("acoustic_prompt_must_be_original_word")
+            with TemporaryDirectory() as d:
+                take = Path(d)/"take.wav"
+                engine = synth(spoken, body.settings, take, max_frames=word_frame_limit(source_word), timeout=40, word_only=True)
+                if body.word_effects is not None:
+                    engine["word_effects"]=body.word_effects.model_dump()
+                    engine["word_effect_filters"]=process_whole_word(take,body.word_effects)
+                    engine["output"]=pcm_metrics(take)
+                guard(cid, tid, body.revision, True)
+                take_meta = persist(directory,body,take,old,{"kind":"take","start":body.start,"end":body.end,
+                    "word":tokens[index][0],"pronunciation":pronunciation.model_dump() if pronunciation else None,
+                    "stress":stress,"settings":body.settings.model_dump(),
+                    "take_scope":"word","source_word":source_word,"take_text":spoken},activate=False,engine=engine)
+            # Return the generated word immediately, without starting Whisper.
+            # A previous accepted patch for the same occurrence has exact saved bounds.
+            hints = {"new":{"start":0.0,"end":take_meta["duration"],"source":"whole_word_take"}}
+            patch=old.get("patch") or {}
+            if (patch.get("kind")=="word" and patch.get("start")==body.start and patch.get("end")==body.end
+                and isinstance(patch.get("sample_start"),int) and isinstance(patch.get("sample_end"),int)):
+                hints["old"]={"start":patch["sample_start"]/44100,"end":patch["sample_end"]/44100,"source":"previous_patch"}
+            return {**take_meta,"alignment_error":"manual_alignment_required","alignment_hints":hints}
+        return locked(work)
+
+    @router.post(BASE + "/prosody-original", dependencies=[Depends(auth)])
+    def prosody_original(cid: str, tid: str, body: OriginalProsodyRequest):
+        guard(cid,tid,body.revision,True)
+        def work():
+            started=time.monotonic()
+            directory=scope(cid,tid,body.revision)
+            old=latest(directory,body.layer_key)
+            if not old or old["asset_id"]!=body.asset_id:
+                raise HTTPException(409,"voice_candidate_outdated")
+            rule=stress_rule(old["text"],body.stress_override)
+            if body.stress_override.method!="acoustic":
+                raise ValueError("acoustic_mode_required")
+            sr,pcm=audio(directory/(old["asset_id"]+".wav"))
+            a,b,va,vb=[round(x*sr) for x in (body.word_start,body.word_end,body.vowel_start,body.vowel_end)]
+            with TemporaryDirectory() as d:
+                temp=Path(d)
+                result,prosody,evidence=original_word_prosody(pcm,sr,a,b,va,vb,body.duration_factor,body.gain_db,body.pitch_semitones,temp)
+                source_word=old["text"][rule["start"]:rule["end"]]
+                request=Generate(revision=body.revision,layer_key=body.layer_key,text=old["text"],
+                                 layer=old.get("layer"),settings=old["settings"])
+                engine={"version":"delivery-v6","scope":"word","source":"original_pcm",
+                        "spoken_text":None,"settings":old["settings"],"elapsed_seconds":round(time.monotonic()-started,3)}
+                patch={"kind":"take","start":rule["start"],"end":rule["end"],"word":rule["word"],
+                       "source_word":source_word,"take_scope":"word","stress":rule["stress"],"pronunciation":None,
+                       "settings":old["settings"],"prosody":prosody,"sample_start":a,"sample_end":b,
+                       "alignment":"manual_original_pcm",**evidence}
+                isolated=temp/"corrected_word.wav"
+                write_wav(isolated,sr,result[a*2:b*2])
+                guard(cid,tid,body.revision,True)
+                take=persist(directory,request,isolated,old,patch,activate=False,engine=engine)
+                output=temp/"corrected_phrase.wav"
+                write_wav(output,sr,result)
+                final_patch={**patch,"kind":"word","take_id":take["asset_id"],"take_duration":take["duration"],
+                             "take_sample_start":0,"take_sample_end":b-a}
+                return persist(directory,request,output,old,final_patch,activate=False,engine=engine)
+        return locked(work)
+
+    @router.post(BASE + "/prosody-word", dependencies=[Depends(auth)])
+    def prosody_word(cid: str, tid: str, body: ProsodyRequest):
+        guard(cid,tid,body.revision,True)
+        def work():
+            directory=scope(cid,tid,body.revision)
+            old=latest(directory,body.layer_key)
+            base=read_meta(directory,body.take_id)
+            patch=base.get("patch") or {}
+            if (not old or old["asset_id"]!=body.asset_id or base.get("previous_asset_id")!=body.asset_id
+                or base.get("layer_key")!=body.layer_key or base.get("text")!=old["text"]
+                or patch.get("kind")!="take" or patch.get("take_scope")!="word" or patch.get("prosody")
+                or (patch.get("stress") or {}).get("method")!="acoustic"):
+                raise HTTPException(409,"voice_candidate_outdated")
+            sr,pcm=audio(directory/(base["asset_id"]+".wav"))
+            result,evidence=correct_vowel(pcm,sr,round(body.vowel_start*sr),round(body.vowel_end*sr),
+                body.duration_factor,body.gain_db,body.pitch_semitones)
+            with TemporaryDirectory() as d:
+                output=Path(d)/"prosody.wav"
+                write_wav(output,sr,result)
+                request=Generate(revision=body.revision,layer_key=body.layer_key,text=old["text"],
+                                 layer=old.get("layer"),settings=patch["settings"])
+                guard(cid,tid,body.revision,True)
+                corrected=persist(directory,request,output,old,{**patch,"prosody":evidence,
+                    "prosody_source_id":base["asset_id"]},activate=False,engine=base["engine"])
+            hints={"new":{"start":0.0,"end":corrected["duration"],"source":"whole_word_take"}}
+            prior=old.get("patch") or {}
+            if prior.get("kind")=="word" and (prior.get("start"),prior.get("end"))==(patch["start"],patch["end"]):
+                hints["old"]={"start":prior["sample_start"]/sr,"end":prior["sample_end"]/sr,"source":"previous_patch"}
+            return {**corrected,"alignment_error":"manual_alignment_required","alignment_hints":hints}
+        return locked(work)
+
+    @router.post(BASE + "/align-word", dependencies=[Depends(auth)])
+    def align_word(cid: str, tid: str, body: TakeRequest):
+        guard(cid,tid,body.revision,True)
+        def work():
+            directory=scope(cid,tid,body.revision)
+            old=latest(directory,body.layer_key)
+            take_meta=read_meta(directory,body.take_id)
+            patch=take_meta.get("patch") or {}
+            if (not old or old["asset_id"]!=body.asset_id or take_meta.get("previous_asset_id")!=body.asset_id
+                or take_meta.get("layer_key")!=body.layer_key or take_meta.get("text")!=old["text"]
+                or patch.get("kind")!="take" or patch.get("take_scope")!="word"):
+                raise HTTPException(409,"voice_candidate_outdated")
+            tokens=words(old["text"])
+            index=next((i for i,(_,a,b) in enumerate(tokens) if (a,b)==(patch["start"],patch["end"])), -1)
+            if index<0:
+                raise ValueError("select_exactly_one_complete_word")
+            source_word=old["text"][patch["start"]:patch["end"]]
+            request=Generate(revision=body.revision,layer_key=body.layer_key,text=old["text"],
+                             layer=old.get("layer"),settings=patch["settings"])
+            hints, failures = {}, []
+            for prefix, asset, expected, target_index in (
+                ("old",old["asset_id"],old["text"],index),
+                ("new",take_meta["asset_id"],source_word,0)):
+                try:
+                    print("ZONOS3 ALIGN START "+prefix, flush=True)
+                    bound = align(directory/(asset+".wav"),expected,timeout=90)[target_index]
+                    hints[prefix] = {"start":bound["a"]/44100,"end":bound["b"]/44100,
+                                     "probability":bound["probability"]}
+                except (ValueError,OSError,subprocess.SubprocessError) as e:
+                    failures.append(str(e) if isinstance(e,ValueError) and re.fullmatch(r"[a-z0-9_]+",str(e)) else "alignment_failed")
+                    if not ASR.is_file() or not ASR_MODEL.is_file():
+                        break
+            if len(hints)==2:
+                try:
+                    guard(cid, tid, body.revision, True)
+                    return make_word_candidate(directory,request,old,take_meta,
+                        round(hints["old"]["start"]*44100),round(hints["old"]["end"]*44100),
+                        round(hints["new"]["start"]*44100),round(hints["new"]["end"]*44100),"whisper")
+                except (ValueError,OSError,subprocess.SubprocessError) as e:
+                    failures.append(str(e) if isinstance(e,ValueError) and re.fullmatch(r"[a-z0-9_]+",str(e)) else "alignment_failed")
+            return {**take_meta,"alignment_error":failures[0] if failures else "alignment_failed","alignment_hints":hints}
+        return locked(work)
+
+    def commit_montage(cid,tid,body,directory,old,manifest,rules):
+        base_meta=read_meta(directory,manifest["base_asset_id"])
+        if base_meta["layer_key"]!=old["layer_key"] or base_meta["text"]!=old["text"]:
+            raise ValueError("invalid_montage_base")
+        sr,base_pcm=audio(directory/(base_meta["asset_id"]+".wav"))
+        def source_reader(asset):
+            source=read_meta(directory,asset)
+            if source["layer_key"]!=old["layer_key"] or source["text"]!=old["text"]:
+                raise ValueError("invalid_clip_source")
+            return audio(directory/(asset+".wav"))[1]
+        with TemporaryDirectory() as d:
+            temp=Path(d)
+            result=compose_voice_montage(base_pcm,manifest["clips"],source_reader,sr,temp)
+            path=temp/"montage.wav"
+            write_wav(path,sr,result)
+            request=Generate(revision=body.revision,layer_key=body.layer_key,text=old["text"],
+                             layer=old.get("layer"),settings=old["settings"])
+            guard(cid,tid,body.revision,True)
+            meta=persist(directory,request,path,old,None,activate=False,rules=rules,engine=old.get("engine"))
+            meta["montage"]=manifest
+            meta["candidate"]=False
+            target=directory/(meta["asset_id"]+".json")
+            tmp=directory/(uuid4().hex+".json.tmp")
+            tmp.write_text(json.dumps(meta,ensure_ascii=False))
+            os.replace(tmp,target)
+            set_latest(directory,body.layer_key,meta["asset_id"])
+            return meta
+
+    @router.post(BASE + "/timeline-insert-auto", dependencies=[Depends(auth)])
+    def timeline_insert_auto(cid: str, tid: str, body: AutoTimelineInsert):
+        guard(cid,tid,body.revision,True)
+        def work():
+            directory=scope(cid,tid,body.revision)
+            old=latest(directory,body.layer_key)
+            take=read_meta(directory,body.take_id)
+            patch=take.get("patch") or {}
+            if (not old or old["asset_id"]!=body.asset_id or take.get("previous_asset_id")!=body.asset_id
+                or take.get("layer_key")!=body.layer_key or take.get("text")!=old["text"]
+                or patch.get("kind")!="take" or patch.get("take_scope")!="word"):
+                raise HTTPException(409,"voice_candidate_outdated")
+            bounds=selected_word_bounds(directory,old,patch["start"],patch["end"])
+            sr=44100
+            total=round(old["duration"]*sr)
+            count=round(take["duration"]*sr)
+            a,b=exact_clip_interval(round(bounds["start"]*sr),count,total)
+            previous=old.get("montage") or {"base_asset_id":old["asset_id"],"clips":[]}
+            clips=[dict(c) for c in previous["clips"] if (c["word_start"],c["word_end"])!=(patch["start"],patch["end"])]
+            clip={"id":uuid4().hex,"source_id":take["asset_id"],"word":patch.get("source_word") or patch["word"],
+                  "word_start":patch["start"],"word_end":patch["end"],"cut_start":a,"cut_end":b,
+                  "position":a,"length":count,"source_start":0,"source_end":count,"source_count":count,
+                  "cut_follows_clip":True}
+            clips.append(clip)
+            rules=saved_rules(old,old["text"])
+            if body.remember and (patch.get("stress") or {}).get("method")!="acoustic":
+                rules=replace_rule(rules,patch)
+            else:
+                rules=[r for r in rules if (r["start"],r["end"])!=(patch["start"],patch["end"])]
+            return commit_montage(cid,tid,body,directory,old,{"base_asset_id":previous["base_asset_id"],"clips":clips},rules)
+        return locked(work)
+
+    @router.post(BASE + "/timeline-insert", dependencies=[Depends(auth)])
+    def timeline_insert(cid: str, tid: str, body: TimelineInsert):
+        guard(cid,tid,body.revision,True)
+        def work():
+            directory=scope(cid,tid,body.revision)
+            old=latest(directory,body.layer_key)
+            take=read_meta(directory,body.take_id)
+            patch=take.get("patch") or {}
+            if (not old or old["asset_id"]!=body.asset_id or take.get("previous_asset_id")!=body.asset_id
+                or take.get("layer_key")!=body.layer_key or take.get("text")!=old["text"]
+                or patch.get("kind")!="take" or patch.get("take_scope")!="word"):
+                raise HTTPException(409,"voice_candidate_outdated")
+            sr=44100
+            total=round(old["duration"]*sr)
+            count=round(take["duration"]*sr)
+            a,b=min(total,round(body.old_start*sr)),min(total,round(body.old_end*sr))
+            u,v=round(body.new_start*sr),min(count,round(body.new_end*sr)) if body.new_end is not None else count
+            if body.old_end>old["duration"]+.001 or (body.new_end is not None and body.new_end>take["duration"]+.001):
+                raise ValueError("invalid_clip_bounds")
+            if not (0<=a<b<=total and 0<=u<v<=count and sr*.045<=b-a<=sr*5 and sr*.045<=v-u<=sr*5):
+                raise ValueError("invalid_clip_bounds")
+            previous=old.get("montage") or {"base_asset_id":old["asset_id"],"clips":[]}
+            # Replacing the same selected occurrence replaces its clip, never duplicates it.
+            clips=[dict(c) for c in previous["clips"] if (c["word_start"],c["word_end"])!=(patch["start"],patch["end"])]
+            clip={"id":uuid4().hex,"source_id":take["asset_id"],"word":patch.get("source_word") or patch["word"],
+                  "word_start":patch["start"],"word_end":patch["end"],"cut_start":a,"cut_end":b,
+                  "position":a,"length":b-a,"source_start":u,"source_end":v,"source_count":count}
+            clips.append(clip)
+            rules=saved_rules(old,old["text"])
+            if body.remember and (patch.get("stress") or {}).get("method")!="acoustic":
+                rules=replace_rule(rules,patch)
+            elif (patch.get("stress") or {}).get("method")=="acoustic":
+                rules=[r for r in rules if (r["start"],r["end"])!=(patch["start"],patch["end"])]
+            return commit_montage(cid,tid,body,directory,old,{"base_asset_id":previous["base_asset_id"],"clips":clips},rules)
+        return locked(work)
+
+    @router.post(BASE + "/timeline-edit", dependencies=[Depends(auth)])
+    def timeline_edit(cid: str, tid: str, body: TimelineEdit):
+        guard(cid,tid,body.revision,True)
+        def work():
+            directory=scope(cid,tid,body.revision)
+            old=latest(directory,body.layer_key)
+            if not old or old["asset_id"]!=body.asset_id or not old.get("montage"):
+                raise HTTPException(409,"voice_candidate_outdated")
+            manifest=old["montage"]
+            clips=[dict(c) for c in manifest["clips"]]
+            clip=next((c for c in clips if c["id"]==body.clip_id),None)
+            if not clip:
+                raise ValueError("voice_clip_not_found")
+            if body.source_end>clip["source_count"]:
+                raise ValueError("clip_source_out_of_range")
+            clip.update(position=body.position,length=body.length,source_start=body.source_start,source_end=body.source_end)
+            if clip.get("cut_follows_clip"):
+                if body.length!=body.source_end-body.source_start:
+                    raise ValueError("clip_trim_must_preserve_speed")
+                clip["cut_start"],clip["cut_end"]=exact_clip_interval(body.position,body.length,round(old["duration"]*44100))
+            return commit_montage(cid,tid,body,directory,old,{"base_asset_id":manifest["base_asset_id"],"clips":clips},saved_rules(old,old["text"]))
+        return locked(work)
+
+    @router.post(BASE + "/splice-word", dependencies=[Depends(auth)])
+    def manual_splice(cid: str, tid: str, body: ManualSplice):
+        guard(cid,tid,body.revision,True)
+        def work():
+            directory=scope(cid,tid,body.revision)
+            old=latest(directory,body.layer_key)
+            take=read_meta(directory,body.take_id)
+            if (not old or old["asset_id"]!=body.asset_id or take.get("previous_asset_id")!=body.asset_id
+                or take.get("layer_key")!=body.layer_key or take.get("text")!=old["text"]
+                or (take.get("patch") or {}).get("kind")!="take"):
+                raise HTTPException(409,"voice_candidate_outdated")
+            request=Generate(revision=body.revision,layer_key=body.layer_key,text=old["text"],
+                             layer=old.get("layer"),settings=take["patch"]["settings"])
+            return make_word_candidate(directory,request,old,take,
+                   round(body.old_start*44100),round(body.old_end*44100),
+                   round(body.new_start*44100),round(body.new_end*44100),"manual")
+        return locked(work)
+
+    @router.post(BASE + "/accept-word", dependencies=[Depends(auth)])
+    def accept_word(cid: str, tid: str, body: AcceptWord):
+        guard(cid, tid, body.revision, True)
+        def work():
+            directory = scope(cid, tid, body.revision)
+            old = latest(directory, body.layer_key)
+            candidate = read_meta(directory, body.candidate_id)
+            if (not old or old["asset_id"] != body.asset_id or not candidate.get("candidate")
+                or candidate.get("previous_asset_id") != body.asset_id
+                or candidate["layer_key"] != body.layer_key or candidate["text"] != old["text"]
+                or (candidate.get("patch") or {}).get("kind") == "take"):
+                raise HTTPException(409, "voice_candidate_outdated")
+            rules = saved_rules(old, old["text"])
+            if body.remember and (candidate["patch"].get("stress") or {}).get("method")!="acoustic":
+                rules = replace_rule(rules, candidate["patch"])
+            elif (candidate["patch"].get("stress") or {}).get("method")=="acoustic":
+                rules = [r for r in rules if (r["start"],r["end"])!=(candidate["patch"]["start"],candidate["patch"]["end"])]
+            candidate["pronunciations"] = rules
+            candidate["candidate"] = False
+            guard(cid, tid, body.revision, True)
+            temp = directory / (uuid4().hex+".json.tmp")
+            temp.write_text(json.dumps(candidate, ensure_ascii=False))
+            os.replace(temp, directory / (body.candidate_id+".json"))
+            set_latest(directory, body.layer_key, body.candidate_id)
+            return candidate
+        return locked(work)

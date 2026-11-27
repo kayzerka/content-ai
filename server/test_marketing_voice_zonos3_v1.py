@@ -1,0 +1,106 @@
+import tempfile
+import unittest
+from pathlib import Path
+from array import array
+from marketing_voice_zonos3_v1 import words, splice, write_wav, audio, Settings, spoken_text, render_pronunciation, replace_rule, saved_rules, stress_rule, delivery_filters, pcm_metrics, checked_word_splice, word_take_text, word_frame_limit, require_word_eos
+
+class VoiceTests(unittest.TestCase):
+    def test_exact_splice(self):
+        sr=44100
+        src=array("h", [100]*2000).tobytes()
+        repl=array("h", [500]*400).tobytes()
+        out=splice(src,repl,500,900,sr)
+        self.assertEqual(len(out),len(src))
+        self.assertEqual(out[:1000],src[:1000])
+        self.assertEqual(out[1800:],src[1800:])
+        self.assertNotEqual(out[1000:1800],src[1000:1800])
+    def test_reject_bad_length(self):
+        with self.assertRaises(ValueError):
+            splice(b"\0"*20,b"\0"*2,1,3,44100)
+    def test_word_offsets(self):
+        self.assertEqual(words("Так, п’ять слів."),[("так",0,3),("п'ять",5,10),("слів",11,15)])
+    def test_wav_roundtrip(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"x.wav"
+            data=b"\0"*8820
+            write_wav(p,44100,data)
+            self.assertEqual(audio(p),(44100,data))
+    def test_pronunciation_exact_occurrence(self):
+        text = "Замок, замок."
+        rule = {"start":7,"end":12,"word":"замок","pronunciation":{"mode":"text","value":"замо́к"}}
+        self.assertEqual(spoken_text(text,[rule]),"Замок, замо́к.")
+        self.assertEqual(saved_rules({"text":text,"pronunciations":[rule]},"Інший текст"),[])
+        with self.assertRaises(ValueError):
+            spoken_text("Замок, слово.",[rule])
+    def test_ipa_group(self):
+        self.assertEqual(render_pronunciation({"mode":"ipa","value":"zamok"}),"\ue000zamok\ue001")
+        with self.assertRaises(ValueError):
+            render_pronunciation({"mode":"ipa","value":"zaˈmok"})
+    def test_remember_rule(self):
+        patch={"start":0,"end":5,"word":"замок","pronunciation":{"mode":"text","value":"за́мок"}}
+        rules=replace_rule([],patch)
+        self.assertEqual(len(rules),1)
+        self.assertEqual(replace_rule(rules,{**patch,"pronunciation":None}),[])
+    def test_stress_methods(self):
+        text = "Яке запитання?"
+        for method,expected in [("acute","Яке́"),("acoustic","Яке")]:
+            rule=stress_rule(text,{"start":0,"end":3,"vowel":2,"method":method})
+            self.assertEqual(spoken_text(text,[rule]),expected+" запитання?")
+            self.assertEqual(replace_rule([],rule)[0]["stress"]["vowel"],2)
+        with self.assertRaises(ValueError):
+            stress_rule(text,{"start":0,"end":3,"vowel":1})
+        with self.assertRaises(ValueError):
+            stress_rule(text,{"start":0,"end":2,"vowel":0})
+    def test_delivery_filters(self):
+        metrics={"rms":.025,"peak":.2}
+        self.assertEqual(delivery_filters(Settings(),metrics),[])
+        f=delivery_filters(Settings(speed=1.3,loudness=1,dynamics=100),metrics)
+        self.assertEqual(f[0],"atempo=1.30000")
+        self.assertIn("threshold=0.017500:ratio=4.0000",f[1])
+        self.assertEqual(f[2],"volume=6.0000dB")
+        self.assertEqual(delivery_filters(Settings(loudness=-1),metrics),["volume=-6.0000dB"])
+    def test_word_splice_rejects_bad_boundaries(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(ValueError,"invalid_word_boundaries"):
+                checked_word_splice(b"\0"*100,b"\0"*100,0,100,0,50,44100,Path(d))
+    def test_word_splice_evidence(self):
+        sr=44100
+        src=array("h",[100]*6000).tobytes()
+        take=array("h",[500]*3000).tobytes()
+        with tempfile.TemporaryDirectory() as d:
+            result,evidence=checked_word_splice(src,take,1000,4000,0,3000,sr,Path(d))
+            self.assertEqual(result[:2000],src[:2000])
+            self.assertEqual(result[8000:],src[8000:])
+            self.assertEqual(len(result),len(src))
+            self.assertTrue(evidence["outside_word_unchanged"])
+            self.assertGreater(evidence["changed_samples"],0)
+            with self.assertRaisesRegex(ValueError,"word_audio_identical"):
+                checked_word_splice(src,src,1000,4000,1000,4000,sr,Path(d))
+    def test_isolated_word_prompt(self):
+        phrase = "Яке запитання ви ставите?"
+        self.assertEqual(word_take_text(phrase,0,3),("Яке","Яке"))
+        for method,expected in [("acute","Яке́"),("acoustic","Яке")]:
+            rule=stress_rule(phrase,{"start":0,"end":3,"vowel":2,"method":method})
+            self.assertEqual(word_take_text(phrase,0,3,rule["pronunciation"]),("Яке",expected))
+        self.assertEqual(word_take_text(phrase,4,13),("запитання","запитання"))
+        with self.assertRaises(ValueError):
+            word_take_text(phrase,0,2)
+    def test_word_generation_limits(self):
+        self.assertEqual(word_frame_limit("Яке"),96)
+        self.assertEqual(word_frame_limit("а"*16),150)
+        require_word_eos(b"tts: 32 frames, eos_frame=24",96)
+        for log in (b"tts: 96 frames, eos_frame=-1",b"tts: 96 frames, eos_frame=96",b""):
+            with self.assertRaisesRegex(ValueError,"word_generation_no_eos"):
+                require_word_eos(log,96)
+    def test_legacy_stress_rules_are_not_replayed(self):
+        text="Яке запитання?"
+        meta={"text":text,"pronunciations":[{"stress":{"method":"uppercase"}},{"stress":{"method":"lengthen"}}]}
+        self.assertEqual(saved_rules(meta,text),[])
+    def test_acoustic_stress_keeps_spelling(self):
+        rule=stress_rule("Яке запитання?",{"start":0,"end":3,"vowel":2,"method":"acoustic"})
+        self.assertEqual(rule["pronunciation"]["value"],"Яке")
+    def test_defaults(self):
+        self.assertEqual(Settings().similarity,2.4)
+        self.assertEqual(Settings().speed,1)
+if __name__=="__main__":
+    unittest.main()
