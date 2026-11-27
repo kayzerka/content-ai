@@ -86,10 +86,10 @@ class VoiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             word_take_text(phrase,0,2)
     def test_word_generation_limits(self):
-        self.assertEqual(word_frame_limit("Яке"),38)
-        self.assertEqual(word_frame_limit("а"*16),96)
-        self.assertEqual(word_frame_limit("подумки","\ue000poːdumkɪ\ue001"),56)
-        self.assertEqual(word_frame_limit("а"),32)
+        self.assertEqual(word_frame_limit("Яке"),52)
+        self.assertEqual(word_frame_limit("а"*16),112)
+        self.assertEqual(word_frame_limit("подумки","\ue000poːdumkɪ\ue001"),75)
+        self.assertEqual(word_frame_limit("а"),40)
         self.assertEqual(require_word_eos(b"tts: 32 frames, eos_frame=24",56),
                          {"generated_frames":32,"eos_frame":24,"max_frames":56})
         for log in (b"tts: 96 frames, eos_frame=-1",b"tts: 96 frames, eos_frame=96",b""):
@@ -206,5 +206,40 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(montage_insert_interval(4000,2001,10000,clips),(5000,7001,True))
         with self.assertRaisesRegex(ValueError,"word_clip_no_free_interval"):
             montage_insert_interval(4000,6000,10000,clips)
+    def test_capped_word_can_be_auditioned(self):
+        from marketing_voice_zonos3_v1 import word_decode_report
+        self.assertFalse(word_decode_report(b"tts: 75 frames, eos_frame=-1",75)["complete"])
+        self.assertEqual(word_decode_report(b"",75)["warning"],"word_eos_telemetry_missing")
+        self.assertTrue(word_decode_report(b"tts: 60 frames, eos_frame=54",75)["complete"])
+    def test_pitch_fallback_compensates_duration(self):
+        from marketing_voice_zonos3_v1 import fallback_pitch_filters
+        for pitch,duration in [(-1.75,1.),(3,1.8),(-3,.65)]:
+            f=fallback_pitch_filters(pitch,duration)
+            ratio=int(f[0].split("=")[1])/44100
+            tempo=1.
+            for x in f[2:]:
+                v=float(x.split("=")[1]);self.assertGreaterEqual(v,.5);self.assertLessEqual(v,2.)
+                tempo*=v
+            self.assertAlmostEqual(1/(ratio*tempo),duration,places=6)
+    def test_delete_restores_original_pcm_only_at_removed_clip(self):
+        from marketing_voice_zonos3_v1 import remove_montage_clip, compose_voice_montage
+        base=array("h",[700]*12000).tobytes()
+        src=array("h",[1500]*3000).tobytes()
+        def clip(i,p):
+            return {"id":i,"source_id":i,"cut_start":p,"cut_end":p+3000,
+                    "position":p,"length":3000,"source_start":0,"source_end":3000}
+        manifest={"base_asset_id":"base","clips":[clip("a",1000),clip("b",6000)]}
+        updated,removed=remove_montage_clip(manifest,"a")
+        self.assertEqual(removed["id"],"a")
+        self.assertEqual([c["id"] for c in updated["clips"]],["b"])
+        self.assertEqual(len(manifest["clips"]),2)
+        with tempfile.TemporaryDirectory() as d:
+            out=compose_voice_montage(base,updated["clips"],lambda _:src,44100,Path(d))
+            before=compose_voice_montage(base,manifest["clips"],lambda _:src,44100,Path(d))
+        self.assertEqual(out[:12000],base[:12000])
+        self.assertEqual(out[12000:],before[12000:])
+        self.assertNotEqual(out[12000:18000],base[12000:18000])
+        with self.assertRaisesRegex(ValueError,"voice_clip_not_found"):
+            remove_montage_clip(updated,"a")
 if __name__=="__main__":
     unittest.main()

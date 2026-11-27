@@ -586,7 +586,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · українська фонетика v6.10.2"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · українська фонетика v6.10.3"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -887,12 +887,14 @@ async function renderTab(){syncCampaignActions();
      historySelect.onchange=()=>{const x=matchingTakes().find(x=>x.take.asset_id===historySelect.value);if(x){dubPlayer.pause();showCandidate(x.take,matchingVoice(l));}};
      function showCandidate(m,old){
        const engine=m.engine||{},p=m.patch||{};
-       trace.textContent=JSON.stringify({version:engine.version,text_sent_to_model:engine.spoken_text,scope:p.take_scope,word_effects:engine.word_effects,vowel_duration:engine.vowel_duration,vowel_duration_warning:engine.vowel_duration_warning,native_phonetics:engine.native_phonetics,word_decode:engine.word_decode,seed:engine.settings?.seed??p.settings?.seed,insert_bounds:engine.insert_bounds,insert_bounds_error:engine.insert_bounds_error,asset:m.asset_id,duration:m.duration},null,2);
+       trace.textContent=JSON.stringify({version:engine.version,text_sent_to_model:engine.spoken_text,scope:p.take_scope,word_effects:engine.word_effects,word_effect_filters:engine.word_effect_filters,vowel_duration:engine.vowel_duration,vowel_duration_warning:engine.vowel_duration_warning,native_phonetics:engine.native_phonetics,word_decode:engine.word_decode,seed:engine.settings?.seed??p.settings?.seed,insert_bounds:engine.insert_bounds,insert_bounds_error:engine.insert_bounds_error,asset:m.asset_id,duration:m.duration},null,2);
        if(engine.scope!=="word"||p.take_scope!=="word"||p.kind!=="take")throw Error("Сервер не повернув окремий дубль слова");
        wordState.originalAssetId=old.asset_id;wordState.take=m;syncWordActions();syncTakeHistory();dubPlayer.src=voiceUrl(m);
        dubInfo.textContent=" · "+m.duration.toFixed(3)+" с";wordPanel.hidden=false;
        const warning=engine.vowel_duration_warning,native=engine.native_phonetics;
        candidateInfo.textContent=warning?"Дубль готовий, але акустичну корекцію голосної «"+warning.letter+"» НЕ виконано. "+(warning.code==="vowel_alignment_uncertain"?"Не вдалося надійно визначити межі голосної.":"Помилка акустичної обробки: "+warning.code+".")+" Можна прослухати та вставити фонетично згенерований дубль.":"Окремий дубль готовий. "+(engine.vowel_duration?"Голосна «"+engine.vowel_duration.letter+"»: "+Math.round(engine.vowel_duration.actual_duration_factor*100)+"%. ":"")+(native?"IPA: "+native.ipa+" · перевірте наголос на слух. ":"")+"Прослухайте та вставте у проєкт.";
+       if(engine.word_decode?.complete===false)candidateInfo.textContent+=" Увага: EOS не підтверджено; дубль може бути обрізаний або містити зайве мовлення. Перевірте на слух перед вставкою.";
+       if(engine.word_effect_filters?.some(f=>f.startsWith("asetrate=")))candidateInfo.textContent+=" Тон змінено резервним FFmpeg DSP (можлива зміна формант).";
        insertStatus.textContent="";
      }
      insert.onclick=()=>void action(async()=>{
@@ -954,11 +956,11 @@ async function renderTab(){syncCampaignActions();
        const epoch=requestEpoch;voiceLoading=true;msg.textContent=edit?" Генерація окремого слова…":" Генерація голосу…";
        try{
          const m=await api(endpoint+"/voice/"+(edit?"replace-word":"generate"),"POST",body);
-         if(edit){if(epoch!==requestEpoch||!phonetics.isConnected)return;if(body.generate_acoustic_take&&!m.engine?.native_phonetics)throw Error("vowel_duration_backend_not_updated");takeHistory.push({old:old.asset_id,take:m,number:takeCounter.count});showCandidate(m,old);msg.textContent=m.engine?.vowel_duration_warning?" Дубль готовий без корекції голосної.":" Дубль готовий; вставте його.";}
+         if(edit){if(epoch!==requestEpoch||!phonetics.isConnected)return;if(body.generate_acoustic_take&&!m.engine?.native_phonetics)throw Error("vowel_duration_backend_not_updated");takeHistory.push({old:old.asset_id,take:m,number:takeCounter.count});showCandidate(m,old);msg.textContent=m.engine?.word_decode?.complete===false?" Дубль доступний для перевірки; EOS не підтверджено.":m.engine?.vowel_duration_warning?" Дубль готовий без корекції голосної.":" Дубль готовий; вставте його.";}
          else{resetCandidate();voiceRecords.set(key,m);await refreshVoiceMix();const same=old?.pcm?.pcm_sha256&&old.pcm.pcm_sha256===m.pcm?.pcm_sha256;
            msg.textContent=m.engine?.version==="delivery-v6"?(same?" Модель повернула ідентичний звук.":" Голос оновлено · "+m.duration.toFixed(2)+" с · "+m.asset_id.slice(0,8)):" Голос збережено, але бекенд v6 не підтверджено.";
            appliedInfo();if(wholeStress){trace.textContent=JSON.stringify({version:m.engine?.version,text_sent_to_model:m.engine?.spoken_text,settings:m.engine?.settings,pcm:m.pcm?.pcm_sha256,identical:same||false},null,2);candidateInfo.textContent=msg.textContent;}}
-       }catch(e){if(edit)candidateInfo.textContent="Не вдалося створити дубль: "+({word_generation_timeout:"ZONOS3 перевищив 40 секунд. Спробуйте інший seed.",word_generation_no_eos:"Модель не завершила слово в короткому бюджеті генерації. Дубль відхилено, щоб не генерувати зайве мовлення. Натисніть «Згенерувати слово» для нового дубля.",word_pitch_processing_failed:"Не вдалося змінити висоту тону. Перевірте FFmpeg rubberband або встановіть тон 0.",word_dsp_processing_failed:"Помилка обробки тривалості чи гучності FFmpeg.",local_voice_command_failed:"Помилка локальної команди; дивіться ZONOS3 studio command failed у журналі сервера.",vowel_alignment_uncertain:"Не вдалося надійно відокремити вибрану голосну. Створіть новий дубль або встановіть 100%.",ukrainian_phonemizer_missing:"Не знайдено локальний espeak-ng.",ukrainian_phonemizer_failed:"Помилка української фонетизації.",ukrainian_ipa_unsupported:"Фонетизатор повернув символи, яких немає у моделі EDIT.",ukrainian_vowel_mapping_uncertain:"Не вдалося зіставити українські літери з фонемами. Використайте ручний IPA.",prosody_rubberband_failed:"FFmpeg не підтримує або не виконав rubberband.",prosody_duration_mismatch:"Не вдалося розтягнути голосну до заданої тривалості.",vowel_duration_backend_not_updated:"Перезапустіть сервер з оновленим голосовим модулем.",word_engine_command_failed:"ZONOS3 CLI завершився з помилкою. Перевірте stderr/stdout у журналі сервера.",word_delivery_command_failed:"FFmpeg не зміг обробити дубль. Перевірте журнал сервера."}[e.message]||e.message);msg.textContent=" Помилка: "+e.message;throw e;}finally{voiceLoading=false;}
+       }catch(e){if(edit)candidateInfo.textContent="Не вдалося створити дубль: "+({word_generation_timeout:"ZONOS3 перевищив 40 секунд. Спробуйте інший seed.",word_generation_no_eos:"Модель не завершила слово до ліміту.",word_empty_audio:"Модель не створила придатного звуку. Згенеруйте новий дубль.",word_pitch_processing_failed:"Не вдалося змінити висоту тону. Перевірте FFmpeg rubberband або встановіть тон 0.",word_dsp_processing_failed:"Помилка обробки тривалості чи гучності FFmpeg.",local_voice_command_failed:"Помилка локальної команди; дивіться ZONOS3 studio command failed у журналі сервера.",vowel_alignment_uncertain:"Не вдалося надійно відокремити вибрану голосну. Створіть новий дубль або встановіть 100%.",ukrainian_phonemizer_missing:"Не знайдено локальний espeak-ng.",ukrainian_phonemizer_failed:"Помилка української фонетизації.",ukrainian_ipa_unsupported:"Фонетизатор повернув символи, яких немає у моделі EDIT.",ukrainian_vowel_mapping_uncertain:"Не вдалося зіставити українські літери з фонемами. Використайте ручний IPA.",prosody_rubberband_failed:"FFmpeg не підтримує або не виконав rubberband.",prosody_duration_mismatch:"Не вдалося розтягнути голосну до заданої тривалості.",vowel_duration_backend_not_updated:"Перезапустіть сервер з оновленим голосовим модулем.",word_engine_command_failed:"ZONOS3 CLI завершився з помилкою. Перевірте stderr/stdout у журналі сервера.",word_delivery_command_failed:"FFmpeg не зміг обробити дубль. Перевірте журнал сервера."}[e.message]||e.message);msg.textContent=" Помилка: "+e.message;throw e;}finally{voiceLoading=false;}
      };
      generate.onclick=()=>void action(()=>execute(false),generate);
      applySettings.onclick=()=>void action(()=>execute(false),applySettings);
@@ -1013,8 +1015,38 @@ async function renderTab(){syncCampaignActions();
        const start=number(0,0,36000,"any"),length=number(8,0.1,60,"any"),volume=number(vol,0,2,0.05),fade_in=number(0.5,0,10,0.1),fade_out=number(1,0,10,0.1);
        const offset=number(0,0,60,"any"),rate=number(1,.5,2,.05);
        const lane=node("canvas","");lane.width=1000;lane.height=100;lane.style.cssText="width:100%;height:88px;display:block;touch-action:none;cursor:grab;background:#111827;border-radius:4px;margin:6px 0";
-       let total=0,peaks=[],url,clipDrag=null,spliceRanges=[],wordDrag=null,laneTime=0;
+       let total=0,peaks=[],url,clipDrag=null,spliceRanges=[],wordDrag=null,laneTime=0,selectedClipId=null;
        const clipInfo=node("span","");clipInfo.style.cssText="display:block;color:#f5b942;font-size:12px";
+       const deleteClipButton=node("button","Видалити кліп");deleteClipButton.type="button";deleteClipButton.disabled=true;deleteClipButton.dataset.mpWordTake="pending";
+       lane.tabIndex=0;lane.setAttribute("aria-label",label+" — монтажна доріжка");
+       function syncClipSelection(){
+         const hit=spliceRanges.find(r=>r.clip?.id===selectedClipId);
+         if(!hit)selectedClipId=null;
+         deleteClipButton.disabled=busy||!hit;
+         deleteClipButton.dataset.mpWordTake=hit?"ready":"pending";
+         deleteClipButton.textContent=hit?"Видалити «"+hit.clip.word+"»":"Видалити кліп";
+       }
+       function selectClip(id){selectedClipId=id;syncClipSelection();drawLane();}
+       function deleteSelectedClip(){
+         if(busy||voiceManual||!selectedClipId||wordDrag||clipDrag)return;
+         const hit=spliceRanges.find(r=>r.clip?.id===selectedClipId);
+         if(!hit)return;
+         void action(async()=>{
+           try{
+             const old=voiceRecords.get(hit.layerKey);
+             if(!old||old.asset_id!==hit.asset)throw Error("Кліп застарів");
+             const m=await api(endpoint+"/voice/timeline-delete","POST",{revision:t.revision,layer_key:hit.layerKey,asset_id:old.asset_id,clip_id:hit.clip.id});
+             if(!m.montage||m.montage.clips.some(c=>c.id===hit.clip.id))throw Error("Сервер не підтвердив видалення");
+             voiceRecords.set(hit.layerKey,m);voiceMixSignature="";
+             selectClip(null);disposeVoiceAudition();
+             try{await refreshVoiceMix();if(voiceManual||voiceMixSignature!==currentVoiceSignature())throw Error("WAV ще не оновлено");}
+             catch(e){clipInfo.textContent="Кліп видалено на сервері, але preview не оновлено: "+e.message+". Оновіть сторінку.";status(clipInfo.textContent);return;}
+             clipInfo.textContent="Кліп «"+hit.clip.word+"» видалено. Оригінальне аудіо відновлено.";status(clipInfo.textContent);
+           }catch(e){clipInfo.textContent="Не вдалося видалити кліп: "+e.message;throw e;}
+         });
+       }
+       deleteClipButton.onclick=deleteSelectedClip;
+       lane.onkeydown=e=>{if((e.key==="Delete"||e.key==="Backspace")&&selectedClipId&&!busy){e.preventDefault();e.stopPropagation();deleteSelectedClip();}};
        const drawLane=(time=laneTime)=>{
          laneTime=time;
          const ctx=lane.getContext("2d"),w=lane.width,h=lane.height,d=Number(duration.value)||8,s=Number(start.value),len=Number(length.value),speed=Number(rate.value),o=Number(offset.value),x=o/d*w,cw=len/speed/d*w,header=24,body=h-header;
@@ -1043,7 +1075,7 @@ async function renderTab(){syncCampaignActions();
                  ctx.fillRect(px+i*2,header+body/2-p*body*.34,1,p*body*.68);
                }
                ctx.fillStyle="#111827";ctx.font="12px sans-serif";if(pw>22)ctx.fillText(r.clip.word,px+6,h-7,pw-10);
-               ctx.strokeStyle="#fff0b8";ctx.strokeRect(px+.5,header+.5,Math.max(0,pw-1),body-1);
+               ctx.strokeStyle=r.clip.id===selectedClipId?"#ffffff":"#fff0b8";ctx.lineWidth=r.clip.id===selectedClipId?3:1;ctx.strokeRect(px+1.5,header+1.5,Math.max(0,pw-3),body-3);ctx.lineWidth=1;
              }
            }
            // Track trim handles and source-slip grip share this canvas, not another waveform.
@@ -1092,10 +1124,12 @@ async function renderTab(){syncCampaignActions();
          const p=lanePoint(e),target=wordHandle(e);
          if(target){
            const {hit,mode}=target;
+           selectClip(hit.clip.id);lane.focus({preventScroll:true});
            wordDrag={hit,p,original:{...hit.clip},mode};
            lane.style.cursor=mode==="move"?"grabbing":"ew-resize";
            clipInfo.textContent="Кліп «"+hit.clip.word+"» · "+(mode==="move"?"переміщення":mode==="left"?"обрізка зліва":"обрізка справа");
          }else{
+           selectClip(null);
            const mode=trackHandle(e);
            if(!mode)return;
            clipDrag={p,mode,s:Number(start.value),len:Number(length.value),o:Number(offset.value),speed:Number(rate.value)};
@@ -1162,10 +1196,11 @@ async function renderTab(){syncCampaignActions();
        const listen=node("button","▶ Фрагмент");listen.type="button";listen.onclick=()=>{if(!file.files[0])return;if(!preview.paused){preview.pause();return;}preview.volume=Math.min(1,Number(volume.value));preview.currentTime=Number(start.value);preview.play().catch(e=>info.textContent=e.message);};preview.ontimeupdate=()=>{if(preview.currentTime>=Number(start.value)+Number(length.value))preview.pause();};
        const controls=node("div","");controls.style.cssText="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px";
        for(const [label,input] of [["Старт у файлі",start],["Довжина",length],["Позиція на відео",offset],["Швидкість ×",rate],["Гучність",volume],["Fade in",fade_in],["Fade out",fade_out]])controls.append(node("span",label),input);
-       controls.append(listen);area.append(upload,file,info,node("div","Верхня смуга — обрізка / зсув джерела · хвиля — переміщення · жовтий кліп — монтаж слова"),lane,clipInfo,controls);timeline.append(area);drawLane();
-       const clearGenerated=()=>{preview.pause();preview.removeAttribute("src");preview.load();if(url)URL.revokeObjectURL(url);url=null;total=0;peaks=[];spliceRanges=[];info.textContent=" Аудіо не вибрано";drawLane();};
-       if(label==="Голос")file.addEventListener("change",()=>{voiceManual=true;voiceMixActive=false;voiceMixSignature="";++voiceMixEpoch;});
-       audioControls.push({file,start,length,volume,fade_in,fade_out,preview,offset,rate,drawLane,clearGenerated,setSpliceRanges:r=>{spliceRanges=r;drawLane();}});
+       controls.append(listen);if(label==="Голос")controls.append(deleteClipButton);
+       area.append(upload,file,info,node("div",label==="Голос"?"Верхня смуга — обрізка доріжки · жовтий кліп: натисніть для вибору, перетягуйте або видаляйте":"Верхня смуга — обрізка / зсув джерела · хвиля — переміщення"),lane,clipInfo,controls);timeline.append(area);drawLane();
+       const clearGenerated=()=>{preview.pause();preview.removeAttribute("src");preview.load();if(url)URL.revokeObjectURL(url);url=null;total=0;peaks=[];spliceRanges=[];selectedClipId=null;syncClipSelection();info.textContent=" Аудіо не вибрано";drawLane();};
+       if(label==="Голос")file.addEventListener("change",()=>{voiceManual=true;voiceMixActive=false;voiceMixSignature="";++voiceMixEpoch;selectedClipId=null;syncClipSelection();});
+       audioControls.push({file,start,length,volume,fade_in,fade_out,preview,offset,rate,drawLane,clearGenerated,setSpliceRanges:r=>{spliceRanges=r;syncClipSelection();drawLane();}});
      }
      const live=node("canvas","");live.width=540;live.height=960;live.style.cssText="display:block;height:360px;max-width:100%;object-fit:contain;margin:auto;border-radius:6px";
      const transport=node("div","");transport.style.cssText="display:flex;align-items:center;gap:8px;margin:8px 0";

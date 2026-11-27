@@ -138,6 +138,12 @@ class TimelineEdit(BaseModel):
     source_start: int = Field(ge=0, le=2646000)
     source_end: int = Field(gt=0, le=2646000)
 
+class TimelineDelete(BaseModel):
+    revision: int = Field(ge=0)
+    layer_key: str = Field(pattern=KEY)
+    asset_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    clip_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
 class OriginalProsodyRequest(BaseModel):
     revision: int = Field(ge=0)
     layer_key: str = Field(pattern=KEY)
@@ -293,13 +299,13 @@ def write_wav(path, sr, data):
         w.setframerate(sr)
         w.writeframes(data)
 
-def run(args, timeout=300):
+def run(args, timeout=300, include_stderr=False):
     p = subprocess.run([str(x) for x in args], capture_output=True, timeout=timeout)
     if p.returncode:
         # Keep local paths and arbitrary command diagnostics out of API responses.
         print("ZONOS3 studio command failed:", p.returncode, "executable:", str(args[0]), "\nSTDERR:", p.stderr.decode(errors="replace")[-4000:], "\nSTDOUT:", p.stdout.decode(errors="replace")[-4000:], flush=True)
         raise ValueError("local_voice_command_failed")
-    return p.stdout
+    return p.stdout+b"\n"+p.stderr if include_stderr else p.stdout
 
 def pcm_metrics(path):
     sr, pcm = audio(path)
@@ -340,7 +346,7 @@ def word_frame_limit(source_word, spoken=None):
         # Iotated vowels may contain a glide; leave room for their realization.
         phones+=sum(c in "яюєї" for c in word)
         lengths=0
-    return max(32,min(96,16+4*phones+3*syllables+3*lengths))
+    return max(40,min(112,24+5*phones+4*syllables+4*lengths))
 
 def require_word_eos(stdout, max_frames):
     matches = re.findall(r"tts: (\d+) frames, eos_frame=(-?\d+)", stdout.decode(errors="replace"))
@@ -351,6 +357,18 @@ def require_word_eos(stdout, max_frames):
         print("ZONOS3 WORD LIMIT:",json.dumps({"max_frames":max_frames,"generated_frames":frames,"eos_frame":eos}),flush=True)
         raise ValueError("word_generation_no_eos")
     return {"generated_frames":frames,"eos_frame":eos,"max_frames":max_frames}
+
+def word_decode_report(log, max_frames):
+    """A valid capped WAV is auditionable, but not confirmed complete.
+    The hard decoder budget still applies; no automatic retry.
+    """
+    matches=re.findall(r"tts: (\d+) frames, eos_frame=(-?\d+)",log.decode(errors="replace"))
+    frames,eos=map(int,matches[-1]) if matches else (None,None)
+    complete=eos is not None and 0<=eos<max_frames
+    return {"generated_frames":frames,"eos_frame":eos,"max_frames":max_frames,
+            "complete":complete,"warning":None if complete else
+            ("word_generation_no_eos" if matches else "word_eos_telemetry_missing")}
+
 
 def synth(text, settings, output, *, max_frames=1000, timeout=300, word_only=False):
     started = time.monotonic()
@@ -380,7 +398,7 @@ def synth(text, settings, output, *, max_frames=1000, timeout=300, word_only=Fal
           "model": model.name, "max_frames": max_frames, "scope":"word" if word_only else "phrase",
           "controls": controls}, ensure_ascii=False), flush=True)
     try:
-        stdout = run(args, timeout=timeout)
+        stdout = run(args, timeout=timeout, include_stderr=word_only)
     except subprocess.TimeoutExpired as e:
         if word_only:
             raise ValueError("word_generation_timeout") from e
@@ -389,8 +407,12 @@ def synth(text, settings, output, *, max_frames=1000, timeout=300, word_only=Fal
         if word_only and str(e) == "local_voice_command_failed":
             raise ValueError("word_engine_command_failed") from e
         raise
-    generation_info=require_word_eos(stdout,max_frames) if word_only else None
     raw = pcm_metrics(output)
+    if word_only and (raw["duration"]<.045 or raw["rms"]<.0005):
+        raise ValueError("word_empty_audio")
+    generation_info=word_decode_report(stdout,max_frames) if word_only else None
+    if generation_info and not generation_info["complete"]:
+        print("ZONOS3 WORD LIMIT AUDITION:",json.dumps(generation_info),flush=True)
     filters = delivery_filters(settings, raw)
     if filters:
         temp = output.with_name(output.stem + ".delivery.wav")
@@ -413,6 +435,24 @@ def synth(text, settings, output, *, max_frames=1000, timeout=300, word_only=Fal
     print("ZONOS3 DELIVERY " + json.dumps(report, ensure_ascii=False), flush=True)
     return report
 
+def fallback_pitch_filters(pitch_semitones, duration_factor, sr=44100):
+    """Native ffmpeg pitch shift: resample, then compensate tempo.
+    Unlike Rubber Band this also shifts formants.
+    """
+    shifted=round(sr*2**(pitch_semitones/12))
+    ratio=shifted/sr
+    tempo=1/(ratio*duration_factor)
+    filters=[f"asetrate={shifted}",f"aresample={sr}"]
+    while tempo<.5:
+        filters.append("atempo=0.5")
+        tempo*=2
+    while tempo>2:
+        filters.append("atempo=2")
+        tempo/=2
+    filters.append(f"atempo={tempo:.8f}")
+    return filters
+
+
 def process_whole_word(path, effects):
     """Optional DSP on the entire isolated take; not phoneme stress control."""
     filters=[]
@@ -431,7 +471,16 @@ def process_whole_word(path, effects):
             run(["ffmpeg","-nostdin","-v","error","-y","-i",path,"-af",",".join(filters),"-c:a","pcm_s16le",output],timeout=20)
             audio(output)
         except (ValueError,OSError,subprocess.SubprocessError) as e:
-            raise ValueError("word_pitch_processing_failed" if effects.pitch_semitones!=0 else "word_dsp_processing_failed") from e
+            if effects.pitch_semitones==0:
+                raise ValueError("word_dsp_processing_failed") from e
+            filters=fallback_pitch_filters(effects.pitch_semitones,effects.duration_factor)+[f for f in filters if f.startswith("volume=")]
+            output.unlink(missing_ok=True)
+            print("ZONOS3 WORD PITCH FALLBACK:",",".join(filters),flush=True)
+            try:
+                run(["ffmpeg","-nostdin","-v","error","-y","-i",path,"-af",",".join(filters),"-c:a","pcm_s16le",output],timeout=20)
+                audio(output)
+            except (ValueError,OSError,subprocess.SubprocessError) as exc:
+                raise ValueError("word_pitch_processing_failed") from exc
         os.replace(output,path)
     return filters
 
@@ -785,6 +834,14 @@ def checked_word_splice(pcm, new, a, b, na, nb, sr, temp):
                     "before_sha256": hashlib.sha256(before).hexdigest(),
                     "after_sha256": hashlib.sha256(after).hexdigest(),
                     "outside_word_unchanged": True}
+
+def remove_montage_clip(manifest,clip_id):
+    removed=next((c for c in manifest["clips"] if c["id"]==clip_id),None)
+    if removed is None:
+        raise ValueError("voice_clip_not_found")
+    return {"base_asset_id":manifest["base_asset_id"],
+            "clips":[dict(c) for c in manifest["clips"] if c["id"]!=clip_id]},removed
+
 
 def compose_voice_montage(base, clips, source_reader, sr, temp):
     """Fixed timeline; cut original ranges and place independently editable clips."""
@@ -1296,8 +1353,26 @@ def register(router, auth, connect):
             if clip.get("cut_follows_clip"):
                 if body.length!=body.source_end-body.source_start:
                     raise ValueError("clip_trim_must_preserve_speed")
-                clip["cut_start"],clip["cut_end"]=exact_clip_interval(body.position,body.length,round(old["duration"]*44100))
+                _,base_pcm=audio(directory/(manifest["base_asset_id"]+".wav"))
+                clip["cut_start"],clip["cut_end"]=exact_clip_interval(body.position,body.length,len(base_pcm)//2)
             return commit_montage(cid,tid,body,directory,old,{"base_asset_id":manifest["base_asset_id"],"clips":clips},saved_rules(old,old["text"]))
+        return locked(work)
+
+    @router.post(BASE + "/timeline-delete", dependencies=[Depends(auth)])
+    def timeline_delete(cid: str, tid: str, body: TimelineDelete):
+        guard(cid,tid,body.revision,True)
+        def work():
+            directory=scope(cid,tid,body.revision)
+            old=latest(directory,body.layer_key)
+            if not old or old["asset_id"]!=body.asset_id or not old.get("montage"):
+                raise HTTPException(409,"voice_candidate_outdated")
+            manifest,removed=remove_montage_clip(old["montage"],body.clip_id)
+            span=(removed["word_start"],removed["word_end"])
+            rules=[r for r in saved_rules(old,old["text"]) if (r["start"],r["end"])!=span]
+            base_meta=read_meta(directory,manifest["base_asset_id"])
+            # Revert the pronunciation rule to the base version as well as PCM.
+            rules.extend(r for r in saved_rules(base_meta,old["text"]) if (r["start"],r["end"])==span)
+            return commit_montage(cid,tid,body,directory,old,manifest,rules)
         return locked(work)
 
     @router.post(BASE + "/splice-word", dependencies=[Depends(auth)])
