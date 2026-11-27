@@ -126,5 +126,33 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(result[:8000],base[:8000])
         self.assertEqual(result[14000:],base[14000:])
         self.assertNotEqual(result[8000:14000],base[8000:14000])
+    def test_optional_vowel_failure_preserves_take(self):
+        from unittest.mock import patch
+        from marketing_voice_zonos3_v1 import apply_optional_vowel_duration
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"take.wav"
+            pcm=array("h",[100]*12000).tobytes()
+            write_wav(path,44100,pcm)
+            engine={}
+            with patch("marketing_voice_zonos3_v1.apply_selected_vowel_duration",side_effect=ValueError("vowel_alignment_uncertain")):
+                apply_optional_vowel_duration(path,"Яке",2,1.25,engine)
+            self.assertEqual(audio(path)[1],pcm)
+            self.assertFalse(engine["vowel_duration_warning"]["applied"])
+            self.assertEqual(engine["vowel_duration_warning"]["requested_factor"],1.25)
+            self.assertNotIn("vowel_duration",engine)
+            self.assertEqual(engine["output"]["pcm_sha256"],pcm_metrics(path)["pcm_sha256"])
+    def test_optional_vowel_success_reports_evidence(self):
+        from unittest.mock import patch
+        from marketing_voice_zonos3_v1 import apply_optional_vowel_duration
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"take.wav"
+            write_wav(path,44100,array("h",[100]*12000).tobytes())
+            engine={}
+            evidence={"letter":"е","actual_duration_factor":1.25}
+            with patch("marketing_voice_zonos3_v1.apply_selected_vowel_duration",return_value=evidence) as apply:
+                apply_optional_vowel_duration(path,"Яке",2,1.25,engine)
+            apply.assert_called_once_with(path,"Яке",2,1.25)
+            self.assertEqual(engine["vowel_duration"],evidence)
+            self.assertNotIn("vowel_duration_warning",engine)
 if __name__=="__main__":
     unittest.main()

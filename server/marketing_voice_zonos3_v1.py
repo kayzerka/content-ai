@@ -412,35 +412,53 @@ def estimate_vowel_nucleus(pcm, sr, word, vowel_index):
     peak=max(f[1] for f in frames)
     if peak < 60:
         raise ValueError("vowel_alignment_uncertain")
-    active=[rms>=max(45,peak*.16) and diff>=.09 and periodicity>=.67
-            for _,rms,diff,periodicity in frames]
-    # Bridge at most 10 ms of detector dropout inside a nucleus.
-    for i in range(1,len(active)-2):
-        if active[i-1] and not active[i] and active[i+1]:
-            active[i]=True
-        elif active[i-1] and not active[i] and not active[i+1] and active[i+2]:
-            active[i:i+2]=[True,True]
-    runs=[]
-    i=0
-    while i<len(active):
-        if not active[i]:
-            i+=1
-            continue
-        j=i+1
-        while j<len(active) and active[j]:
-            j+=1
-        if (j-i)*hop>=rate*.06:
-            runs.append((i,j))
-        i=j
-    if len(runs)!=len(indices) or any((n[0]-p[1])*hop<rate*.02 for p,n in zip(runs,runs[1:])):
-        raise ValueError("vowel_alignment_uncertain")
-    i,j=runs[indices.index(vowel_index)]
-    # Stretch only the interior voiced nucleus; avoid consonant transitions.
-    a=round((frames[i][0]+hop/2)*sr/rate)
-    b=round((frames[j-1][0]-hop/2)*sr/rate)
-    if not 0<=a<b<=len(raw) or b-a<sr*.06:
-        raise ValueError("vowel_alignment_uncertain")
-    return a,b
+    def find_nuclei(energy_floor, diff_floor, periodicity_floor, bridge_ms):
+        active=[rms>=max(25,peak*energy_floor) and diff>=diff_floor and periodicity>=periodicity_floor
+                for _,rms,diff,periodicity in frames]
+        runs=[]
+        i=0
+        while i<len(active):
+            if not active[i]:
+                i+=1
+                continue
+            j=i+1
+            while j<len(active) and active[j]:
+                j+=1
+            if runs and (i-runs[-1][1])*hop<=rate*bridge_ms/1000:
+                runs[-1]=(runs[-1][0],j)
+            else:
+                runs.append((i,j))
+            i=j
+        # Reject short, isolated voicing (e.g. consonant transitions).
+        runs=[(i,j) for i,j in runs if (j-i)*hop>=rate*.06]
+        if len(runs)!=len(indices) or any((n[0]-q[1])*hop<rate*.015 for q,n in zip(runs,runs[1:])):
+            return None
+        i,j=runs[indices.index(vowel_index)]
+        a=round((frames[i][0]+hop/2)*sr/rate)
+        b=round((frames[j-1][0]-hop/2)*sr/rate)
+        if not 0<=a<b<=len(raw) or b-a<sr*.06:
+            return None
+        return a,b
+
+    strict=find_nuclei(.16,.09,.67,10)
+    if strict:
+        return strict
+    # Lower thresholds help quiet or breathy vowels. Require two independent
+    # parameter sets to agree on the same interval; never guess by letter length.
+    candidates=[find_nuclei(*config) for config in
+                ((.09,.065,.58,10),(.12,.07,.55,10),(.07,.055,.62,15),(.20,.06,.55,5))]
+    valid=[c for c in candidates if c is not None]
+    for i,(a,b) in enumerate(valid):
+        for c,d in valid[i+1:]:
+            left,right=max(a,c),min(b,d)
+            if right-left>=sr*.06 and (right-left)/max(b-a,d-c)>=.70:
+                return left,right
+    print("ZONOS3 VOWEL ALIGNMENT UNCERTAIN:", json.dumps({
+        "word":word,"letter_index":vowel_index,"expected_nuclei":len(indices),
+        "duration":len(raw)/sr,"peak":peak,"candidate_intervals":valid
+    },ensure_ascii=False),flush=True)
+    raise ValueError("vowel_alignment_uncertain")
+
 
 
 def apply_selected_vowel_duration(path, word, vowel_index, factor):
@@ -453,6 +471,21 @@ def apply_selected_vowel_duration(path, word, vowel_index, factor):
     os.replace(temp,path)
     return {**evidence,"letter":word[vowel_index],"letter_index":vowel_index,
             "alignment":"estimated_voiced_nucleus_v1"}
+
+def apply_optional_vowel_duration(path, word, vowel_index, factor, engine):
+    """Keep the usable isolated take even when optional vowel DSP fails."""
+    try:
+        engine["vowel_duration"]=apply_selected_vowel_duration(path,word,vowel_index,factor)
+    except (ValueError,OSError,subprocess.SubprocessError) as exc:
+        # apply_selected_vowel_duration only replaces the source after validating
+        # the processed WAV; the unmodified take remains available.
+        code=str(exc) if isinstance(exc,ValueError) and re.fullmatch(r"[a-z0-9_]+",str(exc)) else "vowel_processing_failed"
+        engine["vowel_duration_warning"]={"code":code,"letter":word[vowel_index],
+                                          "letter_index":vowel_index,"requested_factor":factor,
+                                          "applied":False}
+        print("ZONOS3 OPTIONAL VOWEL DSP:",code,flush=True)
+    engine["output"]=pcm_metrics(path)
+
 
 def exact_clip_interval(start, count, total):
     """Same number of samples removed and inserted. Never silently stretch."""
@@ -836,8 +869,7 @@ def register(router, auth, connect):
                     engine["word_effect_filters"]=process_whole_word(take,body.word_effects)
                     engine["output"]=pcm_metrics(take)
                 if body.vowel_duration_factor != 1:
-                    engine["vowel_duration"]=apply_selected_vowel_duration(take,source_word,body.stress_override.vowel,body.vowel_duration_factor)
-                    engine["output"]=pcm_metrics(take)
+                    apply_optional_vowel_duration(take,source_word,body.stress_override.vowel,body.vowel_duration_factor,engine)
                 guard(cid, tid, body.revision, True)
                 take_meta = persist(directory,body,take,old,{"kind":"take","start":body.start,"end":body.end,
                     "word":tokens[index][0],"pronunciation":pronunciation.model_dump() if pronunciation else None,
