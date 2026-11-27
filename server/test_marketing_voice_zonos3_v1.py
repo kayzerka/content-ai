@@ -154,5 +154,22 @@ class VoiceTests(unittest.TestCase):
             apply.assert_called_once_with(path,"Яке",2,1.25)
             self.assertEqual(engine["vowel_duration"],evidence)
             self.assertNotIn("vowel_duration_warning",engine)
+    def test_deterministic_word_template_and_vowel_stretch(self):
+        import numpy as np
+        from marketing_voice_acoustic_v1 import locate_word, stretch_vowel
+        sr=44100
+        def tone(f,n):
+            x=np.arange(n)/sr
+            return (4000*np.sin(2*np.pi*f*x)+1700*np.sin(2*np.pi*2*f*x)).astype("<i2")
+        take=np.concatenate([tone(220,5000),tone(460,5000),tone(330,5000)])
+        original=np.concatenate([tone(800,12000),take,tone(1100,15000)])
+        match=locate_word(original.tobytes(),take.tobytes(),1,3,.45)
+        self.assertLess(abs(match["a"]-12000),1764)
+        pcm=original.tobytes()
+        out,factor=stretch_vowel(pcm,12000,17000,1.25)
+        self.assertEqual(len(out)-len(pcm),2500)
+        self.assertAlmostEqual(factor,1.25)
+        self.assertEqual(out[:24000],pcm[:24000])
+        self.assertEqual(out[36500:],pcm[34000:])
 if __name__=="__main__":
     unittest.main()

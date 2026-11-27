@@ -586,7 +586,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · прямий монтаж кліпа v6.9.5"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · прямий монтаж кліпа v6.9.6"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -840,7 +840,7 @@ async function renderTab(){syncCampaignActions();
      const candidateInfo=node("p",""),trace=node("pre",""),wordPanel=node("div",""),insertStatus=node("p","");
      wordPanel.hidden=false;
      const dubPlayer=node("audio",""),dubInfo=node("span","");
-     dubPlayer.hidden=true;dubPlayer.controls=true;dubPlayer.preload="metadata";dubPlayer.style.cssText="display:block;width:min(100%,520px);margin:4px 0";
+     dubPlayer.hidden=true;dubPlayer.controls=false;dubPlayer.preload="metadata";dubPlayer.style.cssText="display:none!important";
      const dubListen=node("button","▶ Прослухати дубль"),insert=node("button","➕ Вставити у проєкт"),wordActions=node("div","");
      dubListen.type=insert.type="button";
       wordActions.style.cssText="display:flex!important;visibility:visible!important;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0";
@@ -863,7 +863,7 @@ async function renderTab(){syncCampaignActions();
      }
      acousticControls.append(node("strong","Обробка всього дубля слова"),acousticSlider("duration_factor","Тривалість слова",.65,1.8,.05,"%"),acousticSlider("gain_db","Гучність слова",-6,6,.5," дБ"),acousticSlider("pitch_semitones","Висота тону слова",-3,3,.25," півт."),vowelDurationTitle,acousticSlider("vowel_duration_factor","Протяжність голосної",.65,1.8,.05,"%"),acousticNote);
      stressPanel.insertBefore(acousticControls,seedRow);
-     wordPanel.append(dubInfo,dubPlayer,insertStatus);
+     wordPanel.append(dubInfo,insertStatus);
      function syncStressMode(){
        const acoustic=mode.value==="stress"&&method.value==="acoustic";
        fullPhrase.hidden=true;remember.disabled=acoustic;acousticControls.hidden=!acoustic;seedRow.hidden=false;
@@ -883,9 +883,9 @@ async function renderTab(){syncCampaignActions();
      disposeVoiceAudition=()=>resetCandidate();
      function showCandidate(m,old){
        const engine=m.engine||{},p=m.patch||{};
-       trace.textContent=JSON.stringify({version:engine.version,text_sent_to_model:engine.spoken_text,scope:p.take_scope,word_effects:engine.word_effects,vowel_duration:engine.vowel_duration,vowel_duration_warning:engine.vowel_duration_warning,asset:m.asset_id,duration:m.duration},null,2);
+       trace.textContent=JSON.stringify({version:engine.version,text_sent_to_model:engine.spoken_text,scope:p.take_scope,word_effects:engine.word_effects,vowel_duration:engine.vowel_duration,vowel_duration_warning:engine.vowel_duration_warning,insert_bounds:engine.insert_bounds,insert_bounds_error:engine.insert_bounds_error,asset:m.asset_id,duration:m.duration},null,2);
        if(engine.scope!=="word"||p.take_scope!=="word"||p.kind!=="take")throw Error("Сервер не повернув окремий дубль слова");
-       wordState.originalAssetId=old.asset_id;wordState.take=m;syncWordActions();dubPlayer.src=voiceUrl(m);dubPlayer.hidden=false;
+       wordState.originalAssetId=old.asset_id;wordState.take=m;syncWordActions();dubPlayer.src=voiceUrl(m);
        dubInfo.textContent=" · "+m.duration.toFixed(3)+" с";wordPanel.hidden=false;
        const warning=engine.vowel_duration_warning;
        candidateInfo.textContent=warning?"Дубль готовий, але протяжність голосної «"+warning.letter+"» НЕ змінено ("+Math.round(warning.requested_factor*100)+"% не застосовано). "+(warning.code==="vowel_alignment_uncertain"?"Не вдалося надійно визначити межі голосної.":"Помилка акустичної обробки: "+warning.code+".")+" Можна прослухати та вставити природний дубль.":"Окремий дубль готовий. "+(engine.vowel_duration?"Голосна «"+engine.vowel_duration.letter+"»: "+Math.round(engine.vowel_duration.actual_duration_factor*100)+"%. ":"")+"Прослухайте та вставте у проєкт.";
@@ -897,7 +897,7 @@ async function renderTab(){syncCampaignActions();
          if(!old||!take||wordState.originalAssetId!==old.asset_id||!selection||input.value!==old.text)throw Error("Спочатку створіть актуальний дубль слова.");
          if(!audioControls.length)throw Error("Для цього матеріалу монтажна доріжка недоступна.");
           if(voiceManual)throw Error("Для заміни слова спочатку виберіть згенеровану голосову доріжку.");
-         dubPlayer.pause();stopAudition();insertStatus.textContent="Визначаємо позицію слова та вставляємо кліп…";
+         dubPlayer.pause();stopAudition();insertStatus.textContent="Вставляємо аудіокліп за семпловими координатами…";
          const m=await api(endpoint+"/voice/timeline-insert-auto","POST",{revision:t.revision,layer_key:voiceKey(l),asset_id:old.asset_id,take_id:take.asset_id,remember:remember.checked});
          if(!m.montage?.clips?.some(c=>c.source_id===take.asset_id&&c.cut_follows_clip))throw Error("Бекенд прямого монтажу v6.9 не підтверджено");
          voiceRecords.set(voiceKey(l),m);voiceManual=false;voiceMixSignature="";
@@ -906,7 +906,7 @@ async function renderTab(){syncCampaignActions();
          catch(e){candidateInfo.textContent="Кліп збережено, але preview не оновлено: "+e.message;insertStatus.textContent="Оновіть сторінку, щоб відновити збережений кліп.";status(candidateInfo.textContent);return;}
          candidateInfo.textContent="Жовтий кліп вставлено. Перетягуйте або обрізайте його на таймлайні.";
        }catch(e){
-         const errors={local_whisper_alignment_not_configured:"Whisper не налаштовано на Mac",word_alignment_transcript_mismatch:"Текст і розпізнаний запис не збігаються",word_alignment_uncertain:"Не вдалося надійно визначити слово",word_alignment_timeout:"Whisper не завершив аналіз",word_clip_outside_timeline:"Дубль не вміщується після початку слова. Скоротіть його тривалість.",voice_clips_overlap:"Дубль перекриває інший кліп. Скоротіть його тривалість.",voice_cuts_overlap:"Дубль перекриває інший виправлений фрагмент.",local_voice_command_failed:"Помилка локального Whisper. Перевірте журнал сервера."};
+         const errors={local_whisper_alignment_not_configured:"Whisper не налаштовано на Mac",word_alignment_transcript_mismatch:"Текст і розпізнаний запис не збігаються",word_acoustic_alignment_uncertain:"Акустичний збіг слова неоднозначний. Згенеруйте інший дубль.",acoustic_audio_too_short:"Аудіо занадто коротке для акустичного зіставлення.",word_alignment_uncertain:"Не вдалося надійно визначити слово",word_alignment_timeout:"Whisper не завершив аналіз",word_clip_outside_timeline:"Дубль не вміщується після початку слова. Скоротіть його тривалість.",voice_clips_overlap:"Дубль перекриває інший кліп. Скоротіть його тривалість.",voice_cuts_overlap:"Дубль перекриває інший виправлений фрагмент.",local_voice_command_failed:"Помилка локального Whisper. Перевірте журнал сервера."};
          insertStatus.textContent="Вставка не завершена: "+(errors[e.message]||e.message);throw e;
        }
      },insert);
@@ -944,7 +944,7 @@ async function renderTab(){syncCampaignActions();
          if(mode.value!=="stress"){nextSeed=((nextSeed??old.patch?.settings?.seed??old.settings.seed??42)+1)%2147483648;body.settings.seed=nextSeed;}
          body.use_saved_pronunciations=false;
          if(["text","ipa"].includes(mode.value)){if(!pron.value.trim())throw Error("Введіть вимову");body.pronunciation={mode:mode.value,value:pron.value.trim()};}
-         resetCandidate();candidateInfo.textContent="Генеруємо лише вибране слово. Whisper не запускається…";
+         resetCandidate();candidateInfo.textContent="Генеруємо слово та визначаємо його позицію за аудіосигналом…";
        }
        if(!edit && audioControls[0]?.file.files[0]&&!voiceMixActive&&!window.confirm("Замінити завантажену голосову доріжку згенерованою? Музика залишиться."))return;
        if(!edit||voiceMixActive)voiceManual=false;

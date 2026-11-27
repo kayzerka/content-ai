@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from typing import Literal
 from marketing_voice_prosody_v1 import correct_vowel
+from marketing_voice_acoustic_v1 import locate_word, vowel_bounds, stretch_vowel
 
 ROOT = Path(os.getenv("ZONOS3_ROOT", "/Volumes/B/Regresolog/zonos3_voice_engine"))
 VOICE = Path(os.getenv("ZONOS3_VOICE", str(ROOT / "output/raw_reference_20261127_150040/Dasha_voice_codes.npy")))
@@ -463,14 +464,19 @@ def estimate_vowel_nucleus(pcm, sr, word, vowel_index):
 
 def apply_selected_vowel_duration(path, word, vowel_index, factor):
     sr,pcm=audio(path)
-    a,b=estimate_vowel_nucleus(pcm,sr,word,vowel_index)
-    result,evidence=correct_vowel(pcm,sr,a,b,factor,0,0)
+    a,b=vowel_bounds(pcm,word,vowel_index)
+    result,actual=stretch_vowel(pcm,a,b,factor)
     temp=path.with_name(path.stem+".vowel.wav")
     write_wav(temp,sr,result)
     audio(temp)
     os.replace(temp,path)
-    return {**evidence,"letter":word[vowel_index],"letter_index":vowel_index,
-            "alignment":"estimated_voiced_nucleus_v1"}
+    return {"letter":word[vowel_index],"letter_index":vowel_index,
+            "vowel_start_sample":a,"vowel_end_sample":b,
+            "new_vowel_end_sample":a+round((b-a)*actual),
+            "duration_factor":factor,"actual_duration_factor":actual,
+            "outside_vowel_unchanged":True,"alignment":"ordered_harmonic_nucleus_v2",
+            "processing":"wsola_duration_only"}
+
 
 def apply_optional_vowel_duration(path, word, vowel_index, factor, engine):
     """Keep the usable isolated take even when optional vowel DSP fails."""
@@ -485,6 +491,34 @@ def apply_optional_vowel_duration(path, word, vowel_index, factor, engine):
                                           "applied":False}
         print("ZONOS3 OPTIONAL VOWEL DSP:",code,flush=True)
     engine["output"]=pcm_metrics(path)
+
+
+def deterministic_take_bounds(directory, old, patch, raw_take):
+    # Existing montage positions are authoritative for repeated corrections.
+    for clip in (old.get("montage") or {}).get("clips",[]):
+        if (clip["word_start"],clip["word_end"])==(patch["start"],patch["end"]):
+            return {"a":clip["cut_start"],"b":clip["cut_end"],"source":"existing_clip"}
+    base_id=(old.get("montage") or {}).get("base_asset_id") or old["asset_id"]
+    tokens=words(old["text"])
+    index=next((i for i,(_,a,b) in enumerate(tokens) if (a,b)==(patch["start"],patch["end"])),None)
+    if index is None:
+        raise ValueError("select_exactly_one_complete_word")
+    # Reuse already established original timestamps, but never invoke Whisper here.
+    cache=directory/(base_id+".word-bounds-v1.json")
+    if cache.is_file():
+        try:
+            saved=json.loads(cache.read_text())
+            bound=saved["intervals"][index]
+            if (saved["asset_id"]==base_id and saved["text"]==old["text"]
+                and (bound["start"],bound["end"])==(patch["start"],patch["end"])
+                and 0<=bound["a"]<bound["b"]<=round(old["duration"]*44100)):
+                return {"a":bound["a"],"b":bound["b"],"source":"cached_word_bounds"}
+        except (ValueError,OSError,KeyError,IndexError,TypeError):
+            pass
+    sr,original=audio(directory/(base_id+".wav"))
+    word=tokens[index][0]
+    relative=(patch["start"]+patch["end"])/2/max(1,len(old["text"]))
+    return locate_word(original,raw_take,index,len(tokens),relative,sum(w==word for w,_,_ in tokens)>1)
 
 
 def exact_clip_interval(start, count, total):
@@ -864,6 +898,11 @@ def register(router, auth, connect):
             with TemporaryDirectory() as d:
                 take = Path(d)/"take.wav"
                 engine = synth(spoken, body.settings, take, max_frames=word_frame_limit(source_word), timeout=40, word_only=True)
+                # Match unprocessed take before any duration or pitch changes.
+                try:
+                    engine["insert_bounds"]=deterministic_take_bounds(directory,old,{"start":body.start,"end":body.end},audio(take)[1])
+                except ValueError as exc:
+                    engine["insert_bounds_error"]=str(exc)
                 if body.word_effects is not None:
                     engine["word_effects"]=body.word_effects.model_dump()
                     engine["word_effect_filters"]=process_whole_word(take,body.word_effects)
@@ -1040,11 +1079,14 @@ def register(router, auth, connect):
                 or take.get("layer_key")!=body.layer_key or take.get("text")!=old["text"]
                 or patch.get("kind")!="take" or patch.get("take_scope")!="word"):
                 raise HTTPException(409,"voice_candidate_outdated")
-            bounds=selected_word_bounds(directory,old,patch["start"],patch["end"])
+            bounds=(take.get("engine") or {}).get("insert_bounds")
+            if not bounds:
+                # Legacy takes or failed pre-match: local deterministic DSP only.
+                bounds=deterministic_take_bounds(directory,old,patch,audio(directory/(take["asset_id"]+".wav"))[1])
             sr=44100
             total=round(old["duration"]*sr)
             count=round(take["duration"]*sr)
-            a,b=exact_clip_interval(round(bounds["start"]*sr),count,total)
+            a,b=exact_clip_interval(int(bounds["a"]),count,total)
             previous=old.get("montage") or {"base_asset_id":old["asset_id"],"clips":[]}
             clips=[dict(c) for c in previous["clips"] if (c["word_start"],c["word_end"])!=(patch["start"],patch["end"])]
             clip={"id":uuid4().hex,"source_id":take["asset_id"],"word":patch.get("source_word") or patch["word"],
