@@ -280,5 +280,16 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(len(report),1)
         with self.assertRaisesRegex(ValueError,"contextual_ipa_requires_plain_context"):
             contextual_ipa_rules("подумки",[{"start":0,"end":7,"vowel":1}])
+    def test_auto_ipa_uk_no_manual_selection(self):
+        from marketing_voice_zonos3_v1 import automatic_ipa_uk_plan, ukrainian_allophone_ipa, Generate
+        text="Я подумки кажу: замок."
+        raw={"подумки":"ˈpɔdʊmkɪ","кажу":"kɐˈʒu"}
+        rules,report=automatic_ipa_uk_plan(text,[],stressify=lambda s:"Я по́думки кажу́: замок.",
+            phonemize=lambda w,i:ukrainian_allophone_ipa(w,i,raw_ipa=raw[w]))
+        self.assertEqual(spoken_text(text,rules),"Я \ue000pɔdʊmkɪ\ue001 \ue000kɐʒu\ue001: замок.")
+        self.assertEqual(report["dictionary_applied"],2)
+        self.assertEqual(report["mode"],"uk_dictionary_ipa_uk_allophones_v1")
+        self.assertEqual(report["applied"][0]["source"],"dictionary_ipa_uk_allophones")
+        self.assertTrue(Generate(revision=1,layer_key="a",text=text).auto_ipa_uk)
 if __name__=="__main__":
     unittest.main()

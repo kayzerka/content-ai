@@ -71,6 +71,7 @@ class Generate(BaseModel):
     remember_stress: bool = False
     use_saved_pronunciations: bool = True
     phrase_phonetics: bool = False
+    auto_ipa_uk: bool = True
     phrase_stress_overrides: list[StressOverride] = Field(default_factory=list, max_length=3)
     layer: LayerSnapshot | None = None
     revision: int = Field(ge=0)
@@ -387,6 +388,19 @@ def phrase_phonetic_plan(text, manual_rules, *, stressify=None, lengthen=None):
                   "applied":applied,"skipped":skipped,
                   "dictionary_applied":sum(x["source"]=="dictionary_length_proxy" for x in applied),
                   "lexical_stress_guaranteed":False}
+
+
+def automatic_ipa_uk_plan(text, manual_rules, *, stressify=None, phonemize=None):
+    """Automatic dictionary + IPA-UK, with one full-phrase TTS invocation.
+    Leave ambiguous or unsupported words in Cyrillic; no artificial length.
+    """
+    rules,report=phrase_phonetic_plan(text,manual_rules,stressify=stressify,
+                                    lengthen=phonemize or ukrainian_allophone_ipa)
+    report["mode"]="uk_dictionary_ipa_uk_allophones_v1"
+    for item in report["applied"]:
+        if item["source"]=="dictionary_length_proxy":
+            item["source"]="dictionary_ipa_uk_allophones"
+    return rules,report
 
 
 def word_take_text(text, start, end, pronunciation=None):
@@ -1132,7 +1146,7 @@ def register(router, auth, connect):
             directory=scope(cid,tid,body.revision)
             old=latest(directory,body.layer_key)
             rules=saved_rules(old,body.text) if body.use_saved_pronunciations else []
-            _,report=phrase_phonetic_plan(body.text,rules)
+            _,report=automatic_ipa_uk_plan(body.text,rules)
             return report
         return locked(work)
 
@@ -1158,22 +1172,29 @@ def register(router, auth, connect):
                 # auditions. Do not spend inference on this unvalidated path.
                 raise ValueError("phrase_ipa_synthesis_disabled")
             contextual=None
+            stored=rules if body.use_saved_pronunciations or body.remember_stress else saved_rules(old,body.text)
             if body.phrase_stress_overrides:
-                applied,contextual=contextual_ipa_rules(body.text,body.phrase_stress_overrides)
+                manual,contextual=contextual_ipa_rules(body.text,body.phrase_stress_overrides)
+                selected={(r["start"],r["end"]) for r in manual}
+                stored=[r for r in stored if (r["start"],r["end"]) not in selected]+manual
+                applied=manual
+            automatic=None
+            if body.auto_ipa_uk:
+                overrides={(r["start"],r["end"]):r for r in applied}
+                for r in stored:
+                    if "ipa_uk_vowel" in r:
+                        overrides.setdefault((r["start"],r["end"]),r)
+                applied,automatic=automatic_ipa_uk_plan(body.text,list(overrides.values()))
             with TemporaryDirectory() as d:
                 output = Path(d)/"generated.wav"
                 engine = synth(spoken_text(body.text, applied), body.settings, output)
+                if automatic is not None:
+                    engine["automatic_ipa_uk"]=automatic
                 if contextual is not None:
                     engine["contextual_ipa"]={"method":"ipa_uk_allophones_v1","words":contextual,
                                               "lexical_stress_guaranteed":False}
                 guard(cid, tid, body.revision, True)
-                # Preserve confirmed rules even when the user temporarily
-                # requests a plain Cyrillic baseline.
-                stored=rules if body.use_saved_pronunciations or body.remember_stress else saved_rules(old,body.text)
-                if contextual is not None:
-                    selected={(r["start"],r["end"]) for r in applied}
-                    stored=[r for r in saved_rules(old,body.text) if "ipa_uk_vowel" not in r and
-                            (r["start"],r["end"]) not in selected]+applied
+                # Recompute dictionary rules on each run; persist only manual rules.
                 return persist(directory, body, output, rules=stored, engine=engine)
         return locked(work)
 
