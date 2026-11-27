@@ -324,13 +324,33 @@ def delivery_filters(settings, metrics):
         filters.append(f"volume={db:.4f}dB")
     return filters
 
-def word_frame_limit(source_word):
-    return 96 if len(source_word) <= 15 else 150
+def word_frame_limit(source_word, spoken=None):
+    """Bound autoregressive decoding for a single word, not a phrase.
+    This is a conservative token-count heuristic, not a measured phoneme
+    duration model. Allow extra frames for vowels and explicit IPA length.
+    """
+    word=unicodedata.normalize("NFC",source_word.casefold())
+    syllables=sum(c in "аеєиіїоуюя" for c in word)
+    ipa=re.fullmatch(r"\ue000([^\ue000\ue001]+)\ue001",spoken or "")
+    if ipa:
+        phones=sum(unicodedata.category(c).startswith("L") and c not in "ʲʷʰʱˀˣˤː" for c in ipa[1])
+        lengths=ipa[1].count("ː")
+    else:
+        phones=sum(c.isalpha() for c in word)
+        # Iotated vowels may contain a glide; leave room for their realization.
+        phones+=sum(c in "яюєї" for c in word)
+        lengths=0
+    return max(32,min(96,16+4*phones+3*syllables+3*lengths))
 
 def require_word_eos(stdout, max_frames):
-    matches = re.findall(r"tts: \d+ frames, eos_frame=(-?\d+)", stdout.decode(errors="replace"))
-    if not matches or not 0 <= int(matches[-1]) < max_frames:
+    matches = re.findall(r"tts: (\d+) frames, eos_frame=(-?\d+)", stdout.decode(errors="replace"))
+    if not matches:
         raise ValueError("word_generation_no_eos")
+    frames,eos=map(int,matches[-1])
+    if not 0<=eos<max_frames:
+        print("ZONOS3 WORD LIMIT:",json.dumps({"max_frames":max_frames,"generated_frames":frames,"eos_frame":eos}),flush=True)
+        raise ValueError("word_generation_no_eos")
+    return {"generated_frames":frames,"eos_frame":eos,"max_frames":max_frames}
 
 def synth(text, settings, output, *, max_frames=1000, timeout=300, word_only=False):
     started = time.monotonic()
@@ -369,8 +389,7 @@ def synth(text, settings, output, *, max_frames=1000, timeout=300, word_only=Fal
         if word_only and str(e) == "local_voice_command_failed":
             raise ValueError("word_engine_command_failed") from e
         raise
-    if word_only:
-        require_word_eos(stdout,max_frames)
+    generation_info=require_word_eos(stdout,max_frames) if word_only else None
     raw = pcm_metrics(output)
     filters = delivery_filters(settings, raw)
     if filters:
@@ -389,6 +408,8 @@ def synth(text, settings, output, *, max_frames=1000, timeout=300, word_only=Fal
               "filters": filters, "raw": raw, "output": pcm_metrics(output),
               "scope":"word" if word_only else "phrase", "max_frames":max_frames,
               "elapsed_seconds":round(time.monotonic()-started,3)}
+    if generation_info is not None:
+        report["word_decode"]=generation_info
     print("ZONOS3 DELIVERY " + json.dumps(report, ensure_ascii=False), flush=True)
     return report
 
@@ -1008,7 +1029,7 @@ def register(router, auth, connect):
                 spoken="\ue000"+native["ipa"]+"\ue001"
             with TemporaryDirectory() as d:
                 take = Path(d)/"take.wav"
-                engine = synth(spoken, body.settings, take, max_frames=word_frame_limit(source_word), timeout=40, word_only=True)
+                engine = synth(spoken, body.settings, take, max_frames=word_frame_limit(source_word,spoken), timeout=40, word_only=True)
                 if native:
                     engine["native_phonetics"]=native
                 # Match unprocessed take before any duration or pitch changes.

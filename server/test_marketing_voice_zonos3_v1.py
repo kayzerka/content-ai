@@ -86,9 +86,12 @@ class VoiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             word_take_text(phrase,0,2)
     def test_word_generation_limits(self):
-        self.assertEqual(word_frame_limit("Яке"),96)
-        self.assertEqual(word_frame_limit("а"*16),150)
-        require_word_eos(b"tts: 32 frames, eos_frame=24",96)
+        self.assertEqual(word_frame_limit("Яке"),38)
+        self.assertEqual(word_frame_limit("а"*16),96)
+        self.assertEqual(word_frame_limit("подумки","\ue000poːdumkɪ\ue001"),56)
+        self.assertEqual(word_frame_limit("а"),32)
+        self.assertEqual(require_word_eos(b"tts: 32 frames, eos_frame=24",56),
+                         {"generated_frames":32,"eos_frame":24,"max_frames":56})
         for log in (b"tts: 96 frames, eos_frame=-1",b"tts: 96 frames, eos_frame=96",b""):
             with self.assertRaisesRegex(ValueError,"word_generation_no_eos"):
                 require_word_eos(log,96)
