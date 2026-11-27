@@ -586,7 +586,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · українська фонетика v6.12.2"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · українська фонетика v6.12.3"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -732,10 +732,9 @@ async function renderTab(){syncCampaignActions();
        deliveryReport.textContent=e?JSON.stringify({version:e.version,model:e.model,settings:e.settings,spoken_text:e.spoken_text,phrase_phonetics:e.phrase_phonetics,automatic_ipa_uk:e.automatic_ipa_uk,contextual_ipa:e.contextual_ipa,controls:e.controls,filters:e.filters,duration:m.duration,rms:m.pcm?.rms,asset:m.asset_id},null,2):"Звіт рушія з’явиться після нової генерації.";
      }
      function touched(){voiceSettingsTouched.add(l);appliedInfo();}
-     const generate=node("button","🔊 Генерувати фразу"), phoneticGenerate=node("button","Перевірити наголоси"), settings=node("button","⚙ Параметри"), replace=node("button","Наголос / перегенерація слова");
-     generate.type=phoneticGenerate.type=settings.type=replace.type="button";
-     phoneticGenerate.title="Перевірити автоматичні наголоси IPA-UK без генерації звуку";
-     for(const b of [generate,phoneticGenerate,settings,replace]){b.className="btn";b.style.cssText="display:inline-flex!important;visibility:visible!important;align-items:center;min-height:32px;padding:6px 10px";}
+     const generate=node("button","🔊 Генерувати фразу"), settings=node("button","⚙ Параметри"), replace=node("button","Наголос / перегенерація слова");
+     generate.type=settings.type=replace.type="button";
+     for(const b of [generate,settings,replace]){b.className="btn";b.style.cssText="display:inline-flex!important;visibility:visible!important;align-items:center;min-height:32px;padding:6px 10px";}
      settings.onclick=()=>{panel.hidden=!panel.hidden;};
      const sliderSync=[];
      for(const [key,label,min,max,step] of [["similarity","Схожість CFG",1.8,2.4,.1],["speed","Швидкість ×",.75,1.3,.05],["expression","Експресія",-2,2,.1],["energy","Енергійність",-1.5,1.5,.1],["loudness","Гучність (±6 дБ)",-1,1,.1],["dynamics","Компресія %",0,100,5]]){
@@ -1000,11 +999,6 @@ async function renderTab(){syncCampaignActions();
      };
      generate.onclick=()=>void action(()=>execute(false),generate);
      contextRun.onclick=()=>void action(()=>execute(false,false,false,false,true),contextRun);
-     phoneticGenerate.onclick=()=>void action(async()=>{
-       const report=await api(endpoint+"/voice/phrase-phonetics-preview","POST",{revision:t.revision,layer_key:voiceKey(l),text:input.value,settings:{...config},use_saved_pronunciations:useSaved.checked});
-       panel.hidden=false;reportDetails.open=true;deliveryReport.textContent=JSON.stringify(report,null,2);
-       msg.textContent=" Словник: "+report.marked_text+" · неоднозначних "+report.skipped.length+". Аудіо не змінено.";
-     });
      applySettings.onclick=()=>void action(()=>execute(false),applySettings);
      replace.onclick=()=>openPhonetics(wordSelection(input));
      tryWord.onclick=()=>void action(()=>execute(true),tryWord);
@@ -1019,7 +1013,7 @@ async function renderTab(){syncCampaignActions();
        menu.onclick=()=>{menu.remove();openPhonetics(picked);};document.body.append(menu);
        setTimeout(()=>document.addEventListener("pointerdown",ev=>{if(ev.target!==menu)menu.remove();},{once:true}),0);
      });
-     row.append(generate,phoneticGenerate,settings,replace,msg);voiceToolbar.append(row,toolbarAudition);editor.append(voiceToolbar,panel,phonetics);panel.append(contextPanel);
+     row.append(generate,settings,replace,msg);voiceToolbar.append(row,toolbarAudition);editor.append(voiceToolbar,panel,phonetics);panel.append(contextPanel);
    }
 
    let selected=1, redraw=()=>{}, hits=[];
