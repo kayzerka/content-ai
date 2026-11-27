@@ -70,6 +70,7 @@ class Generate(BaseModel):
     stress_override: StressOverride | None = None
     remember_stress: bool = False
     use_saved_pronunciations: bool = True
+    phrase_phonetics: bool = False
     layer: LayerSnapshot | None = None
     revision: int = Field(ge=0)
     layer_key: str = Field(pattern=KEY)
@@ -248,6 +249,90 @@ def ukrainian_lengthened_ipa(word, vowel_index, raw_ipa=None):
     return {"base_ipa":ipa,"ipa":modified,"letter":word[vowel_index],
             "letter_index":vowel_index,"phone_index":index,
             "method":"uk_espeak_native_length_v1","lexical_stress_guaranteed":False}
+
+
+def dictionary_stressed_text(text):
+    """Run the installed local dictionary CLI. No implicit package installs,
+    Stanza model downloads, network calls or neural inference."""
+    exe=os.getenv("ZONOS3_STRESS_CLI")
+    if not exe:
+        local=ROOT/"stress_venv/bin/ukrainian-word-stress"
+        exe=str(local) if local.is_file() else shutil.which("ukrainian-word-stress")
+    if not exe:
+        raise ValueError("ukrainian_stress_dictionary_missing")
+    try:
+        proc=subprocess.run([exe,"--disambiguation=dictionary","--on-ambiguity=skip","--symbol=combining"],
+                            input=text,text=True,capture_output=True,timeout=25)
+    except (OSError,subprocess.SubprocessError) as exc:
+        raise ValueError("ukrainian_stress_dictionary_failed") from exc
+    if proc.returncode:
+        print("ZONOS3 STRESS DICTIONARY:",proc.stderr[-1500:],flush=True)
+        raise ValueError("ukrainian_stress_dictionary_failed")
+    return proc.stdout.rstrip("\r\n")
+
+
+def phrase_phonetic_plan(text, manual_rules, *, stressify=None, lengthen=None):
+    """Build mixed orthographic/IPA conditioning for one phrase.
+    Dictionary marks select vowel nuclei; length is an experimental proxy
+    for lexical stress, not an actual stress token. Uncertain words are
+    left in ordinary text. No separate TTS call for individual words.
+    """
+    stressify=stressify or dictionary_stressed_text
+    lengthen=lengthen or ukrainian_lengthened_ipa
+    if any(c in text for c in "\u0301\u00b4\ue000\ue001"):
+        raise ValueError("phrase_phonetics_plain_text_required")
+    core=text.strip()
+    offset=len(text)-len(text.lstrip())
+    marked=stressify(core)
+    plain=[]
+    accents=set()
+    for c in marked:
+        if c in "\u0301\u00b4":
+            if plain:
+                accents.add(offset+len(plain)-1)
+        else:
+            plain.append(c)
+    if "".join(plain)!=core:
+        raise ValueError("ukrainian_stress_dictionary_text_changed")
+    occupied={(r["start"],r["end"]) for r in manual_rules}
+    rules=list(manual_rules)
+    applied=[]
+    skipped=[]
+    cached={}
+    vowels="аеєиіїоуюя"
+    alphabet="абвгґдеєжзиіїйклмнопрстуфхцчшщьюя’'ʼ-"
+    for word,a,b in words(text):
+        source=text[a:b]
+        if (a,b) in occupied:
+            applied.append({"word":source,"start":a,"end":b,"source":"confirmed_override"})
+            continue
+        if not all(c.casefold() in alphabet for c in source):
+            continue
+        indices=[i for i,c in enumerate(source) if c.casefold() in vowels]
+        if len(indices)<2:
+            continue
+        selected=[i for i in indices if a+i in accents]
+        if len(selected)!=1:
+            skipped.append({"word":source,"start":a,"end":b,"reason":"dictionary_unknown_or_multiple_stresses"})
+            continue
+        key=(source.casefold(),selected[0])
+        try:
+            if key not in cached:
+                cached[key]=lengthen(source,selected[0])
+            native=cached[key]
+        except ValueError as exc:
+            if str(exc) not in ("ukrainian_ipa_unsupported","ukrainian_vowel_mapping_uncertain"):
+                raise
+            skipped.append({"word":source,"start":a,"end":b,"reason":str(exc)})
+            continue
+        rules.append({"start":a,"end":b,"word":word,
+                      "pronunciation":{"mode":"ipa","value":native["ipa"]}})
+        applied.append({"word":source,"start":a,"end":b,"vowel":source[selected[0]],
+                        "ipa":native["ipa"],"source":"dictionary_length_proxy"})
+    return rules,{"mode":"uk_dictionary_mixed_ipa_v1","marked_text":marked,
+                  "applied":applied,"skipped":skipped,
+                  "dictionary_applied":sum(x["source"]=="dictionary_length_proxy" for x in applied),
+                  "lexical_stress_guaranteed":False}
 
 
 def word_take_text(text, start, end, pronunciation=None):
@@ -1003,10 +1088,17 @@ def register(router, auth, connect):
                 applied = replace_rule(rules, rule)
                 if body.remember_stress:
                     rules = applied
+            phonetic_report=None
+            if body.phrase_phonetics:
+                applied,phonetic_report=phrase_phonetic_plan(body.text,applied)
             with TemporaryDirectory() as d:
                 output = Path(d)/"generated.wav"
                 engine = synth(spoken_text(body.text, applied), body.settings, output)
+                if phonetic_report is not None:
+                    engine["phrase_phonetics"]=phonetic_report
                 guard(cid, tid, body.revision, True)
+                # Only explicitly confirmed overrides persist as rules. Dictionary
+                # decisions are recomputed for the entire next phrase.
                 return persist(directory, body, output, rules=rules, engine=engine)
         return locked(work)
 
@@ -1291,7 +1383,13 @@ def register(router, auth, connect):
                   "cut_follows_clip":True,"placement":placement}
             clips.append(clip)
             rules=saved_rules(old,old["text"])
-            if body.remember and (patch.get("stress") or {}).get("method")!="acoustic":
+            native=(take.get("engine") or {}).get("native_phonetics")
+            if body.remember and native and native.get("ipa"):
+                # Store the accepted native conditioning, not its unaccented
+                # source spelling or the old acoustic-mode placeholder.
+                rules=replace_rule(rules,{**patch,"stress":None,
+                                          "pronunciation":{"mode":"ipa","value":native["ipa"]}})
+            elif body.remember and (patch.get("stress") or {}).get("method")!="acoustic":
                 rules=replace_rule(rules,patch)
             else:
                 rules=[r for r in rules if (r["start"],r["end"])!=(patch["start"],patch["end"])]

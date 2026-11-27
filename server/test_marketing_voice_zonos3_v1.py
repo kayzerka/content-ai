@@ -241,5 +241,25 @@ class VoiceTests(unittest.TestCase):
         self.assertNotEqual(out[12000:18000],base[12000:18000])
         with self.assertRaisesRegex(ValueError,"voice_clip_not_found"):
             remove_montage_clip(updated,"a")
+    def test_phrase_phonetics_uses_one_mixed_prompt(self):
+        from marketing_voice_zonos3_v1 import phrase_phonetic_plan, ukrainian_lengthened_ipa
+        text="  Я подумки кажу: замок.  "
+        raw={"подумки":"podˈumkɪ","кажу":"kɑʒˈu"}
+        rules,report=phrase_phonetic_plan(text,[],stressify=lambda s:"Я по́думки кажу́: замок.",
+            lengthen=lambda w,i:ukrainian_lengthened_ipa(w,i,raw[w]))
+        self.assertEqual(spoken_text(text,rules),"  Я \ue000poːdumkɪ\ue001 \ue000kɑʒuː\ue001: замок.  ")
+        self.assertEqual(report["dictionary_applied"],2)
+        self.assertEqual(report["skipped"][0]["word"],"замок")
+        self.assertFalse(report["lexical_stress_guaranteed"])
+    def test_phrase_phonetics_respects_confirmed_ipa_and_text(self):
+        from marketing_voice_zonos3_v1 import phrase_phonetic_plan
+        text="подумки."
+        manual=[{"start":0,"end":7,"word":"подумки","pronunciation":{"mode":"ipa","value":"poːdumkɪ"}}]
+        rules,report=phrase_phonetic_plan(text,manual,stressify=lambda s:"поду́мки.",
+                                         lengthen=lambda *a:self.fail("must not replace confirmed IPA"))
+        self.assertEqual(rules,manual)
+        self.assertEqual(report["applied"][0]["source"],"confirmed_override")
+        with self.assertRaisesRegex(ValueError,"ukrainian_stress_dictionary_text_changed"):
+            phrase_phonetic_plan(text,[],stressify=lambda s:"інший текст")
 if __name__=="__main__":
     unittest.main()
