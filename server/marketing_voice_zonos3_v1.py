@@ -1071,6 +1071,17 @@ def register(router, auth, connect):
         return FileResponse(directory / (asset_id+".wav"), media_type="audio/wav",
                             headers={"Cache-Control": "private, no-store"})
 
+    @router.post(BASE + "/phrase-phonetics-preview", dependencies=[Depends(auth)])
+    def preview_phrase_phonetics(cid: str, tid: str, body: Generate):
+        guard(cid,tid,body.revision)
+        def work():
+            directory=scope(cid,tid,body.revision)
+            old=latest(directory,body.layer_key)
+            rules=saved_rules(old,body.text) if body.use_saved_pronunciations else []
+            _,report=phrase_phonetic_plan(body.text,rules)
+            return report
+        return locked(work)
+
     @router.post(BASE + "/generate", dependencies=[Depends(auth)])
     def generate(cid: str, tid: str, body: Generate):
         guard(cid, tid, body.revision, True)
@@ -1088,18 +1099,18 @@ def register(router, auth, connect):
                 applied = replace_rule(rules, rule)
                 if body.remember_stress:
                     rules = applied
-            phonetic_report=None
             if body.phrase_phonetics:
-                applied,phonetic_report=phrase_phonetic_plan(body.text,applied)
+                # The full mixed IPA prompt caused language drift in actual
+                # auditions. Do not spend inference on this unvalidated path.
+                raise ValueError("phrase_ipa_synthesis_disabled")
             with TemporaryDirectory() as d:
                 output = Path(d)/"generated.wav"
                 engine = synth(spoken_text(body.text, applied), body.settings, output)
-                if phonetic_report is not None:
-                    engine["phrase_phonetics"]=phonetic_report
                 guard(cid, tid, body.revision, True)
-                # Only explicitly confirmed overrides persist as rules. Dictionary
-                # decisions are recomputed for the entire next phrase.
-                return persist(directory, body, output, rules=rules, engine=engine)
+                # Preserve confirmed rules even when the user temporarily
+                # requests a plain Cyrillic baseline.
+                stored=rules if body.use_saved_pronunciations or body.remember_stress else saved_rules(old,body.text)
+                return persist(directory, body, output, rules=stored, engine=engine)
         return locked(work)
 
     def make_word_candidate(directory, body, old, take_meta, a,b,na,nb, alignment):
