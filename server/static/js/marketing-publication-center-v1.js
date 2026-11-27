@@ -586,7 +586,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · прямий монтаж кліпа v6.9.6"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · прямий монтаж кліпа v6.9.7"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -1013,19 +1013,37 @@ async function renderTab(){syncCampaignActions();
        const lane=node("canvas","");lane.width=1000;lane.height=64;lane.style.cssText="width:100%;height:52px;display:block;touch-action:none;cursor:grab;background:#111827;border-radius:4px";
        let total=0,peaks=[],url,drag=null,clipDrag=null,spliceRanges=[],wordDrag=null;
        const clipInfo=node("span","");clipInfo.style.cssText="display:block;color:#f5b942;font-size:12px";
-       const drawLane=(time=0)=>{const ctx=lane.getContext("2d"),w=lane.width,h=lane.height,d=Number(duration.value)||8,x=Number(offset.value)/d*w,cw=Number(length.value)/Number(rate.value)/d*w;ctx.fillStyle="#111827";ctx.fillRect(0,0,w,h);if(total){ctx.save();ctx.beginPath();ctx.rect(x,0,cw,h);ctx.clip();ctx.fillStyle="#24545c";ctx.fillRect(x,0,cw,h);ctx.fillStyle="#86d5cd";for(let i=0;i<500;i++){const source=Number(start.value)+i/500*Number(length.value),p=peaks[Math.min(499,Math.floor(source/total*500))]||0;ctx.fillRect(x+i*cw/500,h/2-p*h*.4,Math.max(1,cw/500-1),p*h*.8);}for(const r of spliceRanges){const left=Math.max(Number(start.value),r.start),right=Math.min(Number(start.value)+Number(length.value),r.end);if(right>left){const px=x+(left-Number(start.value))/Number(rate.value)/d*w,pw=(right-left)/Number(rate.value)/d*w;ctx.fillStyle=r.clip?"#f5b942":"#f5b94266";ctx.fillRect(px,0,pw,h);ctx.fillStyle="#ffe0a1";ctx.fillRect(px,0,pw,3);if(r.clip){ctx.fillStyle="#ffe0a1";ctx.fillRect(px,0,Math.min(5,pw/2),h);ctx.fillRect(px+pw-Math.min(5,pw/2),0,Math.min(5,pw/2),h);ctx.fillStyle="#111827";ctx.font="12px sans-serif";if(pw>22)ctx.fillText(r.clip.word,px+6,h-7,pw-10);ctx.strokeStyle="#fff0b8";ctx.lineWidth=1;ctx.strokeRect(px+.5,.5,Math.max(0,pw-1),h-1);}}}ctx.fillStyle="#fff";ctx.font="14px sans-serif";ctx.fillText(Number(offset.value).toFixed(1)+" с · "+Number(rate.value).toFixed(2)+"×",x+6,15);ctx.restore();}ctx.fillStyle="#fff";ctx.fillRect(time/d*w,0,2,h);};
-       function lanePoint(e){return (e.clientX-lane.getBoundingClientRect().left)/lane.clientWidth*Number(duration.value);}
+       const drawLane=(time=0)=>{const ctx=lane.getContext("2d"),w=lane.width,h=lane.height,d=Number(duration.value)||8,x=Number(offset.value)/d*w,cw=Number(length.value)/Number(rate.value)/d*w;ctx.fillStyle="#111827";ctx.fillRect(0,0,w,h);if(total){ctx.save();ctx.beginPath();ctx.rect(x,0,cw,h);ctx.clip();ctx.fillStyle="#24545c";ctx.fillRect(x,0,cw,h);ctx.fillStyle="#86d5cd";for(let i=0;i<500;i++){const source=Number(start.value)+i/500*Number(length.value),p=peaks[Math.min(499,Math.floor(source/total*500))]||0;ctx.fillRect(x+i*cw/500,h/2-p*h*.4,Math.max(1,cw/500-1),p*h*.8);}for(const r of spliceRanges){const left=Math.max(Number(start.value),r.start),right=Math.min(Number(start.value)+Number(length.value),r.end);if(right>left){const px=x+(left-Number(start.value))/Number(rate.value)/d*w,pw=(right-left)/Number(rate.value)/d*w;ctx.fillStyle=r.clip?"#f5b942":"#f5b94266";ctx.fillRect(px,0,pw,h);ctx.fillStyle="#ffe0a1";ctx.fillRect(px,0,pw,3);if(r.clip){const grip=Math.min(10*w/Math.max(1,lane.getBoundingClientRect().width),pw/3);ctx.fillStyle="#ffe0a1";ctx.fillRect(px,0,grip,h);ctx.fillRect(px+pw-grip,0,grip,h);if(grip>3){ctx.fillStyle="#805415";ctx.fillRect(px+grip/2, h/2-9,1.5,18);ctx.fillRect(px+pw-grip/2,h/2-9,1.5,18);}ctx.fillStyle="#111827";ctx.font="12px sans-serif";if(pw>22)ctx.fillText(r.clip.word,px+6,h-7,pw-10);ctx.strokeStyle="#fff0b8";ctx.lineWidth=1;ctx.strokeRect(px+.5,.5,Math.max(0,pw-1),h-1);}}}ctx.fillStyle="#fff";ctx.font="14px sans-serif";ctx.fillText(Number(offset.value).toFixed(1)+" с · "+Number(rate.value).toFixed(2)+"×",x+6,15);ctx.restore();}ctx.fillStyle="#fff";ctx.fillRect(time/d*w,0,2,h);};
+       function lanePoint(e){const rect=lane.getBoundingClientRect();return (e.clientX-rect.left)/rect.width*Number(duration.value);}
+       function wordHandle(e){
+         const rect=lane.getBoundingClientRect(),d=Number(duration.value),speed=Number(rate.value),o=Number(offset.value),start=Number(startFieldValue()),end=start+Number(length.value);
+         if(!rect.width||!d||!speed)return null;
+         const x=e.clientX-rect.left;
+         const hits=[];
+         for(const r of spliceRanges){
+           if(!r.clip||r.end<=start||r.start>=end)continue;
+           const left=(o+(r.start-start)/speed)/d*rect.width,right=(o+(r.end-start)/speed)/d*rect.width;
+           const grip=Math.min(12,Math.max(4,(right-left)/3));
+           if(r.start>=start&&Math.abs(x-left)<=grip)hits.push({hit:r,mode:"left",distance:Math.abs(x-left)});
+           if(r.end<=end&&Math.abs(x-right)<=grip)hits.push({hit:r,mode:"right",distance:Math.abs(x-right)});
+           if(x>=Math.max(0,left,(o/d)*rect.width)&&x<=Math.min(rect.width,right,(o+Number(length.value)/speed)/d*rect.width))hits.push({hit:r,mode:"move",distance:100});
+         }
+         return hits.sort((a,b)=>a.distance-b.distance)[0]||null;
+       }
+       function startFieldValue(){return start.value;}
        lane.onpointerdown=e=>{
-         if(!total||busy)return;
-         const p=lanePoint(e),o=Number(offset.value),speed=Number(rate.value),source=Number(start.value)+(p-o)*speed;
-         if(p<o||p>o+Number(length.value)/speed)return;
-         const hit=[...spliceRanges].reverse().find(r=>r.clip&&source>=r.start&&source<=r.end);
-         if(hit){
-           const tol=Math.min((hit.end-hit.start)/4,8/lane.clientWidth*Number(duration.value)*speed);
-           wordDrag={hit,p,original:{...hit.clip},mode:source-hit.start<tol?"left":hit.end-source<tol?"right":"move"};
-           clipInfo.textContent="Кліп «"+hit.clip.word+"» · "+(hit.clip.length/44100).toFixed(3)+" с";
-         }else clipDrag={p,o};
-         lane.setPointerCapture(e.pointerId);
+         if(!total||busy||e.button!==0)return;
+         const p=lanePoint(e),o=Number(offset.value),speed=Number(rate.value),target=wordHandle(e);
+         if(target){
+           const {hit,mode}=target;
+           wordDrag={hit,p,original:{...hit.clip},mode};
+           lane.style.cursor=mode==="move"?"grabbing":"ew-resize";
+           clipInfo.textContent="Кліп «"+hit.clip.word+"» · "+(mode==="move"?"переміщення":mode==="left"?"обрізка зліва":"обрізка справа");
+         }else{
+           if(p<o||p>o+Number(length.value)/speed)return;
+           clipDrag={p,o};lane.style.cursor="grabbing";
+         }
+         e.preventDefault();lane.setPointerCapture(e.pointerId);
        };
        lane.onpointermove=e=>{
          if(wordDrag){
@@ -1043,10 +1061,10 @@ async function renderTab(){syncCampaignActions();
            hit.clip=n;hit.start=(hit.layerAt+n.position)/44100;hit.end=(hit.layerAt+n.position+n.length)/44100;
            clipInfo.textContent="«"+n.word+"» · "+hit.start.toFixed(3)+" – "+hit.end.toFixed(3)+" с · "+(n.length/44100).toFixed(3)+" с";drawLane();return;
          }
-         if(!clipDrag)return;const d=Number(duration.value),p=lanePoint(e);offset.value=Math.max(0,Math.min(d-.1,clipDrag.o+p-clipDrag.p)).toFixed(1);drawLane();
+         if(!clipDrag){const target=wordHandle(e);lane.style.cursor=target?(target.mode==="move"?"grab":"ew-resize"):"grab";lane.title=target?(target.mode==="move"?"Перетягнути кліп":target.mode==="left"?"Обрізати лівий край":"Обрізати правий край"):"";return;}const d=Number(duration.value),p=lanePoint(e);offset.value=Math.max(0,Math.min(d-.1,clipDrag.o+p-clipDrag.p)).toFixed(1);drawLane();
        };
        lane.onpointerup=()=>{
-         clipDrag=null;if(!wordDrag)return;
+         clipDrag=null;lane.style.cursor="grab";if(!wordDrag)return;
          const {hit,original}=wordDrag;wordDrag=null;const n={...hit.clip};
          if(["position","length","source_start","source_end"].every(k=>n[k]===original[k]))return;
          hit.clip=original;hit.start=(hit.layerAt+original.position)/44100;hit.end=(hit.layerAt+original.position+original.length)/44100;drawLane();
@@ -1061,7 +1079,8 @@ async function renderTab(){syncCampaignActions();
            }catch(e){clipInfo.textContent="Не вдалося змінити кліп: "+e.message;throw e;}
          });
        };
-       lane.onpointercancel=()=>{clipDrag=null;if(wordDrag){const {hit,original}=wordDrag;hit.clip=original;hit.start=(hit.layerAt+original.position)/44100;hit.end=(hit.layerAt+original.position+original.length)/44100;wordDrag=null;drawLane();}};
+       lane.onpointerleave=()=>{if(!wordDrag&&!clipDrag){lane.style.cursor="grab";lane.title="";}};
+       lane.onpointercancel=()=>{lane.style.cursor="grab";clipDrag=null;if(wordDrag){const {hit,original}=wordDrag;hit.clip=original;hit.start=(hit.layerAt+original.position)/44100;hit.end=(hit.layerAt+original.position+original.length)/44100;wordDrag=null;drawLane();}};
        offset.oninput=rate.oninput=()=>drawLane();duration.addEventListener("input",()=>drawLane());
        const draw=()=>{const ctx=canvas.getContext("2d"),w=canvas.width,h=canvas.height;ctx.fillStyle="#111827";ctx.fillRect(0,0,w,h);ctx.fillStyle="#8198b8";peaks.forEach((p,i)=>ctx.fillRect(i*w/peaks.length,h/2-p*h*.44,Math.max(1,w/peaks.length-1),p*h*.88));if(total){const x=Number(start.value)/total*w,end=(Number(start.value)+Number(length.value))/total*w;ctx.fillStyle="#46b6a64d";ctx.fillRect(x,0,end-x,h);ctx.fillStyle="#5eead4";ctx.fillRect(x,0,5,h);ctx.fillRect(end-5,0,5,h);ctx.fillStyle="#fff";ctx.font="14px sans-serif";ctx.fillText(Number(start.value).toFixed(1)+" – "+(Number(start.value)+Number(length.value)).toFixed(1)+" с",Math.min(x+8,w-160),16);}};
        const clamp=()=>{if(total){start.value=String(Math.max(0,Math.min(total-.1,Number(start.value))).toFixed(1));length.value=String(Math.max(.1,Math.min(60,total-Number(start.value),Number(length.value))));}draw();drawLane();};
