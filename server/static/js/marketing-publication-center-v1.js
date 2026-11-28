@@ -586,7 +586,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · українська фонетика v6.12.8"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · українська фонетика v6.12.9"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -1005,7 +1005,13 @@ async function renderTab(){syncCampaignActions();
    for(const [input,index,key] of [[headline,1,"text"],[subtitle,2,"text"],[animation,1,"animation"],[subtitleAnimation,2,"animation"],[ctaAnimation,3,"animation"]])input.addEventListener("input",()=>{if(layers.includes(originalLayers[index])){originalLayers[index][key]=input.value;editLayer();redraw();}});
    const audioControls=[];
    const timelineParamKeys=["start","length","offset","rate","volume","fade_in","fade_out"];
-   function trackParams(c){return Object.fromEntries(timelineParamKeys.map(k=>[k,c[k].value===""?NaN:Number(c[k].value)]));}
+   function trackDbToGain(db){return Number.isFinite(db)?10**(db/20):NaN;}
+   function trackParams(c){
+     const params=Object.fromEntries(timelineParamKeys.map(k=>[k,c[k].value===""?NaN:Number(c[k].value)]));
+     // The UI stores dB; preview and the existing render API receive linear amplitude.
+     params.volume=trackDbToGain(params.volume);
+     return params;
+   }
    function timelineTrackAt(params,time) {
   const {start,length,offset,rate,volume,fade_in,fade_out}=params;
   if(![start,length,offset,rate,volume,fade_in,fade_out,time].every(Number.isFinite)||start<0||length<=0||offset<0||rate<.5||rate>2||volume<0||volume>2||fade_in<0||fade_out<0)return null;
@@ -1033,16 +1039,17 @@ async function renderTab(){syncCampaignActions();
        const number=(value,min,max,step)=>{const i=node("input","");i.type="number";i.value=String(value);i.min=String(min);i.max=String(max);i.step=String(step);i.style.cssText="width:64px!important;padding:3px";return i;};
        const start=number(0,0,36000,"any"),length=number(8,0.1,60,"any"),volume=number(vol,0,2,0.05),fade_in=number(0.5,0,10,0.1),fade_out=number(1,0,10,0.1);
        const offset=number(0,0,60,"any"),rate=number(1,.5,2,.05);
-       volume.type="range";volume.min="0";volume.max="2";volume.step=".01";volume.value=String(vol);
+       const initialDb=Math.round(20*Math.log10(vol)*2)/2;
+       volume.type="range";volume.min="-60";volume.max="6";volume.step=".5";volume.value=String(initialDb);
        volume.style.cssText="flex:1;min-width:100px;max-width:360px;accent-color:#5eead4";
        volume.setAttribute("aria-label",label+" — гучність усієї доріжки");
-       const volumeReadout=node("strong",Math.round(vol*100)+"%");
-       volumeReadout.style.cssText="min-width:48px;text-align:right;font-variant-numeric:tabular-nums";
-       function syncVolumeReadout(){volumeReadout.textContent=Math.round(Number(volume.value)*100)+"%";}
+       const volumeReadout=node("strong","");
+       volumeReadout.style.cssText="min-width:76px;text-align:right;font-variant-numeric:tabular-nums";
+       function syncVolumeReadout(){const db=Number(volume.value);volumeReadout.textContent=(db>0?"+":"")+db.toFixed(1)+" дБ";}
        function updateTrackVolume(){
          syncVolumeReadout();
          const c=audioControls.find(c=>c.preview===preview);
-         if(c?.previewGain)c.previewGain.gain.value=Number(volume.value);
+         if(c?.previewGain)c.previewGain.gain.value=trackDbToGain(Number(volume.value));
          drawLane();
        }
        const lane=node("canvas","");lane.width=1000;lane.height=100;lane.style.cssText="width:100%;height:88px;display:block;touch-action:none;cursor:grab;background:#111827;border-radius:4px;margin:6px 0";
@@ -1133,7 +1140,7 @@ async function renderTab(){syncCampaignActions();
            ctx.fillStyle="#24545c";ctx.fillRect(x,header,cw,body);
            ctx.fillStyle="#86d5cd";
            for(let i=0;i<500;i++){
-             const source=s+i/500*len,gain=timelineTrackAt({start:s,length:len,offset:o,rate:speed,volume:Number(volume.value),fade_in:Number(fade_in.value),fade_out:Number(fade_out.value)},o+i/500*len/speed)?.gain??0,p=Math.min(1,(peaks[Math.max(0,Math.min(499,Math.floor(source/total*500)))]||0)*gain);
+             const source=s+i/500*len,gain=timelineTrackAt({start:s,length:len,offset:o,rate:speed,volume:trackDbToGain(Number(volume.value)),fade_in:Number(fade_in.value),fade_out:Number(fade_out.value)},o+i/500*len/speed)?.gain??0,p=Math.min(1,(peaks[Math.max(0,Math.min(499,Math.floor(source/total*500)))]||0)*gain);
              ctx.fillRect(x+i*cw/500,header+body/2-p*body*.4,Math.max(1,cw/500-1),p*body*.8);
            }
            for(const r of spliceRanges){
@@ -1147,7 +1154,7 @@ async function renderTab(){syncCampaignActions();
                ctx.fillStyle="#805415";
                if(g>3){if(left===r.start)ctx.fillRect(px+g/2,header+body/2-9,1.5,18);if(right===r.end)ctx.fillRect(px+pw-g/2,header+body/2-9,1.5,18);}
                for(let i=0;i<Math.max(1,Math.floor(pw/2));i++){
-                 const src=left+(right-left)*i/Math.max(1,Math.floor(pw/2)),gain=timelineTrackAt({start:s,length:len,offset:o,rate:speed,volume:Number(volume.value),fade_in:Number(fade_in.value),fade_out:Number(fade_out.value)},o+(src-s)/speed)?.gain??0,p=Math.min(1,(peaks[Math.max(0,Math.min(499,Math.floor(src/total*500)))]||0)*gain);
+                 const src=left+(right-left)*i/Math.max(1,Math.floor(pw/2)),gain=timelineTrackAt({start:s,length:len,offset:o,rate:speed,volume:trackDbToGain(Number(volume.value)),fade_in:Number(fade_in.value),fade_out:Number(fade_out.value)},o+(src-s)/speed)?.gain??0,p=Math.min(1,(peaks[Math.max(0,Math.min(499,Math.floor(src/total*500)))]||0)*gain);
                  ctx.fillRect(px+i*2,header+body/2-p*body*.34,1,p*body*.68);
                }
                const [fi,fo]=clipFades(r.clip),fullWidth=r.clip.length/44100/speed/d*w,fullX=x+(r.start-s)/speed/d*w;
@@ -1336,7 +1343,7 @@ async function renderTab(){syncCampaignActions();
            // AudioParams. Volume input never changes the fade envelope.
            c.previewGain=previewContext.createGain();
            c.previewEnvelope=previewContext.createGain();
-           c.previewGain.gain.value=Number(c.volume.value);
+           c.previewGain.gain.value=trackDbToGain(Number(c.volume.value));
            c.previewEnvelope.gain.value=0;
            c.previewSource.connect(c.previewGain);
            c.previewGain.connect(c.previewEnvelope);
