@@ -54,6 +54,15 @@ def brand_kit(db):
     row=db.execute("SELECT payload FROM marketing_brand_kit_v1 WHERE id=1").fetchone()
     return BrandKit.model_validate_json(row[0]) if row else BrandKit()
 
+def word_zoom_scale(p):
+    p=max(0,min(1,p))
+    return .55+.75*(p/.65) if p<.65 else 1.30-.30*((p-.65)/.35)
+
+
+def word_progress(elapsed, start, end):
+    return None if elapsed<start else min(1,max(0,(elapsed-start)/max(.001,end-start)))
+
+
 class TextLayer(BaseModel):
     text: str = Field(max_length=500)
     x: float = Field(ge=0,le=1)
@@ -65,6 +74,9 @@ class TextLayer(BaseModel):
     animation: Animation = "none"
     start: float = Field(default=0,ge=0,le=60)
     speed: float = Field(default=1.2,ge=.1,le=60)
+    # Absolute project seconds from the exact voice track used for export.
+    # None entries are words removed by source trimming.
+    word_times: list[tuple[float,float] | None] | None = Field(default=None,max_length=500)
 
 class GradientColors(BaseModel):
     background: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
@@ -181,28 +193,51 @@ def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animati
             from PIL import ImageOps
             im=ImageOps.fit(background, (1080,height), method=Image.Resampling.LANCZOS)
         for layer in layers:
-            if not layer.text.strip() or elapsed<layer.start: continue
+            synced=layer.word_times is not None and layer.animation!="none"
+            if not layer.text.strip() or (not synced and elapsed<layer.start): continue
             overlay=Image.new("RGBA",im.size)
             d=ImageDraw.Draw(overlay)
             face=font(layer.size*2,layer.serif)
             lines=wrapped(d,layer.text,face,840,20)
+            total=sum(len(line.split()) for line in lines)
+            chars=sum(len(line) for line in lines)
+            if synced and len(layer.word_times)!=total:
+                raise ValueError("animation_word_count_mismatch")
             p=min(1,max(0,(elapsed-layer.start)/layer.speed)) if layer.animation!="none" else 1
-            color=ImageColor.getrgb(layer.color)+(round(255*p) if layer.animation=="fade" else 255,)
+            color=ImageColor.getrgb(layer.color)
+            idx=char_idx=0
             for i,line in enumerate(lines):
                 x=layer.x*1080-d.textlength(line,font=face)*{"left":0,"center":.5,"right":1}[layer.align]
                 y=layer.y*im.height+i*layer.size*2.5
+                if synced or layer.animation in ("word","zoom"):
+                    for word in line.split():
+                        width=d.textlength(word,font=face)
+                        timing=layer.word_times[idx] if synced else (layer.start+layer.speed*idx/max(1,total),layer.start+layer.speed*(idx+1)/max(1,total))
+                        idx+=1
+                        if timing is not None:
+                            a,b=timing
+                            q=word_progress(elapsed,a,b)
+                            if q is not None:
+                                xx,yy=x,y
+                                z=word_zoom_scale((elapsed-a)/max(.001 if synced else .32,b-a)) if layer.animation=="zoom" else 1
+                                f=font(max(1,round(layer.size*2*z)),layer.serif) if z!=1 else face
+                                if layer.animation=="zoom": xx+=(width-d.textlength(word,font=f))/2
+                                if layer.animation=="left": xx-=1080*(1-q)
+                                if layer.animation=="right": xx+=1080*(1-q)
+                                if layer.animation=="bottom": yy+=im.height*(1-q)
+                                visible=word[:int(len(word)*q)] if layer.animation=="typing" else word
+                                alpha=round(255*q) if layer.animation=="fade" else 255
+                                d.text((xx,yy),visible,font=f,fill=color+(alpha,),anchor="lt")
+                        x+=d.textlength(word+" ",font=face)
+                    continue
                 if layer.animation=="left": x-=1080*(1-p)
                 if layer.animation=="right": x+=1080*(1-p)
                 if layer.animation=="bottom": y+=im.height*(1-p)
-                if layer.animation=="typing": line=line[:int(len(line)*p)]
-                if layer.animation in ("word","zoom"):
-                    words=line.split()
-                    for j,word in enumerate(words):
-                        if j>=p*len(words): break
-                        z=min(1,.5+.5*(p*len(words)-j)) if layer.animation=="zoom" else 1
-                        d.text((x,y),word,font=font(max(1,int(layer.size*2*z)),layer.serif),fill=color,anchor="lt")
-                        x+=d.textlength(word+" ",font=face)
-                else: d.text((x,y),line,font=face,fill=color,anchor="lt")
+                if layer.animation=="typing":
+                    line_out=line[:max(0,min(len(line),int(chars*p)-char_idx))]
+                    char_idx+=len(line)
+                else: line_out=line
+                d.text((x,y),line_out,font=face,fill=color+(round(255*p) if layer.animation=="fade" else 255,),anchor="lt")
             im=Image.alpha_composite(im.convert("RGBA"),overlay).convert("RGB")
         output=io.BytesIO()
         im.save(output,format="JPEG",quality=91)
@@ -356,6 +391,11 @@ def create_card(db, cid, tid, body):
         from PIL import Image
         with Image.open(source) as picture:
             background=picture.convert("RGB")
+    if body.layers:
+        for layer in body.layers:
+            if layer.word_times is not None:
+                if body.kind!="video" or len(layer.word_times)!=len(layer.text.split()) or any(v is not None and not 0<=v[0]<v[1]<=body.duration for v in layer.word_times):
+                    raise HTTPException(422,"invalid_animation_word_times")
     animations={k:getattr(body,k+"_animation") for k in ("headline","subtitle","cta")}
     headline = body.headline.strip() or task["brief"]["hook"]
     subtitle = body.subtitle.strip() or task["brief"]["topic"]

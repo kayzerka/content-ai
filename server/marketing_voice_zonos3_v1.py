@@ -45,6 +45,11 @@ class Settings(BaseModel):
     emotion: Literal["neutral", "serene"] = "neutral"
     seed: int = Field(42, ge=0, le=2147483647)
 
+class TimelineWordAlignment(BaseModel):
+    revision: int = Field(ge=0)
+    data: str = Field(min_length=1, max_length=15000000)
+    texts: list[str] = Field(min_length=1, max_length=12)
+
 class LayerSnapshot(BaseModel):
     x: float = Field(ge=0, le=1)
     y: float = Field(ge=0, le=1)
@@ -994,6 +999,31 @@ def align(path, text, timeout=300):
         raise ValueError("no_aligned_words")
     return intervals
 
+def timeline_display_word_bounds(path, texts):
+    """Match actual final voice PCM to display tokens, never distribute timestamps uniformly."""
+    if any(not isinstance(t,str) or not t.strip() or len(t)>500 for t in texts):
+        raise ValueError("invalid_animation_text")
+    joined=" ".join(texts)
+    intervals=align(path,joined,timeout=180)
+    result=[]
+    cursor=0
+    for text in texts:
+        tokens=list(re.finditer(r"\S+",text))
+        bounds=[]
+        for token in tokens:
+            lo,hi=cursor+token.start(),cursor+token.end()
+            hits=[v for v in intervals if v["start"]<hi and v["end"]>lo]
+            bounds.append([hits[0]["a"]/44100,hits[-1]["b"]/44100] if hits else None)
+        # Standalone punctuation follows its neighboring spoken token.
+        for i,b in enumerate(bounds):
+            if b is None:
+                bounds[i]=next((v for v in reversed(bounds[:i]) if v is not None),None) or next((v for v in bounds[i+1:] if v is not None),None)
+        if not bounds or any(v is None for v in bounds):
+            raise ValueError("word_alignment_uncertain")
+        result.append(bounds)
+        cursor+=len(text)+1
+    return result
+
 def selected_word_bounds(directory, meta, start, end):
     """Align the immutable backing WAV once; montage edits must not change its word timestamps."""
     tokens=words(meta["text"])
@@ -1398,6 +1428,25 @@ def register(router, auth, connect):
         return {"version":"delivery-v6","word_take_scope":"word","word_alignment":"on_demand","asr_python_exists":ASR.is_file(),
                 "prosody":"original_pcm_v2","generate_acoustic_take":True,"asr_model_exists":ASR_MODEL.is_file(),"asr_python":str(ASR),
                 "asr_model":str(ASR_MODEL)}
+
+    @router.post(BASE + "/timeline-word-bounds", dependencies=[Depends(auth)])
+    def timeline_word_bounds(cid: str, tid: str, body: TimelineWordAlignment):
+        guard(cid,tid,body.revision)
+        def work():
+            import base64
+            raw=base64.b64decode(body.data,validate=True)
+            if not raw or len(raw)>11_000_000:
+                raise ValueError("invalid_audio_size")
+            with TemporaryDirectory() as d:
+                source=Path(d)/"source.audio"
+                wav=Path(d)/"voice.wav"
+                source.write_bytes(raw)
+                run(["ffmpeg","-nostdin","-v","error","-y","-i",source,"-vn","-ac","1","-ar","44100","-c:a","pcm_s16le","-t","60.001",wav],timeout=30)
+                audio(wav)
+                bounds=timeline_display_word_bounds(wav,body.texts)
+            guard(cid,tid,body.revision)
+            return {"source":"whisper","bounds":bounds}
+        return locked(work)
 
     @router.post(BASE + "/word-bounds", dependencies=[Depends(auth)])
     def word_bounds(cid: str, tid: str, body: WordBoundsRequest):
