@@ -31,7 +31,7 @@ PALETTES = {
 class AudioTrack(BaseModel):
     offset: float = Field(default=0, ge=0, le=60)
     rate: float = Field(default=1, ge=.5, le=2)
-    data: str = Field(max_length=14000000)
+    data: str = Field(max_length=15000000)
     start: float = Field(default=0, ge=0, le=36000)
     length: float = Field(default=8, gt=0, le=60)
     volume: float = Field(default=1, ge=0, le=2)
@@ -393,7 +393,7 @@ def create_card(db, cid, tid, body):
                     tracks=[]
                     for i,track in enumerate(body.audio):
                         raw=base64.b64decode(track.data,validate=True)
-                        if len(raw)>10_000_000 or not raw:
+                        if len(raw)>11_000_000 or not raw:
                             raise ValueError("invalid_audio_size")
                         audio_path=Path(directory)/("audio"+str(i))
                         audio_path.write_bytes(raw)
