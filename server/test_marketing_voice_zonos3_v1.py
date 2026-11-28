@@ -474,3 +474,22 @@ class TimelineRecoveryTests(unittest.TestCase):
                                           [None,[.4,1.1],None,[1.4,2]],(0,2.2))
         self.assertEqual(windows[0],(0,2,(0,1.3)))
         self.assertEqual(windows[1],(1,4,(.2,2.2)))
+
+
+class TimelineManualTests(unittest.TestCase):
+    def test_manual_overrides_and_clips_swallowed_word(self):
+        from marketing_voice_zonos3_v1 import apply_timeline_manual
+        self.assertEqual(apply_timeline_manual(["яке","питання","ви","далі"],
+            [[0,.3],[.3,1.3],None,[1.5,2]],
+            [None,None,[1.1,1.4],None],(0,2)),
+            [[0,.3],[.3,1.1],[1.1,1.4],[1.5,2]])
+
+    def test_manual_order_rejected(self):
+        from marketing_voice_zonos3_v1 import apply_timeline_manual
+        with self.assertRaisesRegex(ValueError,"invalid_manual_word_bounds"):
+            apply_timeline_manual(["ви","тут"],[None,None],[[1,2],[.5,1.1]],(0,3))
+
+    def test_manual_survives_repeat_alignment(self):
+        from marketing_voice_zonos3_v1 import apply_timeline_manual
+        self.assertEqual(apply_timeline_manual(["ви","тут"],[[.2,.6],[.6,1]],
+            [[.1,.4],None],(0,2)),[[.1,.4],[.6,1]])

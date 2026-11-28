@@ -50,6 +50,7 @@ class TimelineWordAlignment(BaseModel):
     data: str = Field(min_length=1, max_length=15000000)
     texts: list[str] = Field(min_length=1, max_length=12)
     ranges: list[tuple[float,float]] | None = Field(default=None,max_length=12)
+    manual_bounds: list[list[tuple[float,float] | None]] | None = Field(default=None,max_length=12)
 
 class LayerSnapshot(BaseModel):
     x: float = Field(ge=0, le=1)
@@ -1194,7 +1195,35 @@ def merge_timeline_recovery(tokens, original, candidate, lo=0):
             result[i]=next((result[k] for k in range(i-1,-1,-1) if result[k] is not None and timeline_token(tokens[k])),None) or next((result[k] for k in range(i+1,len(tokens)) if result[k] is not None and timeline_token(tokens[k])),None)
     return result
 
-def timeline_display_word_bounds(path, texts, ranges=None):
+def apply_timeline_manual(tokens, automatic, manual, span):
+    """Manual timestamps are authoritative; clip conflicting automatic neighbors."""
+    if len(tokens)!=len(automatic) or len(tokens)!=len(manual):
+        raise ValueError("invalid_manual_word_count")
+    previous=span[0]
+    for token,bound in zip(tokens,manual):
+        if bound is None:
+            continue
+        a,b=bound
+        if not timeline_token(token) or not span[0]-1e-6<=a<b<=span[1]+1e-6 or a<previous-1e-6:
+            raise ValueError("invalid_manual_word_bounds")
+        previous=b
+    result=[list(m) if m is not None else list(v) if v is not None else None
+            for v,m in zip(automatic,manual)]
+    for i,token in enumerate(tokens):
+        if manual[i] is not None or result[i] is None or not timeline_token(token):
+            continue
+        a,b=result[i]
+        left=next((v for v in reversed(manual[:i]) if v is not None),None)
+        right=next((v for v in manual[i+1:] if v is not None),None)
+        if left is not None: a=max(a,left[1])
+        if right is not None: b=min(b,right[0])
+        result[i]=[a,b] if b-a>=.001 else None
+    for i,token in enumerate(tokens):
+        if not timeline_token(token):
+            result[i]=next((result[j] for j in range(i-1,-1,-1) if result[j] is not None and timeline_token(tokens[j])),None) or next((result[j] for j in range(i+1,len(tokens)) if result[j] is not None and timeline_token(tokens[j])),None)
+    return result
+
+def timeline_display_word_bounds(path, texts, ranges=None, manual_bounds=None):
     if any(not isinstance(t,str) or not t.strip() or len(t)>500 for t in texts):
         raise ValueError("invalid_animation_text")
     if not ASR.is_file() or not ASR_MODEL.is_file():
@@ -1209,6 +1238,16 @@ def timeline_display_word_bounds(path, texts, ranges=None):
     else:
         groups=[texts]
         spans=[(0,duration)]
+    if manual_bounds is None:
+        manual_bounds=[[None]*len(t.split()) for t in texts]
+    if len(manual_bounds)!=len(texts) or any(len(m)!=len(t.split()) for t,m in zip(texts,manual_bounds)):
+        raise ValueError("invalid_manual_word_count")
+    cursor=0
+    for group,span in zip(groups,spans):
+        tokens=[t for text in group for t in text.split()]
+        manual=[v for part in manual_bounds[cursor:cursor+len(group)] for v in part]
+        apply_timeline_manual(tokens,[None]*len(tokens),manual,span)
+        cursor+=len(group)
     plan=[{"range":span} for span in spans]
     try:
         out=run(["nice","-n","19",ASR,"-c",TIMELINE_ALIGN_CODE,path,ASR_MODEL,json.dumps(plan)],timeout=180)
@@ -1223,9 +1262,14 @@ def timeline_display_word_bounds(path, texts, ranges=None):
     for group,items,span in zip(groups,observed,spans):
         bounds=match_timeline_tokens(group,items,span)
         first=len(result)
-        result.extend(bounds)
         tokens=[t for text in group for t in text.split()]
-        flat=[v for part in bounds for v in part]
+        manual=[v for part in manual_bounds[first:first+len(group)] for v in part]
+        flat=apply_timeline_manual(tokens,[v for part in bounds for v in part],manual,span)
+        pos=0
+        for text in group:
+            count=len(text.split())
+            result.append(flat[pos:pos+count])
+            pos+=count
         if any(v is None and timeline_token(t) for t,v in zip(tokens,flat)):
             print("ZONOS3 TIMELINE ASR:",json.dumps(items,ensure_ascii=False),flush=True)
             targets=[(0,len(tokens),span)]+timeline_recovery_windows(tokens,flat,span)
@@ -1233,17 +1277,19 @@ def timeline_display_word_bounds(path, texts, ranges=None):
                 if len(retry_plan)>=12:
                     break
                 retry_plan.append({"range":window,"retry":True,"prompt":" ".join(tokens[lo:hi])})
-                retry_targets.append((first,group,tokens,lo,hi,window))
+                retry_targets.append((first,group,tokens,lo,hi,window,span))
     if retry_plan:
         print("ZONOS3 TIMELINE RETRY:",len(retry_plan),"windows",flush=True)
         try:
             out=run(["nice","-n","19",ASR,"-c",TIMELINE_ALIGN_CODE,path,ASR_MODEL,json.dumps(retry_plan)],timeout=120)
             retries=json.loads(out.decode().splitlines()[-1])
             if len(retries)==len(retry_targets):
-                for (first,group,tokens,lo,hi,window),items in zip(retry_targets,retries):
+                for (first,group,tokens,lo,hi,window,span),items in zip(retry_targets,retries):
                     flat=[v for part in result[first:first+len(group)] for v in part]
                     candidate=match_timeline_tokens([" ".join(tokens[lo:hi])],items,window)[0]
                     merged=merge_timeline_recovery(tokens,flat,candidate,lo)
+                    manual=[v for part in manual_bounds[first:first+len(group)] for v in part]
+                    merged=apply_timeline_manual(tokens,merged,manual,span)
                     pos=0
                     for i,text in enumerate(group):
                         count=len(text.split())
@@ -1676,7 +1722,7 @@ def register(router, auth, connect):
                 source.write_bytes(raw)
                 run(["ffmpeg","-nostdin","-v","error","-y","-i",source,"-vn","-ac","1","-ar","44100","-c:a","pcm_s16le","-t","60.001",wav],timeout=30)
                 audio(wav)
-                bounds=timeline_display_word_bounds(wav,body.texts,body.ranges)
+                bounds=timeline_display_word_bounds(wav,body.texts,body.ranges,body.manual_bounds)
             guard(cid,tid,body.revision)
             return {"source":"whisper","bounds":bounds}
         return locked(work)
