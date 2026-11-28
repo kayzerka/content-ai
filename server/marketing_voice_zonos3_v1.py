@@ -1015,10 +1015,20 @@ for item in plan:
     if right <= left:
         result.append([])
         continue
-    r = model.transcribe(pcm[left:right], language='uk', fp16=False,
-                         word_timestamps=True, temperature=0,
-                         condition_on_previous_text=False, verbose=None)
-    offset = left / 16000
+    prompt = item.get('prompt')
+    chunk = pcm[left:right]
+    # Pad the leading edge for short words that Whisper can otherwise omit.
+    # Remove that padding from every returned timestamp.
+    pad = 3200 if item.get('retry') else 0
+    if pad:
+        import numpy as np
+        chunk = np.pad(chunk, (pad, pad))
+    options = dict(language='uk', fp16=False, word_timestamps=True,
+                   temperature=0, condition_on_previous_text=False, verbose=None)
+    if prompt:
+        options['initial_prompt'] = prompt
+    r = model.transcribe(chunk, **options)
+    offset = (left-pad) / 16000
     result.append([dict(w, start=float(w['start'])+offset,
                            end=float(w['end'])+offset)
                    for s in r['segments'] for w in s.get('words', [])])
@@ -1108,6 +1118,82 @@ def match_timeline_tokens(texts, observed, span):
         cursor+=count
     return result
 
+def timeline_recovery_windows(tokens, bounds, span):
+    """Retry the missing run with its nearest spoken neighbors, not the whole mix."""
+    missing=[i for i,t in enumerate(tokens) if timeline_token(t) and bounds[i] is None]
+    runs=[]
+    for i in missing:
+        if runs and i==runs[-1][-1]+1:
+            runs[-1].append(i)
+        else:
+            runs.append([i])
+    result=[]
+    for run in runs[:4]:
+        first,last=run[0],run[-1]
+        left=next((i for i in range(first-1,-1,-1) if timeline_token(tokens[i]) and bounds[i] is not None),None)
+        right=next((i for i in range(last+1,len(tokens)) if timeline_token(tokens[i]) and bounds[i] is not None),None)
+        lo=left if left is not None else first
+        hi=right+1 if right is not None else last+1
+        a=max(span[0],bounds[left][0]-.20) if left is not None else span[0]
+        b=min(span[1],bounds[right][1]+.20) if right is not None else span[1]
+        if b-a>=.08:
+            result.append((lo,hi,(a,b)))
+    return result
+
+def merge_timeline_recovery(tokens, original, candidate, lo=0):
+    """Accept new evidence only when nearby recognized words agree.
+    Keep all original timestamps unless a complete, anchored retry improves them.
+    """
+    if lo<0 or lo+len(candidate)>len(original):
+        return original
+    result=list(original)
+    anchors=[]
+    for j,new in enumerate(candidate):
+        i=lo+j
+        old=original[i]
+        if not timeline_token(tokens[i]):
+            continue
+        if old is not None and new is not None:
+            if abs(old[0]-new[0])>.40 or abs(old[1]-new[1])>.40:
+                return original
+            anchors.append(i)
+    gains=[lo+j for j,new in enumerate(candidate)
+           if new is not None and original[lo+j] is None and timeline_token(tokens[lo+j])]
+    if not gains:
+        return original
+    # Do not let a prompted result relocate words without acoustic neighbors.
+    if not anchors and any(v is not None for v in original):
+        return original
+    if not anchors:
+        return original
+    for i in gains:
+        a,b=candidate[i-lo]
+        left=next((result[k][1] for k in range(i-1,-1,-1)
+                   if result[k] is not None and timeline_token(tokens[k])),None)
+        right=next((result[k][0] for k in range(i+1,len(result))
+                    if result[k] is not None and timeline_token(tokens[k])),None)
+        if left is not None:
+            a=max(a,left)
+        if right is not None:
+            b=min(b,right)
+        if b-a>=.025:
+            result[i]=[a,b]
+    # A full retry may adjust close neighboring boundaries when the first pass
+    # swallowed an omitted word. Never lose an existing recognized spoken word.
+    if lo==0 and len(candidate)==len(original) and anchors:
+        original_count=sum(v is not None and bool(timeline_token(t)) for t,v in zip(tokens,original))
+        result_count=sum(v is not None and bool(timeline_token(t)) for t,v in zip(tokens,result))
+        new_count=sum(v is not None and bool(timeline_token(t)) for t,v in zip(tokens,candidate))
+        if new_count>result_count and new_count>original_count and all(
+            old is None or new is not None or not timeline_token(t)
+            for t,old,new in zip(tokens,original,candidate)
+        ):
+            result=list(candidate)
+    for i,t in enumerate(tokens):
+        if not timeline_token(t):
+            result[i]=next((result[k] for k in range(i-1,-1,-1) if result[k] is not None and timeline_token(tokens[k])),None) or next((result[k] for k in range(i+1,len(tokens)) if result[k] is not None and timeline_token(tokens[k])),None)
+    return result
+
 def timeline_display_word_bounds(path, texts, ranges=None):
     if any(not isinstance(t,str) or not t.strip() or len(t)>500 for t in texts):
         raise ValueError("invalid_animation_text")
@@ -1132,8 +1218,40 @@ def timeline_display_word_bounds(path, texts, ranges=None):
     if len(observed)!=len(groups):
         raise ValueError("word_alignment_uncertain")
     result=[]
+    retry_plan=[]
+    retry_targets=[]
     for group,items,span in zip(groups,observed,spans):
-        result.extend(match_timeline_tokens(group,items,span))
+        bounds=match_timeline_tokens(group,items,span)
+        first=len(result)
+        result.extend(bounds)
+        tokens=[t for text in group for t in text.split()]
+        flat=[v for part in bounds for v in part]
+        if any(v is None and timeline_token(t) for t,v in zip(tokens,flat)):
+            print("ZONOS3 TIMELINE ASR:",json.dumps(items,ensure_ascii=False),flush=True)
+            targets=[(0,len(tokens),span)]+timeline_recovery_windows(tokens,flat,span)
+            for lo,hi,window in dict.fromkeys(targets):
+                if len(retry_plan)>=12:
+                    break
+                retry_plan.append({"range":window,"retry":True,"prompt":" ".join(tokens[lo:hi])})
+                retry_targets.append((first,group,tokens,lo,hi,window))
+    if retry_plan:
+        print("ZONOS3 TIMELINE RETRY:",len(retry_plan),"windows",flush=True)
+        try:
+            out=run(["nice","-n","19",ASR,"-c",TIMELINE_ALIGN_CODE,path,ASR_MODEL,json.dumps(retry_plan)],timeout=120)
+            retries=json.loads(out.decode().splitlines()[-1])
+            if len(retries)==len(retry_targets):
+                for (first,group,tokens,lo,hi,window),items in zip(retry_targets,retries):
+                    flat=[v for part in result[first:first+len(group)] for v in part]
+                    candidate=match_timeline_tokens([" ".join(tokens[lo:hi])],items,window)[0]
+                    merged=merge_timeline_recovery(tokens,flat,candidate,lo)
+                    pos=0
+                    for i,text in enumerate(group):
+                        count=len(text.split())
+                        result[first+i]=merged[pos:pos+count]
+                        pos+=count
+                    print("ZONOS3 TIMELINE RETRY ASR:",json.dumps(items,ensure_ascii=False),flush=True)
+        except (subprocess.TimeoutExpired, ValueError, OSError) as exc:
+            print("ZONOS3 TIMELINE RETRY FAILED:",type(exc).__name__,flush=True)
     for text,bounds in zip(texts,result):
         missing=[w for w,t in zip(text.split(),bounds) if t is None]
         print("ZONOS3 TIMELINE ALIGN:",json.dumps({"matched":len(bounds)-len(missing),"total":len(bounds),"missing":missing},ensure_ascii=False),flush=True)

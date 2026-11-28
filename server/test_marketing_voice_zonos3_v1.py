@@ -443,3 +443,34 @@ class TimelineMatchingTests(unittest.TestCase):
                   [(0,.2),(1,1.3),(2,2.4)]]
         self.assertEqual(match_timeline_tokens(["так так"],observed,(.5,3)),
                          [[[1,1.3],[2,2.4]]])
+
+
+class TimelineRecoveryTests(unittest.TestCase):
+    def test_recovers_missing_short_words_from_anchored_retry(self):
+        from marketing_voice_zonos3_v1 import merge_timeline_recovery
+        tokens=["Яке","запитання","ви","подумки"]
+        old=[None,[.4,1.1],None,[1.4,2]]
+        new=[[.1,.35],[.4,1.1],[1.12,1.35],[1.4,2]]
+        self.assertEqual(merge_timeline_recovery(tokens,old,new),new)
+
+    def test_rejects_retry_that_relocates_known_word(self):
+        from marketing_voice_zonos3_v1 import merge_timeline_recovery
+        old=[None,[.5,1]]
+        self.assertEqual(merge_timeline_recovery(["яке","слово"],old,[[.1,.2],[1.5,2]]),old)
+
+    def test_recovers_swallowed_word_only_with_consistent_full_retry(self):
+        from marketing_voice_zonos3_v1 import merge_timeline_recovery
+        old=[None,[0,1.1],[1.2,2]]
+        new=[[0,.25],[.25,1.1],[1.2,2]]
+        self.assertEqual(merge_timeline_recovery(["яке","слово","далі"],old,new),new)
+
+    def test_no_prompt_only_recovery_when_no_anchors(self):
+        from marketing_voice_zonos3_v1 import merge_timeline_recovery
+        self.assertEqual(merge_timeline_recovery(["яке"],[None],[[.1,.2]]),[None])
+
+    def test_windows_include_actual_adjacent_words(self):
+        from marketing_voice_zonos3_v1 import timeline_recovery_windows
+        windows=timeline_recovery_windows(["Яке","запитання","ви","подумки"],
+                                          [None,[.4,1.1],None,[1.4,2]],(0,2.2))
+        self.assertEqual(windows[0],(0,2,(0,1.3)))
+        self.assertEqual(windows[1],(1,4,(.2,2.2)))
