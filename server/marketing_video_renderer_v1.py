@@ -117,7 +117,8 @@ def render_animated(destination, duration, frame, tracks):
     with TemporaryDirectory() as directory:
         root = Path(directory)
         fps = 12
-        for n in range(duration * fps):
+        import math
+        for n in range(math.ceil(duration * fps)):
             (root / ("%05d.jpg" % n)).write_bytes(frame(n / fps))
         args = [binary("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin",
                 "-framerate", str(fps), "-i", str(root / "%05d.jpg")]

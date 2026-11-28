@@ -95,7 +95,7 @@ class CardInput(BaseModel):
     audio: list[AudioTrack] = Field(default_factory=list,max_length=2)
     revision: int = Field(ge=1)
     kind: Literal["image", "video"] = "image"
-    duration: int = Field(default=8, ge=3, le=60)
+    duration: float = Field(default=8, ge=3, le=60)
     palette: Literal["burgundy", "navy", "ivory"] = "burgundy"
     headline: str = Field(default="", max_length=150)
     subtitle: str = Field(default="", max_length=350)
