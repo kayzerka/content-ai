@@ -422,3 +422,24 @@ class VoiceTests(unittest.TestCase):
             self.assertEqual(result[17640:],before[17640:])
 if __name__=="__main__":
     unittest.main()
+
+
+class TimelineMatchingTests(unittest.TestCase):
+    def test_skip_extra_words_keep_real_gaps_and_digit(self):
+        from marketing_voice_zonos3_v1 import match_timeline_tokens
+        observed=[dict(word=w,start=a,end=b,probability=.9) for w,a,b in [
+            ("ну",0,.1),("П'ять",.4,.7),("слів",1.3,1.6),("далі",2.5,2.9)]]
+        self.assertEqual(match_timeline_tokens(["5 слів — далі"],observed,(0,3)),
+                         [[[.4,.7],[1.3,1.6],[1.3,1.6],[2.5,2.9]]])
+    def test_missing_word_not_assigned_neighbor_timestamp(self):
+        from marketing_voice_zonos3_v1 import match_timeline_tokens
+        observed=[dict(word="слово",start=.1,end=.4,probability=.95),
+                  dict(word="далі",start=1.5,end=1.9,probability=.95)]
+        self.assertEqual(match_timeline_tokens(["слово пропуск далі"],observed,(0,2)),
+                         [[[.1,.4],None,[1.5,1.9]]])
+    def test_real_span_and_monotonic_repetition(self):
+        from marketing_voice_zonos3_v1 import match_timeline_tokens
+        observed=[dict(word="так",start=a,end=b,probability=.99) for a,b in
+                  [(0,.2),(1,1.3),(2,2.4)]]
+        self.assertEqual(match_timeline_tokens(["так так"],observed,(.5,3)),
+                         [[[1,1.3],[2,2.4]]])

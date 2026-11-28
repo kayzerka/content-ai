@@ -49,6 +49,7 @@ class TimelineWordAlignment(BaseModel):
     revision: int = Field(ge=0)
     data: str = Field(min_length=1, max_length=15000000)
     texts: list[str] = Field(min_length=1, max_length=12)
+    ranges: list[tuple[float,float]] | None = Field(default=None,max_length=12)
 
 class LayerSnapshot(BaseModel):
     x: float = Field(ge=0, le=1)
@@ -999,29 +1000,143 @@ def align(path, text, timeout=300):
         raise ValueError("no_aligned_words")
     return intervals
 
-def timeline_display_word_bounds(path, texts):
-    """Match actual final voice PCM to display tokens, never distribute timestamps uniformly."""
-    if any(not isinstance(t,str) or not t.strip() or len(t)>500 for t in texts):
-        raise ValueError("invalid_animation_text")
-    joined=" ".join(texts)
-    intervals=align(path,joined,timeout=180)
+# Timeline alignment is intentionally separate from strict replacement alignment.
+TIMELINE_ALIGN_CODE = """
+import json, sys, torch, whisper
+torch.set_num_threads(4)
+model = whisper.load_model(sys.argv[2], device='cpu')
+pcm = whisper.load_audio(sys.argv[1])
+plan = json.loads(sys.argv[3])
+result = []
+for item in plan:
+    start, end = item['range']
+    left = max(0, round(start * 16000))
+    right = min(len(pcm), round(end * 16000))
+    if right <= left:
+        result.append([])
+        continue
+    r = model.transcribe(pcm[left:right], language='uk', fp16=False,
+                         word_timestamps=True, temperature=0,
+                         condition_on_previous_text=False, verbose=None)
+    offset = left / 16000
+    result.append([dict(w, start=float(w['start'])+offset,
+                           end=float(w['end'])+offset)
+                   for s in r['segments'] for w in s.get('words', [])])
+print(json.dumps(result, ensure_ascii=False))
+"""
+
+_TIMELINE_NUMBERS = {
+    "0":"нуль", "1":"один", "2":"два", "3":"три", "4":"чотири",
+    "5":"пять", "6":"шість", "7":"сім", "8":"вісім", "9":"девять",
+    "10":"десять",
+}
+
+def timeline_token(s):
+    s=unicodedata.normalize("NFC",s).casefold().replace("\u0301","")
+    s="".join(ch for ch in s if ch.isalnum())
+    return _TIMELINE_NUMBERS.get(s,s)
+
+def timeline_similarity(a,b,probability):
+    if not a or not b:
+        return 0
+    if a==b and probability>=.30:
+        return 4
+    # Allow only a single transcription edit in a long, confident token.
+    if min(len(a),len(b))<5 or abs(len(a)-len(b))>1 or probability<.60:
+        return 0
+    row=list(range(len(b)+1))
+    for i,x in enumerate(a,1):
+        next_row=[i]
+        for j,y in enumerate(b,1):
+            next_row.append(min(row[j]+1,next_row[-1]+1,row[j-1]+(x!=y)))
+        row=next_row
+    return 2 if row[-1]==1 else 0
+
+def match_timeline_tokens(texts, observed, span):
+    """Monotonic weighted matching of display words to actual ASR timestamps.
+    Missing words remain None; punctuation alone may share a neighboring timestamp.
+    """
+    import math
+    tokens=[token for text in texts for token in text.split()]
+    expected=[timeline_token(token) for token in tokens]
+    indices=[i for i,w in enumerate(expected) if w]
+    candidates=[]
+    for item in observed:
+        try:
+            token=timeline_token(str(item["word"]))
+            a,b,p=map(float,(item["start"],item["end"],item.get("probability",0)))
+        except (ValueError,TypeError,KeyError):
+            continue
+        if not token or not all(math.isfinite(v) for v in (a,b,p)):
+            continue
+        a,b=max(span[0],a),min(span[1],b)
+        if b-a>=.025 and p>=.30:
+            candidates.append((token,a,b,p))
+    candidates.sort(key=lambda t:(t[1],t[2]))
+    n,m=len(indices),len(candidates)
+    dp=[[0]*(m+1) for _ in range(n+1)]
+    for i in range(n-1,-1,-1):
+        for j in range(m-1,-1,-1):
+            score=timeline_similarity(expected[indices[i]],candidates[j][0],candidates[j][3])
+            dp[i][j]=max(dp[i+1][j],dp[i][j+1],score+dp[i+1][j+1] if score else 0)
+    bounds=[None]*len(tokens)
+    i=j=0
+    last=span[0]
+    while i<n and j<m:
+        w,a,b,p=candidates[j]
+        score=timeline_similarity(expected[indices[i]],w,p)
+        if score and dp[i][j]==score+dp[i+1][j+1]:
+            a=max(a,last)
+            if b-a>=.025:
+                bounds[indices[i]]=[a,b]
+                last=b
+            i+=1
+            j+=1
+        elif dp[i][j]==dp[i][j+1]:
+            j+=1
+        else:
+            i+=1
     result=[]
     cursor=0
     for text in texts:
-        tokens=list(re.finditer(r"\S+",text))
-        bounds=[]
-        for token in tokens:
-            lo,hi=cursor+token.start(),cursor+token.end()
-            hits=[v for v in intervals if v["start"]<hi and v["end"]>lo]
-            bounds.append([hits[0]["a"]/44100,hits[-1]["b"]/44100] if hits else None)
-        # Standalone punctuation follows its neighboring spoken token.
-        for i,b in enumerate(bounds):
-            if b is None:
-                bounds[i]=next((v for v in reversed(bounds[:i]) if v is not None),None) or next((v for v in bounds[i+1:] if v is not None),None)
-        if not bounds or any(v is None for v in bounds):
-            raise ValueError("word_alignment_uncertain")
-        result.append(bounds)
-        cursor+=len(text)+1
+        count=len(text.split())
+        group=bounds[cursor:cursor+count]
+        for k,token in enumerate(expected[cursor:cursor+count]):
+            if not token:
+                group[k]=next((v for v in reversed(group[:k]) if v is not None),None) or next((v for v in group[k+1:] if v is not None),None)
+        result.append(group)
+        cursor+=count
+    return result
+
+def timeline_display_word_bounds(path, texts, ranges=None):
+    if any(not isinstance(t,str) or not t.strip() or len(t)>500 for t in texts):
+        raise ValueError("invalid_animation_text")
+    if not ASR.is_file() or not ASR_MODEL.is_file():
+        raise ValueError("local_whisper_alignment_not_configured")
+    sr,pcm=audio(path)
+    duration=len(pcm)/(2*sr)
+    if ranges is not None:
+        if len(ranges)!=len(texts) or any(not 0<=a<b<=duration+.001 for a,b in ranges):
+            raise ValueError("invalid_animation_ranges")
+        groups=[[t] for t in texts]
+        spans=[(a,min(b,duration)) for a,b in ranges]
+    else:
+        groups=[texts]
+        spans=[(0,duration)]
+    plan=[{"range":span} for span in spans]
+    try:
+        out=run(["nice","-n","19",ASR,"-c",TIMELINE_ALIGN_CODE,path,ASR_MODEL,json.dumps(plan)],timeout=180)
+    except subprocess.TimeoutExpired as e:
+        raise ValueError("word_alignment_timeout") from e
+    observed=json.loads(out.decode().splitlines()[-1])
+    if len(observed)!=len(groups):
+        raise ValueError("word_alignment_uncertain")
+    result=[]
+    for group,items,span in zip(groups,observed,spans):
+        result.extend(match_timeline_tokens(group,items,span))
+    for text,bounds in zip(texts,result):
+        missing=[w for w,t in zip(text.split(),bounds) if t is None]
+        print("ZONOS3 TIMELINE ALIGN:",json.dumps({"matched":len(bounds)-len(missing),"total":len(bounds),"missing":missing},ensure_ascii=False),flush=True)
     return result
 
 def selected_word_bounds(directory, meta, start, end):
@@ -1443,7 +1558,7 @@ def register(router, auth, connect):
                 source.write_bytes(raw)
                 run(["ffmpeg","-nostdin","-v","error","-y","-i",source,"-vn","-ac","1","-ar","44100","-c:a","pcm_s16le","-t","60.001",wav],timeout=30)
                 audio(wav)
-                bounds=timeline_display_word_bounds(wav,body.texts)
+                bounds=timeline_display_word_bounds(wav,body.texts,body.ranges)
             guard(cid,tid,body.revision)
             return {"source":"whisper","bounds":bounds}
         return locked(work)

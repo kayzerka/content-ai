@@ -629,7 +629,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.2 · індикатор синхронізації"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.4 · синхронізація фраз"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -672,9 +672,11 @@ async function renderTab(){syncCampaignActions();
        ui.bar.style.display=running?"block":"none";
        ui.line.style.display=enabled?"flex":"none";
        ui.line.setAttribute("aria-busy",String(running));
-       const matched=active&&syncPhase==="ready"&&alignmentCache?.byLayer.has(l);
-       ui.line.style.color=active&&syncPhase==="error"?"#b91c1c":matched?"#16803d":"inherit";
-       ui.label.textContent=!enabled?"":!active?(l.animation==="none"?"Оберіть тип анімації":"Додайте текст"):running?syncMessage+elapsed:matched?"✓ Синхронізовано · "+alignmentCache.byLayer.get(l).length+" слів":syncPhase==="error"?"⚠ "+syncMessage:"Очікує аналізу голосу";
+       const bounds=active&&syncPhase==="ready"?alignmentCache?.byLayer.get(l):null;
+       const missing=bounds?l.text.trim().split(/\s+/).filter((_,i)=>bounds[i]===null):[];
+       const count=bounds?bounds.length-missing.length:0;
+       ui.line.style.color=active&&syncPhase==="error"?"#b91c1c":bounds?(missing.length?"#a16207":"#16803d"):"inherit";
+       ui.label.textContent=!enabled?"":!active?(l.animation==="none"?"Оберіть тип анімації":"Додайте текст"):running?syncMessage+elapsed:bounds?(missing.length?"⚠ Зіставлено "+count+"/"+bounds.length+" · не знайдено: "+missing.join(", "):"✓ Синхронізовано · "+count+" слів"):syncPhase==="error"?"⚠ "+syncMessage:"Очікує аналізу голосу";
      }
    }
    function setSyncPhase(phase,message){
@@ -711,9 +713,15 @@ async function renderTab(){syncCampaignActions();
    function alignmentPlan(){
      const selected=layers.filter(activeVoiceSync);if(!selected.length)return null;
      const c=audioControls[0],file=c?.file.files[0];if(!file)throw Error("Додайте голосову доріжку");
-     const spoken=voiceMixActive&&!voiceManual?currentVoiceMatches().map(x=>x.l):selected.slice().sort((a,b)=>a.start-b.start);
-     if(selected.some(l=>!spoken.includes(l)))throw Error("Для вибраного тексту немає відповідного озвучення");
-     return {file,spoken,signature:JSON.stringify(spoken.map(l=>[voiceKey(l),l.text]))};
+     const generated=voiceMixActive&&!voiceManual;
+     const spoken=selected.slice().sort((a,b)=>a.start-b.start);
+     let ranges=null;
+     if(generated){
+       if(voiceMixSignature!==currentVoiceSignature())throw Error("Голосовий монтаж ще оновлюється");
+       ranges=spoken.map(l=>{const r=voiceAlignmentRanges.find(x=>x.layerKey===voiceKey(l)&&x.asset===matchingVoice(l)?.asset_id);return r?[r.start,r.end]:null;});
+       if(ranges.some(r=>!r))throw Error("Для вибраного тексту немає відповідного озвучення");
+     }
+     return {file,spoken,ranges,signature:JSON.stringify([spoken.map(l=>[voiceKey(l),l.text]),ranges])};
    }
    function fileBase64(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]);reader.onerror=reject;reader.readAsDataURL(file);});}
    async function ensureWordAlignment(){
@@ -726,13 +734,13 @@ async function renderTab(){syncCampaignActions();
        alignmentPending=(async()=>{
          const data=await fileBase64(plan.file);
          setSyncPhase("busy","Аналіз голосу · очікуємо результат Whisper…");
-         const result=await api(endpoint+"/voice/timeline-word-bounds","POST",{revision:t.revision,data,texts:plan.spoken.map(l=>l.text)});
+         const result=await api(endpoint+"/voice/timeline-word-bounds","POST",{revision:t.revision,data,texts:plan.spoken.map(l=>l.text),ranges:plan.ranges});
          setSyncPhase("busy","Перевірка часових міток слів…");
-         if(result.bounds?.length!==plan.spoken.length||result.bounds.some((v,i)=>!Array.isArray(v)||v.length!==plan.spoken[i].text.trim().split(/\s+/).length||v.some(x=>!Array.isArray(x)||x.length!==2||!x.every(Number.isFinite)||x[0]<0||x[1]<=x[0])))throw Error("Некоректні межі слів");
+         if(result.bounds?.length!==plan.spoken.length||result.bounds.some((v,i)=>!Array.isArray(v)||v.length!==plan.spoken[i].text.trim().split(/\s+/).length||v.some(x=>x!==null&&(!Array.isArray(x)||x.length!==2||!x.every(Number.isFinite)||x[0]<0||x[1]<=x[0]))))throw Error("Некоректні межі слів");
          const next=alignmentPlan();if(!next){setSyncPhase("idle","");return;}
          if(next.file!==plan.file||next.signature!==plan.signature)throw Error("Голос або текст змінено; повторіть синхронізацію");
          alignmentCache={...plan,byLayer:new Map(plan.spoken.map((l,i)=>[l,result.bounds[i]]))};
-         setSyncPhase("ready","✓ Синхронізовано за фактичним голосом · "+result.bounds.reduce((n,a)=>n+a.length,0)+" слів");
+         setSyncPhase("ready","Зіставлено "+result.bounds.flat().filter(x=>x!==null).length+"/"+result.bounds.flat().length+" слів за фактичним голосом");
        })();
        try{await alignmentPending;}finally{alignmentPending=null;}
      }catch(e){reportSyncError(e);throw e;}
@@ -743,7 +751,7 @@ async function renderTab(){syncCampaignActions();
      if(!plan||alignmentCache?.file!==plan.file||alignmentCache.signature!==plan.signature)return [];
      const times=alignmentCache.byLayer.get(l),c=audioControls[0];if(!times||!c)return [];
      const p=trackParams(c),end=Number(duration.value);
-     return times.map(([a,b])=>{a=Math.max(a,p.start);b=Math.min(b,p.start+p.length);const x=Math.max(0,p.offset+(a-p.start)/p.rate),y=Math.min(end,p.offset+(b-p.start)/p.rate);return Number.isFinite(x)&&Number.isFinite(y)&&b>a&&y>x?[x,y]:null;});
+     return times.map(bound=>{if(bound===null)return null;let [a,b]=bound;a=Math.max(a,p.start);b=Math.min(b,p.start+p.length);const x=Math.max(0,p.offset+(a-p.start)/p.rate),y=Math.min(end,p.offset+(b-p.start)/p.rate);return Number.isFinite(x)&&Number.isFinite(y)&&b>a&&y>x?[x,y]:null;});
    }
    function zoomScale(p){p=Math.max(0,Math.min(1,p));return p<.65?.55+.75*(p/.65):1.30-.30*((p-.65)/.35);}
    function zoomProgress(time,a,b,synced){return Math.max(0,Math.min(1,(time-a)/Math.max(synced?.001:.32,b-a)));}
@@ -751,7 +759,7 @@ async function renderTab(){syncCampaignActions();
    const voiceDefaults={similarity:2.4,speed:1,expression:0,energy:0,loudness:0,dynamics:0,emotion:"neutral",seed:42};
    const voiceRecords=new Map(), voiceSettings=new WeakMap(), voiceKeys=new WeakMap(), voiceSettingsTouched=new WeakSet(),voiceWordCounters=new Map(),contextStressPlans=new WeakMap();
    layers.forEach((l,i)=>voiceKeys.set(l,"layer-"+i));
-   let voiceMixActive=false, voiceLoading=false, voiceManual=false, voiceMixSignature="", voiceMixEpoch=0;
+   let voiceMixActive=false, voiceLoading=false, voiceManual=false, voiceMixSignature="", voiceMixEpoch=0, voiceAlignmentRanges=[];
    let playTimelinePreview=()=>{},stopTimelinePreview=()=>{};
    const voicePanel=node("div",""), voiceInfo=node("p","");
    voicePanel.style.cssText="margin:8px 0;padding:8px;border:1px solid #aab4c3;border-radius:6px";
@@ -840,7 +848,7 @@ async function renderTab(){syncCampaignActions();
       // Keep user track trim, offset and rate unchanged when inserting a word.
       const hiddenInsert=inserted&&(inserted.start<Number(c.start.value)||inserted.end>Number(c.start.value)+Number(c.length.value)||Number(c.offset.value)+(inserted.end-Number(c.start.value))/Number(c.rate.value)>Number(duration.value));
       c.setSpliceRanges(ranges,baseRanges);
-     voiceMixSignature=signature;
+     voiceAlignmentRanges=baseRanges;voiceMixSignature=signature;
      voiceInfo.textContent=matches.length+" фраз · "+end.toFixed(3)+" с · один WAV · "+(ranges.length?ranges.length+" виправлених фрагментів":"без виправлених фрагментів");
      redraw();
      if(hiddenInsert)voiceInfo.textContent+=" · Новий кліп поза видимим діапазоном доріжки; змініть її межі за потреби.";
@@ -2028,7 +2036,7 @@ async function renderTab(){syncCampaignActions();
        controls.append(volumeRow,fields,buttons);
        area.append(upload,file,info,node("div",isMusic?"Верхня смуга ↔ — переміщення всієї музики · краї — обрізання · Shift — виділення · ⌘ + правий верхній кут ↻ — Loop · ⌘ + середина краю — Fade":"Права кнопка — інструменти · Shift + перетягування — виділення для прослуховування · ⌘ + край — Fade In / Fade Out"),lane,clipInfo,controls);area.append(gainPanel);timeline.append(area);syncClipSelection();drawLane();
        const clearGenerated=()=>{preview.pause();preview.removeAttribute("src");preview.load();if(url)URL.revokeObjectURL(url);url=null;total=0;peaks=[];spliceRanges=[];baseRanges=[];selectedClipId=null;selectedBaseKey=null;rangeSelection=null;rangeDrag=null;syncClipSelection();info.textContent=" Аудіо не вибрано";drawLane();};
-       if(label==="Голос")file.addEventListener("change",()=>{voiceManual=true;voiceMixActive=false;voiceMixSignature="";++voiceMixEpoch;selectedClipId=null;selectedBaseKey=null;baseRanges=[];syncClipSelection();});
+       if(label==="Голос")file.addEventListener("change",()=>{voiceManual=true;voiceMixActive=false;voiceMixSignature="";voiceAlignmentRanges=[];++voiceMixEpoch;selectedClipId=null;selectedBaseKey=null;baseRanges=[];syncClipSelection();});
        if(isMusic){
          area.append(musicSaveInfo);
          for(const input of [start,length,offset,rate,fade_in,fade_out,volumeSlider,duration]){
@@ -2242,7 +2250,7 @@ async function renderTab(){syncCampaignActions();
    const renderMedia=async(kind)=>{
      const tracks=kind==="video"?await readTracks():[];
      if(kind==="video"&&layers.some(activeVoiceSync))await ensureWordAlignment();
-     const renderLayers=layers.map(l=>{const out={...l};if(kind==="video"&&activeVoiceSync(l)){const times=projectWordTimes(l);if(!times?.length)throw Error("Не готові часові мітки слів");out.word_times=times;}return out;});
+     const renderLayers=layers.map(l=>{const out={...l};if(kind==="video"&&activeVoiceSync(l)){const times=projectWordTimes(l);if(!times?.length)throw Error("Не готові часові мітки слів");if(alignmentCache?.byLayer.get(l)?.some(x=>x===null))throw Error("Не всі слова зіставлено. Перевірте позначені слова або вимкніть синхронізацію цього шару.");out.word_times=times;}return out;});
      const seconds=Number(duration.value);
      if(kind==="video"&&(!Number.isInteger(seconds)||seconds<3||seconds>60))throw Error("Тривалість: 3–60 секунд");
      await api(endpoint+"/render-card","POST",{revision:t.revision,palette:["burgundy","navy","ivory"].includes(palette.value)?palette.value:"burgundy",gradient:gradient(),
