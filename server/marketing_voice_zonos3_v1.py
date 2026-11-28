@@ -137,11 +137,21 @@ class TimelineEdit(BaseModel):
     asset_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     clip_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     position: int = Field(ge=0, le=2646000)
-    length: int = Field(gt=0, le=220500)
+    length: int = Field(gt=0, le=2646000)
     source_start: int = Field(ge=0, le=2646000)
     source_end: int = Field(gt=0, le=2646000)
-    fade_in_samples: int | None = Field(None, ge=0, le=220500)
-    fade_out_samples: int | None = Field(None, ge=0, le=220500)
+    fade_in_samples: int | None = Field(None, ge=0, le=2646000)
+    fade_out_samples: int | None = Field(None, ge=0, le=2646000)
+
+class TimelineRegion(BaseModel):
+    revision: int = Field(ge=0)
+    layer_key: str = Field(pattern=KEY)
+    asset_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    start: int = Field(ge=0, le=2646000)
+    end: int = Field(gt=0, le=2646000)
+    split_at: int | None = Field(None, ge=0, le=2646000)
+    operation: Literal["isolate", "split", "glue", "cut"] = "isolate"
+
 
 class TimelineDelete(BaseModel):
     revision: int = Field(ge=0)
@@ -1133,31 +1143,77 @@ def apply_clip_fades(samples, fade_in, fade_out):
     return samples
 
 
+def region_partition(manifest, snapshot_id, total, start, end, split_at=None, *, min_samples=1985, mute=False):
+    """Overlay exact samples from the current immutable rendered asset.
+    Existing word corrections remain underneath. Partition overlapping region
+    overlays into untouched left/right snapshot pieces, preserving their PCM.
+    A region is a reversible, fixed-time edit, not a destructive ripple cut.
+    """
+    if not 0<=start<end<=total or end-start<min_samples:
+        raise ValueError("invalid_region_bounds")
+    if split_at is not None and not start+min_samples<=split_at<=end-min_samples:
+        raise ValueError("region_split_too_close_to_edge")
+    def make(a,b):
+        return {"id":uuid4().hex,"kind":"region","source_id":snapshot_id,"word":"Ділянка",
+                "word_start":-1,"word_end":-1,"cut_start":a,"cut_end":b,
+                "position":a,"length":b-a,"source_start":a,"source_end":b,"source_count":total,
+                "source_min":a,"source_max":b,"cut_follows_clip":True,
+                "gain_db":0,"fade_in_samples":0,"fade_out_samples":0}
+    clips=[]
+    for c in manifest["clips"]:
+        a,b=c["position"],c["position"]+c["length"]
+        if c.get("kind")!="region" or b<=start or a>=end:
+            clips.append(dict(c))
+            continue
+        # Even tiny leftover portions must keep their exact samples.
+        if a<start:
+            clips.append(make(a,start))
+        if b>end:
+            clips.append(make(end,b))
+    created=[make(start,end)] if split_at is None else [make(start,split_at),make(split_at,end)]
+    if mute:
+        for c in created:
+            c["muted"]=True
+            c["word"]="Вирізано"
+    clips.extend(created)
+    if len(clips)>100:
+        raise ValueError("too_many_voice_clips")
+    return {**manifest,"clips":clips},[c["id"] for c in created]
+
+
 def compose_voice_montage(base, clips, source_reader, sr, temp, base_gain_db=0):
     """Fixed timeline; cut original ranges and place independently editable clips."""
     total=len(base)//2
     if len(clips)>100:
         raise ValueError("too_many_voice_clips")
-    destinations=[]
-    cuts=[]
+    destinations={False:[],True:[]}
+    cuts={False:[],True:[]}
     for c in clips:
+        region=c.get("kind")=="region"
+        minimum,maximum=(1,total) if region else (sr*.045,sr*5)
         a,b,p,n,u,v=(c[k] for k in ("cut_start","cut_end","position","length","source_start","source_end"))
-        if not (0<=a<b<=total and 0<=p<p+n<=total and sr*.045<=n<=sr*5 and 0<=u<v and sr*.045<=v-u<=sr*5):
+        if not (0<=a<b<=total and 0<=p<p+n<=total and minimum<=n<=maximum and 0<=u<v and minimum<=v-u<=maximum):
             raise ValueError("invalid_clip_bounds")
-        if any(p<q and p+n>r for r,q in destinations):
+        if region and (a!=p or b!=p+n or v-u!=n):
+            raise ValueError("invalid_region_bounds")
+        if any(p<q and p+n>r for r,q in destinations[region]):
             raise ValueError("voice_clips_overlap")
-        if any(a<q and b>r for r,q in cuts):
+        if any(a<q and b>r for r,q in cuts[region]):
             raise ValueError("voice_cuts_overlap")
-        destinations.append((p,p+n));cuts.append((a,b))
+        destinations[region].append((p,p+n));cuts[region].append((a,b))
     output=bytearray(gain_pcm16(base,base_gain_db))
-    for a,b in cuts:
+    for a,b in cuts[False]:
         output[a*2:b*2]=bytes((b-a)*2)
-    for c in clips:
+    # Word corrections first, then reversible region overlays.
+    for c in sorted(clips,key=lambda c:c.get("kind")=="region"):
         raw=source_reader(c["source_id"])
         u,v,p,n=(c[k] for k in ("source_start","source_end","position","length"))
         if v>len(raw)//2:
             raise ValueError("clip_source_out_of_range")
         source=raw[u*2:v*2]
+        if c.get("kind")=="region" and c.get("muted"):
+            output[p*2:(p+n)*2]=bytes(n*2)
+            continue
         fitted=source if v-u==n else fit_word(source,sr,n,temp)
         # Fade only inside the placed clip; do not touch neighbouring samples.
         samples=array("h",gain_pcm16(fitted,c.get("gain_db",0)))
@@ -1599,6 +1655,9 @@ def register(router, auth, connect):
             if sr!=take_sr or sr!=44100:
                 raise ValueError("invalid_clip_sample_rate")
             total,count=len(base_pcm)//2,len(take_pcm)//2
+            desired=max(0,min(total-count,int(bounds["a"])))
+            if any(c.get("kind")=="region" and desired<c["position"]+c["length"] and desired+count>c["position"] for c in clips):
+                raise ValueError("word_region_overlap")
             a,b,moved=montage_insert_interval(int(bounds["a"]),count,total,clips)
             placement={"source":bounds.get("source","unknown"),"estimated":bool(bounds.get("estimated") or moved),
                        "requested_start":int(bounds["a"]),"actual_start":a,"length":count}
@@ -1646,6 +1705,8 @@ def register(router, auth, connect):
             previous=old.get("montage") or {"base_asset_id":old["asset_id"],"clips":[]}
             # Replacing the same selected occurrence replaces its clip, never duplicates it.
             clips=[dict(c) for c in previous["clips"] if (c["word_start"],c["word_end"])!=(patch["start"],patch["end"])]
+            if any(c.get("kind")=="region" and a<c["position"]+c["length"] and b>c["position"] for c in clips):
+                raise ValueError("word_region_overlap")
             clip={"id":uuid4().hex,"source_id":take["asset_id"],"word":patch.get("source_word") or patch["word"],
                   "word_start":patch["start"],"word_end":patch["end"],"cut_start":a,"cut_end":b,
                   "position":a,"length":b-a,"source_start":u,"source_end":v,"source_count":count}
@@ -1656,6 +1717,24 @@ def register(router, auth, connect):
             elif (patch.get("stress") or {}).get("method")=="acoustic":
                 rules=[r for r in rules if (r["start"],r["end"])!=(patch["start"],patch["end"])]
             return commit_montage(cid,tid,body,directory,old,{**previous,"clips":clips},rules)
+        return locked(work)
+
+    @router.post(BASE + "/timeline-region", dependencies=[Depends(auth)])
+    def timeline_region(cid: str, tid: str, body: TimelineRegion):
+        guard(cid,tid,body.revision,True)
+        def work():
+            directory=scope(cid,tid,body.revision)
+            old=latest(directory,body.layer_key)
+            if not old or old["asset_id"]!=body.asset_id:
+                raise HTTPException(409,"voice_candidate_outdated")
+            _,pcm=audio(directory/(old["asset_id"]+".wav"))
+            manifest=old.get("montage") or {"base_asset_id":old["asset_id"],"clips":[]}
+            if (body.operation=="split")!=(body.split_at is not None):
+                raise ValueError("invalid_region_operation")
+            changed,created=region_partition(manifest,old["asset_id"],len(pcm)//2,
+                                             body.start,body.end,body.split_at,mute=body.operation=="cut")
+            result=commit_montage(cid,tid,body,directory,old,changed,saved_rules(old,old["text"]))
+            return {**result,"created_clip_ids":created}
         return locked(work)
 
     @router.post(BASE + "/timeline-edit", dependencies=[Depends(auth)])
@@ -1671,7 +1750,8 @@ def register(router, auth, connect):
             clip=next((c for c in clips if c["id"]==body.clip_id),None)
             if not clip:
                 raise ValueError("voice_clip_not_found")
-            if body.source_end>clip["source_count"]:
+            if (body.source_end>clip.get("source_max",clip["source_count"]) or
+                body.source_start<clip.get("source_min",0)):
                 raise ValueError("clip_source_out_of_range")
             clip.update(position=body.position,length=body.length,source_start=body.source_start,source_end=body.source_end)
             if body.fade_in_samples is not None:
@@ -1684,7 +1764,12 @@ def register(router, auth, connect):
                 if body.length!=body.source_end-body.source_start:
                     raise ValueError("clip_trim_must_preserve_speed")
                 _,base_pcm=audio(directory/(manifest["base_asset_id"]+".wav"))
-                clip["cut_start"],clip["cut_end"]=exact_clip_interval(body.position,body.length,len(base_pcm)//2)
+                if clip.get("kind")=="region":
+                    if not 0<=body.position<body.position+body.length<=len(base_pcm)//2:
+                        raise ValueError("invalid_region_bounds")
+                    clip["cut_start"],clip["cut_end"]=body.position,body.position+body.length
+                else:
+                    clip["cut_start"],clip["cut_end"]=exact_clip_interval(body.position,body.length,len(base_pcm)//2)
             return commit_montage(cid,tid,body,directory,old,{**manifest,"clips":clips},saved_rules(old,old["text"]))
         return locked(work)
 
@@ -1714,11 +1799,12 @@ def register(router, auth, connect):
             if not old or old["asset_id"]!=body.asset_id or not old.get("montage"):
                 raise HTTPException(409,"voice_candidate_outdated")
             manifest,removed=remove_montage_clip(old["montage"],body.clip_id)
-            span=(removed["word_start"],removed["word_end"])
-            rules=[r for r in saved_rules(old,old["text"]) if (r["start"],r["end"])!=span]
-            base_meta=read_meta(directory,manifest["base_asset_id"])
-            # Revert the pronunciation rule to the base version as well as PCM.
-            rules.extend(r for r in saved_rules(base_meta,old["text"]) if (r["start"],r["end"])==span)
+            rules=saved_rules(old,old["text"])
+            if removed.get("kind")!="region":
+                span=(removed["word_start"],removed["word_end"])
+                rules=[r for r in rules if (r["start"],r["end"])!=span]
+                base_meta=read_meta(directory,manifest["base_asset_id"])
+                rules.extend(r for r in saved_rules(base_meta,old["text"]) if (r["start"],r["end"])==span)
             return commit_montage(cid,tid,body,directory,old,manifest,rules)
         return locked(work)
 

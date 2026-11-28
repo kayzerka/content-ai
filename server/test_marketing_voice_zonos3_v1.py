@@ -366,5 +366,41 @@ class VoiceTests(unittest.TestCase):
             self.assertEqual(len(rendered),len(base))
             self.assertEqual(clip_fade_lengths({**clip,"length":750}),(500,250))
             self.assertEqual(clip_fade_lengths({"length":4410}),(176,176))
+    def test_region_partition_preserves_pcm_and_independent_gain(self):
+        from marketing_voice_zonos3_v1 import compose_voice_montage, region_partition, montage_with_gain
+        sr=44100
+        base=array("h",[1000]*sr).tobytes()
+        take=array("h",[2000]*4410).tobytes()
+        word={"id":"word","source_id":"take","cut_start":4410,"cut_end":8820,
+              "position":4410,"length":4410,"source_start":0,"source_end":4410,
+              "word_start":0,"word_end":4}
+        manifest={"base_asset_id":"base","clips":[word]}
+        sources={"take":take}
+        with tempfile.TemporaryDirectory() as d:
+            temp=Path(d)
+            def render(m):
+                return compose_voice_montage(base,m["clips"],sources.__getitem__,sr,temp)
+            original=render(manifest)
+            sources["snapshot"]=original
+            m,ids=region_partition(manifest,"snapshot",sr,3000,12000)
+            self.assertEqual(render(m),original)
+            changed=montage_with_gain(m,ids[0],-6)
+            rendered=render(changed)
+            self.assertEqual(rendered[:6000],original[:6000])
+            self.assertEqual(rendered[24000:],original[24000:])
+            self.assertNotEqual(rendered[6000:24000],original[6000:24000])
+            sources["edited"]=rendered
+            split,pieces=region_partition(changed,"edited",sr,3000,12000,7500)
+            self.assertEqual(len(pieces),2)
+            self.assertEqual(render(split),rendered)
+            sources["split"]=rendered
+            merged,ids=region_partition(split,"split",sr,3000,12000)
+            self.assertEqual(render(merged),rendered)
+            self.assertEqual(len([c for c in merged["clips"] if c.get("kind")=="region"]),1)
+            muted,ids=region_partition(merged,"split",sr,3000,12000,mute=True)
+            out=render(muted)
+            self.assertEqual(out[6000:24000],bytes(18000))
+            self.assertEqual(out[:6000],rendered[:6000])
+            self.assertEqual(out[24000:],rendered[24000:])
 if __name__=="__main__":
     unittest.main()
