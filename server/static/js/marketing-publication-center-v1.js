@@ -4,6 +4,49 @@ const root = document.getElementById("marketing-publication-root");
 if (!root) return;
 const base = "/api/crm/marketing/v1";
 let current = null, products = [], campaigns = [], busy = false;
+let musicStorageConnection=null;
+function openMusicStorage(){
+  if(!musicStorageConnection){
+    musicStorageConnection=new Promise((resolve,reject)=>{
+      if(!window.indexedDB){reject(Error("IndexedDB недоступна"));return;}
+      const request=window.indexedDB.open("crm-studio-music-v1",1);
+      request.onupgradeneeded=()=>{if(!request.result.objectStoreNames.contains("montage"))request.result.createObjectStore("montage");};
+      request.onsuccess=()=>{const db=request.result;db.onversionchange=()=>{db.close();musicStorageConnection=null;};resolve(db);};
+      request.onerror=()=>reject(request.error||Error("Не вдалося відкрити сховище музики"));
+      request.onblocked=()=>reject(Error("Сховище музики заблоковано іншою вкладкою"));
+    }).catch(err=>{musicStorageConnection=null;throw err;});
+  }
+  return musicStorageConnection;
+}
+async function musicStorage(scope,operation,audio=null,settings=null){
+  const db=await openMusicStorage();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction("montage",operation==="read"?"readonly":"readwrite"),store=tx.objectStore("montage");
+    let a,b;
+    tx.oncomplete=()=>resolve(operation==="read"?{audio:a.result,settings:b.result}:null);
+    tx.onabort=tx.onerror=()=>reject(tx.error||Error("Не вдалося зберегти музичну доріжку"));
+    try{
+      if(operation==="read"){a=store.get([scope,"audio"]);b=store.get([scope,"settings"]);}
+      else if(operation==="clear"){store.delete([scope,"audio"]);store.delete([scope,"settings"]);}
+      else{
+        if(operation==="full")store.put(audio,[scope,"audio"]);
+        store.put(settings,[scope,"settings"]);
+      }
+    }catch(err){try{tx.abort();}catch{}reject(err);}
+  });
+}
+function musicStorageAudio(state){
+  return {version:1,name:state.name,sourceFile:state.sourceFile,original:state.original,
+    clips:state.clips,baseGain:state.baseGain,extent:state.extent||0};
+}
+function musicStorageValid(record){
+  if(!record||record.version!==1||!record.sourceFile||typeof record.sourceFile.arrayBuffer!=="function"||
+     !Array.isArray(record.original)||record.original.length<1||record.original.length>2||
+     !record.original.every(x=>x instanceof Int16Array&&x.length===record.original[0].length&&x.length>0&&x.length<=600*44100)||
+     !Array.isArray(record.clips)||record.clips.length>100||!Number.isFinite(record.baseGain)||record.baseGain< -24||record.baseGain>12||
+     !Number.isInteger(record.extent)||record.extent<0||record.extent>660*44100)return false;
+  return record.clips.every(c=>typeof c.id==="string"&&Array.isArray(c.samples)&&c.samples.length===record.original.length&&c.samples.every(x=>x instanceof Int16Array&&x.length>=c.source_count));
+}
 const el = (id) => root.querySelector("#" + id);
 const node = (tag, text) => { const n = document.createElement(tag); n.textContent = text; return n; };
 async function api(path, method="GET", body) {
@@ -586,7 +629,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · українська фонетика v6.13.4"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · українська фонетика v6.13.5"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -1170,19 +1213,79 @@ async function renderTab(){syncCampaignActions();
        let editTool="pointer",rangeDrag=null,rangeSelection=null,glueFirst=null,contextMenu=null;
        const isMusic=label==="Музика";
        let musicState=null,musicEpoch=0,musicSerial=0,musicLoading=false,edgeMode="fade";
+       const musicScope=endpoint+"?revision="+t.revision;
+       const musicSaveInfo=node("small","");
+       musicSaveInfo.style.cssText="display:block;color:#a7f3d0;margin:3px 0";
+       let musicSaveSequence=0;
+       function musicSettings(){
+         const controls={start,length,offset,rate,volume,fade_in,fade_out};
+         if(!Object.values(controls).every(x=>x.value!==""&&x.checkValidity()))return null;
+         return {version:1,values:Object.fromEntries(Object.entries(controls).map(([k,x])=>[k,x.value])),edgeMode,
+                 projectDuration:duration.checkValidity()?duration.value:null};
+       }
+       function musicSave(full=false){
+         if(!isMusic||!musicState||musicLoading)return Promise.resolve();
+         const settings=musicSettings();
+         if(!settings)return Promise.resolve();
+         const sequence=++musicSaveSequence;
+         musicSaveInfo.textContent="Збереження музики…";
+         const audio=full?musicStorageAudio(musicState):null;
+         return musicStorage(musicScope,full?"full":"settings",audio,settings).then(()=>{
+           if(sequence===musicSaveSequence)musicSaveInfo.textContent="Музика та монтаж збережені в цьому браузері";
+         }).catch(err=>{
+           if(sequence===musicSaveSequence)musicSaveInfo.textContent="Не вдалося зберегти музику: "+err.message+" · не оновлюйте сторінку";
+           console.error("Music autosave",err);
+         });
+       }
+       async function restoreMusic(){
+         if(!isMusic)return;
+         const epoch=musicEpoch;
+         musicSaveInfo.textContent="Перевірка збереженої музики…";
+         try{
+           const record=await musicStorage(musicScope,"read");
+           if(epoch!==musicEpoch||!studio.isConnected)return;
+           if(!record.audio){musicSaveInfo.textContent="Музика ще не завантажена";return;}
+           if(!musicStorageValid(record.audio))throw Error("Збережений музичний монтаж пошкоджений");
+           const settings=record.settings;
+           if(settings?.version===1&&settings.projectDuration!==null){
+             const old=duration.value;duration.value=String(settings.projectDuration);
+             if(!duration.checkValidity())duration.value=old;
+           }
+           const dt=new DataTransfer();dt.items.add(record.audio.sourceFile);file.files=dt.files;
+           musicSerial=record.audio.clips.reduce((max,c)=>Math.max(max,Number(/^music-(\d+)$/.exec(c.id)?.[1])||0),0);
+           installMusic(record.audio,false);
+           const controls={start,length,offset,rate,volume,fade_in,fade_out};
+           if(settings?.version===1){
+             for(const [key,input] of Object.entries(controls)){
+               const value=settings.values?.[key];
+               if(value===undefined||!Number.isFinite(Number(value)))continue;
+               const old=input.value;input.value=String(value);if(!input.checkValidity())input.value=old;
+             }
+             edgeMode=settings.edgeMode==="loop"?"loop":"fade";
+             if(edgeModeControl)edgeModeControl.value=edgeMode;
+           }else{
+             start.value="0";length.value=String(Math.min(total,Number(duration.value)));
+           }
+           clamp();musicSaveInfo.textContent="Музику та монтаж відновлено";
+           redraw();
+         }catch(err){
+           if(epoch===musicEpoch){musicSaveInfo.textContent="Не вдалося відновити музику: "+err.message;console.error("Music restore",err);}
+         }
+       }
+       let edgeModeControl=null;
        function musicLoopEndLimit(){
          return Math.min(Number(start.value)+60,Number(start.value)+Math.max(0,Number(duration.value)-Number(offset.value))*Number(rate.value));
        }
        function commitMusicLoop(a,b,end){
          const loop=musicLoop(musicState,Math.round(a*44100),Math.round(b*44100),Math.round(end*44100),musicId);
          selectedClipId=loop.id;rangeSelection=null;glueFirst=null;
-         installMusic(loop.state);
+         installMusic(loop.state,false);
          length.value=String(Math.max(Number(length.value),Math.round(end*44100)/44100-Number(start.value)));
-         selectClip(loop.id);clipInfo.textContent="Loop · "+(end-a).toFixed(3)+" с";drawLane();
+         selectClip(loop.id);clipInfo.textContent="Loop · "+(end-a).toFixed(3)+" с";drawLane();void musicSave(true);
        }
        const canEditRegions=()=>isMusic?!!musicState&&!musicLoading:!voiceManual;
        function musicId(){return "music-"+(++musicSerial);}
-       function installMusic(next){
+       function installMusic(next,save=true){
          const rendered=musicRender(next),wav=musicWav(rendered),nextPeaks=musicPeaks(rendered);
          const nextUrl=URL.createObjectURL(new Blob([wav],{type:"audio/wav"}));
          stopTimelinePreview();preview.pause();const previousUrl=url;
@@ -1192,7 +1295,7 @@ async function renderTab(){syncCampaignActions();
          baseRanges=[{start:0,end:total,asset:"music",layerKey:"music",gain_db:next.baseGain}];
          spliceRanges=next.clips.map(c=>({start:c.position/44100,end:(c.position+c.length)/44100,asset:"music",layerKey:"music",clip:c,layerAt:0,layerCount:rendered[0].length}));
          info.textContent=" "+next.name+" · "+total.toFixed(1)+" с · "+(rendered.length===2?"стерео":"моно")+" · "+next.clips.length+" ділянок";
-         syncClipSelection();drawLane();
+         syncClipSelection();drawLane();if(save)void musicSave(true);
        }
        function musicUpdateClip(id,changes){
          if(!musicState||!musicState.clips.some(c=>c.id===id))throw Error("Кліп музики застарів");
@@ -1606,7 +1709,7 @@ async function renderTab(){syncCampaignActions();
            if(end-b>=1/44100)void action(()=>commitMusicLoop(trackDrag.s,b,end));
            return;
          }
-         if(!wordDrag)return;
+         if(!wordDrag){if(trackDrag&&isMusic)void musicSave();return;}
          const {hit,original,mode}=wordDrag;wordDrag=null;const n={...hit.clip};
          if(mode==="loop-right"){
            hit.clip=original;hit.end=(hit.layerAt+original.position+original.length)/44100;drawLane();
@@ -1650,7 +1753,7 @@ async function renderTab(){syncCampaignActions();
          if(isMusic){
            const epoch=++musicEpoch;musicLoading=true;musicState=null;rangeSelection=null;rangeDrag=null;selectedClipId=null;selectedBaseKey=null;glueFirst=null;spliceRanges=[];baseRanges=[];total=0;peaks=[];
            stopTimelinePreview();preview.pause();preview.removeAttribute("src");preview.load();if(url)URL.revokeObjectURL(url);url=null;
-           info.textContent=" Декодування музики…";syncClipSelection();drawLane();
+           info.textContent=" Декодування музики…";musicSaveInfo.textContent="Завантаження нового файлу…";syncClipSelection();drawLane();
            let ac;
            try{
              const Context=window.AudioContext||window.webkitAudioContext;
@@ -1663,8 +1766,8 @@ async function renderTab(){syncCampaignActions();
                for(let i=0;i<data.length;i++)pcm[i]=Math.max(-32768,Math.min(32767,Math.round(data[i]*32768)));return pcm;
              });
              start.value="0";length.value=String(Math.min(buffer.duration,Number(duration.value)));musicLoading=false;
-             installMusic({original,clips:[],baseGain:0,name:selected.name});clamp();
-           }catch(err){if(epoch===musicEpoch){musicState=null;file.value="";info.textContent=" Не вдалося декодувати музику: "+err.message;syncClipSelection();drawLane();}}
+             installMusic({original,clips:[],baseGain:0,name:selected.name,sourceFile:selected},false);clamp();await musicSave(true);
+           }catch(err){if(epoch===musicEpoch){musicState=null;file.value="";info.textContent=" Не вдалося декодувати музику: "+err.message;musicSaveInfo.textContent="Попередній збережений файл не змінено";syncClipSelection();drawLane();}}
            finally{if(ac)await ac.close();if(epoch===musicEpoch){musicLoading=false;syncClipSelection();drawLane();}}
            return;
          }
@@ -1709,14 +1812,28 @@ async function renderTab(){syncCampaignActions();
        if(isMusic){
          const edgeLabel=node("label","⌘ + край: "),edgeSelect=node("select","");
          for(const [key,name] of [["fade","Fade In / Out"],["loop","Loop (правий край)"]]){const opt=node("option",name);opt.value=key;edgeSelect.append(opt);}
-         edgeSelect.value=edgeMode;edgeSelect.onchange=()=>{edgeMode=edgeSelect.value;};
+         edgeModeControl=edgeSelect;edgeSelect.value=edgeMode;edgeSelect.onchange=()=>{edgeMode=edgeSelect.value;void musicSave();};
          edgeLabel.append(edgeSelect);buttons.append(edgeLabel);
+         const removeMusic=node("button","Прибрати музику");removeMusic.type="button";
+         removeMusic.onclick=()=>void action(async()=>{
+           ++musicEpoch;++musicSaveSequence;musicLoading=false;
+           await musicStorage(musicScope,"clear");
+           musicState=null;file.value="";clearGenerated();musicSaveInfo.textContent="Музику видалено зі збереженого монтажу";
+         });
+         buttons.append(removeMusic);
        }
        controls.append(volumeRow,fields,buttons);
        area.append(upload,file,info,node("div","Права кнопка — інструменти · Shift + перетягування — виділення для прослуховування · ⌘ + край — Fade In / Fade Out"),lane,clipInfo,controls);area.append(gainPanel);timeline.append(area);syncClipSelection();drawLane();
        const clearGenerated=()=>{preview.pause();preview.removeAttribute("src");preview.load();if(url)URL.revokeObjectURL(url);url=null;total=0;peaks=[];spliceRanges=[];baseRanges=[];selectedClipId=null;selectedBaseKey=null;rangeSelection=null;rangeDrag=null;syncClipSelection();info.textContent=" Аудіо не вибрано";drawLane();};
        if(label==="Голос")file.addEventListener("change",()=>{voiceManual=true;voiceMixActive=false;voiceMixSignature="";++voiceMixEpoch;selectedClipId=null;selectedBaseKey=null;baseRanges=[];syncClipSelection();});
-       audioControls.push({file,start,length,volume,fade_in,fade_out,preview,offset,rate,drawLane,clampRange:clamp,clearGenerated,exportAudio:isMusic?musicExport:null,setSpliceRanges:(r,b=[])=>{spliceRanges=r;baseRanges=b;syncClipSelection();drawLane();}});
+       if(isMusic){
+         area.append(musicSaveInfo);
+         for(const input of [start,length,offset,rate,fade_in,fade_out,volumeSlider,duration]){
+           input.addEventListener("change",()=>{void musicSave();});
+         }
+         volumeReset.addEventListener("click",()=>{void musicSave();});
+       }
+       audioControls.push({file,start,length,volume,fade_in,fade_out,preview,offset,rate,drawLane,clampRange:clamp,clearGenerated,restoreAudio:isMusic?restoreMusic:null,exportAudio:isMusic?musicExport:null,setSpliceRanges:(r,b=[])=>{spliceRanges=r;baseRanges=b;syncClipSelection();drawLane();}});
      }
      const live=node("canvas","");live.width=540;live.height=960;live.style.cssText="display:block;height:360px;max-width:100%;object-fit:contain;margin:auto;border-radius:6px";
      const transport=node("div","");transport.style.cssText="display:flex;align-items:center;gap:8px;margin:8px 0";
@@ -1972,6 +2089,7 @@ async function renderTab(){syncCampaignActions();
    }
    }catch(e){mediaStatus.textContent="Не вдалося завантажити медіа: "+e.message;}}
    void loadMediaAssets();
+   for(const c of audioControls)if(c.restoreAudio)void c.restoreAudio();
    if(t.revision>=0)void api(endpoint+"/voice?revision="+t.revision).then(async records=>{for(const m of records)voiceRecords.set(m.layer_key,m);if(!studio.isConnected)return;
      for(const m of records){if(!m.layer)continue;let l=layers.find(l=>voiceKey(l)===m.layer_key);if(l){Object.assign(l,m.layer,{text:m.text});}else if(layers.length<12){l={...m.layer,text:m.text};voiceKeys.set(l,m.layer_key);layers.push(l);}if(l&&!voiceSettingsTouched.has(l))voiceSettings.set(l,{...voiceDefaults,...m.settings});}
      headline.value=originalLayers[1]?.text||headline.value;subtitle.value=originalLayers[2]?.text||subtitle.value;
