@@ -1798,14 +1798,16 @@ def register(router, auth, connect):
             old=latest(directory,body.layer_key)
             if not old or old["asset_id"]!=body.asset_id or not old.get("montage"):
                 raise HTTPException(409,"voice_candidate_outdated")
-            manifest,removed=remove_montage_clip(old["montage"],body.clip_id)
-            rules=saved_rules(old,old["text"])
-            if removed.get("kind")!="region":
-                span=(removed["word_start"],removed["word_end"])
-                rules=[r for r in rules if (r["start"],r["end"])!=span]
-                base_meta=read_meta(directory,manifest["base_asset_id"])
-                rules.extend(r for r in saved_rules(base_meta,old["text"]) if (r["start"],r["end"])==span)
-            return commit_montage(cid,tid,body,directory,old,manifest,rules)
+            clip=next((c for c in old["montage"]["clips"] if c["id"]==body.clip_id),None)
+            if clip is None:
+                raise ValueError("voice_clip_not_found")
+            if clip.get("muted"):
+                return old
+            _,pcm=audio(directory/(old["asset_id"]+".wav"))
+            manifest,_=region_partition(old["montage"],old["asset_id"],len(pcm)//2,
+                                        clip["position"],clip["position"]+clip["length"],
+                                        min_samples=1,mute=True)
+            return commit_montage(cid,tid,body,directory,old,manifest,saved_rules(old,old["text"]))
         return locked(work)
 
     @router.post(BASE + "/splice-word", dependencies=[Depends(auth)])

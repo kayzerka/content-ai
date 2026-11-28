@@ -586,7 +586,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · українська фонетика v6.13.3"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · українська фонетика v6.13.4"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -1037,14 +1037,14 @@ async function renderTab(){syncCampaignActions();
      return Math.max(-32768,Math.min(32767,Math.round(sample*10**(db/20))));
    }
    function musicRender(state){
-     const n=state.original[0].length,clips=[...state.clips].sort((a,b)=>a.position-b.position);
+     const n=Math.max(state.original[0].length,state.extent||0),clips=[...state.clips].sort((a,b)=>a.position-b.position);
      let end=0;
      for(const c of clips){
        if(!Number.isInteger(c.position)||!Number.isInteger(c.length)||!Number.isInteger(c.source_start)||!Number.isInteger(c.source_end)||c.position<end||c.length<1||c.position+c.length>n||c.source_start<0||c.source_end>c.source_count||c.source_end-c.source_start!==c.length||!Number.isFinite(c.gain_db)||c.gain_db< -24||c.gain_db>12)throw Error("Ділянки музики перекриваються або виходять за межі джерела");
        end=c.position+c.length;
      }
      return state.original.map((source,ch)=>{
-       const out=new Int16Array(source.length),gain=10**(state.baseGain/20);
+       const out=new Int16Array(n),gain=10**(state.baseGain/20);
        for(let i=0;i<source.length;i++)out[i]=Math.max(-32768,Math.min(32767,Math.round(source[i]*gain)));
        for(const c of clips){
          let fi=c.fade_in_samples||0,fo=c.fade_out_samples||0;
@@ -1060,7 +1060,7 @@ async function renderTab(){syncCampaignActions();
      });
    }
    function musicPartition(state,start,end,split,muted,makeId){
-     const n=state.original[0].length;
+     const n=state.rendered[0].length;
      if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end>n||end-start<1985||split!==null&&(!Number.isInteger(split)||split-start<1985||end-split<1985))throw Error("Виділіть щонайменше 45 мс з кожного боку розрізу");
      const make=(a,b,mute=false)=>({id:makeId(),kind:"region",word:mute?"Вирізано":"Ділянка",position:a,length:b-a,source_start:0,source_end:b-a,source_count:b-a,source_min:0,source_max:b-a,gain_db:0,fade_in_samples:0,fade_out_samples:0,muted:mute,samples:state.rendered.map(x=>x.slice(a,b))});
      const clips=[];
@@ -1073,6 +1073,30 @@ async function renderTab(){syncCampaignActions();
      clips.push(...created);
      if(clips.length>100)throw Error("Максимум 100 ділянок на доріжці");
      return {clips,ids:created.map(c=>c.id)};
+   }
+   function musicLoop(state,a,b,end,makeId){
+     const n=state.rendered[0].length;
+     if(![a,b,end].every(Number.isInteger)||a<0||b>n||b-a<1985||end<=b||end-a>60*44100)throw Error("Некоректна довжина Loop");
+     if(state.clips.some(c=>c.position<b+(end-b)&&c.position+c.length>b&&c.position>=b))throw Error("Loop перекриває іншу ділянку; звільніть місце");
+     if(state.clips.some(c=>c.position<b&&c.position+c.length>b))throw Error("Loop перетинає межу іншого кліпу");
+     const previous=state.clips.find(c=>c.position===a&&c.position+c.length===b&&c.loop_period);
+     const period=previous?Math.min(previous.loop_period,b-a):b-a;
+     const samples=state.rendered.map(x=>{
+       const out=new Int16Array(end-a);out.set(x.subarray(a,b));
+       for(let i=b-a;i<out.length;i++)out[i]=x[a+i%period];
+       return out;
+     });
+     const makePiece=(x,y)=>({id:makeId(),kind:"region",word:"Ділянка",position:x,length:y-x,source_start:0,source_end:y-x,source_count:y-x,source_min:0,source_max:y-x,gain_db:0,fade_in_samples:0,fade_out_samples:0,samples:state.rendered.map(z=>z.slice(x,y))});
+     const clips=[];
+     for(const c of state.clips){
+       const x=c.position,y=x+c.length;
+       if(y<=a||x>=end)clips.push(c);
+       else {if(x<a)clips.push(makePiece(x,a));if(y>end)clips.push(makePiece(end,y));}
+     }
+     const id=makeId(),length=end-a;
+     clips.push({id,kind:"region",word:"Loop",position:a,length,source_start:0,source_end:length,source_count:length,source_min:0,source_max:length,gain_db:0,fade_in_samples:0,fade_out_samples:0,loop_period:period,samples});
+     if(clips.length>100)throw Error("Максимум 100 ділянок на доріжці");
+     return {state:{...state,extent:Math.max(n,end),clips},id};
    }
    function musicWav(channels,first=0,last=channels[0].length){
      const n=last-first,ch=channels.length,bytes=n*ch*2;
@@ -1145,7 +1169,17 @@ async function renderTab(){syncCampaignActions();
        let total=0,peaks=[],url,clipDrag=null,spliceRanges=[],wordDrag=null,laneTime=0,selectedClipId=null,baseRanges=[],selectedBaseKey=null;
        let editTool="pointer",rangeDrag=null,rangeSelection=null,glueFirst=null,contextMenu=null;
        const isMusic=label==="Музика";
-       let musicState=null,musicEpoch=0,musicSerial=0,musicLoading=false;
+       let musicState=null,musicEpoch=0,musicSerial=0,musicLoading=false,edgeMode="fade";
+       function musicLoopEndLimit(){
+         return Math.min(Number(start.value)+60,Number(start.value)+Math.max(0,Number(duration.value)-Number(offset.value))*Number(rate.value));
+       }
+       function commitMusicLoop(a,b,end){
+         const loop=musicLoop(musicState,Math.round(a*44100),Math.round(b*44100),Math.round(end*44100),musicId);
+         selectedClipId=loop.id;rangeSelection=null;glueFirst=null;
+         installMusic(loop.state);
+         length.value=String(Math.max(Number(length.value),Math.round(end*44100)/44100-Number(start.value)));
+         selectClip(loop.id);clipInfo.textContent="Loop · "+(end-a).toFixed(3)+" с";drawLane();
+       }
        const canEditRegions=()=>isMusic?!!musicState&&!musicLoading:!voiceManual;
        function musicId(){return "music-"+(++musicSerial);}
        function installMusic(next){
@@ -1319,40 +1353,36 @@ async function renderTab(){syncCampaignActions();
          },gainApply);
        };
        lane.tabIndex=0;lane.setAttribute("aria-label",label+" — монтажна доріжка");
+       function deletionTarget(){
+         if(rangeSelection&&rangeSelection.end>rangeSelection.start){
+           const base=rangeBase();
+           return base?{base,start:rangeSelection.start,end:rangeSelection.end}:null;
+         }
+         const hit=spliceRanges.find(r=>r.clip?.id===selectedClipId&&!r.clip.muted);
+         const base=baseRanges.find(r=>r.layerKey===hit?.layerKey);
+         return hit&&base?{base,start:hit.start,end:hit.end}:null;
+       }
        function syncClipSelection(){
          const hit=spliceRanges.find(r=>r.clip?.id===selectedClipId);
          if(!hit)selectedClipId=null;
-         deleteClipButton.disabled=busy||!hit;
-         deleteClipButton.dataset.mpWordTake=hit?"ready":"pending";
-         deleteClipButton.textContent=hit?"Видалити «"+hit.clip.word+"»":"Видалити кліп";
+         const target=canEditRegions()&&deletionTarget();
+         deleteClipButton.disabled=busy||!target;
+         deleteClipButton.dataset.mpWordTake=target?"ready":"pending";
+         deleteClipButton.textContent=rangeSelection?"Видалити виділення":hit&&!hit.clip.muted?"Видалити «"+hit.clip.word+"»":"Видалити кліп";
          syncGainPanel();
        }
        function selectClip(id){selectedClipId=id;syncClipSelection();drawLane();}
        function deleteSelectedClip(){
-         if(busy||!canEditRegions()||!selectedClipId||wordDrag||clipDrag)return;
-         const hit=spliceRanges.find(r=>r.clip?.id===selectedClipId);
-         if(!hit)return;
+         if(busy||!canEditRegions()||wordDrag||clipDrag||rangeDrag)return;
+         const target=deletionTarget();if(!target)return;
          void action(async()=>{
-           try{
-             if(isMusic){
-               selectedClipId=null;rangeSelection=null;
-               installMusic({...musicState,clips:musicState.clips.filter(c=>c.id!==hit.clip.id)});
-               clipInfo.textContent="Ділянку видалено; початковий звук відновлено";return;
-             }
-             const old=voiceRecords.get(hit.layerKey);
-             if(!old||old.asset_id!==hit.asset)throw Error("Кліп застарів");
-             const m=await api(endpoint+"/voice/timeline-delete","POST",{revision:t.revision,layer_key:hit.layerKey,asset_id:old.asset_id,clip_id:hit.clip.id});
-             if(!m.montage||m.montage.clips.some(c=>c.id===hit.clip.id))throw Error("Сервер не підтвердив видалення");
-             voiceRecords.set(hit.layerKey,m);voiceMixSignature="";
-             selectClip(null);disposeVoiceAudition();
-             try{await refreshVoiceMix();if(voiceManual||voiceMixSignature!==currentVoiceSignature())throw Error("WAV ще не оновлено");}
-             catch(e){clipInfo.textContent="Кліп видалено на сервері, але preview не оновлено: "+e.message+". Оновіть сторінку.";status(clipInfo.textContent);return;}
-             clipInfo.textContent="Кліп «"+hit.clip.word+"» видалено. Оригінальне аудіо відновлено.";status(clipInfo.textContent);
-           }catch(e){clipInfo.textContent="Не вдалося видалити кліп: "+e.message;throw e;}
+           await createRegion(target.base,target.start,target.end,"cut");
+           rangeSelection=null;selectedClipId=null;glueFirst=null;syncClipSelection();gainPanel.hidden=true;drawLane();
+           clipInfo.textContent="Ділянку видалено · на її місці тиша";status(clipInfo.textContent);
          });
        }
        deleteClipButton.onclick=deleteSelectedClip;
-       lane.onkeydown=e=>{if((e.key==="Delete"||e.key==="Backspace")&&selectedClipId&&!busy){e.preventDefault();e.stopPropagation();deleteSelectedClip();}};
+       lane.onkeydown=e=>{if((e.key==="Delete"||e.key==="Backspace")&&!busy&&deletionTarget()){e.preventDefault();e.stopPropagation();deleteSelectedClip();}};
        function clipFades(c){
          const def=Math.min(Math.round(44100*.004),Math.floor(c.length/4));
          let a=c.fade_in_samples??def,b=c.fade_out_samples??def;
@@ -1377,7 +1407,8 @@ async function renderTab(){syncCampaignActions();
              const left=Math.max(s,r.start),right=Math.min(s+len,r.end);
              if(right<=left)continue;
              const px=x+(left-s)/speed/d*w,pw=(right-left)/speed/d*w;
-             ctx.fillStyle=r.clip?.muted?"#94a3b8":r.clip?.kind==="region"?"#60a5fa":r.clip?"#f5b942":"#f5b94266";ctx.fillRect(px,header,pw,body);
+             ctx.fillStyle=r.clip?.muted?"#111827":r.clip?.kind==="region"?"#60a5fa":r.clip?"#f5b942":"#f5b94266";ctx.fillRect(px,header,pw,body);
+             if(r.clip?.muted){ctx.fillStyle="#94a3b8";ctx.font="11px sans-serif";if(pw>32)ctx.fillText("Тиша",px+4,h-7,pw-8);continue;}
              if(r.clip){
                const g=Math.min(10*w/Math.max(1,lane.getBoundingClientRect().width),pw/3);
                ctx.fillStyle="#ffe0a1";if(left===r.start)ctx.fillRect(px,header,g,body);if(right===r.end)ctx.fillRect(px+pw-g,header,g,body);
@@ -1395,6 +1426,7 @@ async function renderTab(){syncCampaignActions();
                  ctx.beginPath();ctx.moveTo(a,header);ctx.lineTo(b,header);ctx.lineTo(a,h);ctx.closePath();ctx.fill();
                  ctx.beginPath();ctx.moveTo(a,h);ctx.lineTo(b,header);ctx.stroke();
                }
+               if(r.clip.loop_period){ctx.strokeStyle="#fff";ctx.setLineDash([4,3]);for(let k=r.clip.loop_period;k<r.clip.length;k+=r.clip.loop_period){const xx=fullX+k/r.clip.length*fullWidth;ctx.beginPath();ctx.moveTo(xx,header);ctx.lineTo(xx,h);ctx.stroke();}ctx.setLineDash([]);}
                ctx.restore();
                ctx.fillStyle="#111827";ctx.font="12px sans-serif";if(pw>22)ctx.fillText(r.clip.word+(r.clip.gain_db?" · "+(r.clip.gain_db>0?"+":"")+r.clip.gain_db+" дБ":""),px+6,h-7,pw-10);
                ctx.strokeStyle=r.clip.id===selectedClipId?"#ffffff":"#fff0b8";ctx.lineWidth=r.clip.id===selectedClipId?3:1;ctx.strokeRect(px+1.5,header+1.5,Math.max(0,pw-3),body-3);ctx.lineWidth=1;
@@ -1427,7 +1459,8 @@ async function renderTab(){syncCampaignActions();
            if(x>=Math.max(0,left,(o/d)*rect.width)&&x<=Math.min(rect.width,right,(o+Number(length.value)/speed)/d*rect.width))hits.push({hit:r,mode:"move",distance:100});
          }
          const point=sourceAt(e),overlay=spliceRanges.find(r=>r.clip?.kind==="region"&&point>=r.start&&point<r.end);
-         const visible=overlay?hits.filter(x=>x.hit.clip?.kind==="region"):hits;
+         if(overlay?.clip.muted)return null;
+         const visible=(overlay?hits.filter(x=>x.hit.clip?.kind==="region"):hits).filter(x=>!x.hit.clip.muted);
          return visible.sort((a,b)=>Number(b.hit.clip?.kind==="region")-Number(a.hit.clip?.kind==="region")||a.distance-b.distance)[0]||null;
        }
        function startFieldValue(){return start.value;}
@@ -1436,13 +1469,14 @@ async function renderTab(){syncCampaignActions();
          if(!total||!rect.width||!speed)return null;
          const x=e.clientX-rect.left,left=o/d*rect.width,right=(o+len/speed)/d*rect.width,header=(e.clientY-rect.top)/Math.max(1,rect.height)<.24;
          const grip=Math.min(12,Math.max(4,(right-left)/3));
-         if(header&&Math.abs(x-left)<=grip)return "left";
-         if(header&&Math.abs(x-right)<=grip)return "right";
+         if((header||isMusic&&e.metaKey)&&Math.abs(x-left)<=grip)return "left";
+         if((header||isMusic&&e.metaKey)&&Math.abs(x-right)<=grip)return "right";
          if(x<left||x>right)return null;
          return header?"slip":"move";
        }
        function restoreTrack(c){
          start.value=String(c.s);length.value=String(c.len);offset.value=String(c.o);
+         if(c.fi!==undefined)fade_in.value=String(c.fi);if(c.fo!==undefined)fade_out.value=String(c.fo);
          drawLane();
        }
        lane.onpointerdown=e=>{
@@ -1475,20 +1509,22 @@ async function renderTab(){syncCampaignActions();
          stopTimelinePreview();rangeSelection=null;
          if(target){
            const {hit}=target;
-           const mode=e.metaKey&&target.mode==="left"?"fade-in":e.metaKey&&target.mode==="right"?"fade-out":target.mode;
+           const mode=e.metaKey&&target.mode==="left"?"fade-in":e.metaKey&&target.mode==="right"?(isMusic&&edgeMode==="loop"?"loop-right":"fade-out"):target.mode;
            if(e.metaKey&&mode==="move"){selectClip(hit.clip.id);lane.focus({preventScroll:true});return;}
+           if(mode==="loop-right"&&hit.clip.muted)return;
            selectClip(hit.clip.id);lane.focus({preventScroll:true});
            wordDrag={hit,p,original:{...hit.clip},mode};
            lane.style.cursor=mode==="move"?"grabbing":"ew-resize";
-           clipInfo.textContent="Кліп «"+hit.clip.word+"» · "+(mode==="fade-in"?"Fade In":mode==="fade-out"?"Fade Out":mode==="move"?"переміщення":mode==="left"?"обрізка зліва":"обрізка справа");
+           clipInfo.textContent="Кліп «"+hit.clip.word+"» · "+(mode==="loop-right"?"Loop":mode==="fade-in"?"Fade In":mode==="fade-out"?"Fade Out":mode==="move"?"переміщення":mode==="left"?"обрізка зліва":"обрізка справа");
          }else{
            const source=Number(start.value)+(p-Number(offset.value))*Number(rate.value);
            const base=baseRanges.find(r=>source>=r.start&&source<r.end);
            if(base)selectedBaseKey=base.layerKey;
            selectClip(null);
-           const mode=trackHandle(e);
-           if(!mode)return;
-           clipDrag={p,mode,s:Number(start.value),len:Number(length.value),o:Number(offset.value),speed:Number(rate.value)};
+           const handle=trackHandle(e);
+           if(!handle)return;
+           const mode=isMusic&&e.metaKey&&handle==="right"?(edgeMode==="loop"?"loop-right":"fade-out"):isMusic&&e.metaKey&&handle==="left"?"fade-in":handle;
+           clipDrag={p,mode,s:Number(start.value),len:Number(length.value),o:Number(offset.value),speed:Number(rate.value),fi:Number(fade_in.value),fo:Number(fade_out.value)};
            lane.style.cursor=mode==="left"||mode==="right"?"ew-resize":"grabbing";
          }
          e.preventDefault();lane.setPointerCapture(e.pointerId);
@@ -1502,6 +1538,11 @@ async function renderTab(){syncCampaignActions();
          if(wordDrag){
            const {hit,p,original:c,mode}=wordDrag,delta=Math.round((lanePoint(e)-p)*Number(rate.value)*44100),min=Math.min(2205,c.length,c.source_end-c.source_start);
            const n={...c},ratio=(c.source_end-c.source_start)/c.length;
+           if(mode==="loop-right"){
+             const limit=Math.max(c.length,Math.floor(musicLoopEndLimit()*44100)-c.position);
+             n.length=Math.min(limit,c.length+Math.max(0,delta));hit.clip=n;hit.end=(hit.layerAt+n.position+n.length)/44100;
+             clipInfo.textContent="Loop · "+(n.length/44100).toFixed(3)+" с";drawLane();return;
+           }
            if(mode==="fade-in"||mode==="fade-out"){
              const [a,b]=clipFades(c);
              n.fade_in_samples=mode==="fade-in"?Math.max(0,Math.min(c.length-b,a+delta)):a;
@@ -1525,10 +1566,19 @@ async function renderTab(){syncCampaignActions();
            if((editTool==="range"||e.shiftKey||canEditRegions()&&editTool!=="pointer")&&!e.metaKey){lane.style.cursor=editTool==="glue"&&!e.shiftKey?"cell":"crosshair";lane.title=e.shiftKey?"Виділення":toolNames[editTool];return;}
            const target=wordHandle(e),mode=target?.mode||trackHandle(e);
            lane.style.cursor=mode==="left"||mode==="right"?"ew-resize":mode?"grab":"default";
-           lane.title=target?(mode==="move"?"Перетягнути слово":mode==="left"?(e.metaKey?"⌘ Fade In":"Обрізати слово зліва · ⌘ для Fade In"):(e.metaKey?"⌘ Fade Out":"Обрізати слово справа · ⌘ для Fade Out")):mode==="left"?"Обрізати початок доріжки":mode==="right"?"Обрізати кінець доріжки":mode==="slip"?"Зсунути фрагмент у джерелі":mode==="move"?"Перемістити доріжку":"";
+           lane.title=target?(mode==="move"?"Перетягнути слово":mode==="left"?(e.metaKey?"⌘ Fade In":"Обрізати слово зліва · ⌘ для Fade In"):(e.metaKey?(isMusic&&edgeMode==="loop"?"⌘ Loop":"⌘ Fade Out"):"Обрізати кліп справа · ⌘ для Fade / Loop")):mode==="left"?(isMusic&&e.metaKey?"⌘ Fade In":"Обрізати початок доріжки"):mode==="right"?(isMusic&&e.metaKey?(edgeMode==="loop"?"⌘ Loop":"⌘ Fade Out"):"Обрізати кінець доріжки"):mode==="slip"?"Зсунути фрагмент у джерелі":mode==="move"?"Перемістити доріжку":"";
            return;
          }
-         const {p,mode,s,len,o,speed}=clipDrag,d=Number(duration.value)||8,delta=lanePoint(e)-p,ds=delta*speed,min=Math.min(.1,total);
+         const {p,mode,s,len,o,speed,fi,fo}=clipDrag,d=Number(duration.value)||8,delta=lanePoint(e)-p,ds=delta*speed,min=Math.min(.1,total);
+         if(mode==="fade-in"||mode==="fade-out"){
+           const field=mode==="fade-in"?fade_in:fade_out,base=mode==="fade-in"?fi:fo;
+           field.value=String(Math.round(Math.max(0,Math.min(10,len/speed,base+(mode==="fade-in"?delta:-delta)))*10)/10);
+           drawLane();return;
+         }
+         if(mode==="loop-right"){
+           length.value=String(Math.max(len,Math.min(60,(d-o)*speed,len+Math.max(0,ds))));
+           clipInfo.textContent="Loop · "+Number(length.value).toFixed(3)+" с";drawLane();return;
+         }
          let nextS=s,nextLen=len,nextO=o;
          if(mode==="move")nextO=Math.max(0,Math.min(Math.max(0,d-.1),o+delta));
          if(mode==="slip")nextS=Math.max(0,Math.min(Math.max(0,total-len),s+ds));
@@ -1549,8 +1599,20 @@ async function renderTab(){syncCampaignActions();
            clipInfo.textContent=rangeSelection?"Виділено "+(rangeSelection.end-rangeSelection.start).toFixed(3)+" с":"Виділення знято";
            drawLane();return;
          }
-         clipDrag=null;lane.style.cursor="grab";if(!wordDrag)return;
+         const trackDrag=clipDrag;clipDrag=null;lane.style.cursor="grab";
+         if(trackDrag?.mode==="loop-right"){
+           const end=trackDrag.s+Number(length.value),b=trackDrag.s+trackDrag.len;
+           restoreTrack(trackDrag);
+           if(end-b>=1/44100)void action(()=>commitMusicLoop(trackDrag.s,b,end));
+           return;
+         }
+         if(!wordDrag)return;
          const {hit,original,mode}=wordDrag;wordDrag=null;const n={...hit.clip};
+         if(mode==="loop-right"){
+           hit.clip=original;hit.end=(hit.layerAt+original.position+original.length)/44100;drawLane();
+           if(n.length>original.length)void action(()=>commitMusicLoop(original.position/44100,(original.position+original.length)/44100,(n.position+n.length)/44100));
+           return;
+         }
          const fadeMode=mode==="fade-in"||mode==="fade-out";
          if(fadeMode){
            const a=clipFades(original),b=clipFades(n);
@@ -1644,6 +1706,12 @@ async function renderTab(){syncCampaignActions();
        }
        const buttons=node("div","");buttons.style.cssText="display:flex;align-items:center;gap:6px;flex-wrap:wrap";
        buttons.append(listen,listenAll,gainButton,deleteClipButton,regionTools);
+       if(isMusic){
+         const edgeLabel=node("label","⌘ + край: "),edgeSelect=node("select","");
+         for(const [key,name] of [["fade","Fade In / Out"],["loop","Loop (правий край)"]]){const opt=node("option",name);opt.value=key;edgeSelect.append(opt);}
+         edgeSelect.value=edgeMode;edgeSelect.onchange=()=>{edgeMode=edgeSelect.value;};
+         edgeLabel.append(edgeSelect);buttons.append(edgeLabel);
+       }
        controls.append(volumeRow,fields,buttons);
        area.append(upload,file,info,node("div","Права кнопка — інструменти · Shift + перетягування — виділення для прослуховування · ⌘ + край — Fade In / Fade Out"),lane,clipInfo,controls);area.append(gainPanel);timeline.append(area);syncClipSelection();drawLane();
        const clearGenerated=()=>{preview.pause();preview.removeAttribute("src");preview.load();if(url)URL.revokeObjectURL(url);url=null;total=0;peaks=[];spliceRanges=[];baseRanges=[];selectedClipId=null;selectedBaseKey=null;rangeSelection=null;rangeDrag=null;syncClipSelection();info.textContent=" Аудіо не вибрано";drawLane();};

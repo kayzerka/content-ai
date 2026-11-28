@@ -402,5 +402,23 @@ class VoiceTests(unittest.TestCase):
             self.assertEqual(out[6000:24000],bytes(18000))
             self.assertEqual(out[:6000],rendered[:6000])
             self.assertEqual(out[24000:],rendered[24000:])
+    def test_cut_existing_word_never_restores_base(self):
+        from marketing_voice_zonos3_v1 import compose_voice_montage, region_partition
+        sr=44100
+        base=array("h",[1000]*sr).tobytes()
+        take=array("h",[2000]*4410).tobytes()
+        word={"id":"word","source_id":"take","cut_start":4410,"cut_end":8820,
+              "position":4410,"length":4410,"source_start":0,"source_end":4410}
+        manifest={"base_asset_id":"base","clips":[word]}
+        with tempfile.TemporaryDirectory() as d:
+            temp=Path(d)
+            sources={"take":take}
+            before=compose_voice_montage(base,[word],sources.__getitem__,sr,temp)
+            sources["snapshot"]=before
+            cut,_=region_partition(manifest,"snapshot",sr,4410,8820,mute=True)
+            result=compose_voice_montage(base,cut["clips"],sources.__getitem__,sr,temp)
+            self.assertEqual(result[8820:17640],bytes(8820))
+            self.assertEqual(result[:8820],before[:8820])
+            self.assertEqual(result[17640:],before[17640:])
 if __name__=="__main__":
     unittest.main()
