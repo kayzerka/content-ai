@@ -586,7 +586,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · українська фонетика v6.12.10"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 · українська фонетика v6.12.11"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -1006,12 +1006,14 @@ async function renderTab(){syncCampaignActions();
    const audioControls=[];
    const timelineParamKeys=["start","length","offset","rate","volume","fade_in","fade_out"];
    function trackDbToGain(db){return Number.isFinite(db)?10**(db/20):NaN;}
-   function trackVolumeMagnitude(db,direction){
-     const down=db<0||(db===0&&direction==="down");
-     return {direction:down?"down":"up",max:down?60:6,value:Math.abs(db)};
+   // Piecewise scale: physical midpoint = unity (0 dB), with the
+   // full existing attenuation and amplification ranges on either side.
+   function trackVolumePosition(db){
+     return db<0?Math.max(-120,db*2):Math.min(120,db*20);
    }
-   function trackVolumeDb(magnitude,direction){
-     return direction==="down"?-Math.min(60,Math.max(0,magnitude)):Math.min(6,Math.max(0,magnitude));
+   function trackVolumeDb(position){
+     const p=Math.max(-120,Math.min(120,position));
+     return p<0?p/2:p/20;
    }
    function trackParams(c){
      const params=Object.fromEntries(timelineParamKeys.map(k=>[k,c[k].value===""?NaN:Number(c[k].value)]));
@@ -1047,27 +1049,29 @@ async function renderTab(){syncCampaignActions();
        const start=number(0,0,36000,"any"),length=number(8,0.1,60,"any"),volume=number(vol,0,2,0.05),fade_in=number(0.5,0,10,0.1),fade_out=number(1,0,10,0.1);
        const offset=number(0,0,60,"any"),rate=number(1,.5,2,.05);
        const initialDb=Math.round(20*Math.log10(vol)*2)/2;
-       // Keep one signed dB value for the waveform, preview, export and
-       // existing montage refresh. The visible slider starts at zero.
-       volume.type="range";volume.min="-60";volume.max="6";volume.step=".5";volume.value=String(initialDb);
-       const volumeDirection=node("select","");
-       for(const [v,title] of [["up","Підсилення (+)"],["down","Зменшення (−)"]]){
-         const option=node("option",title);option.value=v;volumeDirection.append(option);
+       // The canonical value remains signed dB for preview and export.
+       volume.type="range";volume.min="-60";volume.max="6";volume.step=".05";volume.value=String(initialDb);
+       const volumeSlider=node("input","");
+       volumeSlider.type="range";volumeSlider.min="-120";volumeSlider.max="120";volumeSlider.step="1";
+       volumeSlider.style.cssText="width:100%!important;min-width:100px;margin:0;accent-color:#5eead4";
+       volumeSlider.setAttribute("aria-label",label+" — гучність усієї доріжки; нуль посередині");
+       const volumeScale=node("div","");
+       volumeScale.style.cssText="display:flex;flex-direction:column;gap:3px;flex:1;min-width:150px;max-width:360px";
+       const volumeTicks=node("div","");
+       volumeTicks.style.cssText="display:grid;grid-template-columns:repeat(3,1fr);font-size:11px;opacity:.85";
+       for(const [title,align] of [["−60 дБ","left"],["0 дБ","center"],["+6 дБ","right"]]){
+         const tick=node("span",title);tick.style.textAlign=align;volumeTicks.append(tick);
        }
-       volumeDirection.value=initialDb<0?"down":"up";
-       volumeDirection.setAttribute("aria-label",label+" — напрям регулювання гучності");
-       const volumeMagnitude=node("input","");
-       volumeMagnitude.type="range";volumeMagnitude.min="0";volumeMagnitude.step=".5";
-       volumeMagnitude.style.cssText="flex:1;min-width:100px;max-width:360px;accent-color:#5eead4";
-       volumeMagnitude.setAttribute("aria-label",label+" — зміна гучності в децибелах від нуля");
+       volumeScale.append(volumeSlider,volumeTicks);
        const volumeReadout=node("strong",""),volumeReset=node("button","0 дБ");
        volumeReset.type="button";volumeReset.title="Відновити початкову гучність";
        volumeReadout.style.cssText="min-width:76px;text-align:right;font-variant-numeric:tabular-nums";
        function syncVolumeReadout(){
-         const db=Number(volume.value),state=trackVolumeMagnitude(db,volumeDirection.value);
-         volumeDirection.value=state.direction;volumeMagnitude.max=String(state.max);volumeMagnitude.value=String(state.value);
-         volumeReadout.textContent=(db>0?"+":"")+db.toFixed(1)+" дБ";
-         volumeMagnitude.setAttribute("aria-valuetext",volumeReadout.textContent);
+         const db=Number(volume.value);
+         volumeSlider.value=String(trackVolumePosition(db));
+         const formatted=db.toFixed(2).replace(/(\.\d)0$/,"$1");
+         volumeReadout.textContent=(db>0?"+":"")+formatted+" дБ";
+         volumeSlider.setAttribute("aria-valuetext",volumeReadout.textContent);
        }
        function updateTrackVolume(){
          syncVolumeReadout();
@@ -1324,8 +1328,7 @@ async function renderTab(){syncCampaignActions();
        lane.onpointerleave=()=>{if(!wordDrag&&!clipDrag){lane.style.cursor="grab";lane.title="";}};
        lane.onpointercancel=()=>{lane.style.cursor="grab";if(clipDrag)restoreTrack(clipDrag);clipDrag=null;if(wordDrag){const {hit,original}=wordDrag;hit.clip=original;hit.start=(hit.layerAt+original.position)/44100;hit.end=(hit.layerAt+original.position+original.length)/44100;wordDrag=null;drawLane();}};
        for(const field of [offset,rate,fade_in,fade_out])field.oninput=()=>drawLane();
-       volumeMagnitude.oninput=()=>{volume.value=String(trackVolumeDb(Number(volumeMagnitude.value),volumeDirection.value));updateTrackVolume();};
-       volumeDirection.onchange=()=>{volume.value="0";updateTrackVolume();};
+       volumeSlider.oninput=()=>{volume.value=String(trackVolumeDb(Number(volumeSlider.value)));updateTrackVolume();};
        volumeReset.onclick=()=>{volume.value="0";updateTrackVolume();};
        duration.addEventListener("input",()=>drawLane());
        const clamp=()=>{if(total){const min=Math.min(.1,total),s=Math.max(0,Math.min(Math.max(0,total-min),Number(start.value)||0));start.value=String(s);length.value=String(Math.max(min,Math.min(60,total-s,Number(length.value)||min)));}drawLane();};
@@ -1335,7 +1338,7 @@ async function renderTab(){syncCampaignActions();
        const listen=node("button","▶ Фрагмент");listen.type="button";listen.onclick=()=>{if(file.files[0])void playTimelinePreview(preview,Number(offset.value),clipInfo);};
        const controls=node("div","");controls.style.cssText="display:flex;flex-direction:column;gap:9px;font-size:12px";
        const volumeRow=node("div","");volumeRow.style.cssText="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 0";
-       volumeRow.append(node("strong","Гучність усієї доріжки"),volumeDirection,volumeMagnitude,volumeReadout,volumeReset);
+       volumeRow.append(node("strong","Гучність усієї доріжки"),volumeScale,volumeReadout,volumeReset);
        const fields=node("div","");fields.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(106px,1fr));gap:8px";
        for(const [name,input] of [["Старт у файлі, с",start],["Довжина, с",length],["Позиція на відео, с",offset],["Швидкість ×",rate],["Fade In, с",fade_in],["Fade Out, с",fade_out]]){
          const field=node("label","");field.style.cssText="display:flex;flex-direction:column;gap:4px;min-width:0";
