@@ -85,6 +85,29 @@ def render_reel(source, destination, duration=8):
         tmp.unlink(missing_ok=True)
 
 
+def audio_track_filter(index, track):
+    """Apply the same whole-track parameters as the timeline preview."""
+    rate = track.get("rate", 1)
+    offset = track.get("offset", 0)
+    length = track["length"] / rate
+    fade_in = min(length, track["fade_in"])
+    fade_out = min(length, track["fade_out"])
+    filters = [
+        f"atrim=duration={track['length']}",
+        "asetpts=PTS-STARTPTS",
+        f"atempo={rate}",
+        "aresample=48000",
+        "aformat=channel_layouts=stereo",
+        f"volume={track['volume']}",
+    ]
+    if fade_in > 0:
+        filters.append(f"afade=t=in:st=0:d={fade_in}")
+    if fade_out > 0:
+        filters.append(f"afade=t=out:st={length-fade_out}:d={fade_out}")
+    filters.extend([f"adelay={round(offset*1000)}:all=1", "apad"])
+    return f"[{index}:a]" + ",".join(filters) + f"[a{index}]"
+
+
 def render_animated(destination, duration, frame, tracks):
     """Render original frames and mix explicitly supplied local audio fragments."""
     from tempfile import TemporaryDirectory
@@ -101,12 +124,9 @@ def render_animated(destination, duration, frame, tracks):
         filters = []
         for i, track in enumerate(tracks, 1):
             args += ["-ss", str(track["start"]), "-i", str(track["path"])]
-            rate = track.get("rate", 1)
-            offset = track.get("offset", 0)
-            length = track["length"] / rate
-            filters.append(f"[{i}:a]atrim=duration={track['length']},asetpts=PTS-STARTPTS,atempo={rate},aresample=48000,aformat=channel_layouts=stereo,volume={track['volume']},afade=t=in:st=0:d={min(length,track['fade_in'])},afade=t=out:st={max(0,length-track['fade_out'])}:d={min(length,track['fade_out'])},adelay={round(offset*1000)}:all=1,apad[a{i}]")
+            filters.append(audio_track_filter(i, track))
         if filters:
-            filters.append("".join(f"[a{i}]" for i in range(1,len(tracks)+1))+f"amix=inputs={len(tracks)}:duration=longest:normalize=0,alimiter=limit=0.95[a]")
+            filters.append("".join(f"[a{i}]" for i in range(1,len(tracks)+1))+f"amix=inputs={len(tracks)}:duration=longest:normalize=0,alimiter=limit=0.95:level=0:latency=1[a]")
             args += ["-filter_complex", ";".join(filters), "-map", "0:v", "-map", "[a]"]
         else:
             args += ["-f","lavfi","-i","anullsrc=r=48000:cl=stereo","-map","0:v","-map","1:a"]
