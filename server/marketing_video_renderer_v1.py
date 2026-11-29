@@ -108,7 +108,7 @@ def audio_track_filter(index, track):
     return f"[{index}:a]" + ",".join(filters) + f"[a{index}]"
 
 
-def render_animated(destination, duration, frame, tracks):
+def render_animated(destination, duration, frame, tracks, background_video=None):
     """Render original frames and mix explicitly supplied local audio fragments."""
     from tempfile import TemporaryDirectory
     destination = Path(destination)
@@ -118,8 +118,25 @@ def render_animated(destination, duration, frame, tracks):
         root = Path(directory)
         fps = 12
         import math
-        for n in range(math.ceil(duration * fps)):
-            (root / ("%05d.jpg" % n)).write_bytes(frame(n / fps))
+        count = math.ceil(duration * fps)
+        backgrounds = None
+        if background_video is not None:
+            # Match the canvas cover crop and repeat short clips. Source audio
+            # is intentionally excluded; only explicit montage tracks are mixed.
+            backgrounds = root / "background"
+            backgrounds.mkdir()
+            subprocess.run([
+                binary("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin",
+                "-stream_loop", "-1", "-i", str(background_video), "-an",
+                "-vf", f"fps={fps},scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1",
+                "-frames:v", str(count), "-start_number", "0", "-q:v", "2",
+                str(backgrounds / "%05d.jpg")
+            ], check=True, timeout=180, capture_output=True)
+            if not all((backgrounds / ("%05d.jpg" % n)).is_file() for n in range(count)):
+                raise ValueError("background_video_frames_missing")
+        for n in range(count):
+            data = frame(n / fps, backgrounds / ("%05d.jpg" % n)) if backgrounds is not None else frame(n / fps)
+            (root / ("%05d.jpg" % n)).write_bytes(data)
         args = [binary("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin",
                 "-framerate", str(fps), "-i", str(root / "%05d.jpg")]
         filters = []
