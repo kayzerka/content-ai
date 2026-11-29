@@ -1773,6 +1773,53 @@ def overwrite_word_interval(manifest, snapshot_id, total, start, end, word_start
         raise ValueError("too_many_voice_clips")
     return remaining
 
+def overwrite_clip_edit(manifest, snapshot_id, total, original, edited):
+    """Fixed-axis move/trim. Destination wins; vacated audio is silence.
+    Snapshot only affected old overlays, keeping PCM outside both intervals.
+    """
+    a,b=edited["position"],edited["position"]+edited["length"]
+    x,y=original["position"],original["position"]+original["length"]
+    if not (0<=a<b<=total and 0<=x<y<=total):
+        raise ValueError("invalid_clip_bounds")
+    spans=[(a,b),(x,y),(original["cut_start"],original["cut_end"])]
+    remaining=[dict(c) for c in manifest["clips"] if c["id"]!=original["id"]]
+    while True:
+        keep=[]
+        for c in remaining:
+            p,q=c["position"],c["position"]+c["length"]
+            u,v=c["cut_start"],c["cut_end"]
+            if any(p<r and q>l or u<r and v>l for l,r in spans):
+                spans.extend(((p,q),(u,v)))
+            else:
+                keep.append(c)
+        if len(keep)==len(remaining):
+            break
+        remaining=keep
+    merged=[]
+    for p,q in sorted(spans):
+        if not 0<=p<q<=total:
+            raise ValueError("invalid_clip_bounds")
+        if merged and p<=merged[-1][1]:
+            merged[-1]=(merged[-1][0],max(q,merged[-1][1]))
+        else:
+            merged.append((p,q))
+    for p,q in merged:
+        edges=sorted({p,q,*[v for v in (a,b,x,y) if p<v<q]})
+        for l,r in zip(edges,edges[1:]):
+            if a<=l and r<=b:
+                continue
+            muted=x<=l and r<=y
+            remaining.append({"id":uuid4().hex,"kind":"region","source_id":snapshot_id,
+                "word":"Вирізано" if muted else "Ділянка","word_start":-1,"word_end":-1,
+                "position":l,"length":r-l,"cut_start":l,"cut_end":r,
+                "source_start":l,"source_end":r,"source_count":total,"source_min":l,"source_max":r,
+                "cut_follows_clip":True,"gain_db":0,"fade_in_samples":0,"fade_out_samples":0,
+                "muted":muted})
+    remaining.append({**edited,"cut_start":a,"cut_end":b,"cut_follows_clip":True})
+    if len(remaining)>100:
+        raise ValueError("too_many_voice_clips")
+    return remaining
+
 def compose_voice_montage(base, clips, source_reader, sr, temp, base_gain_db=0):
     """Fixed timeline; cut original ranges and place independently editable clips."""
     total=len(base)//2
@@ -2416,6 +2463,7 @@ def register(router, auth, connect):
             if (body.source_end>clip.get("source_max",clip["source_count"]) or
                 body.source_start<clip.get("source_min",0)):
                 raise ValueError("clip_source_out_of_range")
+            original=dict(clip)
             clip.update(position=body.position,length=body.length,source_start=body.source_start,source_end=body.source_end)
             if body.fade_in_samples is not None:
                 clip["fade_in_samples"]=body.fade_in_samples
@@ -2423,17 +2471,20 @@ def register(router, auth, connect):
                 clip["fade_out_samples"]=body.fade_out_samples
             if "fade_in_samples" in clip or "fade_out_samples" in clip:
                 clip["fade_in_samples"],clip["fade_out_samples"]=clip_fade_lengths(clip)
-            if clip.get("cut_follows_clip"):
-                if body.length!=body.source_end-body.source_start:
-                    raise ValueError("clip_trim_must_preserve_speed")
-                _,base_pcm=audio(directory/(manifest["base_asset_id"]+".wav"))
-                if clip.get("kind")=="region":
-                    if not 0<=body.position<body.position+body.length<=len(base_pcm)//2:
-                        raise ValueError("invalid_region_bounds")
-                    clip["cut_start"],clip["cut_end"]=body.position,body.position+body.length
-                else:
-                    clip["cut_start"],clip["cut_end"]=exact_clip_interval(body.position,body.length,len(base_pcm)//2)
-            return commit_montage(cid,tid,body,directory,old,{**manifest,"clips":clips},saved_rules(old,old["text"]))
+            geometry_changed=any(clip[k]!=original[k] for k in ("position","length","source_start","source_end"))
+            if not geometry_changed:
+                if clip==original:
+                    return old
+                return commit_montage(cid,tid,body,directory,old,{**manifest,"clips":clips},saved_rules(old,old["text"]))
+            if clip.get("cut_follows_clip") and body.length!=body.source_end-body.source_start:
+                raise ValueError("clip_trim_must_preserve_speed")
+            _,base_pcm=audio(directory/(manifest["base_asset_id"]+".wav"))
+            total=len(base_pcm)//2
+            clips=overwrite_clip_edit(manifest,old["asset_id"],total,original,clip)
+            result=commit_montage(cid,tid,body,directory,old,{**manifest,"clips":clips},saved_rules(old,old["text"]))
+            return {**result,"edited_clip_intervals":[
+                [original["position"],original["position"]+original["length"]],
+                [clip["position"],clip["position"]+clip["length"]]]}
         return locked(work)
 
     @router.post(BASE + "/timeline-gain", dependencies=[Depends(auth)])

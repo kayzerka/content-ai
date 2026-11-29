@@ -669,3 +669,35 @@ class WordOverwriteTests(unittest.TestCase):
         from marketing_voice_zonos3_v1 import overwrite_word_interval
         with self.assertRaisesRegex(ValueError,"word_clip_outside_timeline"):
             overwrite_word_interval({"clips":[]},"snapshot",44100,43000,46000,0,4)
+
+
+class ClipOverwriteMoveTests(unittest.TestCase):
+    def test_move_region_into_adjacent_region_and_leave_silence(self):
+        from marketing_voice_zonos3_v1 import overwrite_clip_edit,compose_voice_montage
+        sr=44100
+        total=sr
+        raw=array("h",[1000]*total).tobytes()
+        def region(id,p,n,gain):
+            return {"id":id,"kind":"region","word":"Ділянка","word_start":-1,"word_end":-1,
+                    "source_id":"base","position":p,"length":n,"cut_start":p,"cut_end":p+n,
+                    "source_start":p,"source_end":p+n,"source_count":total,
+                    "cut_follows_clip":True,"gain_db":gain,"fade_in_samples":0,"fade_out_samples":0}
+        one=region("one",4000,8000,3)
+        two=region("two",12000,10000,-3)
+        untouched=region("untouched",30000,5000,2)
+        clips=[one,two,untouched]
+        with tempfile.TemporaryDirectory() as d:
+            assets={"base":raw}
+            old=compose_voice_montage(raw,clips,assets.__getitem__,sr,Path(d))
+            assets["snapshot"]=old
+            new=overwrite_clip_edit({"clips":clips},"snapshot",total,one,{**one,"position":15000})
+            self.assertIn(untouched,new)
+            moved=next(c for c in new if c["id"]=="one")
+            self.assertEqual((moved["position"],moved["cut_start"],moved["gain_db"]),(15000,15000,3))
+            pcm=compose_voice_montage(raw,new,assets.__getitem__,sr,Path(d))
+            self.assertEqual(pcm[8000:24000],bytes(16000))
+            self.assertEqual(pcm[30000:46000],old[8000:24000])
+            self.assertEqual(pcm[:8000],old[:8000])
+            self.assertEqual(pcm[24000:30000],old[24000:30000])
+            self.assertEqual(pcm[46000:],old[46000:])
+            self.assertEqual(len(pcm),len(old))

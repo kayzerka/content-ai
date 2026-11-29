@@ -629,7 +629,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.28 · зміна ефекту без повторної синхронізації"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.29 · переміщення кліпів Overwrite"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -798,6 +798,10 @@ async function renderTab(){syncCampaignActions();
      if(Array.isArray(overwrite)&&overwrite.length===2){
        const [a,b]=overwrite;
        if(Number.isInteger(a)&&Number.isInteger(b)&&a>=0&&b>a&&b/44100<=limit+.001)intervals.splice(0,intervals.length,[a/44100,b/44100]);
+     }
+     const edited=next.edited_clip_intervals;
+     if(Array.isArray(edited)&&edited.length===2&&edited.every(v=>Array.isArray(v)&&v.length===2&&v.every(Number.isInteger)&&v[0]>=0&&v[1]>v[0]&&v[1]/44100<=limit+.001)){
+       intervals.splice(0,intervals.length,...edited.map(v=>v.map(x=>x/44100)));
      }
      const overlaps=(a,b)=>a[0]<b[1]-1e-6&&a[1]>b[0]+1e-6;
      const tokens=old.text.trim().split(/\s+/);
@@ -2606,9 +2610,10 @@ async function renderTab(){syncCampaignActions();
              const m=await api(endpoint+"/voice/timeline-edit","POST",body);
              const confirmed=m.montage?.clips.find(c=>c.id===n.id);
              if(fadeMode&&(!confirmed||confirmed.fade_in_samples!==n.fade_in_samples||confirmed.fade_out_samples!==n.fade_out_samples))throw Error("Сервер не підтвердив фейди");
+             if(!fadeMode&&(!confirmed||["position","length","source_start","source_end"].some(k=>confirmed[k]!==n[k])))throw Error("Сервер не підтвердив нову позицію кліпу");
              if(!(fadeMode&&carryVoiceTiming(old,m,"fade")))carryEditedVoiceTiming(old,m);
              voiceRecords.set(hit.layerKey,m);voiceMixSignature="";await refreshVoiceMix();
-             clipInfo.textContent=fadeMode?"«"+n.word+"» · Fade In "+Math.round(n.fade_in_samples/44.1)+" мс · Fade Out "+Math.round(n.fade_out_samples/44.1)+" мс":"Кліп «"+n.word+"» оновлено · "+(n.length/44100).toFixed(3)+" с";
+             clipInfo.textContent=fadeMode?"«"+n.word+"» · Fade In "+Math.round(n.fade_in_samples/44.1)+" мс · Fade Out "+Math.round(n.fade_out_samples/44.1)+" мс":"Кліп «"+n.word+"» оновлено · Overwrite · "+(n.length/44100).toFixed(3)+" с";
            }catch(e){clipInfo.textContent="Не вдалося змінити кліп: "+e.message;throw e;}
          });
        };
