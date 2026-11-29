@@ -646,7 +646,7 @@ async function renderTab(){syncCampaignActions();
      if(v?.tagName!=="VIDEO"||!videoBackgroundReady||!Number.isFinite(v.duration)||v.duration<=0)return;
      const target=backgroundTime(time,v.duration);
      if(!v.seeking&&Math.abs(v.currentTime-target)>(playing?.20:.045))v.currentTime=target;
-     if(playing&&v.paused)void v.play().catch(e=>{videoBackgroundError="Не вдалося відтворити відеофон: "+e.message;status(videoBackgroundError);});
+     if(playing&&v.paused&&!videoBackgroundError)void v.play().catch(e=>{if(v!==videoBackgroundSource||e.name==="AbortError")return;videoBackgroundError="Не вдалося відтворити відеофон: "+e.message;stopTimelinePreview();status(videoBackgroundError);});
      else if(!playing&&!v.paused)v.pause();
    }
    const outputModeKey="mp-studio-output-mode:"+endpoint+":"+t.revision;
