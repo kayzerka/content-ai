@@ -571,3 +571,23 @@ class IsolatedWordModesTests(unittest.TestCase):
         report=isolated_word_review(None,"слово",{"complete":True},
              cleanup=lambda *args:{"status":"trimmed"})
         self.assertFalse(report["requires_confirmation"])
+
+
+class AcousticStressRepairTests(unittest.TestCase):
+    def test_shared_boundary_frame_is_separated(self):
+        from marketing_voice_zonos3_v1 import separate_touching_vowels
+        self.assertEqual(separate_touching_vowels({1:(0,4410),4:(3969,8820)},44100),
+                         {1:(0,4189),4:(4189,8820)})
+        with self.assertRaisesRegex(ValueError,"vowel_alignment_uncertain"):
+            separate_touching_vowels({1:(0,6000),4:(3000,8820)},44100)
+
+    def test_original_target_can_survive_unrelated_asr_error(self):
+        from marketing_voice_zonos3_v1 import locate_original_word_for_edit
+        with tempfile.TemporaryDirectory() as d:
+            wav=Path(d)/"original.wav"
+            write_wav(wav,44100,array("h",[100]*88200).tobytes())
+            observed=[{"word":"інше","start":0,"end":.3,"probability":.9},
+                      {"word":"відсутність","start":.3,"end":.9,"probability":.9},
+                      {"word":"відповіді","start":.9,"end":1.4,"probability":.9}]
+            self.assertEqual(locate_original_word_for_edit(wav,"А відсутність відповіді",2,13,
+                             recognizer=lambda _:observed),(.3,.9))

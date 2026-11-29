@@ -793,12 +793,29 @@ def apply_optional_vowel_duration(path, word, vowel_index, factor, engine):
     engine["output"]=pcm_metrics(path)
 
 
+def separate_touching_vowels(intervals, sr):
+    """The detector can include the same boundary frame in two nuclei."""
+    result=dict(intervals)
+    ordered=sorted(result)
+    for left,right in zip(ordered,ordered[1:]):
+        a,b=result[left]
+        c,d=result[right]
+        if b>c:
+            if b-c>round(sr*.02) or not a<c<b<d:
+                raise ValueError("vowel_alignment_uncertain")
+            split=(b+c)//2
+            result[left]=(a,split)
+            result[right]=(split,d)
+    if any(b-a<round(sr*.04) for a,b in result.values()):
+        raise ValueError("vowel_alignment_uncertain")
+    return result
+
 def apply_acoustic_stress(path, word, vowel_index, factor, engine):
     """Process stress on every acoustic stress request, including 100% duration."""
     sr,pcm=audio(path)
     try:
         indices=[i for i,ch in enumerate(word) if ch.casefold() in "аеєиіїоуюя"]
-        intervals={i:vowel_bounds(pcm,word,i) for i in indices}
+        intervals=separate_touching_vowels({i:vowel_bounds(pcm,word,i) for i in indices},sr)
         result,evidence=stress_prominence(pcm,intervals,vowel_index,factor)
         lo,hi=intervals[vowel_index]
         actual=evidence["actual_duration_factor"]
@@ -1029,6 +1046,26 @@ def audition_context_take(path, target_path, expected, target_index, decode, *, 
         shutil.copyfile(path,target_path)
         return {"status":"context_preview","reason":str(exc),"insertable":False,
                 "expected_context":expected}
+
+def locate_original_word_for_edit(path, text, start, end, *, recognizer=None):
+    """Resolve the selected occurrence on the actual rendered WAV."""
+    index=next((i for i,(_,a,b) in enumerate(words(text)) if (a,b)==(start,end)),None)
+    if index is None:
+        raise ValueError("select_exactly_one_complete_word")
+    sr,pcm=audio(path)
+    if recognizer is None:
+        if not ASR.is_file() or not ASR_MODEL.is_file():
+            raise ValueError("local_whisper_alignment_not_configured")
+        def recognizer(wav):
+            out=run(["nice","-n","19",ASR,"-c",ALIGN_CODE,wav,ASR_MODEL],timeout=45)
+            return json.loads(out.decode().splitlines()[-1])
+    try:
+        hit=context_target_interval(text,index,recognizer(path),sr,len(pcm)//2)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("word_alignment_timeout") from exc
+    except (ValueError,KeyError,TypeError,IndexError) as exc:
+        raise ValueError("word_original_bounds_required") from exc
+    return (hit["a"]/sr,hit["b"]/sr)
 
 def original_take_bounds(directory, old, start, end, supplied=None):
     clips=(old.get("montage") or {}).get("clips",[])
@@ -1945,8 +1982,13 @@ def register(router, auth, connect):
             if body.original_pcm_take and not body.generate_acoustic_take:
                 raise ValueError("acoustic_mode_required")
             if body.generate_acoustic_take and not body.original_pcm_take:
-                native=ukrainian_allophone_ipa(source_word,body.stress_override.vowel)
-                spoken="\ue000"+native["ipa"]+"\ue001"
+                # IPA-UK analyzes the word, but the normal voice synthesizes it.
+                try:
+                    native=ukrainian_allophone_ipa(source_word,body.stress_override.vowel)
+                except ValueError as exc:
+                    native={"analysis_error":str(exc)}
+                native["analysis_only"]=True
+                spoken=source_word
             with TemporaryDirectory() as d:
                 take = Path(d)/"take.wav"
                 # Preserve the settings actually used by the original phrase.
@@ -1961,8 +2003,8 @@ def register(router, auth, connect):
                             raise
                         # Only on explicit original-word editing, if no stored
                         # bounds exist. No animation synchronization is started.
-                        selected=selected_word_bounds(directory,old,body.start,body.end)
-                        bounds=original_take_bounds(directory,old,body.start,body.end,(selected["start"],selected["end"]))
+                        selected=locate_original_word_for_edit(directory/(old["asset_id"]+".wav"),old["text"],body.start,body.end)
+                        bounds=original_take_bounds(directory,old,body.start,body.end,selected)
                     sr,pcm=audio(directory/(old["asset_id"]+".wav"))
                     original=pcm[bounds["a"]*2:bounds["b"]*2]
                     write_wav(take,sr,original)
@@ -1989,8 +2031,10 @@ def register(router, auth, connect):
                             engine["insert_bounds"]=deterministic_take_bounds(directory,old,{"start":body.start,"end":body.end},audio(take)[1])
                         except ValueError as exc:
                             engine["insert_bounds_error"]=str(exc)
-                    if body.generate_acoustic_take and body.vowel_duration_factor != 1:
-                        apply_optional_vowel_duration(take,source_word,body.stress_override.vowel,body.vowel_duration_factor,engine)
+                    if body.generate_acoustic_take:
+                        apply_acoustic_stress(take,source_word,body.stress_override.vowel,body.vowel_duration_factor,engine)
+                        if not engine.get("acoustic_stress",{}).get("applied"):
+                            engine["word_cleanup"]["requires_confirmation"]=True
                 if body.word_effects is not None:
                     engine["word_effects"]=body.word_effects.model_dump()
                     try:
@@ -2207,7 +2251,7 @@ def register(router, auth, connect):
             clips.append(clip)
             rules=saved_rules(old,old["text"])
             native=(take.get("engine") or {}).get("native_phonetics")
-            if body.remember and native and native.get("ipa"):
+            if body.remember and native and native.get("ipa") and not native.get("analysis_only"):
                 # Store the accepted native conditioning, not its unaccented
                 # source spelling or the old acoustic-mode placeholder.
                 rules=replace_rule(rules,{**patch,"stress":None,
