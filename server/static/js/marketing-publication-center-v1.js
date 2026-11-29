@@ -623,13 +623,14 @@ async function renderTab(){syncCampaignActions();
  box.append(btn("AI-генерація тексту",async()=>{await api(endpoint+"/generate","POST",{revision:t.revision});await refreshCurrent();await renderTab()}),btn("Зберегти версію",async()=>{await api(endpoint,"PUT",{revision:t.revision+1,text:input.value});await refreshCurrent();await renderTab()}),btn("Погодити",async()=>{if(input.value!==(t.text||""))throw Error("Спочатку збережіть зміни");await api(endpoint+"/approve","POST",{revision:t.revision});await refreshCurrent();await renderTab()}));
  if(tab===3){
    const studio=node("div","");let backgroundAsset=null,backgroundImage=null;
+   let jpegCanvas=null,videoCanvas=null,showEditablePreview=()=>{};
    function drawBackground(ctx,w,h){if(!backgroundImage?.naturalWidth)return;const scale=Math.max(w/backgroundImage.naturalWidth,h/backgroundImage.naturalHeight),dw=backgroundImage.naturalWidth*scale,dh=backgroundImage.naturalHeight*scale;ctx.drawImage(backgroundImage,(w-dw)/2,(h-dh)/2,dw,dh);}studio.style.cssText="margin:12px 0;padding:12px;border:1px solid #b3b7c7;border-radius:8px";
    const fmt=String(t.brief.format||"").trim().toLowerCase();
    const reel=["reel","reels","рілс"].includes(fmt);
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.35 · точне прев’ю готового файлу"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.36 · єдине прев’ю"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -2876,12 +2877,12 @@ async function renderTab(){syncCampaignActions();
        }
        audioControls.push({file,start,length,volume,fade_in,fade_out,preview,offset,rate,drawLane,clampRange:clamp,clearGenerated,restoreAudio:isMusic?restoreMusic:null,exportAudio:isMusic?musicExport:null,setSpliceRanges:(r,b=[])=>{spliceRanges=r;baseRanges=b;syncClipSelection();drawLane();}});
      }
-     const live=node("canvas","");live.width=540;live.height=960;live.style.cssText="display:block;height:360px;max-width:100%;object-fit:contain;margin:auto;border-radius:6px";
+     const live=node("canvas","");videoCanvas=live;live.width=540;live.height=960;live.style.cssText="display:block;height:360px;max-width:100%;object-fit:contain;margin:auto;border-radius:6px";
      const transport=node("div","");transport.style.cssText="display:flex;align-items:center;gap:8px;margin:8px 0";
      const play=node("button","▶ Live preview");play.type="button";
      const seek=node("input","");seek.type="range";seek.min="0";seek.step="any";seek.value="0";seek.style.cssText="flex:1;min-width:0";
      const clock=node("span","0.0 с");transport.append(play,seek,clock);
-     if(reel||story)timeline.prepend(node("strong","Попередній перегляд ефектів · LIVE"),live,transport);else timeline.prepend(node("strong","Попередній перегляд аудіомонтажу"),transport);
+     if(reel||story)timeline.prepend(node("strong","Керування відео та аудіо"),live,transport);else timeline.prepend(node("strong","Попередній перегляд аудіомонтажу"),transport);
      const playbackStatus=node("div","");playbackStatus.setAttribute("role","status");playbackStatus.style.cssText="font-size:12px;color:#cbd5e1;margin:4px 0";
      const textPreviewStatus=node("div","");textPreviewStatus.setAttribute("role","status");textPreviewStatus.style.cssText="font-size:12px;color:#f5b942;white-space:normal;margin:4px 0";
      transport.after(playbackStatus,textPreviewStatus);
@@ -3026,7 +3027,7 @@ async function renderTab(){syncCampaignActions();
      function previewFailure(err){const message="Помилка LIVE Preview: "+(err?.message||String(err));if(previewNote)previewNote.textContent=message;stop();previewMessage(message,true);status(message);console.error(message,err);}
      stopTimelinePreview=stop;
      function seekTimelineAt(time){
-       stop();stopStandalonePhrase();cursorExplicit=true;paint(time);previewMessage("Старт відтворення: "+projectCursor.toFixed(2)+" с");
+       showEditablePreview("video");stop();stopStandalonePhrase();cursorExplicit=true;paint(time);previewMessage("Старт відтворення: "+projectCursor.toFixed(2)+" с");
      }
      function tick(){
        if(!playing||!studio.isConnected){stop();return;}
@@ -3040,7 +3041,7 @@ async function renderTab(){syncCampaignActions();
        }catch(err){previewFailure(err);}
      }
      playTimelinePreview=async(solo=null,from=0,note=null,until=null,options={})=>{
-       stopStandalonePhrase();
+       showEditablePreview("video");stopStandalonePhrase();
        if(playing||starting){stop();previewMessage("Перегляд зупинено");return;}
        const epoch=++previewEpoch;
        starting=true;play.textContent="■ Зупинити";play.setAttribute("aria-busy","true");previewMessage("Підготовка відтворення…");
@@ -3079,6 +3080,7 @@ async function renderTab(){syncCampaignActions();
        }catch(err){if(epoch!==previewEpoch)return;if(note)note.textContent=err.message;previewFailure(err);}
      };
      previewAnimationChange=l=>{
+       if(reel||story)showEditablePreview("video");
        if(!reel&&!story){paint(projectCursor,false,true);return;}
        if(playing||starting){
          // The frame loop reads l.animation on every frame; keep audio and
@@ -3099,7 +3101,7 @@ async function renderTab(){syncCampaignActions();
        cursorExplicit=true;paint(window.from);
        void playTimelinePreview(null,window.from,null,window.until,{cachedOnly:true});
      };
-     layoutView.onclick=()=>{stop();stopStandalonePhrase();paint(projectCursor,false,true);};
+     layoutView.onclick=()=>{showEditablePreview("video");stop();stopStandalonePhrase();paint(projectCursor,false,true);};
      play.onclick=()=>{void playTimelinePreview(null,projectCursor);};
      if(reel||story){const replay=node("button","↻ Переглянути анімацію з початку");replay.type="button";replay.onclick=()=>{stop();paint(0);void playTimelinePreview(null,0);};transport.append(replay);}
      seek.oninput=()=>seekTimelineAt(Number(seek.value));
@@ -3134,8 +3136,8 @@ async function renderTab(){syncCampaignActions();
    function saveJpegRatio(){try{localStorage.setItem(jpegRatioKey,jpegRatio.value);}catch(e){status("Не вдалося зберегти формат JPEG: "+e.message);}}
    if(image||story){
      const panel=node("div","");panel.style.cssText="padding:12px;margin:12px 0;border:1px solid #aab4c3;border-radius:8px";
-     const live=node("canvas","");live.width=540;live.height=675;live.style.cssText="display:block;width:100%;max-width:400px;height:auto;margin:12px auto;border-radius:6px;touch-action:none;cursor:move";
-     panel.append(node("strong","Попередній перегляд JPEG · LIVE"),node("p","Формат JPEG"),jpegRatio,node("p","Натисніть текст для редагування або перетягніть його. JPEG не містить звуку та анімації."),live);
+     const live=node("canvas","");jpegCanvas=live;live.width=540;live.height=675;live.style.cssText="display:block;width:100%;max-width:400px;height:auto;margin:12px auto;border-radius:6px;touch-action:none;cursor:move";
+     panel.append(node("strong","Формат та макет JPEG"),node("p","Формат JPEG"),jpegRatio,node("p","Натисніть текст для редагування або перетягніть його. JPEG не містить звуку та анімації."),live);
      let imageHits=[],drag=null;
      const paintImage=()=>{
        live.height=({"1:1":540,"4:5":675,"3:4":720,"9:16":960})[jpegRatio.value];
@@ -3156,7 +3158,7 @@ async function renderTab(){syncCampaignActions();
      live.onpointerdown=e=>{live.focus({preventScroll:true});const p=point(e),hit=[...imageHits].reverse().find(v=>p.x>=v.x-8&&p.x<=v.x+v.width+8&&p.y>=v.y-8&&p.y<=v.y+v.height+8);if(!hit){selected=-1;editLayer();redraw();return;}selected=hit.index;editLayer();drag={p,x:layers[selected].x,y:layers[selected].y};live.setPointerCapture(e.pointerId);redraw();};
      live.onpointermove=e=>{if(!drag)return;const p=point(e),l=layers[selected];l.x=Math.max(0,Math.min(1,drag.x+(p.x-drag.p.x)/live.width));l.y=Math.max(0,Math.min(1,drag.y+(p.y-drag.p.y)/live.height));redraw();};
      live.onpointerup=live.onpointercancel=()=>{drag=null;};
-     jpegRatio.onchange=()=>{drag=null;saveJpegRatio();paintImage();};studio.insertBefore(panel,layerPanel);paintImage();
+     jpegRatio.onchange=()=>{drag=null;saveJpegRatio();showEditablePreview("image");paintImage();};studio.insertBefore(panel,layerPanel);paintImage();
    }
    if((reel||story)&&!voicePanel.parentNode)studio.append(voicePanel);
    async function readTracks(){
@@ -3202,28 +3204,69 @@ async function renderTab(){syncCampaignActions();
      });};
      studio.insertBefore(uploadButton,mediaList);studio.insertBefore(uploadInput,mediaList);
    }
-   const activePreview=node("div","");
-   activePreview.style.cssText="text-align:center;margin:12px auto;padding:10px;border:1px solid #aab4c3;border-radius:8px";
-   const templateCanvas=studio.querySelector('canvas[width="540"]');
-   if(templateCanvas)templateCanvas.after(activePreview);else studio.prepend(activePreview);
+   // One viewport: edit canvas OR actual rendered file. Never stack two
+   // full-size previews, and never turn a rendered card into its own background.
+   const previewStage=node("div",""),previewTabs=node("div",""),activePreview=node("div","");
+   previewStage.style.cssText="margin:12px auto;text-align:center";
+   previewTabs.style.cssText="display:flex;justify-content:center;gap:6px;flex-wrap:wrap;margin:6px 0";
+   activePreview.style.cssText="text-align:center;margin:auto";
+   const anchor=jpegCanvas||videoCanvas;
+   if(anchor)anchor.before(previewStage);else studio.prepend(previewStage);
+   previewStage.append(previewTabs);
+   const previewButtons=new Map();
+   let previewMode=jpegCanvas?"image":"video",preferredEditMode=previewMode,shownAsset=null,previewInteracted=false;
+   for(const [mode,label,canvas] of [["image",story?"Макет JPEG":"Редагувати макет",jpegCanvas],["video",story?"Макет MP4":"Редагувати макет",videoCanvas],["file","Готовий файл",activePreview]]){
+     if(!canvas)continue;
+     const button=node("button",label);button.type="button";button.className="btn";button.onclick=()=>setPreviewMode(mode,true);
+     previewTabs.append(button);previewButtons.set(mode,button);
+     previewStage.append(canvas);
+   }
+   function setPreviewMode(mode,user=false){
+     if(mode==="file"&&!shownAsset)mode=preferredEditMode;
+     if(!previewButtons.has(mode))mode=preferredEditMode;
+     if(user){previewInteracted=true;}
+     if(mode!=="file")preferredEditMode=mode;
+     if(previewMode!==mode){
+       activePreview.querySelector("video")?.pause();
+       if(previewMode==="video"&&mode!=="video")stopTimelinePreview();
+     }
+     previewMode=mode;
+     for(const [key,element] of [["image",jpegCanvas],["video",videoCanvas],["file",activePreview]]){
+       if(!element)continue;
+       element.hidden=key!==mode;element.style.display=key===mode?"block":"none";
+     }
+     for(const [key,button] of previewButtons){
+       button.setAttribute("aria-pressed",String(key===mode));
+       button.disabled=key===mode||(key==="file"&&!shownAsset);
+     }
+   }
+   showEditablePreview=(kind=preferredEditMode)=>setPreviewMode(kind,true);
+   setPreviewMode(previewMode);
+   studio.addEventListener("input",e=>{
+     const target=e.target;
+     if(target===jpegRatio)showEditablePreview("image");
+     else if([animation,subtitleAnimation,ctaAnimation,duration].includes(target)||target?.dataset?.voiceLayerAnimation||target?.dataset?.voiceLayerStart)showEditablePreview("video");
+     else if([headline,subtitle,palette,...gradientInputs].includes(target)||editor.contains(target))showEditablePreview();
+   },true);
+   studio.addEventListener("change",e=>{if(e.target===layerSelect)showEditablePreview();},true);
    const assetPreviewKey="mp-active-media-preview:"+endpoint+":"+t.revision;
    let previewAssetId=null,mediaLoadEpoch=0;
    try{previewAssetId=localStorage.getItem(assetPreviewKey);}catch{}
    function choosePreviewAsset(eligible,requested,saved){
      return eligible.find(a=>a.asset_id===requested)||eligible.find(a=>a.asset_id===saved)||eligible[0]||null;
    }
-   function showRenderedAsset(asset){
-     activePreview.replaceChildren();
+   function showRenderedAsset(asset,reveal=true){
+     activePreview.querySelector("video")?.pause();activePreview.replaceChildren();shownAsset=asset||null;
      previewAssetId=asset?.asset_id||null;
      try{if(previewAssetId)localStorage.setItem(assetPreviewKey,previewAssetId);else localStorage.removeItem(assetPreviewKey);}catch{}
      activePreview.append(node("strong","Готовий файл · фактичне прев’ю"));
-     if(!asset){activePreview.append(node("p","Ще немає готового файлу цієї редакції. Виконайте рендеринг."));return;}
+     if(!asset){setPreviewMode(preferredEditMode);return;}
      const video=asset.kind==="video",media=node(video?"video":"img","");
      media.style.cssText="display:block;width:100%;max-width:400px;max-height:700px;object-fit:contain;margin:8px auto;border-radius:6px";
      if(video){media.controls=true;media.preload="metadata";media.playsInline=true;}else media.alt="Готовий JPEG";
      const info=node("p",(video?"MP4":"JPEG")+" · "+asset.asset_id.slice(0,8)+" · "+(asset.selected?"обрано для публікації":"лише перегляд; не обрано для публікації"));
      media.onerror=()=>{info.textContent="Не вдалося завантажити готовий файл "+asset.asset_id.slice(0,8);};
-     media.src=asset.preview_url;activePreview.append(media,info);
+     media.src=asset.preview_url;activePreview.append(media,info);if(reveal)setPreviewMode("file");else setPreviewMode(previewMode);
    }
    async function loadMediaAssets(requested=null){const epoch=++mediaLoadEpoch;try{
    let assets=await api(endpoint+"/studio-assets");
@@ -3237,10 +3280,9 @@ async function renderTab(){syncCampaignActions();
      eligible=assets.filter(a=>a.revision===t.revision&&supported&&(story||(reel?a.kind==="video":a.kind==="image")));
    }
    const displayed=choosePreviewAsset(eligible,requested,previewAssetId);
-   showRenderedAsset(displayed);
+   showRenderedAsset(displayed,!!requested||!previewInteracted||previewMode==="file");
    const source=eligible.find(a=>a.palette==="uploaded"&&a.kind==="image");
    backgroundAsset=source||null; backgroundImage=null;
-   if(templateCanvas)templateCanvas.hidden=false;
    if(source){
      const picture=new Image();
      picture.onload=()=>{if(backgroundAsset?.asset_id===source.asset_id){backgroundImage=picture;redraw();}};
@@ -3264,8 +3306,8 @@ async function renderTab(){syncCampaignActions();
      holder.append(media,error,node("p",(video?"MP4":"JPEG")+" · "+asset.status+(asset.selected?" · обрано для публікації":"")+(asset.revision!==t.revision?" · попередня версія":"")));
      const compatible=supported&&(story||(reel?video:!video));
      if(compatible&&asset.revision===t.revision){
-       const inspect=node("button",asset.asset_id===previewAssetId?"Показано у прев’ю":"Переглянути цей файл");inspect.type="button";inspect.dataset.previewAsset=asset.asset_id;inspect.disabled=asset.asset_id===previewAssetId;
-       inspect.onclick=()=>{showRenderedAsset(asset);for(const b of mediaList.querySelectorAll("button[data-preview-asset]")){b.disabled=b.dataset.previewAsset===asset.asset_id;b.textContent=b.disabled?"Показано у прев’ю":"Переглянути цей файл";}activePreview.scrollIntoView({block:"nearest"});};
+       const inspect=node("button",asset.asset_id===previewAssetId?"Показано у прев’ю":"Переглянути цей файл");inspect.type="button";inspect.dataset.previewAsset=asset.asset_id;inspect.disabled=asset.asset_id===previewAssetId&&previewMode==="file";
+       inspect.onclick=()=>{previewInteracted=true;showRenderedAsset(asset);for(const b of mediaList.querySelectorAll("button[data-preview-asset]")){b.disabled=b.dataset.previewAsset===asset.asset_id;b.textContent=b.disabled?"Показано у прев’ю":"Переглянути цей файл";}previewStage.scrollIntoView({block:"nearest"});};
        holder.append(inspect);
      }
      if(asset.status==="VERIFIED_PUBLIC"&&!asset.selected&&asset.revision===t.revision&&mediaEditable&&compatible)
