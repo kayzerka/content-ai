@@ -629,7 +629,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.20 · точкове оновлення таймкодів"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.21 · надійний вибір слова"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -1256,11 +1256,31 @@ async function renderTab(){syncCampaignActions();
      if(appended)voiceInfo.textContent+=" · Додано в кінець +"+(appendedSeconds/rate).toFixed(3)+" с · ролик "+Number(duration.value).toFixed(3)+" с";
    }
    function wordSelection(input){
-     const a=input.selectionStart,b=input.selectionEnd;
-     if(a===b)return null;
-     const hit=Array.from(input.value.matchAll(/[\p{L}\p{N}]+(?:[’'\u02bc-][\p{L}\p{N}]+)*/gu)).find(m=>m.index===a&&m.index+m[0].length===b);
-     if(!hit)return null;
-     return {start:Array.from(input.value.slice(0,a)).length,end:Array.from(input.value.slice(0,b)).length,word:hit[0]};
+     const text=input.value,a=input.selectionStart,b=input.selectionEnd;
+     if(!Number.isInteger(a)||!Number.isInteger(b)||a<0||b<a||b>text.length)return null;
+     // Match the server WORD pattern and return Python code-point offsets.
+     // A selection may include spaces/punctuation or only part of one word.
+     // Never guess if the selection spans two distinct words.
+     const tokens=Array.from(text.matchAll(/[\p{L}\p{N}]+(?:[’'\u02bc-][\p{L}\p{N}]+)*/gu));
+     const hits=tokens.filter(m=>a===b?m.index<=a&&a<=m.index+m[0].length:m.index<b&&m.index+m[0].length>a);
+     if(hits.length!==1)return null;
+     const hit=hits[0],left=hit.index,right=left+hit[0].length;
+     return {start:Array.from(text.slice(0,left)).length,end:Array.from(text.slice(0,right)).length,word:hit[0]};
+   }
+   function createWordSelectionKeeper(input){
+     let snapshot=null;
+     function capture(){
+       const picked=wordSelection(input);
+       snapshot=picked?{text:input.value,picked}:null;
+       return picked;
+     }
+     function current(){
+       // When focus leaves the textarea, use its last user selection.
+       // Never reuse a snapshot for a changed string.
+       if(snapshot&&snapshot.text===input.value)return snapshot.picked;
+       return wordSelection(input);
+     }
+     return {capture,current,clear:()=>{snapshot=null;}};
    }
    let disposeVoiceAudition=()=>{},stopStandalonePhrase=()=>{};
    function createPhraseAudition({player,button,note,getRecord,fetchWav,isConnected,stopOthers,makeUrl,revokeUrl,watchDetach}){
@@ -1345,6 +1365,13 @@ async function renderTab(){syncCampaignActions();
      panel.append(generalSeedLabel,applySettings,resetSettings,settingsState,reportDetails);
      appliedInfo();
      let selection=null,stressVowel=null,requestEpoch=0;
+     const selectionKeeper=createWordSelectionKeeper(input);
+     for(const event of ["select","pointerup","keyup","focus"])input.addEventListener(event,()=>selectionKeeper.capture());
+     input.addEventListener("selectionchange",()=>{if(document.activeElement===input)selectionKeeper.capture();});
+     input.addEventListener("input",()=>selectionKeeper.clear());
+     // Capture before the button moves focus away from the textarea.
+     replace.addEventListener("pointerdown",e=>{if(e.button!==0)return;if(document.activeElement===input)selectionKeeper.capture();e.preventDefault();});
+     replace.title="Виділіть одне слово або поставте курсор всередині нього";
       const takeCounter=voiceWordCounters.get(voiceKey(l))||{seed:Number(config.seed??42),count:0};voiceWordCounters.set(voiceKey(l),takeCounter);
      const wordState={originalAssetId:null,take:null};
      const contextPanel=node("div",""),contextList=node("div",""),contextRun=node("button","🔊 Генерувати фразу з IPA-UK"),contextNote=node("p","");
@@ -1515,8 +1542,12 @@ async function renderTab(){syncCampaignActions();
        }
      },insert);
      function openPhonetics(picked){
-       if(!picked){msg.textContent=" Виділіть одне повне слово в тексті.";return;}
+       if(!picked){msg.textContent=" Виділіть одне слово або поставте курсор всередині нього (не кілька слів).";return;}
+       if(Array.from(input.value).slice(picked.start,picked.end).join("")!==picked.word){msg.textContent=" Текст змінився. Виберіть слово повторно.";return;}
        selection=picked;resetCandidate();phonetics.hidden=false;wordLabel.textContent="Вимова: "+picked.word;
+       msg.textContent=" Вибрано слово: «"+picked.word+"»";
+       const chars=Array.from(input.value),left=chars.slice(0,picked.start).join("").length,right=chars.slice(0,picked.end).join("").length;
+       input.setSelectionRange(left,right);selectionKeeper.capture();
        const rule=matchingVoice(l)?.pronunciations?.find(r=>r.start===picked.start&&r.end===picked.end);
        mode.value=rule?.stress?"stress":rule?.pronunciation?.mode||"stress";pron.value=rule?.pronunciation?.value||picked.word;remember.checked=false;
        const queued=contextPlan.items.find(x=>x.start===picked.start&&x.end===picked.end);
@@ -1593,10 +1624,10 @@ async function renderTab(){syncCampaignActions();
      generate.onclick=()=>void action(()=>execute(false),generate);
      contextRun.onclick=()=>void action(()=>execute(false,false,false,false,true),contextRun);
      applySettings.onclick=()=>void action(()=>execute(false),applySettings);
-     replace.onclick=()=>openPhonetics(wordSelection(input));
+     replace.onclick=()=>openPhonetics(selectionKeeper.current());
      tryWord.onclick=()=>void action(()=>execute(true),tryWord);
      input.addEventListener("contextmenu",e=>{
-       const picked=wordSelection(input);
+       const picked=selectionKeeper.capture();
        if(!picked)return;
        e.preventDefault();selection=picked;
        document.getElementById("mp-voice-word-menu")?.remove();
