@@ -1542,6 +1542,61 @@ def timeline_display_word_bounds(path, texts, ranges=None, manual_bounds=None):
         print("ZONOS3 TIMELINE ALIGN:",json.dumps({"matched":len(bounds)-len(missing),"total":len(bounds),"missing":missing},ensure_ascii=False),flush=True)
     return result
 
+def phrase_coverage(text, observed, duration):
+    """Distinguish a likely omitted tail from uncertain ASR recognition."""
+    tokens = text.split()
+    bounds = match_timeline_tokens([text], observed, (0, duration))[0]
+    indices = [i for i, t in enumerate(tokens) if timeline_token(t)]
+    matched = [i for i in indices if bounds[i] is not None]
+    missing = [tokens[i] for i in indices if bounds[i] is None]
+    tail = [tokens[i] for i in indices if not matched or i > matched[-1]]
+    # ASR is imperfect, especially for short words and custom pronunciations.
+    # Require a substantial recognized prefix before diagnosing early stopping.
+    likely_tail = bool(tail and len(matched) >= 2 and
+                       len(matched) >= .5 * len(indices) and
+                       (len(tail) >= 2 or len(indices) >= 4))
+    return {"status": "likely_incomplete" if likely_tail else ("matched" if not missing else "unverified"),
+            "matched": len(matched), "total": len(indices), "missing": missing, "tail": tail}
+
+
+def verify_phrase_audio(path, text):
+    if not ASR.is_file() or not ASR_MODEL.is_file():
+        return {"status": "unverified", "reason": "local_whisper_alignment_not_configured"}
+    try:
+        sr, pcm = audio(path)
+        out = run(["nice", "-n", "19", ASR, "-c", ALIGN_CODE, path, ASR_MODEL], timeout=90)
+        observed = json.loads(out.decode().splitlines()[-1])
+        return phrase_coverage(text, observed, len(pcm)/(2*sr))
+    except (ValueError, OSError, subprocess.SubprocessError, IndexError, TypeError) as exc:
+        print("ZONOS3 PHRASE VERIFICATION UNAVAILABLE:", repr(exc), flush=True)
+        return {"status": "unverified", "reason": "phrase_asr_unavailable"}
+
+
+def synth_complete_phrase(text, prompt, settings, output):
+    """One bounded retry; never publish an explicitly truncated replacement."""
+    attempts = []
+    for attempt in range(2):
+        actual = settings if attempt == 0 else settings.model_copy(update={"seed": (settings.seed+1)%2147483648})
+        try:
+            engine = synth(prompt, actual, output)
+        except ValueError as exc:
+            if str(exc) != "phrase_generation_no_eos" or attempt:
+                raise
+            attempts.append({"seed": actual.seed, "status": "decoder_incomplete"})
+            continue
+        coverage = verify_phrase_audio(output, text)
+        attempts.append({"seed": actual.seed, **coverage})
+        print("ZONOS3 PHRASE COVERAGE:", json.dumps(attempts[-1], ensure_ascii=False), flush=True)
+        if coverage["status"] == "likely_incomplete":
+            if attempt == 0:
+                continue
+            raise ValueError("phrase_generation_missing_tail")
+        engine["phrase_coverage"] = coverage
+        engine["phrase_attempts"] = attempts
+        return engine
+    raise ValueError("phrase_generation_no_eos")
+
+
 def selected_word_bounds(directory, meta, start, end):
     """Align the immutable backing WAV once; montage edits must not change its word timestamps."""
     tokens=words(meta["text"])
@@ -2044,7 +2099,7 @@ def register(router, auth, connect):
                 applied=manual
             with TemporaryDirectory() as d:
                 output = Path(d)/"generated.wav"
-                engine = synth(spoken_text(body.text, applied), body.settings, output)
+                engine = synth_complete_phrase(body.text, spoken_text(body.text, applied), body.settings, output)
                 if contextual is not None:
                     engine["contextual_ipa"]={"method":"ipa_uk_allophones_v1","words":contextual,
                                               "lexical_stress_guaranteed":False}
