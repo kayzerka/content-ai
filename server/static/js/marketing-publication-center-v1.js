@@ -629,7 +629,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.34 · JPEG без звуку / MP4 зі звуком"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.35 · точне прев’ю готового файлу"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -3176,9 +3176,9 @@ async function renderTab(){syncCampaignActions();
      const renderLayers=layers.map(l=>{const out={...l};if(kind==="image"){out.animation="none";delete out.word_times;return out;}if(kind==="video"&&activeVoiceSync(l)){const times=projectWordTimes(l);if(!times?.length)throw Error("Не готові часові мітки слів");if(mergedLayerTimes(l).some(x=>x===null))throw Error("Не всі слова зіставлено. Прив’яжіть пропущені слова вручну або вимкніть синхронізацію цього шару.");out.word_times=times;}return out;});
      const seconds=Number(duration.value);
      if(kind==="video"&&(!Number.isFinite(seconds)||seconds<3||seconds>60))throw Error("Тривалість: 3–60 секунд");
-     await api(endpoint+"/render-card","POST",{revision:t.revision,palette:["burgundy","navy","ivory"].includes(palette.value)?palette.value:"burgundy",gradient:gradient(),
+     const rendered=await api(endpoint+"/render-card","POST",{revision:t.revision,palette:["burgundy","navy","ivory"].includes(palette.value)?palette.value:"burgundy",gradient:gradient(),
        headline:headline.value,subtitle:subtitle.value,layers:renderLayers,kind,background_asset_id:backgroundAsset?.asset_id||null,aspect_ratio:kind==="image"?jpegRatio.value:null,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:tracks});
-     await loadMediaAssets();status("Рендеринг завершено. Новий файл готовий; налаштування редактора збережені. AI не викликався.");
+     await loadMediaAssets(rendered.asset_id);status("Рендеринг завершено. Показано новий готовий файл. Вибір для публікації не змінено, якщо вже був затверджений інший файл.");
    };
    if(mediaEditable&&supported){
      studio.append(node("p","Рендеринг поточних налаштувань без повторної AI-генерації. Кожен рендер створює новий варіант файлу."));
@@ -3198,33 +3198,54 @@ async function renderTab(){syncCampaignActions();
        let response=await fetch(url,opts);
        if(response.status===401){const session=await fetch("/api/crm/local-session",{method:"POST",credentials:"same-origin",headers:{"X-CRM-Local-Session":"1"}});if(session.ok)response=await fetch(url,opts);}
        const result=await response.json();if(!response.ok)throw Error(result.detail||"HTTP "+response.status);
-       await loadMediaAssets();status("Файл збережено · "+result.status+". Публікацію не запущено.");
+       await loadMediaAssets(result.asset_id);status("Файл збережено · "+result.status+". Показано завантажений файл. Публікацію не запущено.");
      });};
      studio.insertBefore(uploadButton,mediaList);studio.insertBefore(uploadInput,mediaList);
    }
    const activePreview=node("div","");
-   activePreview.style.cssText="text-align:center;margin:12px auto";
+   activePreview.style.cssText="text-align:center;margin:12px auto;padding:10px;border:1px solid #aab4c3;border-radius:8px";
    const templateCanvas=studio.querySelector('canvas[width="540"]');
    if(templateCanvas)templateCanvas.after(activePreview);else studio.prepend(activePreview);
-   async function loadMediaAssets(){try{
+   const assetPreviewKey="mp-active-media-preview:"+endpoint+":"+t.revision;
+   let previewAssetId=null,mediaLoadEpoch=0;
+   try{previewAssetId=localStorage.getItem(assetPreviewKey);}catch{}
+   function choosePreviewAsset(eligible,requested,saved){
+     return eligible.find(a=>a.asset_id===requested)||eligible.find(a=>a.asset_id===saved)||eligible[0]||null;
+   }
+   function showRenderedAsset(asset){
+     activePreview.replaceChildren();
+     previewAssetId=asset?.asset_id||null;
+     try{if(previewAssetId)localStorage.setItem(assetPreviewKey,previewAssetId);else localStorage.removeItem(assetPreviewKey);}catch{}
+     activePreview.append(node("strong","Готовий файл · фактичне прев’ю"));
+     if(!asset){activePreview.append(node("p","Ще немає готового файлу цієї редакції. Виконайте рендеринг."));return;}
+     const video=asset.kind==="video",media=node(video?"video":"img","");
+     media.style.cssText="display:block;width:100%;max-width:400px;max-height:700px;object-fit:contain;margin:8px auto;border-radius:6px";
+     if(video){media.controls=true;media.preload="metadata";media.playsInline=true;}else media.alt="Готовий JPEG";
+     const info=node("p",(video?"MP4":"JPEG")+" · "+asset.asset_id.slice(0,8)+" · "+(asset.selected?"обрано для публікації":"лише перегляд; не обрано для публікації"));
+     media.onerror=()=>{info.textContent="Не вдалося завантажити готовий файл "+asset.asset_id.slice(0,8);};
+     media.src=asset.preview_url;activePreview.append(media,info);
+   }
+   async function loadMediaAssets(requested=null){const epoch=++mediaLoadEpoch;try{
    let assets=await api(endpoint+"/studio-assets");
-   const eligible=assets.filter(a=>a.revision===t.revision&&supported&&(story||(reel?a.kind==="video":a.kind==="image")));
+   if(epoch!==mediaLoadEpoch||!studio.isConnected)return;
+   let eligible=assets.filter(a=>a.revision===t.revision&&supported&&(story||(reel?a.kind==="video":a.kind==="image")));
    let active=eligible.find(a=>a.selected)||eligible[0];
    if(active&&!active.selected&&active.status==="VERIFIED_PUBLIC"&&mediaEditable){
      await api(endpoint+"/studio-assets/"+active.asset_id+"/select","POST");
      assets=await api(endpoint+"/studio-assets");
-     active=assets.find(a=>a.revision===t.revision&&a.selected)||active;
+     if(epoch!==mediaLoadEpoch||!studio.isConnected)return;
+     eligible=assets.filter(a=>a.revision===t.revision&&supported&&(story||(reel?a.kind==="video":a.kind==="image")));
    }
-   activePreview.replaceChildren();
+   const displayed=choosePreviewAsset(eligible,requested,previewAssetId);
+   showRenderedAsset(displayed);
    const source=eligible.find(a=>a.palette==="uploaded"&&a.kind==="image");
    backgroundAsset=source||null; backgroundImage=null;
    if(templateCanvas)templateCanvas.hidden=false;
    if(source){
      const picture=new Image();
      picture.onload=()=>{if(backgroundAsset?.asset_id===source.asset_id){backgroundImage=picture;redraw();}};
-     picture.onerror=()=>{activePreview.textContent="Не вдалося завантажити фон.";};
+     picture.onerror=()=>{if(backgroundAsset?.asset_id===source.asset_id)status("Не вдалося завантажити фон редактора.");};
      picture.src=source.preview_url;
-     activePreview.append(node("p","Завантажене зображення · фон для текстових шарів. Рендеринг створить готовий файл."));
    }
    redraw();
    mediaList.replaceChildren(mediaStatus);
@@ -3240,12 +3261,17 @@ async function renderTab(){syncCampaignActions();
      const error=node("p","");
      media.addEventListener("error",()=>{error.textContent="Не вдалося завантажити медіа.";});
      media.src=asset.preview_url;
-     holder.append(media,error,node("p",(video?"MP4":"JPEG")+" · "+asset.status+(asset.selected?" · обрано":"")+(asset.revision!==t.revision?" · попередня версія":"")));
+     holder.append(media,error,node("p",(video?"MP4":"JPEG")+" · "+asset.status+(asset.selected?" · обрано для публікації":"")+(asset.revision!==t.revision?" · попередня версія":"")));
      const compatible=supported&&(story||(reel?video:!video));
+     if(compatible&&asset.revision===t.revision){
+       const inspect=node("button",asset.asset_id===previewAssetId?"Показано у прев’ю":"Переглянути цей файл");inspect.type="button";inspect.dataset.previewAsset=asset.asset_id;inspect.disabled=asset.asset_id===previewAssetId;
+       inspect.onclick=()=>{showRenderedAsset(asset);for(const b of mediaList.querySelectorAll("button[data-preview-asset]")){b.disabled=b.dataset.previewAsset===asset.asset_id;b.textContent=b.disabled?"Показано у прев’ю":"Переглянути цей файл";}activePreview.scrollIntoView({block:"nearest"});};
+       holder.append(inspect);
+     }
      if(asset.status==="VERIFIED_PUBLIC"&&!asset.selected&&asset.revision===t.revision&&mediaEditable&&compatible)
        holder.append(btn("Обрати для публікації",async()=>{
          await api(endpoint+"/studio-assets/"+asset.asset_id+"/select","POST");
-         await renderTab();status("Верифікований медіафайл обрано. Постинг не запускався.");
+         await loadMediaAssets(asset.asset_id);status("Верифікований медіафайл обрано. Постинг не запускався.");
        }));
      const remove=btn("🗑 Видалити",async()=>{
        if(!window.confirm("Видалити цей медіафайл? Текст публікації залишиться."))return;
@@ -3256,7 +3282,7 @@ async function renderTab(){syncCampaignActions();
      holder.append(remove);
      mediaList.append(holder);
    }
-   }catch(e){mediaStatus.textContent="Не вдалося завантажити медіа: "+e.message;}}
+   }catch(e){if(epoch===mediaLoadEpoch){mediaStatus.textContent="Не вдалося завантажити медіа: "+e.message;if(requested)throw e;}}}
    void loadMediaAssets();
    for(const c of audioControls)if(c.restoreAudio)void c.restoreAudio();
    if(t.revision>=0)void api(endpoint+"/voice?revision="+t.revision).then(async records=>{for(const m of records)voiceRecords.set(m.layer_key,m);if(!studio.isConnected)return;
