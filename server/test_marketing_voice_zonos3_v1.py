@@ -701,3 +701,29 @@ class ClipOverwriteMoveTests(unittest.TestCase):
             self.assertEqual(pcm[24000:30000],old[24000:30000])
             self.assertEqual(pcm[46000:],old[46000:])
             self.assertEqual(len(pcm),len(old))
+
+
+class ClipLeftMoveTrimTests(unittest.TestCase):
+    def test_move_left_to_zero_and_trim_left(self):
+        from marketing_voice_zonos3_v1 import overwrite_clip_edit,compose_voice_montage
+        sr=44100
+        raw=array("h",range(20000)).tobytes()
+        clip={"id":"word","kind":"region","word":"Ділянка","word_start":-1,"word_end":-1,
+              "source_id":"base","position":6000,"length":8000,"cut_start":6000,"cut_end":14000,
+              "source_start":6000,"source_end":14000,"source_count":20000,
+              "cut_follows_clip":True,"gain_db":0,"fade_in_samples":0,"fade_out_samples":0}
+        assets={"base":raw,"snapshot":raw}
+        with tempfile.TemporaryDirectory() as d:
+            new=overwrite_clip_edit({"clips":[clip]},"snapshot",20000,clip,{**clip,"position":0})
+            moved=next(c for c in new if c["id"]=="word")
+            pcm=compose_voice_montage(raw,new,assets.__getitem__,sr,Path(d))
+            self.assertEqual(pcm[:16000],raw[12000:28000])
+            self.assertEqual(pcm[16000:28000],bytes(12000))
+            self.assertEqual(pcm[28000:],raw[28000:])
+            assets["snapshot2"]=pcm
+            trimmed=overwrite_clip_edit({"clips":new},"snapshot2",20000,moved,
+                  {**moved,"position":2000,"length":6000,"source_start":8000})
+            output=compose_voice_montage(raw,trimmed,assets.__getitem__,sr,Path(d))
+            self.assertEqual(output[:4000],bytes(4000))
+            self.assertEqual(output[4000:16000],pcm[4000:16000])
+            self.assertEqual(output[16000:],pcm[16000:])

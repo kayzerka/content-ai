@@ -2476,7 +2476,12 @@ def register(router, auth, connect):
                 if clip==original:
                     return old
                 return commit_montage(cid,tid,body,directory,old,{**manifest,"clips":clips},saved_rules(old,old["text"]))
-            if clip.get("cut_follows_clip") and body.length!=body.source_end-body.source_start:
+            # Regions are sample-exact; legacy word takes may have been fitted.
+            old_source=original["source_end"]-original["source_start"]
+            new_source=body.source_end-body.source_start
+            if (clip.get("kind")=="region" and body.length!=new_source or
+                clip.get("cut_follows_clip") and clip.get("kind")!="region" and
+                abs(new_source-body.length*old_source/original["length"])>1.000001):
                 raise ValueError("clip_trim_must_preserve_speed")
             _,base_pcm=audio(directory/(manifest["base_asset_id"]+".wav"))
             total=len(base_pcm)//2
