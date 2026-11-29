@@ -629,7 +629,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.14 · прослуховування фрази"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.15 · курсор відтворення"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -959,7 +959,7 @@ async function renderTab(){syncCampaignActions();
    layers.forEach((l,i)=>voiceKeys.set(l,"layer-"+i));
    restoreTextDrafts();
    let voiceMixActive=false, voiceLoading=false, voiceManual=false, voiceMixSignature="", voiceMixEpoch=0, voiceAlignmentRanges=[];
-   let playTimelinePreview=()=>{},stopTimelinePreview=()=>{};
+   let playTimelinePreview=()=>{},stopTimelinePreview=()=>{},getPlaybackCursor=()=>0;
    const voicePanel=node("div",""), voiceInfo=node("p","");
    voicePanel.style.cssText="margin:8px 0;padding:8px;border:1px solid #aab4c3;border-radius:6px";
    voicePanel.append(node("strong","Озвучення текстових шарів · Dasha"),voiceInfo);
@@ -1200,7 +1200,7 @@ async function renderTab(){syncCampaignActions();
      stopStandalonePhrase=singleAudition.stop;
      singleAudition.refresh();singleListen.onclick=()=>void singleAudition.toggle();
      input.addEventListener("input",()=>{singleAudition.stop();singleAudition.refresh();});
-     phraseListen.onclick=()=>{singleAudition.stop();dubPlayer.pause();void playTimelinePreview(null,0,phraseNote);};
+     phraseListen.onclick=()=>{singleAudition.stop();dubPlayer.pause();void playTimelinePreview(null,getPlaybackCursor(),phraseNote);};
      toolbarAudition.append(singleListen,singleNote,phraseListen,phraseNote,singlePlayer);
      panel.append(node("p","Звичайна кирилична генерація. IPA-UK застосовується лише до явно вибраних слів; автоматичну масову конвертацію вимкнено через погіршення звучання."));
      const useSaved=node("input","");useSaved.type="checkbox";useSaved.checked=false;
@@ -1588,13 +1588,29 @@ async function renderTab(){syncCampaignActions();
      const until=Math.min(projectDuration,params.offset+(b-params.start)/params.rate);
      return b>a&&until>from?{from,until}:null;
    }
+   function timelineClickTime(clientX,rect,seconds){
+     if(!Number.isFinite(seconds)||seconds<=0||!Number.isFinite(rect.width)||rect.width<=0)return 0;
+     return Math.max(0,Math.min(seconds,(clientX-rect.left)/rect.width*seconds));
+   }
+   function timelineGestureMoved(gesture,event){return Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y)>=4;}
+   function playbackSpaceAllowed(e){
+     if(!(e.code==="Space"||e.key===" ")||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||e.isComposing||e.defaultPrevented)return false;
+     return !e.target?.closest?.("input,textarea,select,[contenteditable]:not([contenteditable='false']),[role='textbox']");
+   }
+   function trackPlaybackFrom(bounds,cursor){
+     if(!bounds||!Number.isFinite(cursor)||cursor>=bounds.until)return null;
+     return {from:Math.max(bounds.from,cursor),until:bounds.until};
+   }
    for(const field of [headline,subtitle])field.addEventListener("change",()=>{if(voiceMixActive)void refreshVoiceMix().catch(e=>status(e.message));});
    if(reel||story||image){
       if(reel||story)studio.append(node("p","Анімація заголовка"),animation,syncCheckbox(originalLayers[1]),node("p","Анімація підзаголовка"),subtitleAnimation,syncCheckbox(originalLayers[2]),node("p","Анімація CTA"),ctaAnimation,syncCheckbox(originalLayers[3]));
      const timeline=node("div","");timeline.style.cssText="background:#18212e;color:#e7edf5;padding:12px;border-radius:10px;margin:12px 0;max-width:900px";
-     const ruler=node("div","");ruler.style.cssText="display:flex;justify-content:space-between;font:12px monospace;padding:8px 0";
+     let projectCursor=0,cursorExplicit=false;
+     getPlaybackCursor=()=>projectCursor;
+     const ruler=node("div","");ruler.style.cssText="display:flex;justify-content:space-between;font:12px monospace;padding:8px 0;cursor:crosshair";ruler.title="Клік — позиція відтворення · Пробіл — Play / Stop";
      const updateRuler=()=>{ruler.replaceChildren();for(let i=0;i<=4;i++)ruler.append(node("span",(Number(duration.value)*i/4).toFixed(1)+" с"));};updateRuler();duration.addEventListener("input",updateRuler);
-     timeline.append(node("strong","Монтажна шкала"),ruler);
+     timeline.tabIndex=0;
+     timeline.append(node("strong","Монтажна шкала"),node("small"," · Клік по верхній смузі — курсор · Пробіл — Play / Stop"),ruler);
      const videoLane=node("div","");const videoLabel=node("span","");videoLane.append(videoLabel);videoLane.style.cssText="background:#394b68;border-radius:5px;padding:8px;position:relative;overflow:hidden";
      const playhead=node("div","");playhead.style.cssText="position:absolute;top:0;bottom:0;width:2px;background:#fff;left:0;pointer-events:none";videoLane.append(playhead);timeline.append(videoLane);
      for(const [label,vol] of [["Голос",1],["Музика",0.25]]){
@@ -1637,7 +1653,7 @@ async function renderTab(){syncCampaignActions();
          drawLane();
        }
        const lane=node("canvas","");lane.width=1000;lane.height=100;lane.style.cssText="width:100%;height:88px;display:block;touch-action:none;cursor:grab;background:#111827;border-radius:4px;margin:6px 0";
-       let total=0,peaks=[],url,clipDrag=null,spliceRanges=[],wordDrag=null,laneTime=0,selectedClipId=null,baseRanges=[],selectedBaseKey=null;
+       let total=0,peaks=[],url,clipDrag=null,spliceRanges=[],wordDrag=null,laneTime=0,selectedClipId=null,baseRanges=[],selectedBaseKey=null,headerGesture=null;
        let editTool="pointer",rangeDrag=null,rangeSelection=null,glueFirst=null,contextMenu=null;
        const isMusic=label==="Музика";
        let musicState=null,musicEpoch=0,musicSerial=0,musicLoading=false;
@@ -2077,10 +2093,18 @@ async function renderTab(){syncCampaignActions();
          drawLane();
        }
        lane.onpointerdown=e=>{
-         if(!total||busy||e.button!==0)return;
+         if(busy||e.button!==0)return;
          closeToolMenu();
-         const p=lanePoint(e),target=timelinePointerTarget(e);
          const rect=lane.getBoundingClientRect(),bodyHit=(e.clientY-rect.top)/Math.max(1,rect.height)>=.24;
+         if(!bodyHit&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.shiftKey){
+           // A short click seeks; a deliberate drag retains the original
+           // trim, source slip or whole-track move behavior.
+           const mode=trackHandle(e);
+           headerGesture={x:e.clientX,y:e.clientY,id:e.pointerId,mode,drag:{p:lanePoint(e),mode,s:Number(start.value),len:Number(length.value),o:Number(offset.value),speed:Number(rate.value),fi:Number(fade_in.value),fo:Number(fade_out.value)}};
+           lane.focus({preventScroll:true});e.preventDefault();lane.setPointerCapture(e.pointerId);return;
+         }
+         if(!total)return;
+         const p=lanePoint(e),target=timelinePointerTarget(e);
          if(isMusic&&e.metaKey){
            const command=musicCommandTarget(e);
            if(!command)return;
@@ -2146,6 +2170,13 @@ async function renderTab(){syncCampaignActions();
          e.preventDefault();lane.setPointerCapture(e.pointerId);
        };
        lane.onpointermove=e=>{
+         if(headerGesture){
+           if(e.pointerId!==headerGesture.id||!timelineGestureMoved(headerGesture,e))return;
+           if(!headerGesture.mode){seekTimelineAt(lanePoint(e));return;}
+           const gesture=headerGesture;headerGesture=null;
+           stopTimelinePreview();rangeSelection=null;selectClip(null);clipDrag=gesture.drag;
+           lane.style.cursor=clipDrag.mode==="left"||clipDrag.mode==="right"?"ew-resize":"grabbing";
+         }
          if(rangeDrag){
            const v=sourceAt(e);
            rangeSelection={start:Math.min(rangeDrag.anchor,v),end:Math.max(rangeDrag.anchor,v)};
@@ -2188,6 +2219,7 @@ async function renderTab(){syncCampaignActions();
            const rect=lane.getBoundingClientRect(),bodyHit=(e.clientY-rect.top)/Math.max(1,rect.height)>=.24;
            if(bodyHit&&(editTool==="range"||e.shiftKey||canEditRegions()&&editTool!=="pointer")&&!e.metaKey){lane.style.cursor=editTool==="glue"&&!e.shiftKey?"cell":"crosshair";lane.title=e.shiftKey?"Виділення":toolNames[editTool];return;}
            const target=timelinePointerTarget(e),mode=target?.mode||trackHandle(e);
+           if(!bodyHit&&!e.metaKey&&!e.altKey&&!e.ctrlKey&&!e.shiftKey){lane.style.cursor=mode==="left"||mode==="right"?"ew-resize":"crosshair";lane.title="Клік — курсор відтворення; перетягування — монтаж";return;}
            lane.style.cursor=mode==="left"||mode==="right"?"ew-resize":mode?"grab":"default";
            lane.title=target?(mode==="move"?"Перетягнути слово":mode==="left"?(e.metaKey?"⌘ Fade In":"Обрізати слово зліва · ⌘ для Fade In"):(e.metaKey?"⌘ Fade Out":"Обрізати кліп справа")):mode==="left"?"Обрізати початок доріжки":mode==="right"?"Обрізати кінець доріжки":mode==="slip"?"Зсунути фрагмент у джерелі":mode==="move"?(isMusic?"Перемістити всю музичну доріжку":"Перемістити доріжку"):"";
            return;
@@ -2217,6 +2249,11 @@ async function renderTab(){syncCampaignActions();
 
        };
        lane.onpointerup=e=>{
+         if(headerGesture){
+           if(e.pointerId!==headerGesture.id)return;
+           if(headerGesture.mode&&timelineGestureMoved(headerGesture,e))lane.onpointermove(e);
+           if(headerGesture){headerGesture=null;seekTimelineAt(lanePoint(e));lane.style.cursor="crosshair";return;}
+         }
          if(rangeDrag){
            const v=sourceAt(e),anchor=rangeDrag.anchor;rangeDrag=null;
            rangeSelection={start:Math.min(anchor,v),end:Math.max(anchor,v)};
@@ -2267,7 +2304,7 @@ async function renderTab(){syncCampaignActions();
          });
        };
        lane.onpointerleave=()=>{if(!wordDrag&&!clipDrag){lane.style.cursor="grab";lane.title="";}};
-       lane.onpointercancel=()=>{rangeDrag=null;rangeSelection=null;drawLane();lane.style.cursor="grab";if(clipDrag)restoreTrack(clipDrag);clipDrag=null;if(wordDrag){const {hit,original}=wordDrag;hit.clip=original;hit.start=(hit.layerAt+original.position)/44100;hit.end=(hit.layerAt+original.position+original.length)/44100;wordDrag=null;drawLane();}};
+       lane.onpointercancel=()=>{headerGesture=null;rangeDrag=null;rangeSelection=null;drawLane();lane.style.cursor="grab";if(clipDrag)restoreTrack(clipDrag);clipDrag=null;if(wordDrag){const {hit,original}=wordDrag;hit.clip=original;hit.start=(hit.layerAt+original.position)/44100;hit.end=(hit.layerAt+original.position+original.length)/44100;wordDrag=null;drawLane();}};
        for(const field of [offset,rate,fade_in,fade_out])field.oninput=()=>{stopTimelinePreview();drawLane();};
        volumeSlider.oninput=()=>{volume.value=String(trackVolumeDb(Number(volumeSlider.value)));updateTrackVolume();};
        volumeReset.onclick=()=>{volume.value="0";updateTrackVolume();};
@@ -2298,7 +2335,7 @@ async function renderTab(){syncCampaignActions();
          stopTimelinePreview();preview.pause();if(!strict){rangeSelection=null;rangeDrag=null;}spliceRanges=[];baseRanges=[];if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(selected);preview.src=url;info.textContent=" "+selected.name+" · декодування…";try{const ac=new AudioContext();try{const buffer=await ac.decodeAudioData(await selected.arrayBuffer());total=buffer.duration;const data=buffer.getChannelData(0);peaks=Array.from({length:500},(_,i)=>{let p=0;const lo=Math.floor(i*data.length/500),hi=Math.floor((i+1)*data.length/500);for(let j=lo;j<hi;j++)p=Math.max(p,Math.abs(data[j]));return p;});start.value="0";length.value=String(Math.min(total,Number(duration.value)));info.textContent=" "+selected.name+" · "+total.toFixed(1)+" с";clamp();}finally{await ac.close();}}catch(e){info.textContent=" Не вдалося декодувати аудіо: "+e.message;if(strict)throw e;}};
        start.oninput=length.oninput=()=>{stopTimelinePreview();if(start.value!==""&&length.value!=="")drawLane();};
        start.onchange=length.onchange=clamp;
-       const listen=node("button","▶ Фрагмент"),listenAll=node("button","▶ Уся доріжка");
+       const listen=node("button","▶ Фрагмент"),listenAll=node("button","▶ Доріжка з курсора");
        listen.type=listenAll.type="button";
        function fullTrackPlaybackBounds(){
          const params={start:Number(start.value),length:Number(length.value),offset:Number(offset.value),rate:Number(rate.value)};
@@ -2307,7 +2344,7 @@ async function renderTab(){syncCampaignActions();
        function syncFragmentButton(){
          const allReady=!!file.files[0]&&!!fullTrackPlaybackBounds();
          listenAll.dataset.mpWordTake=allReady?"ready":"pending";listenAll.disabled=busy||!allReady;
-         listenAll.title=allReady?"Прослухати всю доріжку від початку до кінця, незалежно від виділення":"Спочатку додайте аудіо";
+         listenAll.title=allReady?"Прослухати лише цю доріжку від курсора до кінця, незалежно від виділення":"Спочатку додайте аудіо";
          const bounds=playbackBounds(),ready=!!file.files[0]&&!!bounds&&!rangeDrag;
          listen.dataset.mpWordTake=ready?"ready":"pending";listen.disabled=busy||!ready;
          listen.title=ready?"Прослухати лише виділену ділянку":"Виділіть ділянку мишею (інструмент Виділення або Shift + перетягування)";
@@ -2320,7 +2357,9 @@ async function renderTab(){syncCampaignActions();
        listenAll.onclick=()=>{
          const bounds=fullTrackPlaybackBounds();
          if(busy||!file.files[0]||!bounds)return;
-         void playTimelinePreview(preview,bounds.from,clipInfo,bounds.until);
+         const selected=trackPlaybackFrom(bounds,projectCursor);
+         if(!selected){clipInfo.textContent="Курсор після кінця цієї доріжки. Виберіть місце старту на шкалі.";return;}
+         void playTimelinePreview(preview,selected.from,clipInfo,selected.until);
        };
        const controls=node("div","");controls.style.cssText="display:flex;flex-direction:column;gap:9px;font-size:12px";
        const volumeRow=node("div","");volumeRow.style.cssText="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 0";
@@ -2344,7 +2383,7 @@ async function renderTab(){syncCampaignActions();
          buttons.append(removeMusic);
        }
        controls.append(volumeRow,fields,buttons);
-       area.append(upload,file,info,node("div",isMusic?"Верхня смуга ↔ — переміщення всієї музики · краї — обрізання · Shift — виділення · ⌘ + правий верхній кут ↻ — Loop · ⌘ + середина краю — Fade":"Права кнопка — інструменти · Shift + перетягування — виділення для прослуховування · ⌘ + край — Fade In / Fade Out"),lane,clipInfo,controls);area.append(gainPanel);timeline.append(area);syncClipSelection();drawLane();
+       area.append(upload,file,info,node("div",isMusic?"Клік по верхній смузі — курсор · перетягування ↔ — переміщення музики · краї — обрізання · Shift — виділення · ⌘ + правий верхній кут ↻ — Loop · ⌘ + середина краю — Fade":"Клік по верхній смузі — курсор · права кнопка — інструменти · Shift + перетягування — виділення · ⌘ + край — Fade In / Fade Out"),lane,clipInfo,controls);area.append(gainPanel);timeline.append(area);syncClipSelection();drawLane();
        const clearGenerated=()=>{stopTimelinePreview();preview.pause();preview.removeAttribute("src");preview.load();if(url)URL.revokeObjectURL(url);url=null;total=0;peaks=[];spliceRanges=[];baseRanges=[];selectedClipId=null;selectedBaseKey=null;rangeSelection=null;rangeDrag=null;syncClipSelection();info.textContent=" Аудіо не вибрано";drawLane();};
        if(label==="Голос")file.addEventListener("change",()=>{voiceManual=true;voiceMixActive=false;voiceMixSignature="";voiceAlignmentRanges=[];for(const l of layers){layerAlignmentMemory.delete(l);layerSyncErrors.delete(l);}renderSyncProgress();++voiceMixEpoch;selectedClipId=null;selectedBaseKey=null;baseRanges=[];syncClipSelection();});
        if(isMusic){
@@ -2359,7 +2398,7 @@ async function renderTab(){syncCampaignActions();
      const live=node("canvas","");live.width=540;live.height=960;live.style.cssText="display:block;height:360px;max-width:100%;object-fit:contain;margin:auto;border-radius:6px";
      const transport=node("div","");transport.style.cssText="display:flex;align-items:center;gap:8px;margin:8px 0";
      const play=node("button","▶ Live preview");play.type="button";
-     const seek=node("input","");seek.type="range";seek.min="0";seek.step=".02";seek.value="0";seek.style.cssText="flex:1;min-width:0";
+     const seek=node("input","");seek.type="range";seek.min="0";seek.step="any";seek.value="0";seek.style.cssText="flex:1;min-width:0";
      const clock=node("span","0.0 с");transport.append(play,seek,clock);
      if(reel||story)timeline.prepend(node("strong","Попередній перегляд ефектів · LIVE"),live,transport);else timeline.prepend(node("strong","Попередній перегляд аудіомонтажу"),transport);
      const playbackStatus=node("div","");playbackStatus.setAttribute("role","status");playbackStatus.style.cssText="font-size:12px;color:#cbd5e1;margin:4px 0";
@@ -2371,7 +2410,7 @@ async function renderTab(){syncCampaignActions();
      function projectPlaybackClock(clock,startClock,startTime,last){
        return Math.max(last,startTime+Math.max(0,clock-startClock));
      }
-     refreshAlignedPreview=()=>{if(!playing&&!starting)paint(Number(seek.value)||0);};
+     refreshAlignedPreview=()=>{if(!playing&&!starting)paint(cursorExplicit?projectCursor:Number(duration.value),false);};
      async function ensurePreviewGraph(){
        if(!previewContext){
          const Context=window.AudioContext||window.webkitAudioContext;
@@ -2428,7 +2467,10 @@ async function renderTab(){syncCampaignActions();
        source.start(when,slice.sourceStart,slice.sourceLength);
        source.stop(when+span);
      }
-     function paint(time){
+     function paint(time,updateCursor=true){
+       const end=Math.max(0,Number(duration.value)||0);
+       if(updateCursor)projectCursor=Math.max(0,Math.min(end,Number(time)||0));
+       else projectCursor=Math.max(0,Math.min(end,projectCursor));
        const ctx=live.getContext("2d"),w=540,h=960;
        const colors=brand?.configured?[brand.kit.background,brand.kit.accent,brand.kit.foreground]:({burgundy:["#2B1029","#742544","#F5CFAB"],navy:["#14263e","#536b92","#f5e2c4"],ivory:["#eee5d4","#742544","#39222a"]}[palette.value]||["#401326","#C9A66B","#FFF5E6"]);
        const gradient=ctx.createLinearGradient(0,0,w,h);gradient.addColorStop(0,gradientInputs[0].value);gradient.addColorStop(.5,gradientInputs[1].value);gradient.addColorStop(1,gradientInputs[2].value);ctx.fillStyle=gradient;ctx.fillRect(0,0,w,h);drawBackground(ctx,w,h);ctx.strokeStyle=colors[1];ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(160,760);ctx.lineTo(380,760);ctx.stroke();
@@ -2463,7 +2505,7 @@ async function renderTab(){syncCampaignActions();
          }ctx.restore();
        });
        if(!playing){const hit=hits.find(v=>v.index===selected);if(hit){ctx.strokeStyle="#E7BC70";ctx.setLineDash([5,4]);ctx.strokeRect(hit.x-5,hit.y-5,hit.width+10,hit.height+10);ctx.setLineDash([]);}}
-       videoLabel.textContent=(reel||story?"Відео · ":"Аудіо · ")+Number(duration.value).toFixed(1)+" с";seek.max=String(Number(duration.value)||8);seek.value=String(time);for(const c of audioControls)c.drawLane(time);clock.textContent=time.toFixed(1)+" с";playhead.style.left=(100*time/Math.max(1,Number(duration.value)))+"%";
+       videoLabel.textContent=(reel||story?"Відео · ":"Аудіо · ")+Number(duration.value).toFixed(1)+" с";seek.max=String(Number(duration.value)||8);seek.value=String(projectCursor);for(const c of audioControls)c.drawLane(projectCursor);clock.textContent=projectCursor.toFixed(2)+" с";playhead.style.left=(100*projectCursor/Math.max(1,Number(duration.value)))+"%";
      }
      function stop(){
        ++previewEpoch;playing=false;starting=false;cancelAnimationFrame(raf);play.textContent="▶ Live preview";play.removeAttribute("aria-busy");
@@ -2478,6 +2520,9 @@ async function renderTab(){syncCampaignActions();
      }
      function previewFailure(err){const message="Помилка LIVE Preview: "+(err?.message||String(err));if(previewNote)previewNote.textContent=message;stop();previewMessage(message,true);status(message);console.error(message,err);}
      stopTimelinePreview=stop;
+     function seekTimelineAt(time){
+       stop();stopStandalonePhrase();cursorExplicit=true;paint(time);previewMessage("Старт відтворення: "+projectCursor.toFixed(2)+" с");
+     }
      function tick(){
        if(!playing||!studio.isConnected){stop();return;}
        try{
@@ -2513,6 +2558,7 @@ async function renderTab(){syncCampaignActions();
          let time=Math.max(0,Number(from)||0);
          if(until!==null&&(!Number.isFinite(until)||until<=time||time>=Number(duration.value)))throw Error("Виділення поза межами таймлайна");
          if(time>=Number(duration.value))time=0;
+         cursorExplicit=true;
          previewUntil=until===null?null:Math.min(until,Number(duration.value));
          const soloTrack=prepared.find(v=>v.c.preview===solo);
          previewEndTime=Math.min(Number(duration.value),previewUntil??Infinity,soloTrack?soloTrack.params.offset+soloTrack.params.length/soloTrack.params.rate:Infinity);
@@ -2526,19 +2572,29 @@ async function renderTab(){syncCampaignActions();
          paint(time);raf=requestAnimationFrame(tick);
        }catch(err){if(epoch!==previewEpoch)return;if(note)note.textContent=err.message;previewFailure(err);}
      };
-     play.onclick=()=>{void playTimelinePreview(null,Number(seek.value));};
+     play.onclick=()=>{void playTimelinePreview(null,projectCursor);};
      if(reel||story){const replay=node("button","↻ Переглянути анімацію з початку");replay.type="button";replay.onclick=()=>{stop();paint(0);void playTimelinePreview(null,0);};transport.append(replay);}
-     seek.oninput=()=>{stop();paint(Number(seek.value));};
-     videoLane.onclick=e=>{stop();paint(Math.max(0,Math.min(Number(duration.value),(e.clientX-videoLane.getBoundingClientRect().left)/videoLane.clientWidth*Number(duration.value))));};
-     for(const input of [headline,subtitle,palette,animation,subtitleAnimation,ctaAnimation,duration])input.addEventListener("input",()=>{stop();paint(0);});
-     redraw=()=>{stop();paint(Number(duration.value));};
+     seek.oninput=()=>seekTimelineAt(Number(seek.value));
+     for(const rail of [ruler,videoLane]){
+       rail.style.cursor="crosshair";
+       rail.onclick=e=>{timeline.focus({preventScroll:true});seekTimelineAt(timelineClickTime(e.clientX,rail.getBoundingClientRect(),Number(duration.value)));};
+     }
+     timeline.addEventListener("keydown",e=>{
+       if(!playbackSpaceAllowed(e)||busy)return;
+       e.preventDefault();e.stopPropagation();
+       if(e.repeat)return;
+       if(playing||starting){stop();previewMessage("Перегляд зупинено · "+projectCursor.toFixed(2)+" с");}
+       else void playTimelinePreview(null,projectCursor);
+     });
+     for(const input of [headline,subtitle,palette,animation,subtitleAnimation,ctaAnimation,duration])input.addEventListener("input",()=>{stop();paint(cursorExplicit?Math.min(projectCursor,Number(duration.value)):Number(duration.value),false);});
+     redraw=()=>{stop();paint(cursorExplicit?Math.min(projectCursor,Number(duration.value)):Number(duration.value),false);};
      live.style.touchAction="none";live.style.cursor="move";let dragLayer=null;
      const point=e=>{const r=live.getBoundingClientRect();return {x:(e.clientX-r.left)/r.width*540,y:(e.clientY-r.top)/r.height*960};};
      bindCanvasDelete(live);
-     live.onpointerdown=e=>{live.focus({preventScroll:true});stop();paint(Number(duration.value));const p=point(e),hit=[...hits].reverse().find(v=>p.x>=v.x-8&&p.x<=v.x+v.width+8&&p.y>=v.y-8&&p.y<=v.y+v.height+8);if(!hit){selected=-1;editLayer();redraw();return;}selected=hit.index;editLayer();dragLayer={p,x:layers[selected].x,y:layers[selected].y};live.setPointerCapture(e.pointerId);redraw();};
+     live.onpointerdown=e=>{live.focus({preventScroll:true});stop();paint(cursorExplicit?projectCursor:Number(duration.value),false);const p=point(e),hit=[...hits].reverse().find(v=>p.x>=v.x-8&&p.x<=v.x+v.width+8&&p.y>=v.y-8&&p.y<=v.y+v.height+8);if(!hit){selected=-1;editLayer();redraw();return;}selected=hit.index;editLayer();dragLayer={p,x:layers[selected].x,y:layers[selected].y};live.setPointerCapture(e.pointerId);redraw();};
      live.onpointermove=e=>{if(!dragLayer)return;const p=point(e),l=layers[selected];l.x=Math.max(0,Math.min(1,dragLayer.x+(p.x-dragLayer.p.x)/540));l.y=Math.max(0,Math.min(1,dragLayer.y+(p.y-dragLayer.p.y)/960));redraw();};
      live.onpointerup=live.onpointercancel=()=>{dragLayer=null;};
-     paint(Number(duration.value));
+     paint(Number(duration.value),false);
      studio.append(timeline);
    }
    const jpegRatio=node("select","");
