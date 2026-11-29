@@ -727,3 +727,47 @@ class ClipLeftMoveTrimTests(unittest.TestCase):
             self.assertEqual(output[:4000],bytes(4000))
             self.assertEqual(output[4000:16000],pcm[4000:16000])
             self.assertEqual(output[16000:],pcm[16000:])
+
+
+class AutoWordTailTests(unittest.TestCase):
+    def test_full_take_extends_tail_without_moving_anchor(self):
+        from marketing_voice_zonos3_v1 import auto_word_clip_interval, montage_base_pcm, overwrite_word_interval, compose_voice_montage
+        sr=44100
+        total=sr
+        start=sr-3000
+        count=round(.965*sr)
+        a,b,new_total=auto_word_clip_interval(start,count,total)
+        self.assertEqual((a,b,new_total),(start,start+count,start+count))
+        base=array("h",[100]*total).tobytes()
+        take=array("h",[500]*count).tobytes()
+        manifest={"clips":[],"timeline_samples":new_total}
+        clips=overwrite_word_interval(manifest,"old",new_total,a,b,0,1)
+        clips.append({"id":"new","source_id":"take","word":"5","word_start":0,"word_end":1,
+                      "position":a,"length":count,"cut_start":a,"cut_end":b,
+                      "source_start":0,"source_end":count,"source_count":count,"cut_follows_clip":True})
+        with tempfile.TemporaryDirectory() as d:
+            rendered=compose_voice_montage(montage_base_pcm(base,manifest),clips,lambda _:take,sr,Path(d))
+        self.assertEqual(len(rendered),2*new_total)
+        self.assertEqual(rendered[:2*a],base[:2*a])
+        self.assertEqual(rendered[2*a:],take)
+
+    def test_ordinary_insert_retains_duration(self):
+        from marketing_voice_zonos3_v1 import auto_word_clip_interval, montage_base_pcm
+        self.assertEqual(auto_word_clip_interval(10000,5000,44100),(10000,15000,44100))
+        self.assertEqual(montage_base_pcm(bytes(88200),{}),bytes(88200))
+
+    def test_repeated_insert_keeps_extended_axis(self):
+        from marketing_voice_zonos3_v1 import auto_word_clip_interval, montage_base_pcm
+        base=bytes(88200)
+        extended=montage_base_pcm(base,{"timeline_samples":60000})
+        self.assertEqual(len(extended)//2,60000)
+        self.assertEqual(auto_word_clip_interval(50000,15000,len(extended)//2),(50000,65000,65000))
+
+    def test_project_limit_and_invalid_lengths(self):
+        from marketing_voice_zonos3_v1 import auto_word_clip_interval, montage_base_pcm
+        with self.assertRaisesRegex(ValueError,"word_clip_project_limit"):
+            auto_word_clip_interval(2645000,5000,2646000)
+        with self.assertRaisesRegex(ValueError,"word_clip_outside_timeline"):
+            auto_word_clip_interval(100,100,44100)
+        with self.assertRaisesRegex(ValueError,"invalid_montage_length"):
+            montage_base_pcm(bytes(88200),{"timeline_samples":100})
