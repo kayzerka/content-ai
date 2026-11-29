@@ -591,3 +591,41 @@ class AcousticStressRepairTests(unittest.TestCase):
                       {"word":"відповіді","start":.9,"end":1.4,"probability":.9}]
             self.assertEqual(locate_original_word_for_edit(wav,"А відсутність відповіді",2,13,
                              recognizer=lambda _:observed),(.3,.9))
+
+
+class StressInEditedAudioTests(unittest.TestCase):
+    def test_gain_region_does_not_block_original_word(self):
+        from marketing_voice_zonos3_v1 import original_take_bounds
+        with tempfile.TemporaryDirectory() as d:
+            region={"id":"r","kind":"region","position":0,"length":44100,"gain_db":3}
+            old={"asset_id":"a","text":"одне слово","duration":2,"montage":{"clips":[region]}}
+            self.assertEqual(original_take_bounds(Path(d),old,0,4,(.2,.6))["a"],8820)
+            region["muted"]=True
+            with self.assertRaisesRegex(ValueError,"word_original_bounds_overlap"):
+                original_take_bounds(Path(d),old,0,4,(.2,.6))
+
+    def test_region_replacement_preserves_every_sample_outside_word(self):
+        from marketing_voice_zonos3_v1 import fixed_word_region_replacement,compose_voice_montage
+        sr=44100
+        total=sr
+        a,b=8820,17640
+        raw=array("h",[1000]*total).tobytes()
+        region={"id":"r","kind":"region","source_id":"base","word_start":-1,"word_end":-1,
+                "position":2000,"length":20000,"cut_start":2000,"cut_end":22000,
+                "source_start":2000,"source_end":22000,"gain_db":3,
+                "fade_in_samples":1000,"fade_out_samples":1000}
+        with tempfile.TemporaryDirectory() as d:
+            temp=Path(d)
+            old=compose_voice_montage(raw,[region],lambda _:raw,sr,temp)
+            clips=fixed_word_region_replacement({"clips":[region]},"snapshot",total,a,b,b-a)
+            clips.append({"id":"w","source_id":"take","word_start":0,"word_end":4,
+                          "position":a,"length":b-a,"cut_start":a,"cut_end":b,
+                          "source_start":0,"source_end":b-a,"fade_in_samples":0,"fade_out_samples":0})
+            take=array("h",[1800]*(b-a)).tobytes()
+            assets={"base":raw,"snapshot":old,"take":take}
+            new=compose_voice_montage(raw,clips,lambda k:assets[k],sr,temp)
+            self.assertEqual(new[:a*2],old[:a*2])
+            self.assertEqual(new[b*2:],old[b*2:])
+            self.assertEqual(new[a*2:b*2],take)
+            with self.assertRaisesRegex(ValueError,"word_region_requires_fixed_duration"):
+                fixed_word_region_replacement({"clips":[region]},"snapshot",total,a,b,b-a+1)

@@ -1093,7 +1093,10 @@ def original_take_bounds(directory, old, start, end, supplied=None):
         source="cached_word_bounds"
     if not 0<=a<b<=total or not 1985<=b-a<=220500:
         raise ValueError("word_original_bounds_required")
-    if any(c is not same and a<c["position"]+c["length"] and b>c["position"] for c in clips):
+    # A non-muted region is already rendered into the current WAV. It can
+    # supply original speech with its gain/fade intact, not block audition.
+    if any(c is not same and a<c["position"]+c["length"] and b>c["position"]
+           and (c.get("kind")!="region" or c.get("muted")) for c in clips):
         raise ValueError("word_original_bounds_overlap")
     return {"a":a,"b":b,"source":source}
 
@@ -1691,6 +1694,32 @@ def region_partition(manifest, snapshot_id, total, start, end, split_at=None, *,
     return {**manifest,"clips":clips},[c["id"] for c in created]
 
 
+def fixed_word_region_replacement(manifest, snapshot_id, total, start, end, count, previous_word=None):
+    """Expose exactly one replacement interval under non-muted overlays.
+    Preserve the already rendered PCM outside the word in snapshot fragments.
+    Reject a duration change or collision with a different word; never shift.
+    """
+    if not 0<=start<end<=total or count!=end-start:
+        raise ValueError("word_region_requires_fixed_duration")
+    if previous_word is not None and (
+        previous_word["cut_start"]!=start or previous_word["cut_end"]!=end
+        or previous_word["position"]!=start or previous_word["length"]!=count
+    ):
+        raise ValueError("word_region_requires_fixed_duration")
+    for clip in manifest["clips"]:
+        p,q=clip["position"],clip["position"]+clip["length"]
+        if clip.get("kind")=="region":
+            if clip.get("muted") and p<end and q>start:
+                raise ValueError("word_original_bounds_overlap")
+        elif (p<end and q>start or clip["cut_start"]<end and clip["cut_end"]>start):
+            raise ValueError("word_original_bounds_overlap")
+    # region_partition captures leftover samples from the CURRENT mix,
+    # including any previous gain/fade. Discard its middle region so that
+    # the new word clip is audible rather than hidden beneath an overlay.
+    result,created=region_partition(manifest,snapshot_id,total,start,end)
+    middle=set(created)
+    return [c for c in result["clips"] if c["id"] not in middle]
+
 def compose_voice_montage(base, clips, source_reader, sr, temp, base_gain_db=0):
     """Fixed timeline; cut original ranges and place independently editable clips."""
     total=len(base)//2
@@ -2238,9 +2267,19 @@ def register(router, auth, connect):
                 raise ValueError("invalid_clip_sample_rate")
             total,count=len(base_pcm)//2,len(take_pcm)//2
             desired=max(0,min(total-count,int(bounds["a"])))
-            if any(c.get("kind")=="region" and desired<c["position"]+c["length"] and desired+count>c["position"] for c in clips):
-                raise ValueError("word_region_overlap")
-            a,b,moved=montage_insert_interval(int(bounds["a"]),count,total,clips)
+            region_hit=any(c.get("kind")=="region" and desired<c["position"]+c["length"] and desired+count>c["position"] for c in clips)
+            fixed_region=False
+            if region_hit:
+                if (take.get("engine") or {}).get("source")!="original_pcm":
+                    raise ValueError("word_region_overlap")
+                a,b=int(bounds["a"]),int(bounds["b"])
+                previous_word=next((c for c in previous["clips"] if c.get("kind")!="region"
+                    and (c["word_start"],c["word_end"])==(patch["start"],patch["end"])),None)
+                clips=fixed_word_region_replacement({**previous,"clips":clips},old["asset_id"],total,a,b,count,previous_word)
+                moved=False
+                fixed_region=True
+            else:
+                a,b,moved=montage_insert_interval(int(bounds["a"]),count,total,clips)
             placement={"source":bounds.get("source","unknown"),"estimated":bool(bounds.get("estimated") or moved),
                        "requested_start":int(bounds["a"]),"actual_start":a,"length":count}
             print("ZONOS3 TIMELINE INSERT "+json.dumps(placement),flush=True)
@@ -2260,7 +2299,10 @@ def register(router, auth, connect):
                 rules=replace_rule(rules,patch)
             else:
                 rules=[r for r in rules if (r["start"],r["end"])!=(patch["start"],patch["end"])]
-            return commit_montage(cid,tid,body,directory,old,{**previous,"clips":clips},rules)
+            result=commit_montage(cid,tid,body,directory,old,{**previous,"clips":clips},rules)
+            if fixed_region:
+                return {**result,"fixed_word_region_interval":[a,b]}
+            return result
         return locked(work)
 
     @router.post(BASE + "/timeline-insert", dependencies=[Depends(auth)])
