@@ -629,7 +629,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.13 · окрема синхронізація блоків"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.14 · прослуховування фрази"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -1077,7 +1077,52 @@ async function renderTab(){syncCampaignActions();
      if(!hit)return null;
      return {start:Array.from(input.value.slice(0,a)).length,end:Array.from(input.value.slice(0,b)).length,word:hit[0]};
    }
-   let disposeVoiceAudition=()=>{};
+   let disposeVoiceAudition=()=>{},stopStandalonePhrase=()=>{};
+   function createPhraseAudition({player,button,note,getRecord,fetchWav,isConnected,stopOthers,makeUrl,revokeUrl,watchDetach}){
+     let epoch=0,controller=null,url=null,active=false,unwatch=null;
+     function refresh(){
+       const ready=!!getRecord()?.asset_id;
+       button.dataset.mpWordTake=ready?"ready":"pending";button.disabled=busy||!ready;
+       button.title=ready?"Прослухати лише WAV вибраного текстового блока":"Спочатку згенеруйте актуальний текст цього блока";
+     }
+     function stop(){
+       ++epoch;active=false;controller?.abort();controller=null;
+       unwatch?.();unwatch=null;
+       player.pause();player.removeAttribute("src");player.load();
+       if(url){revokeUrl(url);url=null;}
+       button.textContent="▶ Прослухати фразу";note.textContent="";refresh();
+     }
+     async function toggle(){
+       if(active){stop();return;}
+       const m=getRecord();if(!m?.asset_id){refresh();note.textContent="Спочатку згенеруйте фразу для поточного тексту.";return;}
+       stopOthers();
+       const token=++epoch;controller=new AbortController();active=true;
+       button.textContent="■ Зупинити фразу";note.textContent="Завантаження фрази…";
+       unwatch=watchDetach(stop);
+       try{
+         const blob=await fetchWav(m,controller.signal);
+         if(token!==epoch)return;
+         if(!isConnected()||getRecord()?.asset_id!==m.asset_id){stop();return;}
+         url=makeUrl(blob);player.src=url;
+         await player.play();
+         if(token!==epoch)return;
+         note.textContent="Окрема фраза"+(Number.isFinite(m.duration)?" · "+m.duration.toFixed(2)+" с":"");
+       }catch(e){if(token!==epoch)return;stop();note.textContent="Не вдалося прослухати фразу: "+e.message;}
+     }
+     player.onended=stop;
+     player.onerror=()=>{if(active&&url){stop();note.textContent="Не вдалося відкрити WAV цієї фрази.";}};
+     return {refresh,stop,toggle};
+   }
+   async function fetchPhraseWav(m,signal){
+     const opts={credentials:"same-origin",cache:"no-store",headers:{"X-CRM-Local-Session":"1"},signal};
+     let response=await fetch(voiceUrl(m),opts);
+     if(response.status===401){
+       const session=await fetch("/api/crm/local-session",{method:"POST",credentials:"same-origin",headers:{"X-CRM-Local-Session":"1"},signal});
+       if(session.ok)response=await fetch(voiceUrl(m),opts);
+     }
+     if(!response.ok)throw Error("HTTP "+response.status);
+     return response.blob();
+   }
    function voiceEditor(l,input){
      // Voice is a private preview, independent of publishing/review status.
      const row=node("div",""), panel=node("div",""), msg=node("span","");
@@ -1138,11 +1183,25 @@ async function renderTab(){syncCampaignActions();
      contextPanel.append(node("strong","Ручні винятки IPA-UK (необов’язково)"),contextNote,contextList);
      drawContextPlan();
      const takeHistory=[];
-     function stopAudition(){stopTimelinePreview();}
+     function stopAudition(){stopStandalonePhrase();stopTimelinePreview();}
      disposeVoiceAudition=stopAudition;
      const toolbarAudition=node("div",""),phraseListen=node("button","▶ Прослухати монтаж"),phraseNote=node("span","");
-     phraseListen.type="button";phraseListen.onclick=()=>{dubPlayer.pause();void playTimelinePreview(null,0,phraseNote);};
-     toolbarAudition.append(phraseListen,phraseNote);
+     const singleListen=node("button","▶ Прослухати фразу"),singleNote=node("span",""),singlePlayer=node("audio","");
+     toolbarAudition.style.cssText="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0";
+     singlePlayer.hidden=true;singlePlayer.preload="none";singlePlayer.style.cssText="display:none!important";
+     singleListen.type=phraseListen.type="button";singleNote.setAttribute("role","status");
+     const singleAudition=createPhraseAudition({
+       player:singlePlayer,button:singleListen,note:singleNote,
+       getRecord:()=>matchingVoice(l),fetchWav:fetchPhraseWav,isConnected:()=>singleListen.isConnected,
+       stopOthers:()=>{stopTimelinePreview();dubPlayer.pause();},
+       makeUrl:blob=>URL.createObjectURL(blob),revokeUrl:url=>URL.revokeObjectURL(url),
+       watchDetach:stop=>{const observer=new MutationObserver(()=>{if(!singleListen.isConnected)stop();});observer.observe(document.body,{childList:true,subtree:true});return ()=>observer.disconnect();}
+     });
+     stopStandalonePhrase=singleAudition.stop;
+     singleAudition.refresh();singleListen.onclick=()=>void singleAudition.toggle();
+     input.addEventListener("input",()=>{singleAudition.stop();singleAudition.refresh();});
+     phraseListen.onclick=()=>{singleAudition.stop();dubPlayer.pause();void playTimelinePreview(null,0,phraseNote);};
+     toolbarAudition.append(singleListen,singleNote,phraseListen,phraseNote,singlePlayer);
      panel.append(node("p","Звичайна кирилична генерація. IPA-UK застосовується лише до явно вибраних слів; автоматичну масову конвертацію вимкнено через погіршення звучання."));
      const useSaved=node("input","");useSaved.type="checkbox";useSaved.checked=false;
      const useSavedLabel=node("label"," Експериментально застосувати збережені підказки вимови (IPA може змінити мову)");useSavedLabel.prepend(useSaved);panel.append(useSavedLabel);
@@ -1289,6 +1348,7 @@ async function renderTab(){syncCampaignActions();
      mode.onchange();
      const execute=async(edit,wholeStress=false,generateAcoustic=false,phrasePhonetics=false,contextual=false)=>{
        if(voiceLoading)return;
+       stopStandalonePhrase();
        const text=input.value;
        if(!generalSeed.checkValidity()||generalSeed.value==="")throw Error("Некоректний seed");
        if(!text.trim())throw Error("Немає тексту для озвучення");
@@ -1327,7 +1387,7 @@ async function renderTab(){syncCampaignActions();
        try{
          const m=await api(endpoint+"/voice/"+(edit?"replace-word":"generate"),"POST",body);
          if(edit){if(epoch!==requestEpoch||!phonetics.isConnected)return;if(body.generate_acoustic_take&&!m.engine?.native_phonetics)throw Error("vowel_duration_backend_not_updated");takeHistory.push({old:old.asset_id,take:m,number:takeCounter.count});showCandidate(m,old);msg.textContent=m.engine?.word_decode?.complete===false?" Дубль доступний для перевірки; EOS не підтверджено.":m.engine?.vowel_duration_warning?" Дубль готовий без корекції голосної.":" Дубль готовий; вставте його.";}
-         else{resetCandidate();if(appendPhrase)l.start=autoStart;voiceRecords.set(key,m);await refreshVoiceMix(null,appendPhrase?key:null);
+         else{resetCandidate();if(appendPhrase)l.start=autoStart;voiceRecords.set(key,m);singleAudition.refresh();await refreshVoiceMix(null,appendPhrase?key:null);
            if(appendPhrase){
              // The server snapshot preserves the appended start on page reload.
              if(inheritSync){syncPrefs[key]=true;try{localStorage.setItem(syncStorageKey,JSON.stringify(syncPrefs));}catch{};for(const [box,layer] of syncBoxes)if(layer===l)box.checked=true;}
@@ -2430,6 +2490,7 @@ async function renderTab(){syncCampaignActions();
        }catch(err){previewFailure(err);}
      }
      playTimelinePreview=async(solo=null,from=0,note=null,until=null)=>{
+       stopStandalonePhrase();
        if(playing||starting){stop();previewMessage("Перегляд зупинено");return;}
        const epoch=++previewEpoch;
        starting=true;play.textContent="■ Зупинити";play.setAttribute("aria-busy","true");previewMessage("Підготовка відтворення…");
