@@ -1664,8 +1664,7 @@ async function renderTab(){syncCampaignActions();
        if(!text.trim())throw Error("Немає тексту для озвучення");
        // Identical text is another take of the existing phrase, not a new
        // montage item. This also handles generation from another text layer.
-       const normalized=value=>String(value).trim().replace(/\s+/gu," ").normalize("NFC");
-       const duplicate=!edit&&staticVoiceTimeline?currentVoiceMatches().find(x=>x.l!==l&&normalized(x.m.text)===normalized(text)):null;
+       const duplicate=!edit&&staticVoiceTimeline?currentVoiceMatches().find(x=>x.l!==l&&x.m.text===text):null;
        const targetLayer=duplicate?.l||l,key=voiceKey(targetLayer), old=matchingVoice(targetLayer), existing=voiceRecords.get(key);
        const prior=currentVoiceMatches().filter(x=>x.l!==targetLayer);
        const appendPhrase=!edit&&!existing&&prior.length>0;
