@@ -886,6 +886,25 @@ def exact_clip_interval(start, count, total):
         raise ValueError("word_clip_outside_timeline")
     return start,start+count
 
+def auto_word_clip_interval(start, count, total, max_samples=2646000):
+    """Keep the original word anchor and full source take, extending only the tail."""
+    if not (1985 <= count <= 220500 and 0 <= start < total <= max_samples):
+        raise ValueError("word_clip_outside_timeline")
+    end = start + count
+    if end > max_samples:
+        raise ValueError("word_clip_project_limit")
+    return start, end, max(total, end)
+
+
+def montage_base_pcm(base, manifest):
+    """Extend the immutable source with silence; do not rewrite source WAV."""
+    original = len(base) // 2
+    total = manifest.get("timeline_samples", original)
+    if not isinstance(total, int) or not original <= total <= 2646000:
+        raise ValueError("invalid_montage_length")
+    return base + bytes((total - original) * 2)
+
+
 def montage_insert_interval(start, count, total, clips):
     """Fit the entire source clip into a free interval without overwriting
     another edit; use exact sample counts. Return whether placement moved."""
@@ -2322,7 +2341,7 @@ def register(router, auth, connect):
             return audio(directory/(asset+".wav"))[1]
         with TemporaryDirectory() as d:
             temp=Path(d)
-            result=compose_voice_montage(base_pcm,manifest["clips"],source_reader,sr,temp,manifest.get("base_gain_db",0))
+            result=compose_voice_montage(montage_base_pcm(base_pcm,manifest),manifest["clips"],source_reader,sr,temp,manifest.get("base_gain_db",0))
             path=temp/"montage.wav"
             write_wav(path,sr,result)
             request=Generate(revision=body.revision,layer_key=body.layer_key,text=old["text"],
@@ -2365,12 +2384,13 @@ def register(router, auth, connect):
             take_sr,take_pcm=audio(directory/(take["asset_id"]+".wav"))
             if sr!=take_sr or sr!=44100:
                 raise ValueError("invalid_clip_sample_rate")
-            total,count=len(base_pcm)//2,len(take_pcm)//2
-            a,b=exact_clip_interval(int(bounds["a"]),count,total)
-            clips=overwrite_word_interval(previous,old["asset_id"],total,a,b,patch["start"],patch["end"])
+            total,count=len(montage_base_pcm(base_pcm,previous))//2,len(take_pcm)//2
+            a,b,new_total=auto_word_clip_interval(int(bounds["a"]),count,total)
+            clips=overwrite_word_interval(previous,old["asset_id"],new_total,a,b,patch["start"],patch["end"])
             moved=False
             placement={"source":bounds.get("source","unknown"),"estimated":bool(bounds.get("estimated") or moved),
-                       "requested_start":int(bounds["a"]),"actual_start":a,"length":count}
+                       "requested_start":int(bounds["a"]),"actual_start":a,"length":count,
+                       "extended_samples":new_total-total}
             print("ZONOS3 TIMELINE INSERT "+json.dumps(placement),flush=True)
             clip={"id":uuid4().hex,"source_id":take["asset_id"],"word":patch.get("source_word") or patch["word"],
                   "word_start":patch["start"],"word_end":patch["end"],"cut_start":a,"cut_end":b,
@@ -2388,7 +2408,7 @@ def register(router, auth, connect):
                 rules=replace_rule(rules,patch)
             else:
                 rules=[r for r in rules if (r["start"],r["end"])!=(patch["start"],patch["end"])]
-            result=commit_montage(cid,tid,body,directory,old,{**previous,"clips":clips},rules)
+            result=commit_montage(cid,tid,body,directory,old,{**previous,"clips":clips,"timeline_samples":new_total},rules)
             return {**result,"overwrite_word_interval":[a,b]}
         return locked(work)
 
@@ -2484,7 +2504,7 @@ def register(router, auth, connect):
                 abs(new_source-body.length*old_source/original["length"])>1.000001):
                 raise ValueError("clip_trim_must_preserve_speed")
             _,base_pcm=audio(directory/(manifest["base_asset_id"]+".wav"))
-            total=len(base_pcm)//2
+            total=len(montage_base_pcm(base_pcm,manifest))//2
             clips=overwrite_clip_edit(manifest,old["asset_id"],total,original,clip)
             result=commit_montage(cid,tid,body,directory,old,{**manifest,"clips":clips},saved_rules(old,old["text"]))
             return {**result,"edited_clip_intervals":[
