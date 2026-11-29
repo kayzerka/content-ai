@@ -629,7 +629,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.17 · ручна прив’язка кліпу"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.18 · повний макет і коректне прев’ю"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -1020,6 +1020,27 @@ async function renderTab(){syncCampaignActions();
      const times=mergedLayerTimes(l),c=audioControls[0];if(!times||!c)return [];
      const p=trackParams(c),end=Number(duration.value);
      return times.map(bound=>{if(bound===null)return null;let [a,b]=bound;a=Math.max(a,p.start);b=Math.min(b,p.start+p.length);const x=Math.max(0,p.offset+(a-p.start)/p.rate),y=Math.min(end,p.offset+(b-p.start)/p.rate);return Number.isFinite(x)&&Number.isFinite(y)&&b>a&&y>x?[x,y]:null;});
+   }
+   // Visual-only recovery: an unresolved word is revealed with the next
+   // confirmed word (or at the phrase end). Never write this to word_times.
+   // A confirmed word clipped out of the visible track is NOT unresolved.
+   function previewMissingReveal(source,project,phraseEnd){
+     const result=source.map(()=>null);
+     if(!project.some(Boolean))return result;
+     let next=null;
+     const lastEnd=Math.max(...project.filter(Boolean).map(v=>v[1]));
+     const end=Number.isFinite(phraseEnd)?Math.max(lastEnd,phraseEnd):lastEnd;
+     for(let i=source.length-1;i>=0;i--){
+       if(project[i])next=project[i][0];
+       else if(source[i]==null)result[i]=next??end;
+     }
+     return result;
+   }
+   function previewPhraseEnd(l){
+     const plan=layerPlan(l),c=audioControls[0],range=plan?.ranges?.[0];
+     if(!range||!c)return null;
+     const p=trackParams(c),end=Math.min(range[1],p.start+p.length);
+     return Math.max(0,Math.min(Number(duration.value),p.offset+(end-p.start)/p.rate));
    }
    function studioFontAscent(ctx,size){
      const m=ctx.measureText("Hg");
@@ -2489,7 +2510,10 @@ async function renderTab(){syncCampaignActions();
      const clock=node("span","0.0 с");transport.append(play,seek,clock);
      if(reel||story)timeline.prepend(node("strong","Попередній перегляд ефектів · LIVE"),live,transport);else timeline.prepend(node("strong","Попередній перегляд аудіомонтажу"),transport);
      const playbackStatus=node("div","");playbackStatus.setAttribute("role","status");playbackStatus.style.cssText="font-size:12px;color:#cbd5e1;margin:4px 0";
-     transport.after(playbackStatus);
+     const textPreviewStatus=node("div","");textPreviewStatus.setAttribute("role","status");textPreviewStatus.style.cssText="font-size:12px;color:#f5b942;white-space:normal;margin:4px 0";
+     transport.after(playbackStatus,textPreviewStatus);
+     const layoutView=node("button","Макет тексту");layoutView.type="button";layoutView.title="Показати весь текст для редагування, незалежно від таймкодів і курсора";
+     if(reel||story)transport.append(layoutView);
      let playing=false,starting=false,raf=0,soloPreview=null,previewContext=null,previewEpoch=0,previewNote=null,previewUntil=null,lastFrameTime=0,previewStartClock=0,previewStartTime=0,previewEndTime=0;
      const decodedPreviewFiles=new WeakMap();
      function previewMessage(message,error=false){playbackStatus.textContent=message;playbackStatus.style.color=error?"#fca5a5":"#cbd5e1";}
@@ -2497,7 +2521,7 @@ async function renderTab(){syncCampaignActions();
      function projectPlaybackClock(clock,startClock,startTime,last){
        return Math.max(last,startTime+Math.max(0,clock-startClock));
      }
-     refreshAlignedPreview=()=>{if(!playing&&!starting)paint(cursorExplicit?projectCursor:Number(duration.value),false);};
+     refreshAlignedPreview=()=>{if(!playing&&!starting)paint(projectCursor,false,true);};
      async function ensurePreviewGraph(){
        if(!previewContext){
          const Context=window.AudioContext||window.webkitAudioContext;
@@ -2554,7 +2578,7 @@ async function renderTab(){syncCampaignActions();
        source.start(when,slice.sourceStart,slice.sourceLength);
        source.stop(when+span);
      }
-     function paint(time,updateCursor=true){
+     function paint(time,updateCursor=true,layout=false){
        const end=Math.max(0,Number(duration.value)||0);
        if(updateCursor)projectCursor=Math.max(0,Math.min(end,Number(time)||0));
        else projectCursor=Math.max(0,Math.min(end,projectCursor));
@@ -2562,11 +2586,20 @@ async function renderTab(){syncCampaignActions();
        const colors=brand?.configured?[brand.kit.background,brand.kit.accent,brand.kit.foreground]:({burgundy:["#2B1029","#742544","#F5CFAB"],navy:["#14263e","#536b92","#f5e2c4"],ivory:["#eee5d4","#742544","#39222a"]}[palette.value]||["#401326","#C9A66B","#FFF5E6"]);
        const gradient=ctx.createLinearGradient(0,0,w,h);gradient.addColorStop(0,gradientInputs[0].value);gradient.addColorStop(.5,gradientInputs[1].value);gradient.addColorStop(1,gradientInputs[2].value);ctx.fillStyle=gradient;ctx.fillRect(0,0,w,h);drawBackground(ctx,w,h);ctx.strokeStyle=colors[1];ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(160,760);ctx.lineTo(380,760);ctx.stroke();
        hits=[];
+       const previewWarnings=[];
        layers.forEach((l,index)=>{
          const {size,animation:mode}=l,p=mode==="none"?1:Math.max(0,Math.min(1,(time-l.start)/l.speed));ctx.save();ctx.fillStyle=l.color;ctx.font=size+"px "+(l.serif?"Georgia, serif":"Arial, sans-serif");ctx.textBaseline="alphabetic";const ascent=studioFontAscent(ctx,size);
          const lines=[];for(const para of l.text.split(/\r?\n/)){let line="";for(const word of para.trim().split(/\s+/)){if(!word)continue;const next=line?line+" "+word:word;if(line&&ctx.measureText(next).width>420){lines.push(line);line=word;}else line=next;}if(line)lines.push(line);}
          const factor={left:0,center:.5,right:1}[l.align],width=Math.max(30,...lines.map(line=>ctx.measureText(line).width)),x=l.x*w,y=l.y*h;hits.push({index,x:x-width*factor,y,width,height:Math.max(size,lines.length*size*1.25)});
          const times=projectWordTimes(l),synced=times!==null,total=lines.reduce((n,line)=>n+line.split(" ").length,0),chars=lines.reduce((n,line)=>n+line.length,0);
+         const source=synced?mergedLayerTimes(l):[],missing=synced?l.text.trim().split(/\s+/).filter((word,i)=>word&&spokenToken(word)&&source[i]==null):[];
+         const reveal=synced?previewMissingReveal(source,times,previewPhraseEnd(l)):[];
+         if(missing.length)previewWarnings.push("Шар "+(index+1)+": "+missing.join(", "));
+         if(layout){
+           // Editing is a full typeset layout, never a partial animation frame.
+           lines.forEach((line,i)=>ctx.fillText(line,x-ctx.measureText(line).width*factor,y+i*size*1.25+ascent));
+           ctx.restore();return;
+         }
          let idx=0,charIdx=0;
          if(synced||time>=l.start){
            if(!synced){if(mode==="left")ctx.translate(-w*(1-p),0);if(mode==="right")ctx.translate(w*(1-p),0);if(mode==="bottom")ctx.translate(h*(1-p),0);if(mode==="fade")ctx.globalAlpha=p;}
@@ -2576,8 +2609,11 @@ async function renderTab(){syncCampaignActions();
                let prefix="";
                for(const word of line.split(" ")){
                  const width=ctx.measureText(word).width,xx=left+ctx.measureText(prefix).width;
-                 const timing=synced?times[idx]:[l.start+l.speed*idx/Math.max(1,total),l.start+l.speed*(idx+1)/Math.max(1,total)];idx++;
-                 if(timing&&time>=timing[0]){
+                 const timing=synced?times[idx]:[l.start+l.speed*idx/Math.max(1,total),l.start+l.speed*(idx+1)/Math.max(1,total)],fallback=reveal[idx];idx++;
+                 if(!timing&&fallback!=null&&time>=fallback){
+                   // Display-only fallback, no inferred onset is saved/exported.
+                   ctx.fillText(word,xx,yy);
+                 }else if(timing&&time>=timing[0]){
                    const q=Math.max(0,Math.min(1,(time-timing[0])/Math.max(.001,timing[1]-timing[0])));
                    ctx.save();ctx.translate(xx,yy);
                    if(mode==="zoom"){const z=zoomScale(zoomProgress(time,timing[0],timing[1],synced));ctx.translate(width*(1-z)/2,0);ctx.scale(z,z);}
@@ -2591,6 +2627,10 @@ async function renderTab(){syncCampaignActions();
            });
          }ctx.restore();
        });
+       const warning=previewWarnings.length?(layout?"Макет: показано весь текст. ":"Прев’ю: слова без точних міток можуть з’явитися разом із наступним словом або наприкінці фрази. ")+"Потрібна ручна прив’язка — "+previewWarnings.join(" · "):(layout?"Макет тексту · Play або клік по шкалі покаже анімацію.":"");
+       if(textPreviewStatus.textContent!==warning)textPreviewStatus.textContent=warning;
+       textPreviewStatus.style.color=previewWarnings.length?"#f5b942":"#cbd5e1";
+       layoutView.setAttribute("aria-pressed",String(layout));
        if(!playing){const hit=hits.find(v=>v.index===selected);if(hit){ctx.strokeStyle="#E7BC70";ctx.setLineDash([5,4]);ctx.strokeRect(hit.x-5,hit.y-5,hit.width+10,hit.height+10);ctx.setLineDash([]);}}
        videoLabel.textContent=(reel||story?"Відео · ":"Аудіо · ")+Number(duration.value).toFixed(1)+" с";seek.max=String(Number(duration.value)||8);seek.value=String(projectCursor);for(const c of audioControls)c.drawLane(projectCursor);clock.textContent=projectCursor.toFixed(2)+" с";playhead.style.left=(100*projectCursor/Math.max(1,Number(duration.value)))+"%";
      }
@@ -2659,6 +2699,7 @@ async function renderTab(){syncCampaignActions();
          paint(time);raf=requestAnimationFrame(tick);
        }catch(err){if(epoch!==previewEpoch)return;if(note)note.textContent=err.message;previewFailure(err);}
      };
+     layoutView.onclick=()=>{stop();stopStandalonePhrase();paint(projectCursor,false,true);};
      play.onclick=()=>{void playTimelinePreview(null,projectCursor);};
      if(reel||story){const replay=node("button","↻ Переглянути анімацію з початку");replay.type="button";replay.onclick=()=>{stop();paint(0);void playTimelinePreview(null,0);};transport.append(replay);}
      seek.oninput=()=>seekTimelineAt(Number(seek.value));
@@ -2673,15 +2714,15 @@ async function renderTab(){syncCampaignActions();
        if(playing||starting){stop();previewMessage("Перегляд зупинено · "+projectCursor.toFixed(2)+" с");}
        else void playTimelinePreview(null,projectCursor);
      });
-     for(const input of [headline,subtitle,palette,animation,subtitleAnimation,ctaAnimation,duration])input.addEventListener("input",()=>{stop();paint(cursorExplicit?Math.min(projectCursor,Number(duration.value)):Number(duration.value),false);});
-     redraw=()=>{stop();paint(cursorExplicit?Math.min(projectCursor,Number(duration.value)):Number(duration.value),false);};
+     for(const input of [headline,subtitle,palette,animation,subtitleAnimation,ctaAnimation,duration])input.addEventListener("input",()=>{stop();paint(projectCursor,false,true);});
+     redraw=()=>{stop();paint(projectCursor,false,true);};
      live.style.touchAction="none";live.style.cursor="move";let dragLayer=null;
      const point=e=>{const r=live.getBoundingClientRect();return {x:(e.clientX-r.left)/r.width*540,y:(e.clientY-r.top)/r.height*960};};
      bindCanvasDelete(live);
-     live.onpointerdown=e=>{live.focus({preventScroll:true});stop();paint(cursorExplicit?projectCursor:Number(duration.value),false);const p=point(e),hit=[...hits].reverse().find(v=>p.x>=v.x-8&&p.x<=v.x+v.width+8&&p.y>=v.y-8&&p.y<=v.y+v.height+8);if(!hit){selected=-1;editLayer();redraw();return;}selected=hit.index;editLayer();dragLayer={p,x:layers[selected].x,y:layers[selected].y};live.setPointerCapture(e.pointerId);redraw();};
+     live.onpointerdown=e=>{live.focus({preventScroll:true});stop();paint(projectCursor,false,true);const p=point(e),hit=[...hits].reverse().find(v=>p.x>=v.x-8&&p.x<=v.x+v.width+8&&p.y>=v.y-8&&p.y<=v.y+v.height+8);if(!hit){selected=-1;editLayer();redraw();return;}selected=hit.index;editLayer();dragLayer={p,x:layers[selected].x,y:layers[selected].y};live.setPointerCapture(e.pointerId);redraw();};
      live.onpointermove=e=>{if(!dragLayer)return;const p=point(e),l=layers[selected];l.x=Math.max(0,Math.min(1,dragLayer.x+(p.x-dragLayer.p.x)/540));l.y=Math.max(0,Math.min(1,dragLayer.y+(p.y-dragLayer.p.y)/960));redraw();};
      live.onpointerup=live.onpointercancel=()=>{dragLayer=null;};
-     paint(Number(duration.value),false);
+     paint(projectCursor,false,true);
      studio.append(timeline);
    }
    const jpegRatio=node("select","");
