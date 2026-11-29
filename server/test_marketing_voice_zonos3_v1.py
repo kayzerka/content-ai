@@ -629,3 +629,43 @@ class StressInEditedAudioTests(unittest.TestCase):
             self.assertEqual(new[a*2:b*2],take)
             with self.assertRaisesRegex(ValueError,"word_region_requires_fixed_duration"):
                 fixed_word_region_replacement({"clips":[region]},"snapshot",total,a,b,b-a+1)
+
+
+class WordOverwriteTests(unittest.TestCase):
+    def test_overwrite_across_word_and_region_preserves_outside_pcm(self):
+        from marketing_voice_zonos3_v1 import overwrite_word_interval,compose_voice_montage
+        sr=44100
+        total=sr
+        raw=array("h",[1000]*total).tobytes()
+        def clip(id,p,n,source,kind="word",cut=None,word_start=0,word_end=4):
+            a=p if cut is None else cut
+            return {"id":id,"kind":kind,"source_id":source,"word":"слово",
+                    "word_start":word_start,"word_end":word_end,"position":p,"length":n,
+                    "cut_start":a,"cut_end":a+n,"source_start":0,"source_end":n,
+                    "gain_db":0,"fade_in_samples":0,"fade_out_samples":0}
+        moved=clip("moved",10000,5000,"moved",cut=2000)
+        region=clip("region",12000,5000,"region",kind="region",word_start=-1,word_end=-1)
+        region["gain_db"]=3
+        region["fade_in_samples"]=500
+        unrelated=clip("unrelated",30000,5000,"unrelated",word_start=10,word_end=15)
+        assets={"base":raw,"moved":array("h",[2000]*5000).tobytes(),
+                "region":array("h",[3000]*5000).tobytes(),
+                "unrelated":array("h",[4000]*5000).tobytes()}
+        with tempfile.TemporaryDirectory() as d:
+            old=compose_voice_montage(raw,[moved,region,unrelated],assets.__getitem__,sr,Path(d))
+            assets["snapshot"]=old
+            a,b=11000,15000
+            assets["take"]=array("h",[5000]*(b-a)).tobytes()
+            keep=overwrite_word_interval({"clips":[moved,region,unrelated]},"snapshot",total,a,b,5,9)
+            self.assertIn(unrelated,keep)
+            self.assertTrue(all(c["position"]+c["length"]<=a or c["position"]>=b for c in keep))
+            new=compose_voice_montage(raw,keep+[clip("take",a,b-a,"take",word_start=5,word_end=9)],assets.__getitem__,sr,Path(d))
+            self.assertEqual(new[:a*2],old[:a*2])
+            self.assertEqual(new[b*2:],old[b*2:])
+            self.assertEqual(new[a*2:b*2],assets["take"])
+            self.assertEqual(len(new),len(old))
+
+    def test_overwrite_does_not_shift_at_end(self):
+        from marketing_voice_zonos3_v1 import overwrite_word_interval
+        with self.assertRaisesRegex(ValueError,"word_clip_outside_timeline"):
+            overwrite_word_interval({"clips":[]},"snapshot",44100,43000,46000,0,4)

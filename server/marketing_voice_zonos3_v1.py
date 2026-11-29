@@ -1720,6 +1720,59 @@ def fixed_word_region_replacement(manifest, snapshot_id, total, start, end, coun
     middle=set(created)
     return [c for c in result["clips"] if c["id"] not in middle]
 
+def overwrite_word_interval(manifest, snapshot_id, total, start, end, word_start, word_end):
+    """Remove the destination from the montage, not from its time axis.
+    Preserve the old rendered samples outside the overwritten interval.
+    Legacy moved clips can have separate cut and destination ranges: include
+    both, so removing such a clip cannot resurrect old audio elsewhere.
+    """
+    exact_clip_interval(start, end-start, total)
+    remaining=[dict(c) for c in manifest["clips"]]
+    spans=[(start,end)]
+    def intersects(a,b):
+        return any(a<y and b>x for x,y in spans)
+    # Include connected legacy overlays/cuts until no affected clip remains.
+    # Unrelated clips retain their identities, parameters and source files.
+    while True:
+        keep=[]
+        changed=False
+        for c in remaining:
+            p,q=c["position"],c["position"]+c["length"]
+            a,b=c["cut_start"],c["cut_end"]
+            same=(c.get("kind")!="region" and
+                  (c.get("word_start"),c.get("word_end"))==(word_start,word_end))
+            if same or intersects(p,q) or intersects(a,b):
+                spans.extend(((p,q),(a,b)))
+                changed=True
+            else:
+                keep.append(c)
+        remaining=keep
+        if not changed:
+            break
+    merged=[]
+    for a,b in sorted(spans):
+        if not 0<=a<b<=total:
+            raise ValueError("invalid_clip_bounds")
+        if merged and a<=merged[-1][1]:
+            merged[-1]=(merged[-1][0],max(b,merged[-1][1]))
+        else:
+            merged.append((a,b))
+    def snapshot(a,b):
+        return {"id":uuid4().hex,"kind":"region","source_id":snapshot_id,
+                "word":"Ділянка","word_start":-1,"word_end":-1,
+                "position":a,"length":b-a,"cut_start":a,"cut_end":b,
+                "source_start":a,"source_end":b,"source_count":total,
+                "source_min":a,"source_max":b,"cut_follows_clip":True,
+                "gain_db":0,"fade_in_samples":0,"fade_out_samples":0}
+    for a,b in merged:
+        if a<start:
+            remaining.append(snapshot(a,min(b,start)))
+        if b>end:
+            remaining.append(snapshot(max(a,end),b))
+    if len(remaining)>=100:
+        raise ValueError("too_many_voice_clips")
+    return remaining
+
 def compose_voice_montage(base, clips, source_reader, sr, temp, base_gain_db=0):
     """Fixed timeline; cut original ranges and place independently editable clips."""
     total=len(base)//2
@@ -2249,7 +2302,8 @@ def register(router, auth, connect):
             if (old and old.get("previous_asset_id")==body.asset_id and take.get("previous_asset_id")==body.asset_id
                 and take.get("layer_key")==body.layer_key and take.get("text")==old["text"]
                 and any(c["source_id"]==body.take_id for c in (old.get("montage") or {}).get("clips",[]))):
-                return old
+                inserted=next(c for c in old["montage"]["clips"] if c["source_id"]==body.take_id)
+                return {**old,"overwrite_word_interval":[inserted["position"],inserted["position"]+inserted["length"]]}
             if (not old or old["asset_id"]!=body.asset_id or take.get("previous_asset_id")!=body.asset_id
                 or take.get("layer_key")!=body.layer_key or take.get("text")!=old["text"]
                 or patch.get("kind")!="take" or patch.get("take_scope")!="word"):
@@ -2260,26 +2314,14 @@ def register(router, auth, connect):
                 # Legacy takes or failed pre-match: local deterministic DSP only.
                 bounds=deterministic_take_bounds(directory,old,patch,audio(directory/(take["asset_id"]+".wav"))[1])
             previous=old.get("montage") or {"base_asset_id":old["asset_id"],"clips":[]}
-            clips=[dict(c) for c in previous["clips"] if (c["word_start"],c["word_end"])!=(patch["start"],patch["end"])]
             sr,base_pcm=audio(directory/(previous["base_asset_id"]+".wav"))
             take_sr,take_pcm=audio(directory/(take["asset_id"]+".wav"))
             if sr!=take_sr or sr!=44100:
                 raise ValueError("invalid_clip_sample_rate")
             total,count=len(base_pcm)//2,len(take_pcm)//2
-            desired=max(0,min(total-count,int(bounds["a"])))
-            region_hit=any(c.get("kind")=="region" and desired<c["position"]+c["length"] and desired+count>c["position"] for c in clips)
-            fixed_region=False
-            if region_hit:
-                if (take.get("engine") or {}).get("source")!="original_pcm":
-                    raise ValueError("word_region_overlap")
-                a,b=int(bounds["a"]),int(bounds["b"])
-                previous_word=next((c for c in previous["clips"] if c.get("kind")!="region"
-                    and (c["word_start"],c["word_end"])==(patch["start"],patch["end"])),None)
-                clips=fixed_word_region_replacement({**previous,"clips":clips},old["asset_id"],total,a,b,count,previous_word)
-                moved=False
-                fixed_region=True
-            else:
-                a,b,moved=montage_insert_interval(int(bounds["a"]),count,total,clips)
+            a,b=exact_clip_interval(int(bounds["a"]),count,total)
+            clips=overwrite_word_interval(previous,old["asset_id"],total,a,b,patch["start"],patch["end"])
+            moved=False
             placement={"source":bounds.get("source","unknown"),"estimated":bool(bounds.get("estimated") or moved),
                        "requested_start":int(bounds["a"]),"actual_start":a,"length":count}
             print("ZONOS3 TIMELINE INSERT "+json.dumps(placement),flush=True)
@@ -2300,9 +2342,7 @@ def register(router, auth, connect):
             else:
                 rules=[r for r in rules if (r["start"],r["end"])!=(patch["start"],patch["end"])]
             result=commit_montage(cid,tid,body,directory,old,{**previous,"clips":clips},rules)
-            if fixed_region:
-                return {**result,"fixed_word_region_interval":[a,b]}
-            return result
+            return {**result,"overwrite_word_interval":[a,b]}
         return locked(work)
 
     @router.post(BASE + "/timeline-insert", dependencies=[Depends(auth)])
@@ -2328,10 +2368,7 @@ def register(router, auth, connect):
             if not (0<=a<b<=total and 0<=u<v<=count and sr*.045<=b-a<=sr*5 and sr*.045<=v-u<=sr*5):
                 raise ValueError("invalid_clip_bounds")
             previous=old.get("montage") or {"base_asset_id":old["asset_id"],"clips":[]}
-            # Replacing the same selected occurrence replaces its clip, never duplicates it.
-            clips=[dict(c) for c in previous["clips"] if (c["word_start"],c["word_end"])!=(patch["start"],patch["end"])]
-            if any(c.get("kind")=="region" and a<c["position"]+c["length"] and b>c["position"] for c in clips):
-                raise ValueError("word_region_overlap")
+            clips=overwrite_word_interval(previous,old["asset_id"],total,a,b,patch["start"],patch["end"])
             clip={"id":uuid4().hex,"source_id":take["asset_id"],"word":patch.get("source_word") or patch["word"],
                   "word_start":patch["start"],"word_end":patch["end"],"cut_start":a,"cut_end":b,
                   "position":a,"length":b-a,"source_start":u,"source_end":v,"source_count":count}
@@ -2341,7 +2378,8 @@ def register(router, auth, connect):
                 rules=replace_rule(rules,patch)
             elif (patch.get("stress") or {}).get("method")=="acoustic":
                 rules=[r for r in rules if (r["start"],r["end"])!=(patch["start"],patch["end"])]
-            return commit_montage(cid,tid,body,directory,old,{**previous,"clips":clips},rules)
+            result=commit_montage(cid,tid,body,directory,old,{**previous,"clips":clips},rules)
+            return {**result,"overwrite_word_interval":[a,b]}
         return locked(work)
 
     @router.post(BASE + "/timeline-region", dependencies=[Depends(auth)])
