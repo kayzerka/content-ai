@@ -229,7 +229,7 @@ def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animati
                             q=word_progress(elapsed,a,b)
                             if q is not None:
                                 xx,yy=x+advance,y
-                                z=word_zoom_scale((elapsed-a)/max(.001 if synced else .32,b-a)) if layer.animation=="zoom" else 1
+                                z=word_zoom_scale((elapsed-a)/max(.24 if synced else .32,b-a)) if layer.animation=="zoom" else 1
                                 f=font(max(1,round(layer.size*2*z)),layer.serif) if z!=1 else face
                                 if layer.animation=="zoom": xx+=(width-d.textlength(word,font=f))/2
                                 if layer.animation=="left": xx-=1080*(1-q)
