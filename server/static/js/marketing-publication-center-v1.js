@@ -629,7 +629,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.22 · чистий голосовий дубль"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.23 · прослуховування всіх дублів"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -1375,9 +1375,8 @@ async function renderTab(){syncCampaignActions();
       const takeCounter=voiceWordCounters.get(voiceKey(l))||{seed:Number(config.seed??42),count:0};voiceWordCounters.set(voiceKey(l),takeCounter);
      const wordState={originalAssetId:null,take:null};
      const contextPanel=node("div",""),contextList=node("div",""),contextRun=node("button","🔊 Генерувати фразу з IPA-UK"),contextNote=node("p","");
-     const contextAdd=node("button","Додати наголос до фрази");
      contextPanel.style.cssText="margin:8px 0;padding:8px;border:1px solid #aab4c3;border-radius:6px";
-     contextRun.type=contextAdd.type="button";
+     contextRun.type="button";
      const storedContext=matchingVoice(l)?.pronunciations?.filter(r=>Number.isInteger(r.ipa_uk_vowel)).map(r=>({start:r.start,end:r.end,vowel:r.ipa_uk_vowel,method:"acoustic"}))||[];
      let contextPlan=contextStressPlans.get(l);
      if(!contextPlan||contextPlan.text!==input.value){contextPlan={text:input.value,items:storedContext};contextStressPlans.set(l,contextPlan);}
@@ -1465,8 +1464,19 @@ async function renderTab(){syncCampaignActions();
      dubListen.type=insert.type="button";
       wordActions.style.cssText="display:flex!important;visibility:visible!important;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0";
       for(const b of [tryWord,dubListen,insert]){b.hidden=false;b.style.cssText="display:inline-flex!important;visibility:visible!important;align-items:center;white-space:normal;min-height:32px";}
-      function syncWordActions(){const ready=!!wordState.take;for(const b of [dubListen,insert]){b.dataset.mpWordTake=ready?"ready":"pending";b.disabled=busy||!ready;}}
-      wordActions.append(contextAdd,tryWord,dubListen,insert);
+      function wordTakeCapabilities(take){
+        const scope=take?.patch?.take_scope;
+        return {listen:!!take?.asset_id&&["word","context_preview"].includes(scope),insert:!!take?.asset_id&&scope==="word"};
+      }
+      function syncWordActions(){
+        const capabilities=wordTakeCapabilities(wordState.take);
+        for(const [b,ready] of [[dubListen,capabilities.listen],[insert,capabilities.insert]]){
+          b.dataset.mpWordTake=ready?"ready":"pending";b.disabled=busy||!ready;
+        }
+        dubListen.textContent=wordState.take?.patch?.take_scope==="context_preview"?"▶ Прослухати дубль (контекст)":"▶ Прослухати дубль";
+        insert.title=capabilities.listen&&!capabilities.insert?"Не підтверджено межі окремого слова: контекст не можна вставити":"Вставити окреме слово у проєкт";
+      }
+      wordActions.append(tryWord,dubListen,insert);
       syncWordActions();
      dubListen.onclick=()=>{if(!wordState.take){insertStatus.textContent="Спочатку згенеруйте слово. Дубль поки відсутній.";return;}stopAudition();if(!dubPlayer.paused){dubPlayer.pause();return;}if(dubPlayer.ended)dubPlayer.currentTime=0;void dubPlayer.play().catch(e=>candidateInfo.textContent=e.message);};
      
@@ -1486,9 +1496,9 @@ async function renderTab(){syncCampaignActions();
      wordPanel.append(historySelect,dubInfo,insertStatus);
      function syncStressMode(){
        const acoustic=mode.value==="stress"&&["original","acoustic"].includes(method.value);
-       fullPhrase.hidden=true;contextAdd.hidden=mode.value!=="stress";remember.disabled=false;acousticControls.hidden=!acoustic;seedRow.hidden=false;
+       fullPhrase.hidden=true;remember.disabled=false;acousticControls.hidden=!acoustic;seedRow.hidden=false;
        tryWord.textContent=mode.value==="stress"&&method.value==="original"?"▶ Виправити оригінал":"▶ Згенерувати слово";
-       if(mode.value==="stress"&&method.value==="original"){help.textContent="Обробляється вже записане слово без TTS: голос не синтезується повторно. Потрібні збережені межі слова. При 100% тривалість кліпу зберігається.";}else if(acoustic){help.textContent="IPA-UK генерує короткий контекст. Вирізається лише перевірене слово; непідтверджений дубль відхиляється.";}
+       if(mode.value==="stress"&&method.value==="original"){help.textContent="Обробляється вже записане слово без TTS: голос не синтезується повторно. Потрібні збережені межі слова. При 100% тривалість кліпу зберігається.";}else if(acoustic){help.textContent="IPA-UK генерує короткий контекст. Якщо слово підтверджено, воно готове до вставки. Інакше доступне прослуховування контексту без вставки.";}
        else if(mode.value==="stress")help.textContent="Знак наголосу — текстова підказка; модель може її ігнорувати.";
      }
      trace.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px";
@@ -1503,14 +1513,15 @@ async function renderTab(){syncCampaignActions();
      }
      disposeVoiceAudition=()=>resetCandidate();
      function matchingTakes(){const old=matchingVoice(l);return selection&&old?takeHistory.filter(x=>x.old===old.asset_id&&x.take.patch?.start===selection.start&&x.take.patch?.end===selection.end):[];}
-     function syncTakeHistory(){const items=matchingTakes();historySelect.replaceChildren();const blank=node("option","Попередні дублі");blank.value="";historySelect.append(blank);for(const x of items){const opt=node("option","Дубль № "+x.number+" · "+(x.take.engine?.native_phonetics?.ipa||x.take.patch?.source_word||"")+" · "+x.take.duration.toFixed(2)+" с");opt.value=x.take.asset_id;historySelect.append(opt);}historySelect.hidden=!items.length;historySelect.value=wordState.take?.asset_id||"";}
+     function syncTakeHistory(){const items=matchingTakes();historySelect.replaceChildren();const blank=node("option","Попередні дублі");blank.value="";historySelect.append(blank);for(const x of items){const opt=node("option","Дубль № "+x.number+" · "+(x.take.engine?.native_phonetics?.ipa||x.take.patch?.source_word||"")+(x.take.patch?.take_scope==="context_preview"?" · контекст":"")+" · "+x.take.duration.toFixed(2)+" с");opt.value=x.take.asset_id;historySelect.append(opt);}historySelect.hidden=!items.length;historySelect.value=wordState.take?.asset_id||"";}
      historySelect.onchange=()=>{const x=matchingTakes().find(x=>x.take.asset_id===historySelect.value);if(x){dubPlayer.pause();showCandidate(x.take,matchingVoice(l));}};
      function showCandidate(m,old){
        const engine=m.engine||{},p=m.patch||{};
        trace.textContent=JSON.stringify({version:engine.version,text_sent_to_model:engine.spoken_text,scope:p.take_scope,word_effects:engine.word_effects,word_effect_filters:engine.word_effect_filters,vowel_duration:engine.vowel_duration,vowel_duration_warning:engine.vowel_duration_warning,native_phonetics:engine.native_phonetics,word_decode:engine.word_decode,word_cleanup:engine.word_cleanup,seed:engine.settings?.seed??p.settings?.seed,insert_bounds:engine.insert_bounds,insert_bounds_error:engine.insert_bounds_error,asset:m.asset_id,duration:m.duration},null,2);
-       if(engine.scope!=="word"||p.take_scope!=="word"||p.kind!=="take")throw Error("Сервер не повернув окремий дубль слова");
+       if(p.kind!=="take"||!["word","context_preview"].includes(p.take_scope)||engine.scope!==p.take_scope)throw Error("Сервер не повернув придатний аудіодубль");
        wordState.originalAssetId=old.asset_id;wordState.take=m;syncWordActions();syncTakeHistory();dubPlayer.src=voiceUrl(m);
        dubInfo.textContent=" · "+m.duration.toFixed(3)+" с";wordPanel.hidden=false;
+       if(p.take_scope==="context_preview"){candidateInfo.textContent="Дубль згенеровано. Не вдалося точно відокремити потрібне слово. Можна прослухати весь короткий контекст, але не вставити його у проєкт. Оригінал не змінено; повзунки до цього дубля не застосовано. "+(engine.word_cleanup?.reason==="word_generation_no_eos"?"Генерація не підтвердила завершення.":"Whisper не підтвердив межі слова.");insertStatus.textContent="";return;}
        const warning=engine.vowel_duration_warning,native=engine.native_phonetics;
        candidateInfo.textContent=warning?"Дубль готовий, але акустичну корекцію голосної «"+warning.letter+"» НЕ виконано. "+(warning.code==="vowel_alignment_uncertain"?"Не вдалося надійно визначити межі голосної.":"Помилка акустичної обробки: "+warning.code+".")+" Можна прослухати та вставити фонетично згенерований дубль.":"Окремий дубль готовий. "+(engine.vowel_duration?"Голосна «"+engine.vowel_duration.letter+"»: "+Math.round(engine.vowel_duration.actual_duration_factor*100)+"%. ":"")+(native?"IPA: "+native.ipa+" · перевірте наголос на слух. ":"")+"Прослухайте та вставте у проєкт.";
        const cleanup=engine.word_cleanup;
@@ -1526,6 +1537,7 @@ async function renderTab(){syncCampaignActions();
        try{
          const old=matchingVoice(l),take=wordState.take;
          if(!old||!take||wordState.originalAssetId!==old.asset_id||!selection||input.value!==old.text)throw Error("Спочатку створіть актуальний дубль слова.");
+         if(!wordTakeCapabilities(take).insert)throw Error("Контекстний дубль доступний лише для прослуховування.");
          if(!audioControls.length)throw Error("Для цього матеріалу монтажна доріжка недоступна.");
           if(voiceManual)throw Error("Для заміни слова спочатку виберіть згенеровану голосову доріжку.");
          dubPlayer.pause();stopAudition();insertStatus.textContent="Вставляємо аудіокліп за семпловими координатами…";
@@ -1557,13 +1569,6 @@ async function renderTab(){syncCampaignActions();
        stressVowel=queued?.vowel??rule?.ipa_uk_vowel??rule?.stress?.vowel??null;method.value=rule?.stress?.method==="acute"?"acute":"original";mode.onchange();
      }
      input.addEventListener("input",()=>{selection=null;phonetics.hidden=true;resetCandidate();contextPlan={text:input.value,items:[]};contextStressPlans.set(l,contextPlan);drawContextPlan();});
-     contextAdd.onclick=()=>{
-       if(!selection||stressVowel===null||mode.value!=="stress"){contextNote.textContent="Спочатку виберіть голосну.";return;}
-       const rest=contextPlan.items.filter(x=>x.start!==selection.start||x.end!==selection.end);
-       if(rest.length>=3){contextNote.textContent="Максимум 3 вибрані слова за раз; приберіть інше виправлення.";return;}
-       contextPlan.items=[...rest,{start:selection.start,end:selection.end,vowel:stressVowel,method:"acoustic"}].sort((a,b)=>a.start-b.start);
-       drawContextPlan();panel.hidden=false;contextPanel.scrollIntoView({block:"nearest"});
-     };
      mode.onchange();
      const execute=async(edit,wholeStress=false,generateAcoustic=false,phrasePhonetics=false,contextual=false)=>{
        if(voiceLoading)return;
@@ -1611,7 +1616,7 @@ async function renderTab(){syncCampaignActions();
        const epoch=requestEpoch;voiceLoading=true;msg.textContent=edit?" Генерація окремого слова…":" Генерація голосу…";
        try{
          const m=await api(endpoint+"/voice/"+(edit?"replace-word":"generate"),"POST",body);
-         if(edit){if(epoch!==requestEpoch||!phonetics.isConnected)return;if(body.original_pcm_take&&m.engine?.source!=="original_pcm")throw Error("vowel_duration_backend_not_updated");if(body.generate_acoustic_take&&!body.original_pcm_take&&!m.engine?.native_phonetics)throw Error("vowel_duration_backend_not_updated");takeHistory.push({old:old.asset_id,take:m,number:takeCounter.count});showCandidate(m,old);msg.textContent=m.engine?.word_decode?.complete===false?" Дубль доступний для перевірки; EOS не підтверджено.":m.engine?.vowel_duration_warning?" Дубль готовий без корекції голосної.":" Дубль готовий; вставте його.";}
+         if(edit){if(epoch!==requestEpoch||!phonetics.isConnected)return;if(body.original_pcm_take&&m.engine?.source!=="original_pcm")throw Error("vowel_duration_backend_not_updated");if(body.generate_acoustic_take&&!body.original_pcm_take&&!m.engine?.native_phonetics)throw Error("vowel_duration_backend_not_updated");takeHistory.push({old:old.asset_id,take:m,number:takeCounter.count});showCandidate(m,old);msg.textContent=m.patch?.take_scope==="context_preview"?" Дубль доступний для прослуховування; межі слова не підтверджено.":m.engine?.word_decode?.complete===false?" Дубль доступний для перевірки; EOS не підтверджено.":m.engine?.vowel_duration_warning?" Дубль готовий без корекції голосної.":" Дубль готовий; вставте його.";}
          else{resetCandidate();if(appendPhrase)l.start=autoStart;voiceRecords.set(key,m);singleAudition.refresh();await refreshVoiceMix(null,appendPhrase?key:null);
            if(appendPhrase){
              // The server snapshot preserves the appended start on page reload.

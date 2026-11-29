@@ -910,17 +910,70 @@ def context_word_prompt(text, start, end, spoken, expected):
             text[lo:start]+expected+text[end:hi],
             index-max(0,index-1))
 
+def context_target_interval(expected, target_index, observed, sr, count):
+    """Match the target, not the entire context transcript.
+    When neighbors disagree, require a unique target and an adjacent anchor.
+    Never choose between ambiguous repetitions or overlapping intervals.
+    """
+    tokens=[w for w,_,_ in words(expected)]
+    if not 0<=target_index<len(tokens):
+        raise ValueError("word_context_verification_failed")
+    recognized=[]
+    for item in observed:
+        pieces=words(str(item["word"]))
+        if not pieces:
+            continue
+        if len(pieces)!=1:
+            raise ValueError("word_context_verification_failed")
+        start,end,prob=map(float,(item["start"],item["end"],item.get("probability",0)))
+        if not all(math.isfinite(x) for x in (start,end,prob)):
+            raise ValueError("word_context_verification_failed")
+        a,b=round(start*sr),round(end*sr)
+        if not 0<=a<b<=count:
+            raise ValueError("word_context_verification_failed")
+        recognized.append((pieces[0][0],a,b,prob))
+    names=[v[0] for v in recognized]
+    if names==tokens:
+        hit_index=target_index
+        match="complete_context"
+    else:
+        target=tokens[target_index]
+        hits=[i for i,w in enumerate(names) if w==target]
+        if len(hits)!=1 or tokens.count(target)!=1:
+            raise ValueError("word_context_verification_failed")
+        hit_index=hits[0]
+        left=target_index>0 and hit_index>0 and names[hit_index-1]==tokens[target_index-1] and recognized[hit_index-1][3]>=.45
+        right=target_index+1<len(tokens) and hit_index+1<len(names) and names[hit_index+1]==tokens[target_index+1] and recognized[hit_index+1][3]>=.45
+        if not (left or right):
+            raise ValueError("word_context_verification_failed")
+        match="anchored_target"
+    _,a,b,prob=recognized[hit_index]
+    if prob<.65 or b-a<sr*.045 or any(
+        i!=hit_index and a<other[2] and b>other[1]
+        for i,other in enumerate(recognized)
+    ):
+        raise ValueError("word_context_verification_failed")
+    return {"a":a,"b":b,"probability":prob,"match":match,"observed":names}
+
 def verified_context_take(path, target_path, expected, target_index, decode, *, aligner=None):
     if not decode.get("complete"):
         raise ValueError("word_generation_no_eos")
-    try:
-        intervals=(aligner or align)(path,expected,timeout=45)
-    except (ValueError,OSError,subprocess.SubprocessError) as exc:
-        raise ValueError("word_context_verification_failed") from exc
-    if len(intervals)!=len(words(expected)) or not 0<=target_index<len(intervals):
-        raise ValueError("word_context_verification_failed")
     sr,pcm=audio(path)
-    hit=intervals[target_index]
+    try:
+        if aligner is not None:
+            intervals=aligner(path,expected,timeout=45)
+            if len(intervals)!=len(words(expected)) or not 0<=target_index<len(intervals):
+                raise ValueError("word_context_verification_failed")
+            hit=intervals[target_index]
+        else:
+            if not ASR.is_file() or not ASR_MODEL.is_file():
+                raise ValueError("local_whisper_alignment_not_configured")
+            out=run(["nice","-n","19",ASR,"-c",ALIGN_CODE,path,ASR_MODEL],timeout=45)
+            observed=json.loads(out.decode().splitlines()[-1])
+            hit=context_target_interval(expected,target_index,observed,sr,len(pcm)//2)
+    except (ValueError,OSError,KeyError,TypeError,IndexError,subprocess.SubprocessError) as exc:
+        print("ZONOS3 CONTEXT VERIFY:",type(exc).__name__,str(exc)[:200],flush=True)
+        raise ValueError("word_context_verification_failed") from exc
     a,b=hit["a"],hit["b"]
     if not 0<=a<b<=len(pcm)//2 or b-a<sr*.045 or hit.get("probability",0)<.65:
         raise ValueError("word_context_verification_failed")
@@ -932,7 +985,22 @@ def verified_context_take(path, target_path, expected, target_index, decode, *, 
         samples[-1-i]=round(samples[-1-i]*gain)
     write_wav(target_path,sr,samples.tobytes())
     return {"status":"verified_context","probability":hit["probability"],
-            "start_sample":a,"end_sample":b,"context_words":len(intervals)}
+            "start_sample":a,"end_sample":b,"context_words":len(words(expected)),
+            "match":hit.get("match","complete_context"),"observed":hit.get("observed")}
+
+def audition_context_take(path, target_path, expected, target_index, decode, *, verifier=None):
+    """Keep actual generated audio for listening when isolation fails.
+    A raw context preview is deliberately not a word take and cannot be inserted.
+    """
+    try:
+        return (verifier or verified_context_take)(path,target_path,expected,target_index,decode)
+    except ValueError as exc:
+        if str(exc) not in ("word_context_verification_failed","word_generation_no_eos"):
+            raise
+        audio(path)
+        shutil.copyfile(path,target_path)
+        return {"status":"context_preview","reason":str(exc),"insertable":False,
+                "expected_context":expected}
 
 def original_take_bounds(directory, old, start, end, supplied=None):
     clips=(old.get("montage") or {}).get("clips",[])
@@ -1856,6 +1924,7 @@ def register(router, auth, connect):
                 # Preserve the settings actually used by the original phrase.
                 # Only the seed may vary for neural takes.
                 settings=Settings.model_validate({**old["settings"],"seed":body.settings.seed})
+                take_scope="word"
                 if body.original_pcm_take:
                     bounds=original_take_bounds(directory,old,body.start,body.end,body.original_word_bounds)
                     sr,pcm=audio(directory/(old["asset_id"]+".wav"))
@@ -1876,19 +1945,23 @@ def register(router, auth, connect):
                     budget=min(180,max(45,word_frame_limit(expected_context,prompt)+12*len(words(expected_context))))
                     engine=synth(prompt,settings,context,max_frames=budget,timeout=60,word_only=True)
                     engine["source"]="contextual_tts"
-                    engine["word_cleanup"]=verified_context_take(context,take,expected_context,target_index,engine.get("word_decode") or {})
+                    engine["word_cleanup"]=audition_context_take(context,take,expected_context,target_index,engine.get("word_decode") or {})
                     if native:
                         engine["native_phonetics"]=native
-                    try:
-                        engine["insert_bounds"]=original_take_bounds(directory,old,body.start,body.end,body.original_word_bounds)
-                    except ValueError:
+                    if engine["word_cleanup"]["status"]=="context_preview":
+                        take_scope="context_preview"
+                        engine["scope"]="context_preview"
+                    else:
                         try:
-                            engine["insert_bounds"]=deterministic_take_bounds(directory,old,{"start":body.start,"end":body.end},audio(take)[1])
-                        except ValueError as exc:
-                            engine["insert_bounds_error"]=str(exc)
-                    if body.generate_acoustic_take and body.vowel_duration_factor != 1:
-                        apply_optional_vowel_duration(take,source_word,body.stress_override.vowel,body.vowel_duration_factor,engine)
-                if body.word_effects is not None:
+                            engine["insert_bounds"]=original_take_bounds(directory,old,body.start,body.end,body.original_word_bounds)
+                        except ValueError:
+                            try:
+                                engine["insert_bounds"]=deterministic_take_bounds(directory,old,{"start":body.start,"end":body.end},audio(take)[1])
+                            except ValueError as exc:
+                                engine["insert_bounds_error"]=str(exc)
+                        if body.generate_acoustic_take and body.vowel_duration_factor != 1:
+                            apply_optional_vowel_duration(take,source_word,body.stress_override.vowel,body.vowel_duration_factor,engine)
+                if body.word_effects is not None and take_scope=="word":
                     engine["word_effects"]=body.word_effects.model_dump()
                     engine["word_effect_filters"]=process_whole_word(take,body.word_effects)
                 if body.original_pcm_take:
@@ -1903,9 +1976,11 @@ def register(router, auth, connect):
                 take_meta = persist(directory,body,take,old,{"kind":"take","start":body.start,"end":body.end,
                     "word":tokens[index][0],"pronunciation":pronunciation.model_dump() if pronunciation else None,
                     "stress":stress,"settings":body.settings.model_dump(),
-                    "take_scope":"word","source_word":source_word,"take_text":spoken},activate=False,engine=engine)
+                    "take_scope":take_scope,"source_word":source_word,"take_text":spoken},activate=False,engine=engine)
             # Return the generated word immediately, without starting Whisper.
             # A previous accepted patch for the same occurrence has exact saved bounds.
+            if take_scope=="context_preview":
+                return {**take_meta,"alignment_error":"word_context_not_isolated","alignment_hints":{}}
             hints = {"new":{"start":0.0,"end":take_meta["duration"],"source":"whole_word_take"}}
             patch=old.get("patch") or {}
             if (patch.get("kind")=="word" and patch.get("start")==body.start and patch.get("end")==body.end

@@ -516,3 +516,32 @@ class CleanWordTakeTests(unittest.TestCase):
                 original_take_bounds(Path(d),old,0,4)
             old["montage"]={"clips":[{"word_start":0,"word_end":4,"position":44100,"length":22050}]}
             self.assertEqual(original_take_bounds(Path(d),old,0,4,(.2,.7))["a"],44100)
+
+
+class ContextAuditionTests(unittest.TestCase):
+    def test_target_with_one_misrecognized_neighbor(self):
+        from marketing_voice_zonos3_v1 import context_target_interval
+        observed=[{"word":"інше","start":0,"end":.3,"probability":.9},
+                  {"word":"відсутність","start":.3,"end":.9,"probability":.85},
+                  {"word":"відповіді","start":.9,"end":1.4,"probability":.9}]
+        hit=context_target_interval("А відсутність відповіді",1,observed,44100,88200)
+        self.assertEqual(hit["match"],"anchored_target")
+        self.assertEqual((hit["a"],hit["b"]),(13230,39690))
+
+    def test_ambiguous_repeat_is_not_isolated(self):
+        from marketing_voice_zonos3_v1 import context_target_interval
+        observed=[{"word":"ви","start":0,"end":.3,"probability":.9},
+                  {"word":"ви","start":.5,"end":.8,"probability":.9}]
+        with self.assertRaisesRegex(ValueError,"word_context_verification_failed"):
+            context_target_interval("слово ви знаєте",1,observed,44100,44100)
+
+    def test_unverified_wav_is_kept_for_audition(self):
+        from marketing_voice_zonos3_v1 import audition_context_take
+        with tempfile.TemporaryDirectory() as d:
+            raw=Path(d)/"context.wav"
+            out=Path(d)/"take.wav"
+            write_wav(raw,44100,array("h",[100]*22050).tobytes())
+            evidence=audition_context_take(raw,out,"слово",0,{"complete":False})
+            self.assertEqual(evidence["status"],"context_preview")
+            self.assertFalse(evidence["insertable"])
+            self.assertEqual(out.read_bytes(),raw.read_bytes())
