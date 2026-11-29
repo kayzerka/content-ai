@@ -629,13 +629,14 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.11 · збереження синхронізації"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.12 · автозбереження тексту"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
    const palette=node("select","");
    for(const [v,label] of [["burgundy","Фірмовий оригінал"],["navy","Синій → винний"],["ivory","Світлий лавандовий"],["wine","Винний"],["violet","Фіолетовий"],["night","Нічний синій"],["corporate_wine","Корпоративний · бордовий"],["corporate_ivory","Корпоративний · кремовий"],["corporate_navy","Корпоративний · темно-синій"],["custom","Власний градієнт"]]){const opt=node("option",label);opt.value=v;palette.append(opt)}
-   studio.append(node("p","Заголовок"),headline,node("p","Підзаголовок"),subtitle,node("p","Палітра"),palette);
+   const textSaveStatus=node("small","Текст зберігається автоматично");textSaveStatus.setAttribute("role","status");textSaveStatus.style.cssText="display:block;margin:5px 0;color:#64748b";
+   studio.append(node("p","Заголовок"),headline,node("p","Підзаголовок"),subtitle,textSaveStatus,node("p","Палітра"),palette);
    const baseGradient=[brand?.kit.background||"#650D39",brand?.kit.middle||"#310B49",brand?.kit.end||"#17296B"];
    const presets={corporate_wine:["#401326","#401326","#401326"],corporate_ivory:["#F3EBDF","#F3EBDF","#F3EBDF"],corporate_navy:["#14243D","#14243D","#14243D"],burgundy:baseGradient,navy:["#17296B","#310B49","#650D39"],ivory:["#EEE5D4","#D8C3E5","#B9BCE1"],wine:["#801A45","#510D39","#310B49"],violet:["#59236E","#310B49","#17296B"],night:["#310B49","#20245C","#101B45"]};
    const gradientInputs=["Початок","Середина","Кінець"].map((label,i)=>{const input=node("input","");input.type="color";input.value=baseGradient[i];input.style.cssText="width:54px;height:36px;padding:2px";const wrap=node("label",label+" ");wrap.style.cssText="display:inline-flex;align-items:center;gap:6px;margin:6px";wrap.append(input);studio.append(wrap);return input;});
@@ -668,6 +669,43 @@ async function renderTab(){syncCampaignActions();
    const autoSyncKey=syncStorageKey+":auto-v1",animationPrefsKey=syncStorageKey+":effects-v1";
    function loadSyncObject(key){try{const value=JSON.parse(localStorage.getItem(key)||"{}");return value&&typeof value==="object"&&!Array.isArray(value)?value:{};}catch{return {};}}
    let savedAutoSync=loadSyncObject(autoSyncKey),savedEffects=loadSyncObject(animationPrefsKey);
+   const textDraftKey=syncStorageKey+":text-drafts-v1";
+   const savedTextDrafts=loadSyncObject(textDraftKey);
+   function restoreTextDrafts(){
+     let restored=false;
+     for(const l of layers){
+       const text=savedTextDrafts[voiceKey(l)];
+       if(typeof text==="string"&&text.length<=500){l.text=text;restored=true;}
+     }
+     reflectTextFields();
+     if(restored){textSaveStatus.textContent="✓ Текст відновлено з автозбереження";textSaveStatus.style.color="#16803d";}
+   }
+   function reflectTextFields(){
+     if(layers.includes(originalLayers[1]))headline.value=originalLayers[1].text;
+     if(layers.includes(originalLayers[2]))subtitle.value=originalLayers[2].text;
+   }
+   function saveTextDraft(l){
+     savedTextDrafts[voiceKey(l)]=l.text;
+     reflectTextFields();
+     const m=voiceRecords.get(voiceKey(l));
+     try{
+       localStorage.setItem(textDraftKey,JSON.stringify(savedTextDrafts));
+       textSaveStatus.textContent="✓ Текст автоматично збережено"+(m&&m.text!==l.text?" · озвучення попереднього тексту потребує оновлення":"");
+       textSaveStatus.style.color="#16803d";
+     }catch{
+       textSaveStatus.textContent="⚠ Не вдалося зберегти текст у браузері";
+       textSaveStatus.style.color="#b91c1c";
+     }
+   }
+   function onLayerTextEdited(l,previous){
+     saveTextDraft(l);
+     if(previous===l.text)return;
+     // Keep the persistent timings for an unchanged recording; invalidate only
+     // the active preview plan so edited words never use stale timestamps.
+     alignmentCache=null;
+     if(!alignmentPending)setSyncPhase("idle",layers.some(activeVoiceSync)?"Текст змінено · перевірте озвучення та синхронізацію":"");
+     drawVoicePanel();
+   }
    let syncSaveWarning="";
    function saveEffect(l){savedEffects[voiceKey(l)]=l.animation;try{localStorage.setItem(animationPrefsKey,JSON.stringify(savedEffects));}catch{status("Не вдалося зберегти ефект анімації");}}
    function restoreEffects(){for(const l of layers){const effect=savedEffects[voiceKey(l)];if(["none","word","zoom","left","right","bottom","fade","typing"].includes(effect))l.animation=effect;}}
@@ -943,6 +981,7 @@ async function renderTab(){syncCampaignActions();
    const voiceDefaults={similarity:2.4,speed:1,expression:0,energy:0,loudness:0,dynamics:0,emotion:"neutral",seed:42};
    const voiceRecords=new Map(), voiceSettings=new WeakMap(), voiceKeys=new WeakMap(), voiceSettingsTouched=new WeakSet(),voiceWordCounters=new Map(),contextStressPlans=new WeakMap();
    layers.forEach((l,i)=>voiceKeys.set(l,"layer-"+i));
+   restoreTextDrafts();
    let voiceMixActive=false, voiceLoading=false, voiceManual=false, voiceMixSignature="", voiceMixEpoch=0, voiceAlignmentRanges=[];
    let playTimelinePreview=()=>{},stopTimelinePreview=()=>{};
    const voicePanel=node("div",""), voiceInfo=node("p","");
@@ -1355,7 +1394,7 @@ async function renderTab(){syncCampaignActions();
    function editLayer(){
      layerSelect.replaceChildren();layers.forEach((l,i)=>{const o=node("option",(i+1)+" · "+(l.text.slice(0,35)||"Текст"));o.value=i;layerSelect.append(o);});layerSelect.value=selected;
      disposeVoiceAudition();editor.replaceChildren();voiceToolbar.replaceChildren();const l=layers[selected];if(!l){voiceToolbar.append(node("p","ZONOS3 · виберіть текстовий шар для озвучення"));editor.append(voiceToolbar);return;}
-     const field=(label,key,type,options)=>{const wrap=node("label",label+" ");wrap.style.cssText="display:inline-flex;align-items:center;gap:5px;margin:4px;flex-wrap:wrap";const el=node(type==="select"?"select":type==="textarea"?"textarea":"input","");if(type==="select"){for(const [v,n] of options){const o=node("option",n);o.value=v;el.append(o);}}else if(type!=="textarea")el.type=type;el.value=String(l[key]);if(key==="start")el.dataset.voiceLayerStart="1";if(type==="number"){el.min=key==="size"?10:key==="speed"?.1:0;el.max=key==="size"?100:60;el.step=key==="size"?1:key==="start"?"any":.1;}if(type==="textarea"){el.rows=3;el.maxLength=500;el.style.width="100%";wrap.style.display="block";}else el.style.width="auto";el.oninput=()=>{if(!el.checkValidity())return;l[key]=type==="number"?Number(el.value):key==="serif"?el.value==="true":el.value;if(key==="animation"){saveEffect(l);reflectAnimationSelectors();}redraw();};wrap.append(el);editor.append(wrap);if(key==="text"){voiceEditor(l,el);el.addEventListener("change",()=>{if(voiceMixActive)void refreshVoiceMix().catch(e=>status(e.message));});}if(key==="start")el.addEventListener("change",()=>{if(voiceMixActive)void refreshVoiceMix().catch(e=>status(e.message));});};
+     const field=(label,key,type,options)=>{const wrap=node("label",label+" ");wrap.style.cssText="display:inline-flex;align-items:center;gap:5px;margin:4px;flex-wrap:wrap";const el=node(type==="select"?"select":type==="textarea"?"textarea":"input","");if(type==="select"){for(const [v,n] of options){const o=node("option",n);o.value=v;el.append(o);}}else if(type!=="textarea")el.type=type;el.value=String(l[key]);if(key==="start")el.dataset.voiceLayerStart="1";if(type==="number"){el.min=key==="size"?10:key==="speed"?.1:0;el.max=key==="size"?100:60;el.step=key==="size"?1:key==="start"?"any":.1;}if(type==="textarea"){el.rows=3;el.maxLength=500;el.style.width="100%";wrap.style.display="block";}else el.style.width="auto";el.oninput=()=>{if(!el.checkValidity())return;const previous=l[key];l[key]=type==="number"?Number(el.value):key==="serif"?el.value==="true":el.value;if(key==="text"){onLayerTextEdited(l,previous);const option=layerSelect.options[selected];if(option)option.textContent=(selected+1)+" · "+(l.text.slice(0,35)||"Текст");}if(key==="animation"){saveEffect(l);reflectAnimationSelectors();}redraw();};wrap.append(el);editor.append(wrap);if(key==="text"){voiceEditor(l,el);el.addEventListener("change",()=>{if(voiceMixActive)void refreshVoiceMix().catch(e=>status(e.message));});}if(key==="start")el.addEventListener("change",()=>{if(voiceMixActive)void refreshVoiceMix().catch(e=>status(e.message));});};
      for(const [box] of syncBoxes)if(!box.isConnected&&studio.isConnected)syncBoxes.delete(box);
      field("Текст","text","textarea");field("Розмір","size","number");field("Колір","color","color");field("Шрифт","serif","select",[["true","Georgia"],["false","Arial"]]);field("Вирівнювання","align","select",[["left","Ліворуч"],["center","Центр"],["right","Праворуч"]]);field("Ефект","animation","select",Array.from(animation.options).map(o=>[o.value,o.textContent]));field("Початок, с","start","number");field("Анімація, с","speed","number");
      if((reel||story)&&!originalLayers.slice(1,4).includes(l))editor.append(syncCheckbox(l)); // single sync control per layer
@@ -1366,7 +1405,7 @@ async function renderTab(){syncCampaignActions();
    removeLayer.onclick=deleteSelectedLayer;
    function bindCanvasDelete(canvas){canvas.tabIndex=0;canvas.addEventListener("keydown",e=>{if(e.key==="Delete"||e.key==="Backspace"){e.preventDefault();e.stopPropagation();deleteSelectedLayer();}});}
    layerPanel.append(node("strong","Текстові шари · натисніть текст у прев’ю, перетягніть або видаліть клавішею Delete"),layerSelect,addLayer,removeLayer,editor);editLayer();studio.append(layerPanel);
-   for(const [input,index,key] of [[headline,1,"text"],[subtitle,2,"text"],[animation,1,"animation"],[subtitleAnimation,2,"animation"],[ctaAnimation,3,"animation"]])input.addEventListener("input",()=>{if(layers.includes(originalLayers[index])){originalLayers[index][key]=input.value;if(key==="animation")saveEffect(originalLayers[index]);editLayer();redraw();}});
+   for(const [input,index,key] of [[headline,1,"text"],[subtitle,2,"text"],[animation,1,"animation"],[subtitleAnimation,2,"animation"],[ctaAnimation,3,"animation"]])input.addEventListener("input",()=>{if(layers.includes(originalLayers[index])){const l=originalLayers[index],previous=l[key];l[key]=input.value;if(key==="text")onLayerTextEdited(l,previous);if(key==="animation")saveEffect(l);editLayer();redraw();}});
    const audioControls=[];
    const timelineParamKeys=["start","length","offset","rate","volume","fade_in","fade_out"];
    function trackDbToGain(db){return Number.isFinite(db)?10**(db/20):NaN;}
@@ -2598,7 +2637,9 @@ async function renderTab(){syncCampaignActions();
    for(const c of audioControls)if(c.restoreAudio)void c.restoreAudio();
    if(t.revision>=0)void api(endpoint+"/voice?revision="+t.revision).then(async records=>{for(const m of records)voiceRecords.set(m.layer_key,m);if(!studio.isConnected)return;
      for(const m of records){if(!m.layer)continue;let l=layers.find(l=>voiceKey(l)===m.layer_key);if(l){Object.assign(l,m.layer,{text:m.text});}else if(layers.length<12){l={...m.layer,text:m.text};voiceKeys.set(l,m.layer_key);layers.push(l);}if(l&&!voiceSettingsTouched.has(l))voiceSettings.set(l,{...voiceDefaults,...m.settings});}
-     headline.value=originalLayers[1]?.text||headline.value;subtitle.value=originalLayers[2]?.text||subtitle.value;
+     // Voice records contain the text at generation time, not the latest draft.
+     // Apply local drafts last, even if the user intentionally cleared a field.
+     restoreTextDrafts();
      restoreEffects();reflectAnimationSelectors();editLayer();redraw();await refreshVoiceMix();}).catch(e=>{voiceInfo.textContent="Озвучення: "+e.message;});
  }
  cards.append(box);
