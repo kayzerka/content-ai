@@ -557,6 +557,19 @@ def word_decode_report(log, max_frames):
             ("word_generation_no_eos" if matches else "word_eos_telemetry_missing")}
 
 
+def phrase_decode_report(log, max_frames):
+    """Reject explicit decoder truncation before replacing a good recording."""
+    report = word_decode_report(log, max_frames)
+    if report["generated_frames"] is None:
+        # Some CLI builds do not emit telemetry. Do not claim completion.
+        report.update(complete=None, warning="phrase_eos_telemetry_missing")
+        return report
+    if not report["complete"]:
+        print("ZONOS3 PHRASE INCOMPLETE:", json.dumps(report), flush=True)
+        raise ValueError("phrase_generation_no_eos")
+    return report
+
+
 def synth(text, settings, output, *, max_frames=1000, timeout=300, word_only=False):
     started = time.monotonic()
     cli, model = ROOT / "build/zonos3-cli", ROOT / "models/gguf/backbone-ptq.gguf"
@@ -585,7 +598,7 @@ def synth(text, settings, output, *, max_frames=1000, timeout=300, word_only=Fal
           "model": model.name, "max_frames": max_frames, "scope":"word" if word_only else "phrase",
           "controls": controls}, ensure_ascii=False), flush=True)
     try:
-        stdout = run(args, timeout=timeout, include_stderr=word_only)
+        stdout = run(args, timeout=timeout, include_stderr=True)
     except subprocess.TimeoutExpired as e:
         if word_only:
             raise ValueError("word_generation_timeout") from e
@@ -594,6 +607,7 @@ def synth(text, settings, output, *, max_frames=1000, timeout=300, word_only=Fal
         if word_only and str(e) == "local_voice_command_failed":
             raise ValueError("word_engine_command_failed") from e
         raise
+    phrase_info = None if word_only else phrase_decode_report(stdout, max_frames)
     raw = pcm_metrics(output)
     if word_only and (raw["duration"]<.045 or raw["rms"]<.0005):
         raise ValueError("word_empty_audio")
@@ -619,6 +633,8 @@ def synth(text, settings, output, *, max_frames=1000, timeout=300, word_only=Fal
               "elapsed_seconds":round(time.monotonic()-started,3)}
     if generation_info is not None:
         report["word_decode"]=generation_info
+    if phrase_info is not None:
+        report["phrase_decode"]=phrase_info
     print("ZONOS3 DELIVERY " + json.dumps(report, ensure_ascii=False), flush=True)
     return report
 
