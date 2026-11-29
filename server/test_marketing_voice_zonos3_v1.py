@@ -744,7 +744,8 @@ class AutoWordTailTests(unittest.TestCase):
         clips=overwrite_word_interval(manifest,"old",new_total,a,b,0,1)
         clips.append({"id":"new","source_id":"take","word":"5","word_start":0,"word_end":1,
                       "position":a,"length":count,"cut_start":a,"cut_end":b,
-                      "source_start":0,"source_end":count,"source_count":count,"cut_follows_clip":True})
+                      "source_start":0,"source_end":count,"source_count":count,"cut_follows_clip":True,
+                      "fade_in_samples":0,"fade_out_samples":0})
         with tempfile.TemporaryDirectory() as d:
             rendered=compose_voice_montage(montage_base_pcm(base,manifest),clips,lambda _:take,sr,Path(d))
         self.assertEqual(len(rendered),2*new_total)
