@@ -772,3 +772,41 @@ class AutoWordTailTests(unittest.TestCase):
             auto_word_clip_interval(100,100,44100)
         with self.assertRaisesRegex(ValueError,"invalid_montage_length"):
             montage_base_pcm(bytes(88200),{"timeline_samples":100})
+
+
+class PhraseCompletionTests(unittest.TestCase):
+    def test_recognized_prefix_with_missing_tail(self):
+        from marketing_voice_zonos3_v1 import phrase_coverage
+        text = "Скільки ваших запитань залишилося без відповіді"
+        observed = [{"word": w, "start": i*.5, "end": i*.5+.4, "probability": .95}
+                    for i,w in enumerate(text.split()[:4])]
+        result = phrase_coverage(text, observed, 3)
+        self.assertEqual(result["status"], "likely_incomplete")
+        self.assertEqual(result["tail"], ["без", "відповіді"])
+        self.assertEqual(result["matched"], 4)
+
+    def test_complete_phrase_and_uncertain_asr(self):
+        from marketing_voice_zonos3_v1 import phrase_coverage
+        text = "У вас є питання?"
+        observed = [{"word": w, "start": i*.5, "end": i*.5+.4, "probability": .95}
+                    for i,w in enumerate(text.split())]
+        self.assertEqual(phrase_coverage(text, observed, 3)["status"], "matched")
+        self.assertEqual(phrase_coverage(text, [], 3)["status"], "unverified")
+
+    def test_retry_uses_next_seed(self):
+        from unittest.mock import patch
+        from marketing_voice_zonos3_v1 import synth_complete_phrase, Settings
+        with patch("marketing_voice_zonos3_v1.synth", side_effect=[{}, {}]) as generate, patch(
+            "marketing_voice_zonos3_v1.verify_phrase_audio",
+            side_effect=[{"status":"likely_incomplete"}, {"status":"matched"}]):
+            result = synth_complete_phrase("Текст", "Текст", Settings(seed=42), "out.wav")
+            self.assertEqual([c.args[1].seed for c in generate.call_args_list], [42,43])
+            self.assertEqual(result["phrase_coverage"]["status"], "matched")
+
+    def test_two_incomplete_takes_rejected(self):
+        from unittest.mock import patch
+        from marketing_voice_zonos3_v1 import synth_complete_phrase, Settings
+        with patch("marketing_voice_zonos3_v1.synth", return_value={}), patch(
+            "marketing_voice_zonos3_v1.verify_phrase_audio", return_value={"status":"likely_incomplete"}):
+            with self.assertRaisesRegex(ValueError, "phrase_generation_missing_tail"):
+                synth_complete_phrase("Текст", "Текст", Settings(), "out.wav")
