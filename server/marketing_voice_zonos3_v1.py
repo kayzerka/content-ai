@@ -96,6 +96,8 @@ class ReplaceWord(Generate):
     word_effects: WordEffects | None = None
     preview_only: bool = False
     generate_acoustic_take: bool = False
+    original_pcm_take: bool = False
+    original_word_bounds: tuple[float,float] | None = None
     pronunciation: Pronunciation | None = None
     asset_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     start: int = Field(ge=0, le=500)
@@ -895,6 +897,72 @@ r = model.transcribe(sys.argv[1], language='uk', fp16=False, word_timestamps=Tru
                      temperature=0, condition_on_previous_text=False, verbose=None)
 print(json.dumps([w for s in r['segments'] for w in s.get('words', [])], ensure_ascii=False))
 """
+
+def context_word_prompt(text, start, end, spoken, expected):
+    tokens=words(text)
+    index=next((i for i,(_,a,b) in enumerate(tokens) if (a,b)==(start,end)),None)
+    if index is None or len(words(expected))!=1:
+        raise ValueError("select_exactly_one_complete_word")
+    lo=tokens[max(0,index-1)][1]
+    hi=tokens[min(len(tokens)-1,index+1)][2]
+    # Keep one natural neighboring word on each available side.
+    return (text[lo:start]+spoken+text[end:hi]+".",
+            text[lo:start]+expected+text[end:hi],
+            index-max(0,index-1))
+
+def verified_context_take(path, target_path, expected, target_index, decode, *, aligner=None):
+    if not decode.get("complete"):
+        raise ValueError("word_generation_no_eos")
+    try:
+        intervals=(aligner or align)(path,expected,timeout=45)
+    except (ValueError,OSError,subprocess.SubprocessError) as exc:
+        raise ValueError("word_context_verification_failed") from exc
+    if len(intervals)!=len(words(expected)) or not 0<=target_index<len(intervals):
+        raise ValueError("word_context_verification_failed")
+    sr,pcm=audio(path)
+    hit=intervals[target_index]
+    a,b=hit["a"],hit["b"]
+    if not 0<=a<b<=len(pcm)//2 or b-a<sr*.045 or hit.get("probability",0)<.65:
+        raise ValueError("word_context_verification_failed")
+    samples=array("h",pcm[a*2:b*2])
+    n=min(round(sr*.004),len(samples)//2)
+    for i in range(n):
+        gain=i/max(1,n-1)
+        samples[i]=round(samples[i]*gain)
+        samples[-1-i]=round(samples[-1-i]*gain)
+    write_wav(target_path,sr,samples.tobytes())
+    return {"status":"verified_context","probability":hit["probability"],
+            "start_sample":a,"end_sample":b,"context_words":len(intervals)}
+
+def original_take_bounds(directory, old, start, end, supplied=None):
+    clips=(old.get("montage") or {}).get("clips",[])
+    same=next((c for c in clips if not c.get("muted") and c.get("kind")!="region" and
+               (c.get("word_start"),c.get("word_end"))==(start,end)),None)
+    total=round(old["duration"]*44100)
+    if same:
+        a,b=same["position"],same["position"]+same["length"]
+        source="existing_clip_position"
+    elif supplied is not None:
+        if not all(math.isfinite(x) for x in supplied):
+            raise ValueError("word_original_bounds_required")
+        a,b=(round(v*44100) for v in supplied)
+        source="confirmed_timeline_bounds"
+    else:
+        asset=(old.get("montage") or {}).get("base_asset_id") or old["asset_id"]
+        try:
+            cached=json.loads((directory/(asset+".word-bounds-v1.json")).read_text())
+            if cached["asset_id"]!=asset or cached["text"]!=old["text"]:
+                raise ValueError("stale")
+            hit=next(v for v in cached["intervals"] if (v["start"],v["end"])==(start,end))
+            a,b=hit["a"],hit["b"]
+        except (OSError,ValueError,TypeError,KeyError,StopIteration):
+            raise ValueError("word_original_bounds_required")
+        source="cached_word_bounds"
+    if not 0<=a<b<=total or not 1985<=b-a<=220500:
+        raise ValueError("word_original_bounds_required")
+    if any(c is not same and a<c["position"]+c["length"] and b>c["position"] for c in clips):
+        raise ValueError("word_original_bounds_overlap")
+    return {"a":a,"b":b,"source":source}
 
 def word_take_cleanup(path, expected, decode_report, *, verifier=None):
     """Check suspicious short takes only, without regenerating or aligning the
@@ -1778,30 +1846,59 @@ def register(router, auth, connect):
             if body.vowel_duration_factor != 1 and (not body.generate_acoustic_take or not body.stress_override):
                 raise ValueError("vowel_duration_requires_acoustic_stress")
             native=None
-            if body.generate_acoustic_take:
+            if body.original_pcm_take and not body.generate_acoustic_take:
+                raise ValueError("acoustic_mode_required")
+            if body.generate_acoustic_take and not body.original_pcm_take:
                 native=ukrainian_allophone_ipa(source_word,body.stress_override.vowel)
                 spoken="\ue000"+native["ipa"]+"\ue001"
             with TemporaryDirectory() as d:
                 take = Path(d)/"take.wav"
-                engine = synth(spoken, body.settings, take, max_frames=word_frame_limit(source_word,spoken), timeout=40, word_only=True)
-                if native:
-                    engine["native_phonetics"]=native
-                expected=source_word
-                if pronunciation and pronunciation.mode=="text" and not body.generate_acoustic_take:
-                    expected=pronunciation.value
-                engine["word_cleanup"]=word_take_cleanup(take,expected,engine.get("word_decode") or {})
-                engine["output"]=pcm_metrics(take)
-                # Match the cleaned take before any optional word duration or pitch changes.
-                try:
-                    engine["insert_bounds"]=deterministic_take_bounds(directory,old,{"start":body.start,"end":body.end},audio(take)[1])
-                except ValueError as exc:
-                    engine["insert_bounds_error"]=str(exc)
+                # Preserve the settings actually used by the original phrase.
+                # Only the seed may vary for neural takes.
+                settings=Settings.model_validate({**old["settings"],"seed":body.settings.seed})
+                if body.original_pcm_take:
+                    bounds=original_take_bounds(directory,old,body.start,body.end,body.original_word_bounds)
+                    sr,pcm=audio(directory/(old["asset_id"]+".wav"))
+                    original=pcm[bounds["a"]*2:bounds["b"]*2]
+                    write_wav(take,sr,original)
+                    engine={"version":"delivery-v6","scope":"word","source":"original_pcm",
+                            "settings":old["settings"],"spoken_text":None,
+                            "word_cleanup":{"status":"original_pcm"},"insert_bounds":bounds}
+                    apply_acoustic_stress(take,source_word,body.stress_override.vowel,body.vowel_duration_factor,engine)
+                    if not engine.get("acoustic_stress",{}).get("applied"):
+                        raise ValueError("vowel_alignment_uncertain")
+                else:
+                    expected=source_word
+                    if pronunciation and pronunciation.mode=="text" and not body.generate_acoustic_take:
+                        expected=pronunciation.value
+                    prompt,expected_context,target_index=context_word_prompt(body.text,body.start,body.end,spoken,expected)
+                    context=Path(d)/"context.wav"
+                    budget=min(180,max(45,word_frame_limit(expected_context,prompt)+12*len(words(expected_context))))
+                    engine=synth(prompt,settings,context,max_frames=budget,timeout=60,word_only=True)
+                    engine["source"]="contextual_tts"
+                    engine["word_cleanup"]=verified_context_take(context,take,expected_context,target_index,engine.get("word_decode") or {})
+                    if native:
+                        engine["native_phonetics"]=native
+                    try:
+                        engine["insert_bounds"]=original_take_bounds(directory,old,body.start,body.end,body.original_word_bounds)
+                    except ValueError:
+                        try:
+                            engine["insert_bounds"]=deterministic_take_bounds(directory,old,{"start":body.start,"end":body.end},audio(take)[1])
+                        except ValueError as exc:
+                            engine["insert_bounds_error"]=str(exc)
+                    if body.generate_acoustic_take and body.vowel_duration_factor != 1:
+                        apply_optional_vowel_duration(take,source_word,body.stress_override.vowel,body.vowel_duration_factor,engine)
                 if body.word_effects is not None:
                     engine["word_effects"]=body.word_effects.model_dump()
                     engine["word_effect_filters"]=process_whole_word(take,body.word_effects)
-                    engine["output"]=pcm_metrics(take)
-                if body.generate_acoustic_take and body.vowel_duration_factor != 1:
-                    apply_optional_vowel_duration(take,source_word,body.stress_override.vowel,body.vowel_duration_factor,engine)
+                if body.original_pcm_take:
+                    # Keep the original duration when the whole-word slider is
+                    # 100%, so the correction cannot overwrite a neighbor.
+                    target=round((bounds["b"]-bounds["a"])*(body.word_effects.duration_factor if body.word_effects else 1))
+                    sr,processed=audio(take)
+                    if len(processed)//2!=target:
+                        write_wav(take,sr,fit_word(processed,sr,target,Path(d)))
+                engine["output"]=pcm_metrics(take)
                 guard(cid, tid, body.revision, True)
                 take_meta = persist(directory,body,take,old,{"kind":"take","start":body.start,"end":body.end,
                     "word":tokens[index][0],"pronunciation":pronunciation.model_dump() if pronunciation else None,

@@ -493,3 +493,26 @@ class TimelineManualTests(unittest.TestCase):
         from marketing_voice_zonos3_v1 import apply_timeline_manual
         self.assertEqual(apply_timeline_manual(["ви","тут"],[[.2,.6],[.6,1]],
             [[.1,.4],None],(0,2)),[[.1,.4],[.6,1]])
+
+
+class CleanWordTakeTests(unittest.TestCase):
+    def test_context_selects_correct_occurrence(self):
+        from marketing_voice_zonos3_v1 import context_word_prompt
+        text="ви бачите ви зараз"
+        prompt,expected,index=context_word_prompt(text,10,12,"ви","ви")
+        self.assertEqual((prompt,expected,index),("бачите ви зараз.","бачите ви зараз",1))
+
+    def test_unfinished_context_is_rejected(self):
+        from marketing_voice_zonos3_v1 import verified_context_take
+        with self.assertRaisesRegex(ValueError,"word_generation_no_eos"):
+            verified_context_take(None,None,"слово",0,{"complete":False})
+
+    def test_original_bounds_without_estimation(self):
+        from marketing_voice_zonos3_v1 import original_take_bounds
+        with tempfile.TemporaryDirectory() as d:
+            old={"asset_id":"a","text":"одне слово","duration":3}
+            self.assertEqual(original_take_bounds(Path(d),old,0,4,(.2,.7))["a"],8820)
+            with self.assertRaisesRegex(ValueError,"word_original_bounds_required"):
+                original_take_bounds(Path(d),old,0,4)
+            old["montage"]={"clips":[{"word_start":0,"word_end":4,"position":44100,"length":22050}]}
+            self.assertEqual(original_take_bounds(Path(d),old,0,4,(.2,.7))["a"],44100)
