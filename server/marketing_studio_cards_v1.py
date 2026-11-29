@@ -396,14 +396,20 @@ def create_card(db, cid, tid, body):
         a,b,c=shades[body.palette]
         brand=brand.model_copy(update={"background":a,"middle":b,"end":c,**({"foreground":"#310B49"} if body.palette=="ivory" else {})})
     background=None
+    background_video=None
     if body.background_asset_id:
         source=load_file(db,body.background_asset_id,cid,tid)
         asset=db.execute("SELECT kind,revision,palette FROM marketing_studio_card_v1 WHERE asset_id=?",(body.background_asset_id,)).fetchone()
-        if asset["kind"]!="image" or asset["revision"]!=body.revision or asset["palette"]!="uploaded" or body.layers is None:
+        if asset["revision"]!=body.revision or asset["palette"] not in ("uploaded","background") or body.layers is None:
             raise HTTPException(422,"invalid_background_asset")
-        from PIL import Image
-        with Image.open(source) as picture:
-            background=picture.convert("RGB")
+        if asset["kind"]=="image":
+            from PIL import Image
+            with Image.open(source) as picture:
+                background=picture.convert("RGB")
+        elif asset["kind"]=="video" and body.kind=="video":
+            background_video=source
+        else:
+            raise HTTPException(422,"invalid_background_asset")
     internal_values = (campaign.get("draft", {}).get("title"), task["brief"].get("topic"))
     if body.layers is not None:
         public_layers = []
@@ -462,7 +468,17 @@ def create_card(db, cid, tid, body):
                         audio_path=Path(directory)/("audio"+str(i))
                         audio_path.write_bytes(raw)
                         tracks.append(dict(track.model_dump(exclude={"data"}),path=audio_path))
-                    render_animated(output,body.duration,lambda elapsed: card_jpeg(row["name"],headline,subtitle,cta,body.palette,vertical=True,animation=body.animation,elapsed=elapsed,brand=brand,animations=animations,layers=body.layers,background=background),tracks)
+                    def frame(elapsed, background_frame=None):
+                        image = background
+                        if background_frame is not None:
+                            from PIL import Image
+                            with Image.open(background_frame) as picture:
+                                image = picture.convert("RGB")
+                        return card_jpeg(row["name"],headline,subtitle,cta,body.palette,vertical=True,animation=body.animation,elapsed=elapsed,brand=brand,animations=animations,layers=body.layers,background=image)
+                    if background_video is not None:
+                        render_animated(output,body.duration,frame,tracks,background_video=background_video)
+                    else:
+                        render_animated(output,body.duration,frame,tracks)
                 data = output.read_bytes()
         except Exception as exc:
             raise HTTPException(422, "video_render_failed") from exc
@@ -484,7 +500,7 @@ def persist_media(db,cid,tid,revision,palette,kind,data,campaign,task):
             os.fsync(f.fileno())
         tmp.replace(path)
         base = public_base()
-        url = base + "/marketing-media/v1/" + asset_id + extension if base else None
+        url = base + "/marketing-media/v1/" + asset_id + extension if base and palette!="background" else None
         with db:
             db.execute("BEGIN IMMEDIATE")
             fresh, actual = read(db, cid), get(db, cid, tid)
@@ -498,9 +514,10 @@ def persist_media(db,cid,tid,revision,palette,kind,data,campaign,task):
                 (asset_id,campaign_id,content_id,revision,sha256,palette,created_at,kind)
                 VALUES(?,?,?,?,?,?,?,?)""",
                 (asset_id,cid,tid,revision,digest,palette,now(),kind))
-            db.execute("""INSERT INTO marketing_media_reference_v1 VALUES(?,?,?,?,?,?)""",
-                       (tid, revision, "local-card:" + asset_id,
-                        asset_id, kind, now()))
+            if palette!="background":
+                db.execute("""INSERT INTO marketing_media_reference_v1 VALUES(?,?,?,?,?,?)""",
+                           (tid, revision, "local-card:" + asset_id,
+                            asset_id, kind, now()))
             if url:
                 db.execute("INSERT INTO marketing_verified_asset_v1 VALUES(?,?,?,?,?,?,?,?)",
                            (tid, revision, asset_id, "local-card:" + asset_id,
@@ -510,7 +527,7 @@ def persist_media(db,cid,tid,revision,palette,kind,data,campaign,task):
                     (tid,revision,asset_id,now()))
         return {
             "asset_id": asset_id, "revision": revision, "kind": kind,
-            "status": "VERIFIED_PUBLIC" if url else "PREVIEW_ONLY",
+            "status": "BACKGROUND_ONLY" if palette=="background" else ("VERIFIED_PUBLIC" if url else "PREVIEW_ONLY"),
             "public_url": url,
             "preview_url": "/api/crm/marketing/v1/campaigns/" + cid +
                            "/content/" + tid + "/studio-assets/" + asset_id,
@@ -538,7 +555,7 @@ def list_cards(db, cid, tid):
         selected=db.execute("SELECT asset_id FROM marketing_selected_asset_v1 WHERE content_id=? AND revision=?",
                             (tid,item["revision"])).fetchone()
         item["selected"]=bool(selected and selected[0]==item["asset_id"])
-        item["status"] = "VERIFIED_PUBLIC" if item["url"] else "PREVIEW_ONLY"
+        item["status"] = "BACKGROUND_ONLY" if item["palette"]=="background" else ("VERIFIED_PUBLIC" if item["url"] else "PREVIEW_ONLY")
         item["preview_url"] = "/api/crm/marketing/v1/campaigns/" + cid + \
             "/content/" + tid + "/studio-assets/" + item["asset_id"]
         result.append(item)
@@ -591,7 +608,7 @@ def register(router, auth, connect):
     from marketing_voice_zonos3_v1 import register as register_voice
     register_voice(router, auth, connect)
     @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/studio-assets/upload", dependencies=[Depends(auth)])
-    async def upload_asset(cid: str, tid: str, revision: int, request: Request):
+    async def upload_asset(cid: str, tid: str, revision: int, request: Request, purpose: Literal["publication","background"]="publication"):
         from starlette.concurrency import run_in_threadpool
         mime = request.headers.get("content-type","").split(";")[0].lower()
         if mime not in ("image/jpeg","image/png","image/webp","video/mp4"):
@@ -613,7 +630,9 @@ def register(router, auth, connect):
                 fmt=str(task["brief"].get("format","")).strip().casefold()
                 if kind=="video" and fmt not in {"reel","reels","рілс","story","stories","сторіс"}:
                     raise HTTPException(422,"video_format_mismatch")
-                if kind=="image" and fmt in {"reel","reels","рілс"}:
+                if purpose=="background" and fmt not in {"reel","reels","рілс","story","stories","сторіс"}:
+                    raise HTTPException(422,"background_format_mismatch")
+                if kind=="image" and purpose!="background" and fmt in {"reel","reels","рілс"}:
                     raise HTTPException(422,"image_format_mismatch")
                 try:
                     if kind=="image":
@@ -639,7 +658,7 @@ def register(router, auth, connect):
                         data=bytes(raw)
                 except Exception as exc:
                     raise HTTPException(422,"invalid_media_or_ffprobe_unavailable") from exc
-                return persist_media(db,cid,tid,revision,"uploaded",kind,data,campaign,task)
+                return persist_media(db,cid,tid,revision,"background" if purpose=="background" else "uploaded",kind,data,campaign,task)
             finally:
                 db.close()
         return await run_in_threadpool(store)
