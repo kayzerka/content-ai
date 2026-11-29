@@ -545,3 +545,29 @@ class ContextAuditionTests(unittest.TestCase):
             self.assertEqual(evidence["status"],"context_preview")
             self.assertFalse(evidence["insertable"])
             self.assertEqual(out.read_bytes(),raw.read_bytes())
+
+
+class IsolatedWordModesTests(unittest.TestCase):
+    def test_only_one_word_for_every_neural_prompt(self):
+        from marketing_voice_zonos3_v1 import isolated_word_prompt
+        for spoken in ("відсутність","відсу́тність","\ue000ʋidʒsutnʲisʲtʲ\ue001","директ"):
+            self.assertEqual(isolated_word_prompt(spoken,"відсутність"),spoken)
+        for spoken in ("А відсутність відповіді","\ue000a b\ue001","два слова"):
+            with self.assertRaisesRegex(ValueError,"word_pronunciation_requires_single_word"):
+                isolated_word_prompt(spoken,"відсутність")
+
+    def test_unverified_word_remains_auditionable_but_needs_confirmation(self):
+        from marketing_voice_zonos3_v1 import isolated_word_review,require_word_review
+        report=isolated_word_review(None,"слово",{"complete":False},
+             cleanup=lambda *args:{"status":"unverified"})
+        self.assertTrue(report["requires_confirmation"])
+        meta={"engine":{"word_cleanup":report}}
+        with self.assertRaisesRegex(ValueError,"word_listen_confirmation_required"):
+            require_word_review(meta,False)
+        require_word_review(meta,True)
+
+    def test_verified_eos_take_needs_no_extra_confirmation(self):
+        from marketing_voice_zonos3_v1 import isolated_word_review
+        report=isolated_word_review(None,"слово",{"complete":True},
+             cleanup=lambda *args:{"status":"trimmed"})
+        self.assertFalse(report["requires_confirmation"])

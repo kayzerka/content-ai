@@ -132,8 +132,10 @@ class ProsodyRequest(TakeRequest):
 
 class AutoTimelineInsert(TakeRequest):
     remember: bool = False
+    confirm_unverified: bool = False
 
 class TimelineInsert(TakeRequest):
+    confirm_unverified: bool = False
     old_start: float = Field(ge=0, le=60)
     old_end: float = Field(gt=0, le=60)
     new_start: float = Field(0, ge=0, le=60)
@@ -897,6 +899,32 @@ r = model.transcribe(sys.argv[1], language='uk', fp16=False, word_timestamps=Tru
                      temperature=0, condition_on_previous_text=False, verbose=None)
 print(json.dumps([w for s in r['segments'] for w in s.get('words', [])], ensure_ascii=False))
 """
+
+def isolated_word_prompt(spoken, expected):
+    # EDIT markers enclose a single phoneme sequence, not a sentence.
+    # Textual pronunciation must likewise be exactly one word.
+    if len(words(expected.replace("\u0301","")))!=1 or not spoken:
+        raise ValueError("word_pronunciation_requires_single_word")
+    if spoken.startswith("\ue000"):
+        if not re.fullmatch(r"\ue000[^\ue000\ue001\s]+\ue001",spoken):
+            raise ValueError("word_pronunciation_requires_single_word")
+    elif len(words(spoken.replace("\u0301","")))!=1:
+        raise ValueError("word_pronunciation_requires_single_word")
+    if any(ch.isspace() for ch in spoken):
+        raise ValueError("word_pronunciation_requires_single_word")
+    return spoken
+
+def isolated_word_review(path, expected, decode, *, cleanup=None):
+    # Inspect the isolated WAV, never synthesize or align its neighboring
+    # phrase here. A recognizer failure is not a TTS failure.
+    report=(cleanup or word_take_cleanup)(path,expected,{"complete":False})
+    report["requires_confirmation"]=(report.get("status") not in ("verified","trimmed")
+                                     or not decode.get("complete"))
+    return report
+
+def require_word_review(meta, confirmed):
+    if (meta.get("engine") or {}).get("word_cleanup",{}).get("requires_confirmation") and not confirmed:
+        raise ValueError("word_listen_confirmation_required")
 
 def context_word_prompt(text, start, end, spoken, expected):
     tokens=words(text)
@@ -1926,7 +1954,15 @@ def register(router, auth, connect):
                 settings=Settings.model_validate({**old["settings"],"seed":body.settings.seed})
                 take_scope="word"
                 if body.original_pcm_take:
-                    bounds=original_take_bounds(directory,old,body.start,body.end,body.original_word_bounds)
+                    try:
+                        bounds=original_take_bounds(directory,old,body.start,body.end,body.original_word_bounds)
+                    except ValueError as exc:
+                        if str(exc)!="word_original_bounds_required" or body.original_word_bounds is not None:
+                            raise
+                        # Only on explicit original-word editing, if no stored
+                        # bounds exist. No animation synchronization is started.
+                        selected=selected_word_bounds(directory,old,body.start,body.end)
+                        bounds=original_take_bounds(directory,old,body.start,body.end,(selected["start"],selected["end"]))
                     sr,pcm=audio(directory/(old["asset_id"]+".wav"))
                     original=pcm[bounds["a"]*2:bounds["b"]*2]
                     write_wav(take,sr,original)
@@ -1935,42 +1971,45 @@ def register(router, auth, connect):
                             "word_cleanup":{"status":"original_pcm"},"insert_bounds":bounds}
                     apply_acoustic_stress(take,source_word,body.stress_override.vowel,body.vowel_duration_factor,engine)
                     if not engine.get("acoustic_stress",{}).get("applied"):
-                        raise ValueError("vowel_alignment_uncertain")
+                        engine["word_cleanup"]["requires_confirmation"]=True
                 else:
                     expected=source_word
                     if pronunciation and pronunciation.mode=="text" and not body.generate_acoustic_take:
                         expected=pronunciation.value
-                    prompt,expected_context,target_index=context_word_prompt(body.text,body.start,body.end,spoken,expected)
-                    context=Path(d)/"context.wav"
-                    budget=min(180,max(45,word_frame_limit(expected_context,prompt)+12*len(words(expected_context))))
-                    engine=synth(prompt,settings,context,max_frames=budget,timeout=60,word_only=True)
-                    engine["source"]="contextual_tts"
-                    engine["word_cleanup"]=audition_context_take(context,take,expected_context,target_index,engine.get("word_decode") or {})
+                    prompt=isolated_word_prompt(spoken,expected)
+                    engine=synth(prompt,settings,take,max_frames=word_frame_limit(source_word,prompt),timeout=60,word_only=True)
+                    engine["source"]="isolated_tts"
+                    engine["word_cleanup"]=isolated_word_review(take,expected.replace("\u0301",""),engine.get("word_decode") or {})
                     if native:
                         engine["native_phonetics"]=native
-                    if engine["word_cleanup"]["status"]=="context_preview":
-                        take_scope="context_preview"
-                        engine["scope"]="context_preview"
-                    else:
+                    try:
+                        engine["insert_bounds"]=original_take_bounds(directory,old,body.start,body.end,body.original_word_bounds)
+                    except ValueError:
                         try:
-                            engine["insert_bounds"]=original_take_bounds(directory,old,body.start,body.end,body.original_word_bounds)
-                        except ValueError:
-                            try:
-                                engine["insert_bounds"]=deterministic_take_bounds(directory,old,{"start":body.start,"end":body.end},audio(take)[1])
-                            except ValueError as exc:
-                                engine["insert_bounds_error"]=str(exc)
-                        if body.generate_acoustic_take and body.vowel_duration_factor != 1:
-                            apply_optional_vowel_duration(take,source_word,body.stress_override.vowel,body.vowel_duration_factor,engine)
-                if body.word_effects is not None and take_scope=="word":
+                            engine["insert_bounds"]=deterministic_take_bounds(directory,old,{"start":body.start,"end":body.end},audio(take)[1])
+                        except ValueError as exc:
+                            engine["insert_bounds_error"]=str(exc)
+                    if body.generate_acoustic_take and body.vowel_duration_factor != 1:
+                        apply_optional_vowel_duration(take,source_word,body.stress_override.vowel,body.vowel_duration_factor,engine)
+                if body.word_effects is not None:
                     engine["word_effects"]=body.word_effects.model_dump()
-                    engine["word_effect_filters"]=process_whole_word(take,body.word_effects)
-                if body.original_pcm_take:
-                    # Keep the original duration when the whole-word slider is
-                    # 100%, so the correction cannot overwrite a neighbor.
-                    target=round((bounds["b"]-bounds["a"])*(body.word_effects.duration_factor if body.word_effects else 1))
+                    try:
+                        engine["word_effect_filters"]=process_whole_word(take,body.word_effects)
+                    except (ValueError,OSError,subprocess.SubprocessError) as exc:
+                        engine["word_effect_warning"]=str(exc)
+                        engine["word_cleanup"]["requires_confirmation"]=True
+                if body.original_pcm_take or (engine.get("insert_bounds") and not engine["insert_bounds"].get("estimated")):
+                    # Fit a confirmed replacement to the known word interval by
+                    # default; an explicit duration slider is the only expansion.
+                    fit_bounds=engine["insert_bounds"]
+                    target=round((fit_bounds["b"]-fit_bounds["a"])*(body.word_effects.duration_factor if body.word_effects else 1))
                     sr,processed=audio(take)
-                    if len(processed)//2!=target:
-                        write_wav(take,sr,fit_word(processed,sr,target,Path(d)))
+                    if len(processed)//2!=target and target>=1985 and not engine["word_cleanup"].get("requires_confirmation"):
+                        try:
+                            write_wav(take,sr,fit_word(processed,sr,target,Path(d)))
+                        except (ValueError,OSError,subprocess.SubprocessError) as exc:
+                            engine["word_effect_warning"]=str(exc)
+                            engine["word_cleanup"]["requires_confirmation"]=True
                 engine["output"]=pcm_metrics(take)
                 guard(cid, tid, body.revision, True)
                 take_meta = persist(directory,body,take,old,{"kind":"take","start":body.start,"end":body.end,
@@ -1979,8 +2018,6 @@ def register(router, auth, connect):
                     "take_scope":take_scope,"source_word":source_word,"take_text":spoken},activate=False,engine=engine)
             # Return the generated word immediately, without starting Whisper.
             # A previous accepted patch for the same occurrence has exact saved bounds.
-            if take_scope=="context_preview":
-                return {**take_meta,"alignment_error":"word_context_not_isolated","alignment_hints":{}}
             hints = {"new":{"start":0.0,"end":take_meta["duration"],"source":"whole_word_take"}}
             patch=old.get("patch") or {}
             if (patch.get("kind")=="word" and patch.get("start")==body.start and patch.get("end")==body.end
@@ -2144,6 +2181,7 @@ def register(router, auth, connect):
                 or take.get("layer_key")!=body.layer_key or take.get("text")!=old["text"]
                 or patch.get("kind")!="take" or patch.get("take_scope")!="word"):
                 raise HTTPException(409,"voice_candidate_outdated")
+            require_word_review(take,body.confirm_unverified)
             bounds=(take.get("engine") or {}).get("insert_bounds")
             if not bounds:
                 # Legacy takes or failed pre-match: local deterministic DSP only.
@@ -2193,6 +2231,7 @@ def register(router, auth, connect):
                 or take.get("layer_key")!=body.layer_key or take.get("text")!=old["text"]
                 or patch.get("kind")!="take" or patch.get("take_scope")!="word"):
                 raise HTTPException(409,"voice_candidate_outdated")
+            require_word_review(take,body.confirm_unverified)
             sr=44100
             total=round(old["duration"]*sr)
             count=round(take["duration"]*sr)
