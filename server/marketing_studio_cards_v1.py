@@ -18,6 +18,7 @@ from typing import Literal
 
 from marketing_campaign_core_v1 import now, read
 from marketing_campaign_content_v1 import get
+from marketing_promo_copy_policy_v1 import clean_public_copy
 from marketing_verified_assets_v1 import schema as verified_schema
 
 ASSET_ROOT = Path(__file__).resolve().parent / "data" / "marketing_studio_cards"
@@ -403,16 +404,27 @@ def create_card(db, cid, tid, body):
         from PIL import Image
         with Image.open(source) as picture:
             background=picture.convert("RGB")
+    internal_values = (campaign.get("draft", {}).get("title"), task["brief"].get("topic"))
+    if body.layers is not None:
+        public_layers = []
+        for layer in body.layers:
+            cleaned = clean_public_copy(layer.text, internal_values=internal_values)
+            if not cleaned:
+                continue
+            if cleaned != layer.text and layer.word_times is not None:
+                raise HTTPException(422, "public_text_changed_resync_required")
+            public_layers.append(layer.model_copy(update={"text": cleaned}))
+        body = body.model_copy(update={"layers": public_layers})
     if body.layers:
         for layer in body.layers:
             if layer.word_times is not None:
                 if body.kind!="video" or len(layer.word_times)!=len(layer.text.split()) or any(v is not None and not 0<=v[0]<v[1]<=body.duration for v in layer.word_times):
                     raise HTTPException(422,"invalid_animation_word_times")
     animations={k:getattr(body,k+"_animation") for k in ("headline","subtitle","cta")}
-    headline = body.headline.strip() or task["brief"]["hook"]
-    subtitle = body.subtitle.strip() or task["brief"]["topic"]
-    cta = task["brief"]["cta"]
-    if not (headline.strip() and subtitle.strip()):
+    headline = clean_public_copy(body.headline or task["brief"]["hook"], internal_values=internal_values)
+    subtitle = clean_public_copy(body.subtitle, internal_values=internal_values)
+    cta = clean_public_copy(task["brief"]["cta"], internal_values=internal_values)
+    if body.layers is None and not headline:
         raise HTTPException(422, "card_text_missing")
     try:
         fmt = str(task["brief"].get("format", "")).strip().casefold()
