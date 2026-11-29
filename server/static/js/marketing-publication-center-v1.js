@@ -629,7 +629,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.31 · JPEG формат та аудіоперегляд"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.32 · обрізання обох країв"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -1915,6 +1915,21 @@ async function renderTab(){syncCampaignActions();
      }
      return n;
    }
+   function trackEdgeMode(x,left,right){
+     if(![x,left,right].every(Number.isFinite)||right<=left)return null;
+     const grip=Math.min(12,Math.max(4,(right-left)/3));
+     const a=Math.abs(x-left),b=Math.abs(x-right);
+     return Math.min(a,b)<=grip?(a<=b?"left":"right"):null;
+   }
+   function trackTrimGeometry(s,len,o,speed,total,delta,mode){
+     const min=Math.min(.1,total),ds=delta*speed;
+     if(mode==="left"){
+       const change=Math.max(-s,-o*speed,len-60,Math.min(len-min,ds));
+       return {s:Math.max(0,s+change),len:Math.max(min,len-change),o:Math.max(0,o+change/speed)};
+     }
+     if(mode==="right")return {s,len:Math.max(min,Math.min(total-s,60,len+ds)),o};
+     return {s,len,o};
+   }
    function timelineClickTime(clientX,rect,seconds){
      if(!Number.isFinite(seconds)||seconds<=0||!Number.isFinite(rect.width)||rect.width<=0)return 0;
      return Math.max(0,Math.min(seconds,(clientX-rect.left)/rect.width*seconds));
@@ -2378,6 +2393,8 @@ async function renderTab(){syncCampaignActions();
            // Track trim handles and source-slip grip share this canvas, not another waveform.
            ctx.fillStyle="#366b74";ctx.fillRect(x,0,cw,header);
            ctx.fillStyle="#5eead4";ctx.fillRect(x,0,grip,header);ctx.fillRect(x+cw-grip,0,grip,header);
+           // Thin full-height markers match the actual edge hit area.
+           ctx.fillRect(x,header,Math.min(3,grip),body);ctx.fillRect(x+cw-Math.min(3,grip),header,Math.min(3,grip),body);
            ctx.fillStyle="#fff";ctx.font="12px sans-serif";
            if(cw>grip*2+12)ctx.fillText((isMusic?"↔ ":"")+s.toFixed(2)+" – "+(s+len).toFixed(2)+" с · "+speed.toFixed(2)+"×",x+grip+4,16,cw-grip*2-8);
            if(isMusic&&cw>20){ctx.fillStyle="#0f766e";ctx.fillRect(x+cw-Math.max(13,grip),0,Math.max(13,grip),header);ctx.fillStyle="#fff";ctx.font="14px sans-serif";ctx.fillText("↻",x+cw-12,16,12);}
@@ -2439,6 +2456,9 @@ async function renderTab(){syncCampaignActions();
        // Option retains access to its independent clip movement.
        function timelinePointerTarget(e){
          const target=wordHandle(e);
+         // A visible region edge keeps priority. A track edge must not become
+         // a region move when the pointer lies over the region body.
+         if(!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.shiftKey&&target?.mode==="move"&&["left","right"].includes(trackHandle(e)))return null;
          if(!isMusic||e.metaKey||e.altKey||target?.mode!=="move")return target;
          const a=Number(start.value),b=a+Number(length.value),r=target.hit;
          return r.start<=a+1/44100&&r.end>=b-1/44100?null:target;
@@ -2447,9 +2467,8 @@ async function renderTab(){syncCampaignActions();
          const rect=lane.getBoundingClientRect(),d=Number(duration.value)||8,speed=Number(rate.value),o=Number(offset.value),len=Number(length.value);
          if(!total||!rect.width||!speed)return null;
          const x=e.clientX-rect.left,left=o/d*rect.width,right=(o+len/speed)/d*rect.width,header=(e.clientY-rect.top)/Math.max(1,rect.height)<.24;
-         const grip=Math.min(12,Math.max(4,(right-left)/3));
-         if(header&&Math.abs(x-left)<=grip)return "left";
-         if(header&&Math.abs(x-right)<=grip)return "right";
+         const edge=trackEdgeMode(x,left,right);
+         if(edge)return edge;
          if(x<left||x>right)return null;
          return header&&(!isMusic||e.altKey)?"slip":"move";
        }
@@ -2608,11 +2627,11 @@ async function renderTab(){syncCampaignActions();
          let nextS=s,nextLen=len,nextO=o;
          if(mode==="move")nextO=Math.max(0,Math.min(Math.max(0,d-.1),o+delta));
          if(mode==="slip")nextS=Math.max(0,Math.min(Math.max(0,total-len),s+ds));
-         if(mode==="left"){
-           const change=Math.max(-s,-o*speed,Math.min(len-min,ds));
-           nextS=s+change;nextLen=len-change;nextO=o+change/speed;
+         if(mode==="left"||mode==="right"){
+           const next=trackTrimGeometry(s,len,o,speed,total,delta,mode);
+           nextS=next.s;nextLen=next.len;nextO=next.o;
+           clipInfo.textContent=(mode==="left"?"Лівий край":"Правий край")+" · "+nextLen.toFixed(3)+" с";
          }
-         if(mode==="right")nextLen=Math.max(min,Math.min(total-s,60,len+ds));
          start.value=String(nextS);length.value=String(nextLen);offset.value=String(nextO);
          if(isMusic&&mode==="move")clipInfo.textContent="Уся доріжка · позиція "+nextO.toFixed(3)+" с";
          drawLane();
@@ -2632,7 +2651,7 @@ async function renderTab(){syncCampaignActions();
            clipInfo.textContent=rangeSelection?"Виділено "+(rangeSelection.end-rangeSelection.start).toFixed(3)+" с":"Виділення знято";
            drawLane();return;
          }
-         if(!isMusic&&wordDrag||isMusic&&(clipDrag?.mode==="move"||[clipDrag?.mode,wordDrag?.mode].some(m=>m==="loop-right"||m==="fade-in"||m==="fade-out")))lane.onpointermove(e);
+         if(clipDrag||wordDrag)lane.onpointermove(e);
          const trackDrag=clipDrag;clipDrag=null;lane.style.cursor="grab";
          if(trackDrag?.mode==="loop-right"){
            const end=trackDrag.loopEnd,b=trackDrag.s+trackDrag.len;drawLane();
