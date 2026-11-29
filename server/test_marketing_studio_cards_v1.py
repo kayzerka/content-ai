@@ -320,3 +320,37 @@ class StudioCardsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StudioTextBaselineTests(unittest.TestCase):
+    def test_synced_words_and_dash_share_baseline(self):
+        from PIL import ImageDraw
+        from marketing_studio_cards_v1 import TextLayer, card_jpeg
+        calls=[]
+        original=ImageDraw.ImageDraw.text
+        def record(draw, xy, text, *args, **kwargs):
+            calls.append((xy,text,kwargs.get("anchor"),kwargs["font"].size))
+            return original(draw,xy,text,*args,**kwargs)
+        for mode,elapsed in (("word",3.0),("zoom",1.3)):
+            calls.clear()
+            layer=TextLayer(text="Яке запитання — ви",x=.5,y=.25,size=34,
+                align="center",serif=True,color="#FFFFFF",animation=mode,
+                word_times=[(0,.3),(.3,1),(1,1.5),(1,2)])
+            with patch.object(ImageDraw.ImageDraw,"text",record):
+                card_jpeg("","","","","burgundy",vertical=True,elapsed=elapsed,layers=[layer])
+            self.assertEqual([c[1] for c in calls],["Яке","запитання","—","ви"])
+            self.assertEqual(len({c[0][1] for c in calls}),1)
+            self.assertTrue(all(c[2]=="ls" for c in calls))
+            if mode=="zoom":
+                self.assertGreater(len({c[3] for c in calls}),1)
+
+    def test_word_positions_do_not_depend_on_zoom(self):
+        from PIL import Image, ImageDraw
+        from marketing_studio_cards_v1 import font, layer_word_positions
+        d=ImageDraw.Draw(Image.new("RGB",(1080,1920)))
+        face=font(68,True)
+        line="перший місяць — і досі не"
+        positions=list(layer_word_positions(d,line,face))
+        self.assertEqual([v[0] for v in positions],line.split())
+        self.assertAlmostEqual(positions[2][1],d.textlength("перший місяць ",font=face))
+        self.assertAlmostEqual(positions[-1][1]+positions[-1][2],d.textlength(line,font=face),delta=1)

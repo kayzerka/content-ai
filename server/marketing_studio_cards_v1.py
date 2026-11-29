@@ -170,6 +170,14 @@ def wrapped(draw, text, face, max_width, max_lines):
     return result
 
 
+def layer_word_positions(draw, line, face):
+    """Fixed advances in the complete unanimated line, including punctuation."""
+    prefix = ""
+    for word in line.split():
+        yield word, draw.textlength(prefix, font=face), draw.textlength(word, font=face)
+        prefix += word + " "
+
+
 def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animation='none', elapsed=60, brand=None, animations=None, layers=None, aspect_ratio=None, background=None):
     """Original graphic generated deterministically from editorial source text."""
     from PIL import Image, ImageDraw
@@ -206,19 +214,21 @@ def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animati
             p=min(1,max(0,(elapsed-layer.start)/layer.speed)) if layer.animation!="none" else 1
             color=ImageColor.getrgb(layer.color)
             idx=char_idx=0
+            ascent=face.getmetrics()[0]
             for i,line in enumerate(lines):
                 x=layer.x*1080-d.textlength(line,font=face)*{"left":0,"center":.5,"right":1}[layer.align]
-                y=layer.y*im.height+i*layer.size*2.5
+                # y is the top of the line box, not the top of each glyph's ink.
+                # All words (including dashes) share the same alphabetic baseline.
+                y=layer.y*im.height+i*layer.size*2.5+ascent
                 if synced or layer.animation in ("word","zoom"):
-                    for word in line.split():
-                        width=d.textlength(word,font=face)
+                    for word,advance,width in layer_word_positions(d,line,face):
                         timing=layer.word_times[idx] if synced else (layer.start+layer.speed*idx/max(1,total),layer.start+layer.speed*(idx+1)/max(1,total))
                         idx+=1
                         if timing is not None:
                             a,b=timing
                             q=word_progress(elapsed,a,b)
                             if q is not None:
-                                xx,yy=x,y
+                                xx,yy=x+advance,y
                                 z=word_zoom_scale((elapsed-a)/max(.001 if synced else .32,b-a)) if layer.animation=="zoom" else 1
                                 f=font(max(1,round(layer.size*2*z)),layer.serif) if z!=1 else face
                                 if layer.animation=="zoom": xx+=(width-d.textlength(word,font=f))/2
@@ -227,8 +237,7 @@ def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animati
                                 if layer.animation=="bottom": yy+=im.height*(1-q)
                                 visible=word[:int(len(word)*q)] if layer.animation=="typing" else word
                                 alpha=round(255*q) if layer.animation=="fade" else 255
-                                d.text((xx,yy),visible,font=f,fill=color+(alpha,),anchor="lt")
-                        x+=d.textlength(word+" ",font=face)
+                                d.text((xx,yy),visible,font=f,fill=color+(alpha,),anchor="ls")
                     continue
                 if layer.animation=="left": x-=1080*(1-p)
                 if layer.animation=="right": x+=1080*(1-p)
@@ -237,7 +246,7 @@ def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animati
                     line_out=line[:max(0,min(len(line),int(chars*p)-char_idx))]
                     char_idx+=len(line)
                 else: line_out=line
-                d.text((x,y),line_out,font=face,fill=color+(round(255*p) if layer.animation=="fade" else 255,),anchor="lt")
+                d.text((x,y),line_out,font=face,fill=color+(round(255*p) if layer.animation=="fade" else 255,),anchor="ls")
             im=Image.alpha_composite(im.convert("RGBA"),overlay).convert("RGB")
         output=io.BytesIO()
         im.save(output,format="JPEG",quality=91)
@@ -258,11 +267,14 @@ def card_jpeg(product, headline, subtitle, cta, palette, vertical=False, animati
         if animation_mode=='typing': line=line[:int(len(line)*p)]
         if animation_mode in ('word','zoom'):
             words=line.split(); count=min(len(words),int(p*len(words))+1) if p>0 else 0
-            for j,word in enumerate(words[:count]):
+            baseline=y+face.getmetrics()[0]
+            for j,(word,advance,width) in enumerate(layer_word_positions(draw,line,face)):
+                if j>=count: break
                 size=face.size
                 if animation_mode=='zoom' and j==count-1 and p<1: size=max(1,int(size*(0.5+0.5*((p*len(words))%1))))
-                draw.text((x,y),word,font=font(size,bool(brand)),fill=ink)
-                x+=draw.textlength(word+' ',font=face)
+                animated_face=face if size==face.size else font(size,bool(brand))
+                xx=x+advance+(width-draw.textlength(word,font=animated_face))/2
+                draw.text((xx,baseline),word,font=animated_face,fill=ink,anchor="ls")
             return
         if animation_mode=='left': x-=int(1080*(1-p))
         if animation_mode=='right': x+=int(1080*(1-p))
