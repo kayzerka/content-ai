@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 from marketing_campaign_core_v1 import schema, read, facts, digest, Draft, now
+from marketing_promo_copy_policy_v1 import PUBLIC_COPY_RULES, clean_public_copy
 
 class Revision(BaseModel):
     revision: int = Field(ge=1)
@@ -52,6 +53,8 @@ def generate(context, kind):
     if context.get("brand_kit"):
         system += "\nДотримуйся фірмового стилю brand_kit: використовуй лише задані кольори у візуальних рекомендаціях та враховуй правила оформлення. Не додавай HEX-коди до клієнтського тексту."
     system += "\nОбов’язкові редакційні правила:\n" + "\n".join(editorial_requirements(context))
+    if kind=="plan" or (kind=="field" and context.get("target_field") in ("hook","cta")):
+        system += "\n" + PUBLIC_COPY_RULES + "\nУ JSON залишай topic внутрішньою темою плану, а hook і cta — тільки готовим клієнтським текстом без назв полів."
     if kind=="plan":
         system += "\nЯкщо обрана інтрига, кожна тема і hook мають створювати цікавість через незакриту життєву ситуацію, контраст або дилему. Не перетворюй кампанію на уроки, визначення чи технічні пояснення. Знак питання сам по собі не є інтригою. Пояснення продукту лише як частина інтриги. Не повторюй хуки."
     if context.get("clarification"):
@@ -154,7 +157,12 @@ def validate_plan(value, dates, products, platforms):
             raise HTTPException(502,"invalid_ai_plan_item")
         if item["date"] not in dates or item["product_id"] not in products or item["platform"] not in platforms:
             raise HTTPException(502,"invalid_ai_plan_scope")
-        clean.append({k:item[k] for k in keys})
+        entry = {k:item[k] for k in keys}
+        for field in ("hook", "cta"):
+            entry[field] = clean_public_copy(entry[field])
+            if not entry[field]:
+                raise HTTPException(502,"invalid_ai_public_copy")
+        clean.append(entry)
     if {i["date"] for i in clean} != set(dates):
         raise HTTPException(502,"incomplete_ai_plan")
     # The scheduler and worker can execute only known published formats.
@@ -332,7 +340,10 @@ def register(router, auth, connect):
         value=generate(context,"field")
         if not isinstance(value,dict) or set(value)!={"text"} or not isinstance(value["text"],str) or not value["text"].strip() or len(value["text"])>20000:
             raise HTTPException(502,"invalid_ai_field")
-        return {"text":value["text"].strip(),"revision":body.revision}
+        result = clean_public_copy(value["text"]) if body.kind=="plan" and body.field in ("hook","cta") else value["text"].strip()
+        if not result:
+            raise HTTPException(502,"invalid_ai_public_copy")
+        return {"text":result,"revision":body.revision}
 
     @router.get("/marketing/v1/campaigns/{cid}/artifacts",dependencies=[Depends(auth)])
     def artifacts(cid:str):
