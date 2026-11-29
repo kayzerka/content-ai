@@ -629,7 +629,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.16 · таймкоди незалежні від гучності"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.17 · ручна прив’язка кліпу"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -859,31 +859,49 @@ async function renderTab(){syncCampaignActions();
      if(Object.keys(entries).length)scope.store[scope.key]=entries;else delete scope.store[scope.key];
      if(scope.persistent)try{localStorage.setItem(manualSyncKey,JSON.stringify(manualSync));}catch(e){if(previous)scope.store[scope.key]=previous;else delete scope.store[scope.key];throw Error("Не вдалося зберегти ручну прив’язку");}
    }
+   function clipAtContextPoint(ranges,point,visibleStart,visibleEnd){
+     if(!Number.isFinite(point)||point<visibleStart||point>=visibleEnd)return null;
+     const hits=ranges.filter(r=>r.clip&&r.start<=point&&point<r.end&&r.end>visibleStart&&r.start<visibleEnd);
+     // Region overlays are rendered last and may cover a word underneath.
+     return hits.reverse().sort((a,b)=>Number(b.clip.kind==="region")-Number(a.clip.kind==="region"))[0]||null;
+   }
+   function contextManualInterval(hit,selection,point,preferSelection=false){
+     const inside=selection&&selection.end-selection.start>=.025&&point>=selection.start&&point<selection.end;
+     if(inside&&(preferSelection||!hit))return {...selection};
+     if(hit&&!hit.clip.muted)return {start:hit.start,end:hit.end,layerKey:hit.layerKey,asset:hit.asset,clipWord:hit.clip.word};
+     return null;
+   }
+   function normalizedManualWord(s){return String(s||"").normalize("NFC").toLocaleLowerCase("uk").replace(/\u0301/g,"").replace(/[^\p{L}\p{N}]/gu,"");}
    function manualChoices(selection){
      if(!selection||!Number.isFinite(selection.start)||!Number.isFinite(selection.end)||selection.end-selection.start<.025)return [];
-     let plan;try{plan=alignmentPlan();}catch{return [];}
-     if(!plan)return [];
-     const choices=[];
-     for(const l of plan.spoken){
+     const choices=[],clipWord=normalizedManualWord(selection.clipWord);
+     for(const l of layers){
+       if(!l.text.trim()||l.animation==="none"||selection.layerKey&&voiceKey(l)!==selection.layerKey)continue;
        const scope=manualScope(l);
        if(!scope||selection.start<scope.start-1e-6||selection.end>scope.end+1e-6)continue;
-       if(layerSyncJobs.has(l))continue;
+       if(selection.asset&&matchingVoice(l)?.asset_id!==selection.asset)continue;
        const manual=manualTimes(l),bounds=mergedLayerTimes(l);
        l.text.trim().split(/\s+/).forEach((word,index)=>{
-         if(spokenToken(word))choices.push({l,word,index,missing:!bounds[index],manual:!!manual[index]});
+         if(spokenToken(word))choices.push({l,word,index,missing:!bounds[index],manual:!!manual[index],exact:!!clipWord&&normalizedManualWord(word)===clipWord});
        });
      }
-     return choices.sort((a,b)=>Number(b.missing)-Number(a.missing)||Number(b.manual)-Number(a.manual));
+     return choices.sort((a,b)=>Number(b.exact&&b.missing)-Number(a.exact&&a.missing)||Number(b.missing)-Number(a.missing)||Number(b.exact)-Number(a.exact)||Number(b.manual)-Number(a.manual));
    }
    function applyManualWord(choice,selection){
      const {l,index,word}=choice;
-     if(!activeVoiceSync(l)||l.text.trim().split(/\s+/)[index]!==word)throw Error("Текст змінився; виберіть слово знову");
-     if(!manualChoices(selection).some(c=>c.l===l&&c.index===index))throw Error("Виділення поза межами голосового блока");
+     if(l.animation==="none"||l.text.trim().split(/\s+/)[index]!==word)throw Error("Текст або анімація змінилися; виберіть слово знову");
+     if(!manualChoices(selection).some(c=>c.l===l&&c.index===index))throw Error("Кліп або текст змінився; виберіть ділянку знову");
      const scope=manualScope(l),entries={...scope.store[scope.key]};
      const a=Math.max(0,selection.start-scope.start),b=Math.min(scope.end-scope.start,selection.end-scope.start);
      for(const [k,v] of Object.entries(entries)){
        const j=Number(k);if(j===index)continue;
        if(j<index&&v[1]>a+1e-6||j>index&&v[0]<b-1e-6)throw Error("Ручні межі слів перетинаються або порушують порядок. Спочатку виправте іншу прив’язку.");
+     }
+     // Manual binding is also an explicit opt-in to synchronization, without
+     // launching ASR. A pending ASR response must respect the new manual bound.
+     if(!wantsVoiceSync(l)){
+       syncPrefs[voiceKey(l)]=true;try{localStorage.setItem(syncStorageKey,JSON.stringify(syncPrefs));}catch{}
+       for(const [box,layer] of syncBoxes)if(layer===l)box.checked=true;
      }
      const plan=layerPlan(l),previous=cachedLayerBounds(l,plan);
      entries[index]=[a,b];saveManualScope(scope,entries);
@@ -944,7 +962,7 @@ async function renderTab(){syncCampaignActions();
      const retry=node("button","↻ Повторити аналіз");retry.type="button";retry.style.cssText="display:none;align-self:flex-start";
      retry.onclick=()=>{if(layerSyncJobs.has(l))return;forgetLayerBounds(l);void ensureWordAlignment(l).then(()=>refreshAlignedPreview()).catch(reportSyncError);};
      const manual=node("button","Прив’язати вручну");manual.type="button";manual.style.cssText="display:none;align-self:flex-start";
-     manual.onclick=()=>{status("На голосовій доріжці утримуйте Shift, виділіть слово, натисніть праву кнопку → Синхронізувати з анімацією.");};
+     manual.onclick=()=>{status("Правий клік по вставленому кліпу → Синхронізувати з анімацією. Для довільної ділянки: Shift + виділення.");};
      const clear=node("button","Очистити ручні прив’язки");clear.type="button";clear.style.cssText="display:none;align-self:flex-start";
      clear.onclick=()=>{try{clearManualLayer(l);}catch(e){reportSyncError(e);}};
      line.append(label,bar,retry,manual,clear);group.append(wrap,line);box.syncUI={line,label,bar,retry,manual,clear};syncBoxes.set(box,l);renderSyncProgress();return group;
@@ -982,7 +1000,9 @@ async function renderTab(){syncCampaignActions();
        if(result.bounds?.length!==1||!Array.isArray(bounds)||bounds.length!==l.text.trim().split(/\s+/).length||bounds.some(x=>x!==null&&(!Array.isArray(x)||x.length!==2||!x.every(Number.isFinite)||x[0]<0||x[1]<=x[0])))throw Error("Некоректні межі слів");
        if(!activeVoiceSync(l)||!studio.isConnected)return;
        if(!sameLayerPlan(plan,layerPlan(l)))throw Error("Голос або текст цього блока змінено; повторіть синхронізацію");
-       rememberLayerBounds(l,plan,bounds);
+       // The user may bind a word while Whisper is running. Manual
+       // timestamps always win, including when its response arrives later.
+       rememberLayerBounds(l,layerPlan(l),mergeManualTimes(l.text.trim().split(/\s+/),bounds,manualTimes(l)));
      };
      job.promise=alignmentQueue.then(run).catch(e=>{if(activeVoiceSync(l))layerSyncErrors.set(l,syncError(e));throw e;}).finally(()=>{if(layerSyncJobs.get(l)===job)layerSyncJobs.delete(l);renderSyncProgress();});
      alignmentQueue=job.promise.catch(()=>{});
@@ -1889,7 +1909,13 @@ async function renderTab(){syncCampaignActions();
            const btn=node("button",(editTool===key?"✓ ":"")+name);btn.type="button";btn.style.cssText="text-align:left;padding:7px";
            btn.onclick=()=>{chooseTool(key);closeToolMenu();};menu.append(btn);
          }
-         const hit=spliceRanges.find(r=>r.clip?.id===selectedClipId),selection=rangeSelection&&{...rangeSelection},selectedBase=rangeBase();
+         const rect=lane.getBoundingClientRect(),p=lanePoint(e),s=Number(start.value),len=Number(length.value),speed=Number(rate.value),o=Number(offset.value);
+         const source=s+(p-o)*speed,body=(e.clientY-rect.top)/Math.max(1,rect.height)>=.24;
+         const clicked=body?clipAtContextPoint(spliceRanges,source,s,s+len):null;
+         const interval=contextManualInterval(clicked,body?rangeSelection:null,source,e.shiftKey);
+         // Resolve the actual right-click target, not a stale selectedClipId.
+         if(clicked&&interval?.layerKey){rangeSelection=null;selectedBaseKey=clicked.layerKey;selectClip(clicked.clip.id);}
+         const hit=clicked||spliceRanges.find(r=>r.clip?.id===selectedClipId),selection=rangeSelection&&{...rangeSelection},selectedBase=rangeBase();
          if(canEditRegions()){
            const isolate=node("button","Створити кліп із виділення");isolate.type="button";isolate.disabled=busy||!selectedBase||!selection;
            isolate.onclick=()=>{closeToolMenu();if(selectedBase&&selection)void action(()=>createRegion(selectedBase,selection.start,selection.end));};menu.append(isolate);
@@ -1897,21 +1923,22 @@ async function renderTab(){syncCampaignActions();
            cut.onclick=()=>{closeToolMenu();if(selectedBase&&selection){void action(()=>createRegion(selectedBase,selection.start,selection.end,"cut"));return;}const base=baseRanges.find(r=>r.layerKey===hit?.layerKey);if(base&&hit)void action(()=>createRegion(base,hit.start,hit.end,"cut"));};menu.append(cut);
          }
          if(!isMusic){
-           const interval=selection||(hit?{start:hit.start,end:hit.end}:null);
            const choices=manualChoices(interval);
            const bind=node("button","Синхронізувати з анімацією");bind.type="button";bind.disabled=busy||!choices.length;
            bind.onclick=()=>{
              const picker=node("select","");picker.style.cssText="max-width:min(360px,75vw);color:#18212e";
              choices.forEach((choice,i)=>{const layer=layers.indexOf(choice.l)+1;const option=node("option",(choice.missing?"⚠ ":choice.manual?"✋ ":"")+"«"+choice.word+"» · слово "+(choice.index+1)+" · шар "+layer);option.value=String(i);picker.append(option);});
              const p=trackParams(audioControls[0]),projectA=p.offset+(interval.start-p.start)/p.rate,projectB=p.offset+(interval.end-p.start)/p.rate;
-             const title=node("small","Виділення: "+projectA.toFixed(3)+"–"+projectB.toFixed(3)+" с · виберіть слово");
+             const title=node("small",(interval.clipWord?"Кліп «"+interval.clipWord+"»":"Виділення")+": "+projectA.toFixed(3)+"–"+projectB.toFixed(3)+" с · виберіть слово");
              const confirm=node("button","Прив’язати");confirm.type="button";
              const cancel=node("button","Назад");cancel.type="button";cancel.onclick=closeToolMenu;
              confirm.onclick=()=>{try{const choice=choices[Number(picker.value)];applyManualWord(choice,interval);clipInfo.textContent="✓ «"+choice.word+"» прив’язано вручну · "+projectA.toFixed(3)+"–"+projectB.toFixed(3)+" с";closeToolMenu();drawLane();}catch(err){clipInfo.textContent=err.message;title.textContent=err.message;}};
              menu.replaceChildren(title,picker,confirm,cancel);picker.focus();
            };
-           if(!choices.length)bind.title="Увімкніть синхронізацію та виділіть слово на голосовій доріжці";
-           menu.append(bind);
+           if(!choices.length){
+             const reason=clicked?.clip.muted?"Ця ділянка вирізана (тиша)":interval?"Не знайдено відповідного текстового блока з анімацією. Перевірте озвучення та ефект.":"Натисніть правою кнопкою на кліп або виділіть слово через Shift";
+             bind.title=reason;const hint=node("small",reason);hint.style.cssText="max-width:250px;white-space:normal;color:#f5b942";menu.append(bind,hint);
+           }else menu.append(bind);
          }
          const dismiss=node("button","Закрити");dismiss.type="button";dismiss.onclick=closeToolMenu;menu.append(dismiss);
          document.body.append(menu);menu.onkeydown=ev=>{if(ev.key==="Escape"){closeToolMenu();lane.focus();}};
