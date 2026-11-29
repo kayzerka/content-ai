@@ -629,7 +629,7 @@ async function renderTab(){syncCampaignActions();
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.19 · виправлення ручних прив’язок"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.20 · точкове оновлення таймкодів"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."));
    const headline=node("input","");headline.placeholder="Заголовок на картці";headline.maxLength=150;headline.value=t.brief.hook||"";
    const subtitle=node("textarea","");subtitle.rows=2;subtitle.maxLength=350;subtitle.placeholder="Підзаголовок";subtitle.value=t.brief.topic||"";
@@ -768,12 +768,77 @@ async function renderTab(){syncCampaignActions();
      persistAutoSync();
      return true;
    }
-   function resyncEditedVoiceLayer(key){
-     const l=layers.find(l=>voiceKey(l)===key);
-     if(!l||!activeVoiceSync(l)||layerReady(l))return;
-     const pending=layerSyncJobs.get(l)?.promise;
-     const begin=()=>{if(studio.isConnected&&activeVoiceSync(l)&&!layerReady(l))return ensureWordAlignment(l).then(()=>refreshAlignedPreview());};
-     void (pending?pending.catch(()=>{}).then(begin):Promise.resolve().then(begin)).catch(reportSyncError);
+   function clipTimingSignature(c){
+     return JSON.stringify([c.kind||"word",c.source_id,c.position,c.length,c.source_start,c.source_end,c.cut_start,c.cut_end,c.word_start,c.word_end,!!c.muted]);
+   }
+   function clipWordIndex(text,clip){
+     if(!clip||clip.kind==="region"||clip.muted||!Number.isInteger(clip.word_start)||!Number.isInteger(clip.word_end))return -1;
+     const tokens=Array.from(text.matchAll(/\S+/gu));
+     const i=tokens.findIndex(m=>{
+       const a=Array.from(text.slice(0,m.index)).length,b=a+Array.from(m[0]).length;
+       return a<=clip.word_start&&clip.word_end<=b&&clip.word_end>clip.word_start;
+     });
+     return i>=0&&normalizedManualWord(tokens[i][0])===normalizedManualWord(clip.word)?i:-1;
+   }
+   function incrementalWordTiming(old,next,previous,manual){
+     const n=old.text.trim().split(/\s+/).length,limit=next.duration;
+     const valid=v=>Array.isArray(v)&&v.length===2&&v.every(Number.isFinite)&&v[0]>=0&&v[1]<=limit+.001&&v[1]>v[0];
+     const bounds=Array.from({length:n},(_,i)=>valid(previous?.[i])?[...previous[i]]:null);
+     const entries=Object.fromEntries(Object.entries(manual||{}).filter(([k,v])=>Number(k)>=0&&Number(k)<n&&valid(v)).map(([k,v])=>[k,[...v]]));
+     const prior=new Map((old.montage?.clips||[]).map(c=>[c.id,c])),after=new Map((next.montage?.clips||[]).map(c=>[c.id,c]));
+     const changedOld=[...prior.values()].filter(c=>!after.has(c.id)||clipTimingSignature(c)!==clipTimingSignature(after.get(c.id)));
+     const changedNew=[...after.values()].filter(c=>!prior.has(c.id)||clipTimingSignature(c)!==clipTimingSignature(prior.get(c.id)));
+     const intervals=[];
+     for(const c of [...changedOld,...changedNew]){
+       for(const [a,b] of [[c.position,c.position+c.length],[c.cut_start,c.cut_end]])if(Number.isFinite(a)&&Number.isFinite(b)&&b>a)intervals.push([a/44100,b/44100]);
+     }
+     const overlaps=(a,b)=>a[0]<b[1]-1e-6&&a[1]>b[0]+1e-6;
+     const tokens=old.text.trim().split(/\s+/);
+     // Keep every unchanged word and manual mark. Words intersecting changed
+     // audio are unknown unless a replacement clip supplies exact coordinates.
+     for(let i=0;i<n;i++){
+       const v=entries[i]||bounds[i];
+       if(v&&intervals.some(r=>overlaps(v,r))){bounds[i]=null;delete entries[i];}
+     }
+     const direct=[];
+     for(const c of changedNew){
+       const i=clipWordIndex(next.text,c);
+       const v=[c.position/44100,(c.position+c.length)/44100];
+       if(i<0||!valid(v)||[...after.values()].some(r=>r.kind==="region"&&overlaps(v,[r.position/44100,(r.position+r.length)/44100])))continue;
+       direct.push({i,v});
+     }
+     for(const {i,v} of direct){
+       // A clip has known placement, but a neighbor might have a stale onset
+       // or manual mark crossing it. Do not invent a new time for that neighbor.
+       for(let j=0;j<n;j++){
+         if(j===i||!spokenToken(tokens[j]))continue;
+         const w=entries[j]||bounds[j];
+         if(w&&(j<i?w[1]>v[0]+1e-6:w[0]<v[1]-1e-6)){delete entries[j];bounds[j]=null;}
+       }
+       bounds[i]=v;entries[i]=v;
+     }
+     const merged=mergeManualTimes(tokens,bounds,tokens.map((_,i)=>entries[i]||null));
+     return {bounds:merged,manual:entries,direct:direct.length};
+   }
+   function carryEditedVoiceTiming(old,next){
+     if(!old?.asset_id||!next?.asset_id||old.layer_key!==next.layer_key||old.text!==next.text||next.previous_asset_id!==old.asset_id||!Number.isFinite(old.duration)||!Number.isFinite(next.duration)||Math.round(old.duration*44100)!==Math.round(next.duration*44100))return false;
+     const l=layers.find(l=>voiceKey(l)===old.layer_key);
+     if(!l)return false;
+     const before=JSON.stringify([old.layer_key,old.asset_id,old.text]),after=JSON.stringify([next.layer_key,next.asset_id,next.text]);
+     const scope=manualScope(l),saved=savedAutoSync[before],manual=manualSync[before]||{};
+     const current=scope?.persistent&&scope.key===before?cachedLayerBounds(l):null;
+     const relative=current?relativeWordBounds(current,scope.start,scope.end,l.text.trim().split(/\s+/).length):saved&&saved.manual===manualFingerprint({store:manualSync,key:before})?saved.bounds:null;
+     if(!relative&&!Object.keys(manual).length&&!activeVoiceSync(l))return false;
+     const result=incrementalWordTiming(old,next,relative,manual);
+     if(Object.keys(result.manual).length)manualSync[after]=result.manual;else delete manualSync[after];
+     try{localStorage.setItem(manualSyncKey,JSON.stringify(manualSync));}catch{status("Не вдалося зберегти ручні таймкоди");}
+     savedAutoSync[after]={length:next.duration,manual:manualFingerprint({store:manualSync,key:after}),bounds:result.bounds};
+     persistAutoSync();
+     layerAlignmentMemory.delete(l);layerSyncErrors.delete(l);
+     // Any in-flight analysis refers to the previous immutable WAV. Detach
+     // its indicator and ignore its response. The server may finish that job.
+     layerSyncJobs.delete(l);
+     return true;
    }
    function manualFingerprint(scope){
      return JSON.stringify(Object.entries(scope.store[scope.key]||{}).sort((a,b)=>Number(a[0])-Number(b[0])));
@@ -1008,15 +1073,17 @@ async function renderTab(){syncCampaignActions();
      const job={started:0,message:"Підготовка голосового блока…",promise:null};
      layerSyncJobs.set(l,job);layerSyncErrors.delete(l);
      const run=async()=>{
-       if(!studio.isConnected||!activeVoiceSync(l))return;
+       if(layerSyncJobs.get(l)!==job||!studio.isConnected||!activeVoiceSync(l))return;
        const plan=alignmentPlan([l]);
        if(!plan||layerReady(l))return;
        if(plan.file.size>11000000)throw Error("Голосовий файл має бути до 11 МБ");
        job.started=performance.now()||1;renderSyncProgress();
        const data=await fileBase64(plan.file);
+       if(layerSyncJobs.get(l)!==job)return;
        job.message="Аналіз голосу цього блока";renderSyncProgress();
        const submittedManual=manualTimes(l);
        const result=await api(endpoint+"/voice/timeline-word-bounds","POST",{revision:t.revision,data,texts:[l.text],ranges:plan.ranges,manual_bounds:[submittedManual]});
+       if(layerSyncJobs.get(l)!==job)return;
        const bounds=result.bounds?.[0];
        if(result.bounds?.length!==1||!Array.isArray(bounds)||bounds.length!==l.text.trim().split(/\s+/).length||bounds.some(x=>x!==null&&(!Array.isArray(x)||x.length!==2||!x.every(Number.isFinite)||x[0]<0||x[1]<=x[0])))throw Error("Некоректні межі слів");
        if(!activeVoiceSync(l)||!studio.isConnected)return;
@@ -1027,7 +1094,7 @@ async function renderTab(){syncCampaignActions();
        const clean=bounds.map((v,i)=>submittedManual[i]&&!currentManual[i]?null:v);
        rememberLayerBounds(l,layerPlan(l),mergeManualTimes(l.text.trim().split(/\s+/),clean,currentManual));
      };
-     job.promise=alignmentQueue.then(run).catch(e=>{if(activeVoiceSync(l))layerSyncErrors.set(l,syncError(e));throw e;}).finally(()=>{if(layerSyncJobs.get(l)===job)layerSyncJobs.delete(l);renderSyncProgress();});
+     job.promise=alignmentQueue.then(run).catch(e=>{if(layerSyncJobs.get(l)!==job)return;if(activeVoiceSync(l))layerSyncErrors.set(l,syncError(e));throw e;}).finally(()=>{if(layerSyncJobs.get(l)===job)layerSyncJobs.delete(l);renderSyncProgress();});
      alignmentQueue=job.promise.catch(()=>{});
      renderSyncProgress();
      return job.promise;
@@ -1436,6 +1503,7 @@ async function renderTab(){syncCampaignActions();
          const m=await api(endpoint+"/voice/timeline-insert-auto","POST",{revision:t.revision,layer_key:voiceKey(l),asset_id:old.asset_id,take_id:take.asset_id,remember:remember.checked});
          const inserted=m.montage?.clips?.find(c=>c.source_id===take.asset_id&&c.cut_follows_clip);
          if(!inserted)throw Error("Бекенд прямого монтажу не підтвердив кліп");
+         carryEditedVoiceTiming(old,m);
          voiceRecords.set(voiceKey(l),m);voiceManual=false;voiceMixSignature="";
          resetCandidate();appliedInfo();
          try{await refreshVoiceMix(take.asset_id);if(voiceManual||voiceMixSignature!==currentVoiceSignature()||!audioControls[0].file.files[0])throw Error("Монтажний WAV ще не оновлено");}
@@ -1925,12 +1993,11 @@ async function renderTab(){syncCampaignActions();
          const m=await api(endpoint+"/voice/timeline-region","POST",request);
          const ids=m.created_clip_ids||[];
          if(!ids.length||!ids.every(id=>m.montage?.clips.some(c=>c.id===id)))throw Error("Сервер не підтвердив створення ділянки");
-         const unchanged=carryVoiceTiming(old,m,operation);
+         if(!carryVoiceTiming(old,m,operation))carryEditedVoiceTiming(old,m);
          voiceRecords.set(base.layerKey,m);voiceMixSignature="";
          rangeSelection=null;glueFirst=null;selectedClipId=ids[0];selectedBaseKey=base.layerKey;
          disposeVoiceAudition();await refreshVoiceMix();
          if(voiceMixSignature!==currentVoiceSignature())throw Error("Монтаж збережено, але WAV ще не оновлено");
-         if(!unchanged)resyncEditedVoiceLayer(base.layerKey);
          selectClip(ids[0]);gainPanel.hidden=false;syncGainPanel();
          const created=m.montage.clips.find(c=>c.id===ids[0]);
          // Reuse the selected interval after converting it into a clip.
@@ -2063,10 +2130,9 @@ async function renderTab(){syncCampaignActions();
            const m=await api(endpoint+"/voice/timeline-gain","POST",{revision:t.revision,layer_key:target.layerKey,asset_id:old.asset_id,clip_id:clipId,gain_db:db});
            const confirmed=clipId?m.montage?.clips.find(c=>c.id===clipId)?.gain_db:m.montage?.base_gain_db;
            if(confirmed!==db)throw Error("Сервер не підтвердив гучність");
-           const unchanged=carryVoiceTiming(old,m,"gain");
+           const unchanged=carryVoiceTiming(old,m,"gain")||carryEditedVoiceTiming(old,m);
            voiceRecords.set(target.layerKey,m);voiceMixSignature="";disposeVoiceAudition();
            await refreshVoiceMix();if(voiceManual||voiceMixSignature!==currentVoiceSignature())throw Error("Гучність збережено, але WAV ще не оновлено");
-           if(!unchanged)resyncEditedVoiceLayer(target.layerKey);
            clipInfo.textContent=target.name+" · "+(db>0?"+":"")+db+" дБ"+(unchanged?" · таймкоди збережено":"");status(clipInfo.textContent);
          },gainApply);
        };
@@ -2448,9 +2514,8 @@ async function renderTab(){syncCampaignActions();
              const m=await api(endpoint+"/voice/timeline-edit","POST",body);
              const confirmed=m.montage?.clips.find(c=>c.id===n.id);
              if(fadeMode&&(!confirmed||confirmed.fade_in_samples!==n.fade_in_samples||confirmed.fade_out_samples!==n.fade_out_samples))throw Error("Сервер не підтвердив фейди");
-             const unchanged=fadeMode&&carryVoiceTiming(old,m,"fade");
+             if(!(fadeMode&&carryVoiceTiming(old,m,"fade")))carryEditedVoiceTiming(old,m);
              voiceRecords.set(hit.layerKey,m);voiceMixSignature="";await refreshVoiceMix();
-             if(!unchanged)resyncEditedVoiceLayer(hit.layerKey);
              clipInfo.textContent=fadeMode?"«"+n.word+"» · Fade In "+Math.round(n.fade_in_samples/44.1)+" мс · Fade Out "+Math.round(n.fade_out_samples/44.1)+" мс":"Кліп «"+n.word+"» оновлено · "+(n.length/44100).toFixed(3)+" с";
            }catch(e){clipInfo.textContent="Не вдалося змінити кліп: "+e.message;throw e;}
          });
