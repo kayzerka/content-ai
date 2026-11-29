@@ -624,13 +624,31 @@ async function renderTab(){syncCampaignActions();
  if(tab===3){
    const studio=node("div","");let backgroundAsset=null,backgroundImage=null;
    let jpegCanvas=null,videoCanvas=null,showEditablePreview=()=>{},ensureVideoReady=async()=>{};
-   function drawBackground(ctx,w,h){if(!backgroundImage?.naturalWidth)return;const scale=Math.max(w/backgroundImage.naturalWidth,h/backgroundImage.naturalHeight),dw=backgroundImage.naturalWidth*scale,dh=backgroundImage.naturalHeight*scale;ctx.drawImage(backgroundImage,(w-dw)/2,(h-dh)/2,dw,dh);}studio.style.cssText="margin:12px 0;padding:12px;border:1px solid #b3b7c7;border-radius:8px";
+   function drawBackground(ctx,w,h,source=backgroundImage){
+     const sw=source?.videoWidth||source?.naturalWidth,sh=source?.videoHeight||source?.naturalHeight;
+     if(!sw||!sh||source.tagName==="VIDEO"&&source.readyState<2)return;
+     const scale=Math.max(w/sw,h/sh),dw=sw*scale,dh=sh*scale;
+     ctx.drawImage(source,(w-dw)/2,(h-dh)/2,dw,dh);
+   }studio.style.cssText="margin:12px 0;padding:12px;border:1px solid #b3b7c7;border-radius:8px";
    const fmt=String(t.brief.format||"").trim().toLowerCase();
    const reel=["reel","reels","рілс"].includes(fmt);
    const story=["story","stories","сторіс"].includes(fmt);
    const image=["image","image_post","photo","фото","зображення","фотопост","пост","post"].includes(fmt);
    const supported=t.brief.platform==="instagram"&&(reel||story||image);
    const supportsImage=supported&&(image||story),supportsVideo=supported&&(reel||story);
+   const videoBackgroundKey="mp-studio-video-background:"+endpoint+":"+t.revision;
+   let videoBackgroundChoice=null,videoBackgroundAsset=null,videoBackgroundSource=null,videoBackgroundReady=false,videoBackgroundCatalogReady=false,videoBackgroundError="",videoBackgroundEpoch=0,repaintVideoBackground=()=>{};
+   try{videoBackgroundChoice=localStorage.getItem(videoBackgroundKey);}catch{}
+   function backgroundTime(time,seconds){return Number.isFinite(seconds)&&seconds>0?Math.max(0,Number(time)||0)%seconds:0;}
+   function pauseVideoBackground(){if(videoBackgroundSource?.tagName==="VIDEO")videoBackgroundSource.pause();}
+   function syncVideoBackground(time,playing){
+     const v=videoBackgroundSource;
+     if(v?.tagName!=="VIDEO"||!videoBackgroundReady||!Number.isFinite(v.duration)||v.duration<=0)return;
+     const target=backgroundTime(time,v.duration);
+     if(!v.seeking&&Math.abs(v.currentTime-target)>(playing?.20:.045))v.currentTime=target;
+     if(playing&&v.paused)void v.play().catch(e=>{videoBackgroundError="Не вдалося відтворити відеофон: "+e.message;status(videoBackgroundError);});
+     else if(!playing&&!v.paused)v.pause();
+   }
    const outputModeKey="mp-studio-output-mode:"+endpoint+":"+t.revision;
    let outputMode=supportsImage?"image":"video";
    try{const saved=localStorage.getItem(outputModeKey);if(saved==="image"&&supportsImage||saved==="video"&&supportsVideo)outputMode=saved;}catch{}
@@ -638,7 +656,7 @@ async function renderTab(){syncCampaignActions();
    let sharedLayoutEdited=false;
    for(const panel of [imageEditorPanel,videoEditorPanel,renderedFilePanel])panel.style.cssText="min-width:0;margin:12px 0";
    modeBar.style.cssText="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0";
-   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.38 · промотекст без службових даних"));
+   studio.append(node("h4","Візуальна студія · "+(reel?"Reels MP4":story?"Stories JPEG / MP4":"JPEG-картка")),node("small","ZONOS3 Studio · v6.14.39 · власний фон анімації"));
    studio.append(node("p","Локальна шаблонна графіка та MP4, не генеративне AI-відео. Постинг не запускається."),modeBar);
    // Public copy must never be seeded from the editorial topic or campaign name.
    const normalizePromoText=value=>String(value||"").trim().replace(/\s+/gu," ").toLowerCase();
@@ -2973,7 +2991,10 @@ async function renderTab(){syncCampaignActions();
      function paintTransport(){
        videoLabel.textContent=(reel||story?"Відео · ":"Аудіо · ")+Number(duration.value).toFixed(1)+" с";seek.max=String(Number(duration.value)||8);seek.value=String(projectCursor);for(const c of audioControls)c.drawLane(projectCursor);clock.textContent=projectCursor.toFixed(2)+" с";playhead.style.left=(100*projectCursor/Math.max(1,Number(duration.value)))+"%";
      }
+     let videoLayoutFrame=true;
+     repaintVideoBackground=()=>{if(!playing&&!starting&&outputMode==="video"&&studio.isConnected)paint(projectCursor,false,videoLayoutFrame);};
      function paint(time,updateCursor=true,layout=false){
+       videoLayoutFrame=layout;
        const end=Math.max(0,Number(duration.value)||0);
        if(updateCursor)projectCursor=Math.max(0,Math.min(end,Number(time)||0));
        else projectCursor=Math.max(0,Math.min(end,projectCursor));
@@ -2981,7 +3002,7 @@ async function renderTab(){syncCampaignActions();
        if(!reel&&!story){paintTransport();return;}
        const ctx=live.getContext("2d"),w=540,h=960;
        const colors=brand?.configured?[brand.kit.background,brand.kit.accent,brand.kit.foreground]:({burgundy:["#2B1029","#742544","#F5CFAB"],navy:["#14263e","#536b92","#f5e2c4"],ivory:["#eee5d4","#742544","#39222a"]}[palette.value]||["#401326","#C9A66B","#FFF5E6"]);
-       const gradient=ctx.createLinearGradient(0,0,w,h);gradient.addColorStop(0,gradientInputs[0].value);gradient.addColorStop(.5,gradientInputs[1].value);gradient.addColorStop(1,gradientInputs[2].value);ctx.fillStyle=gradient;ctx.fillRect(0,0,w,h);drawBackground(ctx,w,h);ctx.strokeStyle=colors[1];ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(160,760);ctx.lineTo(380,760);ctx.stroke();
+       const gradient=ctx.createLinearGradient(0,0,w,h);gradient.addColorStop(0,gradientInputs[0].value);gradient.addColorStop(.5,gradientInputs[1].value);gradient.addColorStop(1,gradientInputs[2].value);ctx.fillStyle=gradient;ctx.fillRect(0,0,w,h);syncVideoBackground(time,playing);drawBackground(ctx,w,h,videoBackgroundSource);
        hits=[];
        const previewWarnings=[];
        layers.forEach((l,index)=>{
@@ -3032,7 +3053,7 @@ async function renderTab(){syncCampaignActions();
        paintTransport();
      }
      function stop(){
-       ++previewEpoch;playing=false;starting=false;cancelAnimationFrame(raf);play.textContent="▶ Live preview";play.removeAttribute("aria-busy");
+       ++previewEpoch;playing=false;starting=false;pauseVideoBackground();cancelAnimationFrame(raf);play.textContent="▶ Live preview";play.removeAttribute("aria-busy");
        for(const c of audioControls){
          c.preview?.pause();
          const source=c.previewSource,gain=c.previewGain,envelope=c.previewEnvelope;
@@ -3060,6 +3081,7 @@ async function renderTab(){syncCampaignActions();
      }
      playTimelinePreview=async(solo=null,from=0,note=null,until=null,options={})=>{
        if(outputMode!=="video")return;
+       if(!videoBackgroundCatalogReady||videoBackgroundAsset&&!videoBackgroundReady){status(videoBackgroundError||"Дочекайтеся завантаження фону відео.");return;}
        showEditablePreview("video");stopStandalonePhrase();
        if(playing||starting){stop();previewMessage("Перегляд зупинено");return;}
        const epoch=++previewEpoch;
@@ -3195,6 +3217,7 @@ async function renderTab(){syncCampaignActions();
      if(kind!==outputMode)throw Error("Спочатку виберіть відповідний режим генерації.");
      if(kind==="video"){
        await ensureVideoReady();
+       if(!videoBackgroundCatalogReady||videoBackgroundAsset&&!videoBackgroundReady)throw Error(videoBackgroundError||"Дочекайтеся завантаження фону відео.");
        if(layers.some(l=>cleanPromoText(l.text)!==l.text.trim()))throw Error("Приберіть службові мітки з текстових шарів та оновіть озвучення перед рендерингом.");
      }
      const tracks=kind==="video"?await readTracks():[];
@@ -3203,7 +3226,7 @@ async function renderTab(){syncCampaignActions();
      const seconds=Number(duration.value);
      if(kind==="video"&&(!Number.isFinite(seconds)||seconds<3||seconds>60))throw Error("Тривалість: 3–60 секунд");
      const rendered=await api(endpoint+"/render-card","POST",{revision:t.revision,palette:["burgundy","navy","ivory"].includes(palette.value)?palette.value:"burgundy",gradient:gradient(),
-       headline:cleanPromoText(headline.value),subtitle:cleanPromoText(subtitle.value),layers:renderLayers,kind,background_asset_id:backgroundAsset?.asset_id||null,aspect_ratio:kind==="image"?jpegRatio.value:null,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:tracks});
+       headline:cleanPromoText(headline.value),subtitle:cleanPromoText(subtitle.value),layers:renderLayers,kind,background_asset_id:(kind==="video"?videoBackgroundAsset:backgroundAsset)?.asset_id||null,aspect_ratio:kind==="image"?jpegRatio.value:null,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:tracks});
      await loadMediaAssets(rendered.asset_id);status("Рендеринг завершено. Показано новий готовий файл. Вибір для публікації не змінено, якщо вже був затверджений інший файл.");
    };
    if(mediaEditable&&supported){
@@ -3213,6 +3236,66 @@ async function renderTab(){syncCampaignActions();
    }else studio.append(node("p",supported?"Медіа доступні після збереження тексту, до активації.":"Формат локального рендерингу не підтримується."));
    const mediaList=node("div","");const mediaStatus=node("p","Завантаження медіаматеріалів…");mediaList.append(mediaStatus);studio.append(mediaList);box.append(studio);
    let modeUploadInput=null,modeUploadButton=null;
+   const videoBackgroundSelect=node("select",""),videoBackgroundStatus=node("small","");
+   videoBackgroundSelect.setAttribute("aria-label","Фон відео");videoBackgroundStatus.style.cssText="display:block;margin:6px 0";
+   const videoBackgroundPanel=node("div","");
+   videoBackgroundPanel.style.cssText="padding:10px;margin:10px 0;border:1px solid #aab4c3;border-radius:8px";
+   videoBackgroundPanel.append(node("strong","Підкладка для анімації тексту"),node("p","Власне фото або MP4 під текстом. Коротке відео повторюється; його звук вимкнено."),videoBackgroundSelect,videoBackgroundStatus);
+   let videoBackgroundOptions=[];
+   function setVideoBackground(asset){
+     if((asset?.asset_id||null)===(videoBackgroundAsset?.asset_id||null)&&(!asset||videoBackgroundSource&&!videoBackgroundError))return;
+     const epoch=++videoBackgroundEpoch;
+     pauseVideoBackground();
+     if(videoBackgroundSource?.tagName==="VIDEO"){videoBackgroundSource.removeAttribute("src");videoBackgroundSource.load();}
+     videoBackgroundAsset=asset||null;videoBackgroundSource=null;videoBackgroundReady=!asset;videoBackgroundError="";
+     if(!asset){videoBackgroundStatus.textContent="Фірмовий градієнт";repaintVideoBackground();return;}
+     videoBackgroundStatus.textContent="Завантаження фону…";
+     const media=asset.kind==="video"?node("video",""):new Image();
+     videoBackgroundSource=media;
+     const ready=()=>{if(epoch!==videoBackgroundEpoch)return;videoBackgroundReady=true;videoBackgroundStatus.textContent=asset.kind==="video"?"MP4 · фон без звуку · повтор до кінця ролика":"Зображення · фон на всю тривалість";repaintVideoBackground();};
+     media.onerror=()=>{if(epoch!==videoBackgroundEpoch)return;videoBackgroundReady=false;videoBackgroundError="Не вдалося завантажити фон відео.";videoBackgroundStatus.textContent=videoBackgroundError;};
+     if(asset.kind==="video"){media.muted=true;media.defaultMuted=true;media.loop=true;media.playsInline=true;media.preload="auto";media.onloadeddata=ready;media.onseeked=()=>{if(epoch===videoBackgroundEpoch)repaintVideoBackground();};}
+     else media.onload=ready;
+     media.src=asset.preview_url;
+   }
+   function chooseVideoBackground(id,remember=true){
+     const asset=videoBackgroundOptions.find(a=>a.asset_id===id)||null;
+     if(remember){videoBackgroundChoice=asset?.asset_id||"none";try{localStorage.setItem(videoBackgroundKey,videoBackgroundChoice);}catch{}}
+     videoBackgroundSelect.value=asset?.asset_id||"none";
+     stopTimelinePreview();setVideoBackground(asset);repaintVideoBackground();
+   }
+   videoBackgroundSelect.onchange=()=>chooseVideoBackground(videoBackgroundSelect.value);
+   function updateVideoBackgroundOptions(assets,requested){
+     videoBackgroundOptions=assets.filter(a=>a.revision===t.revision&&["background","uploaded"].includes(a.palette)&&["image","video"].includes(a.kind));
+     videoBackgroundSelect.replaceChildren();
+     const none=node("option","Фірмовий градієнт · без файлу");none.value="none";videoBackgroundSelect.append(none);
+     for(const a of videoBackgroundOptions){const opt=node("option",(a.kind==="video"?"MP4":"Зображення")+" · "+a.asset_id.slice(0,8));opt.value=a.asset_id;videoBackgroundSelect.append(opt);}
+     const choice=requested||videoBackgroundChoice||(videoBackgroundOptions.find(a=>a.palette==="uploaded"&&a.kind==="image")?.asset_id)||"none";
+     if(requested)chooseVideoBackground(choice,true);
+     else{const asset=videoBackgroundOptions.find(a=>a.asset_id===choice)||null;videoBackgroundSelect.value=asset?.asset_id||"none";setVideoBackground(asset);}
+     videoBackgroundCatalogReady=true;
+     if(!videoBackgroundAsset)videoBackgroundStatus.textContent="Фірмовий градієнт";
+   }
+   if(supportsVideo){
+     if(mediaEditable){
+       const file=node("input",""),upload=node("button","📎 Завантажити фон (фото / MP4)");
+       file.type="file";file.accept="image/jpeg,image/png,image/webp,.mp4,video/mp4";file.style.display="none";upload.type="button";upload.className="btn";upload.onclick=()=>file.click();
+       file.onchange=()=>{const selected=file.files[0];file.value="";if(!selected)return;void action(async()=>{
+         const mime=selected.type||({jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",mp4:"video/mp4"}[selected.name.split(".").pop().toLowerCase()]);
+         if(!["image/jpeg","image/png","image/webp","video/mp4"].includes(mime)||selected.size>(mime==="video/mp4"?100000000:8000000))throw Error("Непідтримуваний або завеликий файл фону");
+         stopTimelinePreview();
+         const opts={method:"POST",credentials:"same-origin",headers:{"Content-Type":mime,"X-CRM-Local-Session":"1"},body:selected};
+         const url=base+endpoint+"/studio-assets/upload?revision="+encodeURIComponent(t.revision)+"&purpose=background";
+         status("Завантаження фону "+selected.name+"…");
+         let response=await fetch(url,opts);
+         if(response.status===401){const session=await fetch("/api/crm/local-session",{method:"POST",credentials:"same-origin",headers:{"X-CRM-Local-Session":"1"}});if(session.ok)response=await fetch(url,opts);}
+         const result=await response.json();if(!response.ok)throw Error(result.detail||"HTTP "+response.status);
+         await loadMediaAssets(null,result.asset_id);status("Фон збережено. Текстові шари та аудіомонтаж не змінено.");
+       });};
+       videoBackgroundPanel.append(upload,file);
+     }else videoBackgroundSelect.disabled=true;
+     videoEditorPanel.prepend(videoBackgroundPanel);
+   }
    if(mediaEditable&&supported){
      const uploadInput=node("input","");modeUploadInput=uploadInput;uploadInput.type="file";uploadInput.accept=outputMode==="video"?".mp4,video/mp4":"image/jpeg,image/png,image/webp";uploadInput.hidden=true;
      const uploadButton=node("button","📎 Завантажити власний файл");modeUploadButton=uploadButton;uploadButton.type="button";uploadButton.className="btn";uploadButton.onclick=()=>uploadInput.click();
@@ -3314,19 +3397,20 @@ async function renderTab(){syncCampaignActions();
      media.onerror=()=>{info.textContent="Не вдалося завантажити готовий файл "+asset.asset_id.slice(0,8);};
      media.src=asset.preview_url;activePreview.append(media,info);if(reveal)setPreviewMode("file");else setPreviewMode(previewMode);
    }
-   async function loadMediaAssets(requested=null){const epoch=++mediaLoadEpoch;try{
+   async function loadMediaAssets(requested=null,requestedBackground=null){const epoch=++mediaLoadEpoch;try{
    let assets=await api(endpoint+"/studio-assets");
    if(epoch!==mediaLoadEpoch||!studio.isConnected)return;
-   let eligible=assets.filter(a=>a.revision===t.revision&&supported&&(story||(reel?a.kind==="video":a.kind==="image")));
+   let eligible=assets.filter(a=>a.palette!=="background"&&a.revision===t.revision&&supported&&(story||(reel?a.kind==="video":a.kind==="image")));
    let active=eligible.find(a=>a.selected)||eligible[0];
    if(active&&!active.selected&&active.status==="VERIFIED_PUBLIC"&&mediaEditable){
      await api(endpoint+"/studio-assets/"+active.asset_id+"/select","POST");
      assets=await api(endpoint+"/studio-assets");
      if(epoch!==mediaLoadEpoch||!studio.isConnected)return;
-     eligible=assets.filter(a=>a.revision===t.revision&&supported&&(story||(reel?a.kind==="video":a.kind==="image")));
+     eligible=assets.filter(a=>a.palette!=="background"&&a.revision===t.revision&&supported&&(story||(reel?a.kind==="video":a.kind==="image")));
    }
    const displayed=choosePreviewAsset(eligible,requested,previewAssetId);
    showRenderedAsset(displayed,!!requested||previewMode==="file");
+   if(supportsVideo)updateVideoBackgroundOptions(assets,requestedBackground);
    const source=eligible.find(a=>a.palette==="uploaded"&&a.kind==="image");
    backgroundAsset=source||null; backgroundImage=null;
    if(source){
@@ -3337,9 +3421,10 @@ async function renderTab(){syncCampaignActions();
    }
    redraw();
    mediaList.replaceChildren(mediaStatus);
-   mediaStatus.textContent=assets.length?"":"Медіаматеріалів ще немає.";
-   if(assets.length)mediaList.append(node("h4","Варіанти для перегляду"));
-   for(const asset of assets){
+   const publicationAssets=assets.filter(a=>a.palette!=="background");
+   mediaStatus.textContent=publicationAssets.length?"":"Медіаматеріалів ще немає.";
+   if(publicationAssets.length)mediaList.append(node("h4","Варіанти для перегляду"));
+   for(const asset of publicationAssets){
      const holder=node("div","");holder.style.cssText="display:inline-flex;flex-direction:column;gap:6px;padding:8px;margin:6px;border:1px solid #ddd;border-radius:8px;vertical-align:top;max-width:240px";
      const video=asset.kind==="video";
      const media=node(video?"video":"img","");
@@ -3370,7 +3455,7 @@ async function renderTab(){syncCampaignActions();
      holder.append(remove);
      mediaList.append(holder);
    }
-   }catch(e){if(epoch===mediaLoadEpoch){mediaStatus.textContent="Не вдалося завантажити медіа: "+e.message;if(requested)throw e;}}}
+   }catch(e){if(epoch===mediaLoadEpoch){mediaStatus.textContent="Не вдалося завантажити медіа: "+e.message;if(requested||requestedBackground)throw e;}}}
    void loadMediaAssets();
    let videoInit=null,videoInitialized=false;
    ensureVideoReady=async()=>{
