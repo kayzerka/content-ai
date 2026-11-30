@@ -3807,6 +3807,16 @@ async function renderTab(){syncCampaignActions();
          if(!studio.isConnected||videoBackgroundAsset?.asset_id!==asset||result.asset_id!==asset||result.revision!==t.revision)throw Error("Вихідне відео змінилося.");
          if(!validSourceCues(result.captions,result.duration)||!result.captions.length||typeof result.audio_b64!=="string")throw Error("Некоректний план субтитрів");
          analyzed=result;sourceReport.replaceChildren(node("p",result.transcript_cache_hit?"Whisper: використано збережену розшифровку.":"Whisper: нове розпізнавання збережено."),node("p","Тривалість: "+result.duration.toFixed(2)+" с · субтитрів: "+result.captions.length+" · кандидатів на вирізання пауз: "+result.pause_candidates.length),node("p","Розпізнано: "+result.transcript));
+         if(result.asr_model){
+           sourceReport.prepend(node("p","Whisper: "+result.asr_model+" · "+(result.asr_profile==="accurate"?"точний профіль":"швидкий профіль")));
+           const q=result.asr_confidence;
+           if(q&&q.low_confidence_words){
+             const review=node("details","");review.append(node("summary","Слова з низькою впевненістю Whisper: "+q.low_confidence_words+" / "+q.word_count));
+             review.append(node("p","Це оцінка моделі, а не підтверджені помилки. Звірте з оригіналом перед монтажем."));
+             for(const w of result.words.filter(w=>w.probability<q.threshold))review.append(node("p",w.start.toFixed(2)+"–"+w.end.toFixed(2)+" с · "+w.text));
+             sourceReport.append(review);
+           }
+         }
          if(result.pause_candidates.length){const gaps=node("details","");gaps.append(node("summary","Паузи (лише пропозиції, відео не змінено)"));for(const gap of result.pause_candidates)gaps.append(node("p",gap.start.toFixed(2)+"–"+gap.end.toFixed(2)+" с"));sourceReport.append(gaps);}
          importButton.hidden=false;status("Аналіз завершено. Перевірте текст і застосуйте субтитри.");
          return result;

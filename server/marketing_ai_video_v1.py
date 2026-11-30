@@ -107,9 +107,11 @@ def extract_file(path, *, transcribe=False):
     from marketing_video_renderer_v1 import binary
     # Audio ingest requires only ffmpeg, not Whisper or an LLM.
     if transcribe:
-        from marketing_voice_zonos3_v1 import ASR, ASR_MODEL, ALIGN_CODE, run
-        if not ASR.is_file() or not ASR_MODEL.is_file():
+        from marketing_voice_zonos3_v1 import ASR, ASR_MODEL, run
+        from marketing_director_asr_v1 import DIRECTOR_ASR_CODE, settings, confidence
+        if not ASR.is_file():
             raise ValueError("local_whisper_not_configured")
+        model,profile,beam,prompt=settings(ASR_MODEL)
     report("probe")
     probe = subprocess.run([binary("ffprobe"), "-v", "error", "-show_format", "-show_streams",
                             "-of", "json", str(path)], capture_output=True, check=True, timeout=30)
@@ -135,17 +137,18 @@ def extract_file(path, *, transcribe=False):
         plan = {}
         hit = False
         if transcribe:
-            config={"version":1,"duration":duration,"python":file_identity(ASR),
-                    "model":file_identity(ASR_MODEL),"align_code":ALIGN_CODE,
-                    "audio":"mono_pcm16_44100_v1"}
+            config={"version":2,"duration":duration,"python":file_identity(ASR),
+                    "model":file_identity(model),"align_code":DIRECTOR_ASR_CODE,
+                    "profile":profile,"beam":beam,"prompt":prompt,"audio":"mono_pcm16_44100_v1"}
             def recognize():
-                raw = run(["nice", "-n", "19", ASR, "-c", ALIGN_CODE, wav, ASR_MODEL],
+                raw = run(["nice", "-n", "19", ASR, "-c", DIRECTOR_ASR_CODE, wav, model, str(beam), prompt],
                           timeout=max(600, int(duration * 10)))
                 return json.loads(raw.decode().splitlines()[-1])
             plan,hit = cached_analysis(path,"whisper",config,recognize,
                                       lambda observed: words_to_plan(observed,duration),
                                       lambda found: report("whisper_cache" if found else "whisper",
-                                                           model=ASR_MODEL.name))
+                                                           model=model.name,profile=profile))
+            plan.update(asr_model=model.name,asr_profile=profile,asr_confidence=confidence(plan["words"]))
         return dict(plan, duration=duration, audio_b64=base64.b64encode(audio).decode("ascii"),
                     audio_bytes=len(audio), source="local_whisper" if transcribe else "source_audio",
                     transcript_cache_hit=hit)
@@ -221,7 +224,9 @@ def register(router, auth, connect):
             except subprocess.CalledProcessError:
                 raise HTTPException(422, "source_video_decode_failed") from None
             except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
-                allowed = {"local_whisper_not_configured", "source_video_required", "source_video_has_no_audio",
+                allowed = {"local_whisper_not_configured", "director_whisper_model_missing",
+                           "director_whisper_invalid_profile", "director_whisper_prompt_too_long",
+                           "source_video_required", "source_video_has_no_audio",
                            "source_video_duration_out_of_range", "source_audio_invalid_size",
                            "no_spoken_words", "invalid_asr_timing", "invalid_caption_timing",
                            "too_many_captions", "local_voice_command_failed"}

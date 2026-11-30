@@ -82,8 +82,13 @@ def test_whisper_is_invoked_once_for_same_real_media(tmp_path,monkeypatch):
     model=tmp_path/"model.pt";model.write_bytes(b"fixture")
     monkeypatch.setattr(voice,"ASR",Path(sys.executable))
     monkeypatch.setattr(voice,"ASR_MODEL",model)
+    monkeypatch.delenv("AI_DIRECTOR_ASR_MODEL",raising=False)
+    monkeypatch.setenv("AI_DIRECTOR_ASR_PROFILE","accurate")
+    monkeypatch.setenv("AI_DIRECTOR_ASR_PROMPT","Українська, аркан, помірність")
     calls=[]
     def recognize(*args,**kwargs):
+        assert args[0][-2]=="5" and args[0][-1]=="Українська, аркан, помірність"
+        assert "beam_size=beam" in args[0][4]
         calls.append(1)
         return json.dumps([{"word":"Вітаю","start":.1,"end":.5,"probability":.99}]).encode()
     monkeypatch.setattr(voice,"run",recognize)
@@ -96,6 +101,8 @@ def test_whisper_is_invoked_once_for_same_real_media(tmp_path,monkeypatch):
     second=analyze_file(source)
     assert first["transcript_cache_hit"] is False
     assert second["transcript_cache_hit"] is True
+    assert first["asr_profile"]=="accurate" and first["asr_model"]=="model.pt"
+    assert first["asr_confidence"]["low_confidence_words"]==0
     assert first["words"]==second["words"]
     assert first["audio_b64"]==second["audio_b64"]
     assert calls==[1]
@@ -103,3 +110,20 @@ def test_whisper_is_invoked_once_for_same_real_media(tmp_path,monkeypatch):
     assert analyze_file(source)["transcript_cache_hit"] is False
     assert calls==[1,1]
     assert source.read_bytes()==before
+
+
+def test_director_asr_settings_independent_of_zonos(tmp_path,monkeypatch):
+    from marketing_director_asr_v1 import settings,confidence,DEFAULT_PROMPT
+    model=tmp_path/"small.pt";model.write_bytes(b"test")
+    medium=tmp_path/"medium.pt";medium.write_bytes(b"test")
+    monkeypatch.delenv("AI_DIRECTOR_ASR_MODEL",raising=False)
+    monkeypatch.delenv("AI_DIRECTOR_ASR_PROMPT",raising=False)
+    monkeypatch.setenv("AI_DIRECTOR_ASR_PROFILE","accurate")
+    assert settings(model)==(model,"accurate",5,DEFAULT_PROMPT)
+    monkeypatch.setenv("AI_DIRECTOR_ASR_MODEL",str(medium))
+    monkeypatch.setenv("AI_DIRECTOR_ASR_PROFILE","fast")
+    assert settings(model)==(medium,"fast",1,DEFAULT_PROMPT)
+    assert confidence([{"probability":.2},{"probability":.9}])["low_confidence_words"]==1
+    monkeypatch.setenv("AI_DIRECTOR_ASR_MODEL",str(tmp_path/"missing.pt"))
+    with pytest.raises(ValueError,match="director_whisper_model_missing"):
+        settings(model)
