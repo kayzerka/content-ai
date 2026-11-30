@@ -1,0 +1,37 @@
+"""Test the actual JS grouping and edit-state rules using Node, when installed."""
+import json
+import shutil
+import subprocess
+from pathlib import Path
+import pytest
+
+def test_studio_navigation_helpers():
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("node unavailable")
+    path=Path(__file__).resolve().parents[1]/"server/static/js/marketing-publication-center-v1.js"
+    source=path.read_text()
+    subprocess.run([node,"--check",str(path)],check=True)
+    helpers=source.split("// STUDIO_NAV_HELPERS_BEGIN",1)[1].split("// STUDIO_NAV_HELPERS_END",1)[0]
+    code=helpers+'''
+const assert=require("node:assert/strict");
+const task=(id,date,format,status="REVIEW_REQUIRED",revision=1,platform="instagram")=>({id,revision,status,brief:{date,format,platform,topic:id}});
+const tasks=[task("b","2026-12-02","reels"),task("a","2026-12-01","story"),task("c","2026-12-01","post"),task("d","2026-12-03","text")];
+assert.deepEqual(studioGroups(tasks).map(([date,items])=>[date,items.length]),[["2026-12-01",2],["2026-12-02",1],["2026-12-03",1]]);
+assert.equal(studioGroups(tasks,{kind:"video"})[0][1][0].id,"b");
+assert.equal(studioGroups(tasks,{date:"2026-12-01",kind:"image"})[0][1][0].id,"c");
+assert.equal(studioGroups(tasks,{search:"d"})[0][1][0].id,"d");
+assert.equal(studioFormat(tasks[1]).video,true);
+assert.equal(studioFormat(tasks[1]).image,true);
+assert.equal(studioFormat(tasks[2]).video,false);
+assert.equal(studioFormat(task("x","2026-12-01","reels","REVIEW_REQUIRED",1,"facebook")).video,false);
+for(const c of ["DRAFT","PLAN_READY","REVIEW_REQUIRED","READY","SCHEDULED","ACTIVE","PAUSED"]){
+ for(const status of ["PENDING","FAILED","REVIEW_REQUIRED","APPROVED"]){
+  const expected=c==="REVIEW_REQUIRED"&&["REVIEW_REQUIRED","APPROVED"].includes(status)||["READY","SCHEDULED"].includes(c)&&status==="APPROVED";
+  assert.equal(studioMediaAccess({status:c},task("x","2026-12-01","reels",status)).ok,expected);
+ }
+}
+assert.equal(studioMediaAccess({status:"REVIEW_REQUIRED",product_stale:true},tasks[0]).ok,false);
+assert.equal(studioMediaAccess({status:"REVIEW_REQUIRED"},task("x","2026-12-01","reels","REVIEW_REQUIRED",0)).ok,false);
+'''
+    subprocess.run([node,"-e",code],check=True)

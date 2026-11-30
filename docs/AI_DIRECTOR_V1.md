@@ -38,3 +38,6 @@ Select an uploaded MP4 background (3–60 seconds with audio), click Analyze vid
 
 ## Source ingest V2
 Dedicated source MP4 upload and extract-current-source action call a local ffmpeg-only endpoint; Whisper is not required for audio import. Existing silent background upload remains unchanged. Import uses current manual voice track storage and duration, and refuses to overwrite an existing voice. Whisper captions can be applied later to the same unmodified source WAV without a second voice import; exact bytes and timing are checked at apply. Existing 3–60s and 100MB limits remain. Browser and actual-machine tests required.
+
+## Studio workspace V1
+AI Studio groups all tasks by planned date, with format/search filters and one mounted editor. Selection is per campaign in sessionStorage; unsaved publication text remains in memory while switching tasks (save version before reload). Existing media storage keys and editor are unchanged. Video tasks always show an AI Director entry, with a specific blocked-state reason when the backend's editable_media/product/revision rules forbid edits. Image and unsupported formats are labeled separately. No publication or campaign-state override. Browser navigation and restore regression tests required.
