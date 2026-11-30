@@ -12,3 +12,6 @@
 - Current Qwen and DeepSeek calls against the full user recording, complete Whisper rerun after cut, apply/restore saved voice, persistent clip edits and final export. No assertion of full E2E success.
 - Check actual 30fps renderer and final export verification with a 30–45s real video; verify audio mastering and caption/zoom parity.
 - True editable non-destructive clip playback, semantic visual understanding, AI creative storyboard, Remotion, references, licensed B-roll/SFX/Earshot, mobile PWA and full server persistence are still unfinished.
+
+## V11.1 QA execution
+- Exact final storyboard module blob 5943f6d550145e3b42c30a4144c7186765fc2f85 tested using ffprobe on actual encoded synthetic vertical MP4. Accepted 1080×1920 H.264/AAC, 30 fps, 90 frames, 3.000s video and audio. Rejected incorrect requested duration and the horizontal 640×360 six-second real-source rough cut as a final vertical export. Full production render still unverified.
