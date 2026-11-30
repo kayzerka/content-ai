@@ -29,3 +29,6 @@ Also check node --check server/static/js/marketing-publication-center-v1.js, exi
 
 ## Lightweight Qwen transport
 Uses ChatML and finite GBNF with exact layer IDs; batches up to three layers, 32 + 24 tokens per layer per batch (maximum 104), 180-second read timeout per batch. A failed batch rejects the whole local proposal. No automatic cloud retry in local mode. Real-machine latency and grammar compatibility must be checked before activation.
+
+## Animation proposal quality
+The explicit auto-animation action proposes actual supported effects, not `none`. Static input and manual `none` in the editor remain supported. Role-based prompt hints guide the choice, and external_ai_used identifies successful DeepSeek generation. Visual quality and distinct choices are not guaranteed by schema validation alone. No change to timeline, audio or rendering.

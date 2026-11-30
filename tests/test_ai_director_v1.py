@@ -95,3 +95,26 @@ def test_local_timeout_exposes_safe_code(monkeypatch):
     with pytest.raises(ProviderUnavailable, match="local:local_read_timeout") as exc:
         make_plan(request("local"), deepseek_call=forbidden)
     assert "private provider details" not in str(exc.value)
+
+
+def test_auto_animation_rejects_none_but_accepts_static_input():
+    body = request("local")
+    assert body.layers[0].animation == "none"
+    raw = '{"choices":[{"id":2,"animation":"none"},{"id":5,"animation":"none"}]}'
+    with pytest.raises(ProviderUnavailable, match="invalid_response"):
+        make_plan(body, local_call=lambda _: raw, deepseek_call=forbidden)
+
+
+def test_local_grammar_excludes_noop():
+    from marketing_ai_director_v1 import _local_grammar
+    grammar = _local_grammar([2, 5])
+    assert '"none"' not in grammar
+    assert '"fade"' in grammar
+    assert '"word"' in grammar
+
+
+def test_external_ai_flag_distinguishes_provider():
+    local_result = make_plan(request("local"), local_call=lambda _: GOOD, deepseek_call=forbidden)
+    cloud_result = make_plan(request("deepseek"), local_call=forbidden, deepseek_call=lambda _: GOOD)
+    assert local_result["external_ai_used"] is False
+    assert cloud_result["external_ai_used"] is True
