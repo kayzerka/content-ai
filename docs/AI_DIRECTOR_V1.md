@@ -26,3 +26,6 @@ Also check node --check server/static/js/marketing-publication-center-v1.js, exi
 3. Storyboard and silence cuts, licensed SFX, true 30 FPS renderer and preview/export parity.
 4. Dedicated least-privilege mobile auth and HTTPS route; PWA manifest, touch controls, progress. Never expose CRM admin session/token to the phone. Keep existing Meta gateway and tunnel configuration intact.
 5. Existing approved asset publication pathway, no auto-publish without explicit approval.
+
+## Lightweight Qwen transport
+Uses ChatML and finite GBNF with exact layer IDs; batches up to three layers, 32 + 24 tokens per layer per batch (maximum 104), 180-second read timeout per batch. A failed batch rejects the whole local proposal. No automatic cloud retry in local mode. Real-machine latency and grammar compatibility must be checked before activation.

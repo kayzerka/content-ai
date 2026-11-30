@@ -54,3 +54,44 @@ def test_duplicate_input_ids_rejected():
     body.layers[1].id = 2
     with pytest.raises(ValueError):
         make_plan(body, local_call=forbidden, deepseek_call=forbidden)
+
+
+def test_local_uses_chatml_and_bounded_grammar(monkeypatch):
+    import json
+    from marketing_ai_director_v1 import local
+    monkeypatch.setenv("AI_DIRECTOR_LOCAL_URL", "http://127.0.0.1:8082/completion")
+    calls = []
+
+    class Response:
+        status_code = 200
+
+        def json(self):
+            return {"content": GOOD}
+
+    def post(self, url, **kwargs):
+        calls.append(kwargs)
+        return Response()
+
+    monkeypatch.setattr("requests.Session.post", post)
+    payload = json.dumps({"layers": [x.model_dump() for x in request("local").layers]})
+    assert json.loads(local(payload)) == json.loads(GOOD)
+    assert len(calls) == 1
+    body = calls[0]["json"]
+    assert body["prompt"].startswith("<|im_start|>system\n")
+    assert body["prompt"].endswith("<|im_start|>assistant\n")
+    assert body["grammar"].startswith("root ::= ")
+    assert body["n_predict"] == 80
+    assert calls[0]["timeout"] == (5, 180)
+
+
+def test_local_timeout_exposes_safe_code(monkeypatch):
+    import requests
+    monkeypatch.setenv("AI_DIRECTOR_LOCAL_URL", "http://127.0.0.1:8082/completion")
+
+    def post(self, url, **kwargs):
+        raise requests.ReadTimeout("private provider details")
+
+    monkeypatch.setattr("requests.Session.post", post)
+    with pytest.raises(ProviderUnavailable, match="local:local_read_timeout") as exc:
+        make_plan(request("local"), deepseek_call=forbidden)
+    assert "private provider details" not in str(exc.value)
