@@ -3427,9 +3427,9 @@ async function renderTab(){syncCampaignActions();
        }));
        const sourcePanel=node("div","");
        sourcePanel.style.cssText="margin-top:12px;padding:10px;border-top:1px solid #aab4c3";
-       const sourceInfo=node("p","Обирає поточну MP4-підкладку. Локальний Whisper: оригінальний звук, субтитри та паузи. Відео не обрізається.");
+       const sourceInfo=node("p","Вихідне MP4 зі звуком автоматично додає голос і тривалість. Whisper запускається окремо для субтитрів. Підкладка без звуку залишається в окремому блоці нижче.");
        const sourceReport=node("div",""),captionEditor=node("div","");
-       const importButton=node("button","Застосувати оригінальний голос і субтитри");
+       const importButton=node("button","Застосувати субтитри до оригінального голосу");
        importButton.type="button";importButton.className="btn";importButton.hidden=true;
        let analyzed=null;
        function showCaptions(){
@@ -3461,22 +3461,26 @@ async function renderTab(){syncCampaignActions();
          if(!validSourceCues(result.captions,result.duration)||!result.captions.length||typeof result.audio_b64!=="string")throw Error("Некоректний план субтитрів");
          analyzed=result;sourceReport.replaceChildren(node("p","Тривалість: "+result.duration.toFixed(2)+" с · субтитрів: "+result.captions.length+" · кандидатів на вирізання пауз: "+result.pause_candidates.length),node("p","Розпізнано: "+result.transcript));
          if(result.pause_candidates.length){const gaps=node("details","");gaps.append(node("summary","Паузи (лише пропозиції, відео не змінено)"));for(const gap of result.pause_candidates)gaps.append(node("p",gap.start.toFixed(2)+"–"+gap.end.toFixed(2)+" с"));sourceReport.append(gaps);}
-         importButton.hidden=false;status("Аналіз завершено. Перевірте розпізнаний текст і застосуйте оригінальний голос.");
+         importButton.hidden=false;status("Аналіз завершено. Перевірте текст і застосуйте субтитри.");
        }),sourceReport,importButton,captionEditor);
-       importButton.onclick=()=>void action(async()=>{
-         const plan=analyzed;if(!plan||videoBackgroundAsset?.asset_id!==plan.asset_id||plan.revision!==t.revision)throw Error("Повторіть аналіз актуального відео");
-         await ensureVideoReady();
+       function requireEmptyVoice(){
          const c=audioControls[0];
          if(!c||!studio.isConnected)throw Error("Голосова доріжка недоступна");
-         if(c.file.files[0]||currentVoiceTracks().length||savedVoiceTrack.source==="manual")throw Error("У проєкті вже є голосова доріжка. Щоб не перезаписувати монтаж, використайте матеріал без голосу.");
-         if(!window.confirm("Додати оригінальний голос та "+plan.captions.length+" субтитрів? Тривалість проєкту стане "+plan.duration.toFixed(2)+" с. Текстові шари та музика залишаться."))return;
+         if(c.file.files[0]||currentVoiceTracks().length||savedVoiceTrack.source==="manual")throw Error("У проєкті вже є голос. Імпорт не перезаписує наявний монтаж. Використайте матеріал без голосу.");
+         return c;
+       }
+       function sourceFileFrom(plan){
+         if(plan.revision!==t.revision||!Number.isFinite(plan.duration)||plan.duration<3||plan.duration>60||!/^[a-f0-9]{32}$/.test(plan.asset_id))throw Error("Некоректне джерело");
          const bytes=Uint8Array.from(atob(plan.audio_b64),ch=>ch.charCodeAt(0));
-         if(bytes.length!==plan.audio_bytes||bytes.length>11000000)throw Error("Некоректний WAV");
-         const name="source-"+plan.asset_id+".wav",file=new File([bytes],name,{type:"audio/wav"});
+         if(bytes.length!==plan.audio_bytes||bytes.length<=44||bytes.length>11000000)throw Error("Некоректний WAV");
+         return new File([bytes],"source-"+plan.asset_id+".wav",{type:"audio/wav"});
+       }
+       async function installSourceAudio(plan){
+         const c=requireEmptyVoice(),file=sourceFileFrom(plan);
+         if(videoBackgroundAsset?.asset_id!==plan.asset_id)throw Error("Вихідне відео змінилося");
          const context=new AudioContext();
          try{const buffer=await context.decodeAudioData(await file.arrayBuffer());if(Math.abs(buffer.duration-plan.duration)>.03)throw Error("Тривалість оригінального голосу не збігається з відео");}finally{await context.close();}
          if(!studio.isConnected||videoBackgroundAsset?.asset_id!==plan.asset_id||c.file.files[0])throw Error("Проєкт змінився");
-         // Existing manual voice storage and decoder, not a second audio engine.
          await musicStorage(manualVoiceScope,"full",file,null);
          const dt=new DataTransfer();dt.items.add(file);c.file.files=dt.files;
          stopTimelinePreview();voiceManual=true;voiceMixActive=false;voiceMixSignature="";voiceAlignmentRanges=[];++voiceMixEpoch;
@@ -3484,8 +3488,62 @@ async function renderTab(){syncCampaignActions();
          duration.value=String(plan.duration);saveProjectDuration();
          for(const [key,value] of [["start",0],["offset",0],["rate",1],["volume",0],["fade_in",0],["fade_out",0]])c[key].value=String(value);
          await c.file.onchange(undefined,true);c.length.value=String(plan.duration);c.clampRange();saveVoiceTrack(c,"manual",plan.duration);
-         sourceCaption={asset_id:plan.asset_id,duration:plan.duration,audioName:name,audioBytes:bytes.length,captions:plan.captions};
-         saveSourceCaptions();showCaptions();renderSyncProgress();redraw();importButton.hidden=true;analyzed=null;status("Оригінальний голос та субтитри додано. Live Preview для перевірки; вихідний MP4 не змінено.");
+         // Old captions cannot belong to a newly imported source.
+         sourceCaption=null;saveSourceCaptions();showCaptions();renderSyncProgress();redraw();
+         return file;
+       }
+       async function importExistingSource(){
+         await ensureVideoReady();requireEmptyVoice();
+         if(!videoBackgroundCatalogReady||videoBackgroundAsset?.kind!=="video")throw Error("Виберіть MP4 у списку підкладок.");
+         const asset=videoBackgroundAsset.asset_id;
+         sourceReport.textContent="Витягування оригінального аудіо…";
+         const plan=await api(endpoint+"/ai-director/extract-source-audio","POST",{revision:t.revision,asset_id:asset});
+         if(plan.asset_id!==asset||videoBackgroundAsset?.asset_id!==asset)throw Error("Відео змінилося");
+         await installSourceAudio(plan);
+         sourceReport.textContent="Оригінальний голос додано · "+plan.duration.toFixed(2)+" с. Whisper ще не запускався.";
+         status("Відео та оригінальний голос синхронізовано.");
+       }
+       const sourceFile=node("input",""),sourceUpload=node("button","Завантажити вихідне MP4 зі звуком");
+       sourceFile.type="file";sourceFile.accept=".mp4,video/mp4";sourceFile.hidden=true;
+       sourceUpload.type="button";sourceUpload.className="btn";sourceUpload.onclick=()=>sourceFile.click();
+       sourceFile.onchange=()=>{const file=sourceFile.files[0];sourceFile.value="";if(!file)return;void action(async()=>{
+         await ensureVideoReady();requireEmptyVoice();
+         if(!/\.mp4$/i.test(file.name)||file.size>100000000||!file.size)throw Error("Потрібен MP4 до 100 МБ");
+         sourceReport.textContent="Завантаження вихідного відео…";
+         const url=base+endpoint+"/studio-assets/upload?revision="+encodeURIComponent(t.revision)+"&purpose=background";
+         const opts={method:"POST",credentials:"same-origin",headers:{"Content-Type":"video/mp4","X-CRM-Local-Session":"1"},body:file};
+         let response=await fetch(url,opts);
+         if(response.status===401){const session=await fetch("/api/crm/local-session",{method:"POST",credentials:"same-origin",headers:{"X-CRM-Local-Session":"1"}});if(session.ok)response=await fetch(url,opts);}
+         const uploaded=await response.json();if(!response.ok)throw Error(uploaded.detail||"HTTP "+response.status);
+         const asset=uploaded.asset_id;
+         sourceReport.textContent="Витягування оригінального аудіо…";
+         const plan=await api(endpoint+"/ai-director/extract-source-audio","POST",{revision:t.revision,asset_id:asset});
+         if(plan.asset_id!==asset||!studio.isConnected)throw Error("Джерело змінилося");
+         await loadMediaAssets(null,asset);
+         await installSourceAudio(plan);
+         sourceReport.textContent="Відео та голос імпортовано · "+plan.duration.toFixed(2)+" с.";
+         status("Вихідний MP4 і оригінальна звукова доріжка готові. Whisper ще не запускався.");
+       });};
+       sourcePanel.prepend(sourceUpload,sourceFile,btn("Витягнути звук із вибраного MP4",importExistingSource));
+       importButton.onclick=()=>void action(async()=>{
+         const plan=analyzed;if(!plan||videoBackgroundAsset?.asset_id!==plan.asset_id||plan.revision!==t.revision)throw Error("Повторіть аналіз актуального відео");
+         await ensureVideoReady();
+         const c=audioControls[0],expected=sourceFileFrom(plan);
+         if(!c||!studio.isConnected)throw Error("Голосова доріжка недоступна");
+         const existing=c.file.files[0];
+         if(existing){
+           const p=trackParams(c);
+           if(!voiceManual||existing.name!==expected.name||existing.size!==expected.size||Math.abs(Number(duration.value)-plan.duration)>.005||Math.abs(p.start)>.005||Math.abs(p.offset)>.005||Math.abs(p.rate-1)>.0001||Math.abs(p.length-plan.duration)>.03)throw Error("Поточний голос або таймінги не відповідають вихідному MP4. Субтитри не застосовано.");
+           const a=new Uint8Array(await existing.arrayBuffer()),b=new Uint8Array(await expected.arrayBuffer());
+           if(!a.every((v,i)=>v===b[i]))throw Error("Голосова доріжка змінена. Субтитри не застосовано.");
+           if(!window.confirm("Застосувати "+plan.captions.length+" субтитрів до поточного оригінального голосу?"))return;
+         }else{
+           requireEmptyVoice();
+           if(!window.confirm("Додати оригінальний голос та "+plan.captions.length+" субтитрів?"))return;
+           await installSourceAudio(plan);
+         }
+         sourceCaption={asset_id:plan.asset_id,duration:plan.duration,audioName:expected.name,audioBytes:expected.size,captions:plan.captions};
+         saveSourceCaptions();showCaptions();renderSyncProgress();redraw();importButton.hidden=true;analyzed=null;status("Субтитри додано до оригінального голосу. Перевірте Live Preview.");
        });
        directorPanel.append(sourcePanel);
 

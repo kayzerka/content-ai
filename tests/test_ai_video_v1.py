@@ -42,3 +42,44 @@ def test_caption_overlay_only_in_active_interval():
     assert draw_caption(image,cues,0) is image
     assert draw_caption(image,cues,2) is image
     assert draw_caption(image,cues,1.5).tobytes()!=image.tobytes()
+
+
+def test_extract_source_without_whisper(tmp_path):
+    import base64
+    import shutil
+    import subprocess
+    import wave
+    import io
+    from marketing_ai_video_v1 import extract_file
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("local ffmpeg/ffprobe unavailable")
+    path=tmp_path/"source.mp4"
+    subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=c=black:s=64x64:r=25",
+                    "-f","lavfi","-i","sine=frequency=440:sample_rate=44100",
+                    "-t","4","-c:v","mpeg4","-c:a","aac",str(path)],check=True)
+    before=path.read_bytes()
+    result=extract_file(path)
+    assert result["source"]=="source_audio"
+    assert result["duration"]==pytest.approx(4,abs=.03)
+    assert "captions" not in result
+    raw=base64.b64decode(result["audio_b64"])
+    assert len(raw)==result["audio_bytes"]
+    with wave.open(io.BytesIO(raw),"rb") as wav:
+        assert wav.getnchannels()==1
+        assert wav.getframerate()==44100
+        assert wav.getnframes()/44100==pytest.approx(4,abs=.03)
+        assert any(wav.readframes(44100))
+    assert path.read_bytes()==before
+
+
+def test_source_without_audio_rejected(tmp_path):
+    import shutil
+    import subprocess
+    from marketing_ai_video_v1 import extract_file
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("local ffmpeg/ffprobe unavailable")
+    path=tmp_path/"silent.mp4"
+    subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=c=black:s=64x64:r=25",
+                    "-t","4","-c:v","mpeg4",str(path)],check=True)
+    with pytest.raises(ValueError,match="source_video_has_no_audio"):
+        extract_file(path)

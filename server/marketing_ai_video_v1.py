@@ -84,11 +84,13 @@ def words_to_plan(observed, duration):
             "transcript": " ".join(w["text"] for w in words)}
 
 
-def analyze_file(path):
+def extract_file(path, *, transcribe=False):
     from marketing_video_renderer_v1 import binary
-    from marketing_voice_zonos3_v1 import ASR, ASR_MODEL, ALIGN_CODE, run
-    if not ASR.is_file() or not ASR_MODEL.is_file():
-        raise ValueError("local_whisper_not_configured")
+    # Audio ingest requires only ffmpeg, not Whisper or an LLM.
+    if transcribe:
+        from marketing_voice_zonos3_v1 import ASR, ASR_MODEL, ALIGN_CODE, run
+        if not ASR.is_file() or not ASR_MODEL.is_file():
+            raise ValueError("local_whisper_not_configured")
     probe = subprocess.run([binary("ffprobe"), "-v", "error", "-show_format", "-show_streams",
                             "-of", "json", str(path)], capture_output=True, check=True, timeout=30)
     info = json.loads(probe.stdout)
@@ -109,10 +111,16 @@ def analyze_file(path):
         audio = wav.read_bytes()
         if not 44 < len(audio) <= 11_000_000:
             raise ValueError("source_audio_invalid_size")
-        raw = run(["nice", "-n", "19", ASR, "-c", ALIGN_CODE, wav, ASR_MODEL], timeout=600)
-        plan = words_to_plan(json.loads(raw.decode().splitlines()[-1]), duration)
+        plan = {}
+        if transcribe:
+            raw = run(["nice", "-n", "19", ASR, "-c", ALIGN_CODE, wav, ASR_MODEL], timeout=600)
+            plan = words_to_plan(json.loads(raw.decode().splitlines()[-1]), duration)
         return dict(plan, duration=duration, audio_b64=base64.b64encode(audio).decode("ascii"),
-                    audio_bytes=len(audio), source="local_whisper")
+                    audio_bytes=len(audio), source="local_whisper" if transcribe else "source_audio")
+
+
+def analyze_file(path):
+    return extract_file(path, transcribe=True)
 
 
 def draw_caption(image, cues, elapsed):
@@ -139,9 +147,7 @@ def draw_caption(image, cues, elapsed):
 
 
 def register(router, auth, connect):
-    @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/analyze-video",
-                 dependencies=[Depends(auth)])
-    def analyze(cid: str, tid: str, body: AnalyzeVideo):
+    def process(cid: str, tid: str, body: AnalyzeVideo, transcribe: bool):
         if os.getenv("AI_DIRECTOR_ENABLED", "0") != "1":
             raise HTTPException(503, "ai_director_disabled")
         from marketing_campaign_core_v1 import read
@@ -166,7 +172,7 @@ def register(router, auth, connect):
         try:
             path = checked()
             try:
-                result = analyze_file(path)
+                result = analyze_file(path) if transcribe else extract_file(path)
             except subprocess.TimeoutExpired:
                 raise HTTPException(503, "source_video_analysis_timeout") from None
             except subprocess.CalledProcessError:
@@ -182,3 +188,13 @@ def register(router, auth, connect):
             return dict(result, asset_id=body.asset_id, revision=body.revision)
         finally:
             LOCK.release()
+
+    @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/analyze-video",
+                 dependencies=[Depends(auth)])
+    def analyze(cid: str, tid: str, body: AnalyzeVideo):
+        return process(cid, tid, body, True)
+
+    @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/extract-source-audio",
+                 dependencies=[Depends(auth)])
+    def extract(cid: str, tid: str, body: AnalyzeVideo):
+        return process(cid, tid, body, False)
