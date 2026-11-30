@@ -121,3 +121,22 @@ def test_long_captions_and_export_model():
     assert body.audio[0].length==150
     with pytest.raises(ValueError):
         CardInput(revision=0,kind="video",duration=601)
+
+
+def test_caption_style_controls_export_and_can_hide():
+    from PIL import Image
+    from marketing_ai_video_v1 import CaptionStyle, draw_caption
+    image=Image.new("RGB",(1080,1920),"#334155")
+    cues=[CaptionCue(start=0,end=2,text="Вітаю")]
+    classic=draw_caption(image,cues,1)
+    accent=draw_caption(image,cues,1,CaptionStyle(size=34,color="#f5d28d",position=.4,uppercase=True))
+    assert classic.tobytes()!=accent.tobytes()
+    assert draw_caption(image,cues,1,CaptionStyle(enabled=False)) is image
+    with pytest.raises(ValueError):
+        CaptionStyle(position=1.2)
+    with pytest.raises(ValueError):
+        CaptionStyle(color="red")
+    from marketing_studio_cards_v1 import CardInput
+    body=CardInput(revision=0,kind="video",caption_style={"size":30,"font_family":"serif"})
+    assert body.caption_style.size==30
+    assert body.caption_style.font_family=="serif"

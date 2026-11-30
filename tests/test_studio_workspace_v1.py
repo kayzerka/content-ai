@@ -121,3 +121,24 @@ assert.equal(directorSpeechSample([{text:"a",start:0}]).length,1);
 assert.deepEqual(directorSpeechSample(Array.from({length:9},(_,i)=>({text:String(i),start:i}))).map(x=>x.index),[0,4,8]);
 assert.equal(directorSpeechSample([{text:"x".repeat(900)}])[0].text.length,300);
 '''],check=True)
+
+
+def test_caption_style_shared_preview_export_and_saved_preferences():
+    source=(Path(__file__).resolve().parents[1]/"server/static/js/marketing-publication-center-v1.js").read_text()
+    assert 'caption_style:captionStyle' in source
+    assert 'paintSourceCaption(ctx,w,h,cue.text,captionStyle)' in source
+    assert 'localStorage.setItem(captionStyleKey,JSON.stringify(captionStyle))' in source
+    assert 'captionEditor.replaceChildren(stylePanel)' in source
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("node unavailable")
+    helper=source.split("// STUDIO_CAPTION_STYLE_BEGIN",1)[1].split("// STUDIO_CAPTION_STYLE_END",1)[0]
+    subprocess.run([node,"-e",helper+'''
+const assert=require("node:assert/strict");
+assert.equal(normalizeCaptionStyle(null).size,24);
+assert.equal(normalizeCaptionStyle({size:100}).size,50);
+assert.equal(normalizeCaptionStyle({position:0}).position,.12);
+assert.equal(normalizeCaptionStyle({enabled:false}).enabled,false);
+assert.equal(normalizeCaptionStyle({color:"bad"}).color,"#ffffff");
+assert.equal(normalizeCaptionStyle(captionStylePresets.accent).uppercase,true);
+'''],check=True)

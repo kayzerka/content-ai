@@ -20,7 +20,7 @@ from marketing_campaign_core_v1 import now, read
 from marketing_campaign_content_v1 import get
 from marketing_promo_copy_policy_v1 import clean_public_copy
 from marketing_verified_assets_v1 import schema as verified_schema
-from marketing_ai_video_v1 import CaptionCue, validate_captions, draw_caption
+from marketing_ai_video_v1 import CaptionCue, CaptionStyle, validate_captions, draw_caption
 
 ASSET_ROOT = Path(__file__).resolve().parent / "data" / "marketing_studio_cards"
 PALETTES = {
@@ -100,6 +100,7 @@ class CardInput(BaseModel):
     animation: Literal["none","word","zoom","left","right","bottom","fade","typing"] = "none"
     audio: list[AudioTrack] = Field(default_factory=list,max_length=2)
     captions: list[CaptionCue] = Field(default_factory=list,max_length=MAX_CAPTIONS)
+    caption_style: CaptionStyle = Field(default_factory=CaptionStyle)
     revision: int = Field(ge=0)
     kind: Literal["image", "video"] = "image"
     duration: float = Field(default=8, ge=MIN_PROJECT_SECONDS, le=MAX_PROJECT_SECONDS)
@@ -502,7 +503,7 @@ def create_card(db, cid, tid, body):
                             return data
                         from PIL import Image
                         with Image.open(io.BytesIO(data)) as original:
-                            result = draw_caption(original, body.captions, elapsed)
+                            result = draw_caption(original, body.captions, elapsed, body.caption_style)
                             encoded = io.BytesIO()
                             result.save(encoded, format="JPEG", quality=91)
                             return encoded.getvalue()

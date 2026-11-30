@@ -463,7 +463,7 @@ async function carryDraftBrowserState(endpoint,revision){
  const marker="mp-studio-draft-carried:"+endpoint;
  if(localStorage.getItem(marker)==="1")return;
  // Copy only known studio keys; never replace existing revision-one work.
- const prefixes=["mp-studio-video-background:","mp-director-captions-v1:","mp-studio-output-mode:","mp-project-duration:","mp-studio-layout-v2:","mp-studio-voice-config-v1:","mp-studio-word-options-v1:","mp-studio-voice-track-v1:","mp-voice-project-placement-v1:","mp-jpeg-ratio:","mp-active-media-preview:"];
+ const prefixes=["mp-studio-video-background:","mp-director-captions-v1:","mp-director-caption-style-v1:","mp-studio-output-mode:","mp-project-duration:","mp-studio-layout-v2:","mp-studio-voice-config-v1:","mp-studio-word-options-v1:","mp-studio-voice-track-v1:","mp-voice-project-placement-v1:","mp-jpeg-ratio:","mp-active-media-preview:"];
  const pairs=prefixes.map(prefix=>[prefix+endpoint+":0",prefix+endpoint+":1"]);
  for(const suffix of ["",":manual-v1",":auto-v1",":effects-v1",":text-drafts-v1"])pairs.push(["mp-word-animation:"+endpoint+":0"+suffix,"mp-word-animation:"+endpoint+":1"+suffix]);
  const existing=pairs.some(([old])=>localStorage.getItem(old)!==null);
@@ -748,6 +748,44 @@ async function renderTab(){syncCampaignActions();
    const videoBackgroundKey="mp-studio-video-background:"+endpoint+":"+t.revision;
    let videoBackgroundChoice=null,videoBackgroundAsset=null,videoBackgroundSource=null,videoBackgroundReady=false,videoBackgroundCatalogReady=false,videoBackgroundError="",videoBackgroundEpoch=0,repaintVideoBackground=()=>{};
    const sourceCaptionKey="mp-director-captions-v1:"+endpoint+":"+t.revision;
+   // STUDIO_CAPTION_STYLE_BEGIN
+   const captionStylePresets={
+     classic:{enabled:true,size:24,color:"#ffffff",background:"#000000",opacity:.765,position:.76,font_family:"sans",uppercase:false,outline:0},
+     clean:{enabled:true,size:28,color:"#ffffff",background:"#000000",opacity:0,position:.76,font_family:"sans",uppercase:false,outline:2},
+     accent:{enabled:true,size:34,color:"#f5d28d",background:"#201629",opacity:.85,position:.74,font_family:"sans",uppercase:true,outline:0},
+     elegant:{enabled:true,size:30,color:"#ffffff",background:"#342344",opacity:.55,position:.74,font_family:"serif",uppercase:false,outline:0}
+   };
+   function normalizeCaptionStyle(raw){
+     const result={...captionStylePresets.classic};
+     if(!raw||typeof raw!=="object")return result;
+     for(const key of ["enabled","uppercase"])if(typeof raw[key]==="boolean")result[key]=raw[key];
+     for(const key of ["color","background"])if(typeof raw[key]==="string"&&/^#[0-9a-f]{6}$/i.test(raw[key]))result[key]=raw[key];
+     for(const [key,min,max,integer] of [["size",14,50,true],["opacity",0,1,false],["position",.12,.86,false],["outline",0,4,true]])if(typeof raw[key]==="number"&&Number.isFinite(raw[key]))result[key]=Math.max(min,Math.min(max,integer?Math.round(raw[key]):raw[key]));
+     if(["sans","serif"].includes(raw.font_family))result.font_family=raw.font_family;
+     return result;
+   }
+   // STUDIO_CAPTION_STYLE_END
+   const captionStyleKey="mp-director-caption-style-v1:"+endpoint+":"+t.revision;
+   let captionStyle={...captionStylePresets.classic};
+   try{captionStyle=normalizeCaptionStyle(JSON.parse(localStorage.getItem(captionStyleKey)||"null"));}catch{}
+   function saveCaptionStyle(){try{localStorage.setItem(captionStyleKey,JSON.stringify(captionStyle));}catch(e){status("Не вдалося зберегти стиль субтитрів: "+e.message);}}
+   function paintSourceCaption(ctx,w,h,raw,style){
+     if(!style.enabled||!raw)return;
+     ctx.save();
+     const scale=w/540,text=style.uppercase?raw.toUpperCase():raw;
+     const family=style.font_family==="serif"?"Georgia, serif":"Arial, sans-serif";
+     let size=style.size;ctx.font=(size*scale)+"px "+family;
+     while(ctx.measureText(text).width>w*.84&&size>11){size--;ctx.font=(size*scale)+"px "+family;}
+     const actual=Math.min(ctx.measureText(text).width,w*.84),x=w/2,y=h*style.position,half=(size*.5+7)*scale;
+     if(style.opacity>0){ctx.globalAlpha=style.opacity;ctx.fillStyle=style.background;ctx.beginPath();
+       if(ctx.roundRect)ctx.roundRect(x-actual/2-12*scale,y-half,actual+24*scale,half*2,8*scale);
+       else ctx.rect(x-actual/2-12*scale,y-half,actual+24*scale,half*2);
+       ctx.fill();ctx.globalAlpha=1;
+     }
+     ctx.textAlign="center";ctx.textBaseline="middle";ctx.lineJoin="round";
+     if(style.outline){ctx.strokeStyle=style.background;ctx.lineWidth=2*style.outline*scale;ctx.strokeText(text,x,y,w*.84);}
+     ctx.fillStyle=style.color;ctx.fillText(text,x,y,w*.84);ctx.restore();
+   }
    let sourceCaption=null;
    try{sourceCaption=JSON.parse(localStorage.getItem(sourceCaptionKey)||"null");}catch{}
    function saveSourceCaptions(){try{if(sourceCaption)localStorage.setItem(sourceCaptionKey,JSON.stringify(sourceCaption));else localStorage.removeItem(sourceCaptionKey);}catch(e){status("Не вдалося зберегти субтитри: "+e.message);}}
@@ -3338,10 +3376,10 @@ async function renderTab(){syncCampaignActions();
            });
          }ctx.restore();
        });
-       if(sourceCaptionReady()&&!layout){
+       if(captionStyle.enabled&&sourceCaptionReady()&&!layout){
          const cue=sourceCaption.captions.find(c=>c.start<=time&&time<c.end);
-         if(cue){ctx.save();let size=24;ctx.font=size+"px Arial, sans-serif";while(ctx.measureText(cue.text).width>w*.84&&size>11){size--;ctx.font=size+"px Arial, sans-serif";}const tw=ctx.measureText(cue.text).width,x=w/2,y=h*.76;ctx.fillStyle="rgba(0,0,0,.765)";ctx.fillRect(x-tw/2-12,y-19,tw+24,38);ctx.fillStyle="#fff";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(cue.text,x,y);ctx.restore();}
-       }else if(sourceCaption?.captions?.length&&!sourceCaptionReady()){previewWarnings.push("Субтитри: джерело або параметри голосу змінено. Відновіть оригінальну доріжку або приберіть субтитри.");}
+         if(cue)paintSourceCaption(ctx,w,h,cue.text,captionStyle);
+       }else if(captionStyle.enabled&&sourceCaption?.captions?.length&&!sourceCaptionReady()){previewWarnings.push("Субтитри: джерело або параметри голосу змінено. Відновіть оригінальну доріжку або приберіть субтитри.");}
        const warning=previewWarnings.length?(layout?"Макет: показано весь текст. ":"Прев’ю: слова без точних міток можуть з’явитися разом із наступним словом або наприкінці фрази. ")+"Потрібна ручна прив’язка — "+previewWarnings.join(" · "):(layout?"Макет тексту · Play або клік по шкалі покаже анімацію.":"");
        if(textPreviewStatus.textContent!==warning)textPreviewStatus.textContent=warning;
        textPreviewStatus.style.color=previewWarnings.length?"#f5b942":"#cbd5e1";
@@ -3519,14 +3557,14 @@ async function renderTab(){syncCampaignActions();
        if(!videoBackgroundCatalogReady||videoBackgroundAsset&&!videoBackgroundReady)throw Error(videoBackgroundError||"Дочекайтеся завантаження фону відео.");
        if(layers.some(l=>cleanPromoText(l.text)!==l.text.trim()))throw Error("Приберіть службові мітки з текстових шарів та оновіть озвучення перед рендерингом.");
      }
-     if(kind==="video"&&sourceCaption?.captions?.length&&!sourceCaptionReady())throw Error("Субтитри не відповідають поточному відео/голосу. Відновіть вихідні параметри або приберіть субтитри.");
+     if(kind==="video"&&captionStyle.enabled&&sourceCaption?.captions?.length&&!sourceCaptionReady())throw Error("Субтитри не відповідають поточному відео/голосу. Відновіть вихідні параметри або приберіть субтитри.");
      const tracks=kind==="video"?await readTracks():[];
      if(kind==="video"&&layers.some(activeVoiceSync))await ensureWordAlignment();
      const renderLayers=layers.filter(l=>cleanPromoText(l.text)).map(l=>{const out={...l,text:cleanPromoText(l.text)};if(kind==="image"){out.animation="none";delete out.word_times;return out;}if(kind==="video"&&activeVoiceSync(l)){if(out.text!==l.text)throw Error("Приберіть службові мітки з текстового шару та оновіть його озвучення.");const times=projectWordTimes(l);if(!times?.length)throw Error("Не готові часові мітки слів");if(mergedLayerTimes(l).some(x=>x===null))throw Error("Не всі слова зіставлено. Прив’яжіть пропущені слова вручну або вимкніть синхронізацію цього шару.");out.word_times=times;}return out;});
      const seconds=Number(duration.value);
      if(kind==="video"&&(!Number.isFinite(seconds)||seconds<MIN_PROJECT_SECONDS||seconds>MAX_PROJECT_SECONDS))throw Error("Тривалість проєкту: 0,1–600 секунд");
      const rendered=await api(endpoint+"/render-card","POST",{revision:t.revision,palette:["burgundy","navy","ivory"].includes(palette.value)?palette.value:"burgundy",gradient:gradient(),
-       headline:cleanPromoText(headline.value),subtitle:cleanPromoText(subtitle.value),layers:renderLayers,kind,background_asset_id:(kind==="video"?videoBackgroundAsset:backgroundAsset)?.asset_id||null,aspect_ratio:kind==="image"?jpegRatio.value:null,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:tracks,captions:kind==="video"&&sourceCaptionReady()?sourceCaption.captions:[]});
+       headline:cleanPromoText(headline.value),subtitle:cleanPromoText(subtitle.value),layers:renderLayers,kind,background_asset_id:(kind==="video"?videoBackgroundAsset:backgroundAsset)?.asset_id||null,aspect_ratio:kind==="image"?jpegRatio.value:null,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:tracks,captions:kind==="video"&&captionStyle.enabled&&sourceCaptionReady()?sourceCaption.captions:[],caption_style:captionStyle});
      await loadMediaAssets(rendered.asset_id);status(kind==="video"&&(seconds<3||seconds>60)?"Довгий/короткий MP4 збережено як приватний експорт. Для публікації створіть окремий ролик 3–60 с.":"Рендеринг завершено. Показано новий готовий файл. Вибір для публікації не змінено, якщо вже був затверджений інший файл.");
    };
    let directorPanel=null,runDirector=null,renderImageButton=null,renderVideoButton=null,importSourceUpload=null,reconnectSourceAudio=null;
@@ -3602,8 +3640,53 @@ async function renderTab(){syncCampaignActions();
        const importButton=node("button","Застосувати субтитри до оригінального голосу");
        importButton.type="button";importButton.className="btn";importButton.hidden=true;
        let analyzed=null;
+       const stylePanel=node("details",""),styleSample=node("canvas","");
+       stylePanel.open=true;stylePanel.style.cssText="margin:12px 0;padding:10px;border:1px solid #cbd5e1;border-radius:8px";
+       stylePanel.append(node("summary","Оформлення субтитрів"));
+       styleSample.width=270;styleSample.height=480;styleSample.style.cssText="display:block;width:135px;height:240px;background:#334155;border-radius:8px;margin:10px 0";
+       const preset=node("select","");
+       for(const [key,label] of [["custom","Власні налаштування"],["classic","Класичні · білий текст на темному"],["clean","Без підкладки · контур"],["accent","Акцент · золотий / великі літери"],["elegant","Елегантні · з засічками"]]){
+         const option=node("option",label);option.value=key;preset.append(option);
+       }
+       const styleControls={};
+       function drawCaptionSample(){
+         const ctx=styleSample.getContext("2d");if(!ctx)return;
+         ctx.fillStyle="#334155";ctx.fillRect(0,0,270,480);
+         paintSourceCaption(ctx,270,480,sourceCaption?.captions?.[0]?.text||"Приклад субтитрів",captionStyle);
+       }
+       function updateCaptionStyle(){
+         saveCaptionStyle();drawCaptionSample();redraw();
+       }
+       function syncCaptionControls(){
+         for(const [key,el] of Object.entries(styleControls)){
+           if(el.type==="checkbox")el.checked=captionStyle[key];else el.value=String(captionStyle[key]);
+         }
+         preset.value=Object.keys(captionStylePresets).find(key=>JSON.stringify(captionStylePresets[key])===JSON.stringify(captionStyle))||"custom";
+       }
+       preset.onchange=()=>{if(captionStylePresets[preset.value]){captionStyle={...captionStylePresets[preset.value],enabled:captionStyle.enabled};syncCaptionControls();updateCaptionStyle();}};
+       stylePanel.append(node("p","Стиль (для всіх субтитрів)"),preset,styleSample);
+       for(const [key,label,type,min,max,step] of [
+         ["enabled","Показувати субтитри","checkbox"],["size","Розмір шрифту","number",14,50,1],
+         ["color","Колір тексту","color"],["background","Колір фону / контуру","color"],
+         ["opacity","Непрозорість підкладки (0–1)","number",0,1,.05],
+         ["position","Вертикальна позиція (0,12–0,86)","range",.12,.86,.01],
+         ["font_family","Шрифт","select"],["uppercase","Великі літери","checkbox"],
+         ["outline","Товщина контуру","number",0,4,1]]){
+         const row=node("label",label+" "),el=node(type==="select"?"select":"input","");
+         row.style.cssText="display:flex;align-items:center;gap:8px;margin:8px 0;flex-wrap:wrap";
+         if(type==="select"){
+           for(const [value,name] of [["sans","Arial / без засічок"],["serif","Georgia / із засічками"]]){const opt=node("option",name);opt.value=value;el.append(opt);}
+         }else el.type=type;
+         if(min!==undefined){el.min=String(min);el.max=String(max);el.step=String(step);}
+         if(type==="number")el.style.width="90px";
+         styleControls[key]=el;
+         el.oninput=()=>{const value=type==="checkbox"?el.checked:(type==="number"||type==="range")?Number(el.value):el.value;if(el.value===""&&type==="number")return;captionStyle=normalizeCaptionStyle({...captionStyle,[key]:value});preset.value="custom";updateCaptionStyle();};
+         el.onchange=()=>syncCaptionControls();
+         row.append(el);stylePanel.append(row);
+       }
+       syncCaptionControls();drawCaptionSample();
        function showCaptions(){
-         captionEditor.replaceChildren();
+         captionEditor.replaceChildren(stylePanel);drawCaptionSample();
          if(!sourceCaption?.captions?.length)return;
          const detail=node("details",""),summary=node("summary","Доріжка субтитрів · "+sourceCaption.captions.length+" фрагментів");
          detail.append(summary);

@@ -8,6 +8,7 @@ import threading
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
+from typing import Literal
 
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -23,6 +24,20 @@ class CaptionCue(BaseModel):
     start: float = Field(ge=0, le=MAX_DURATION)
     end: float = Field(gt=0, le=MAX_DURATION)
     text: str = Field(min_length=1, max_length=100)
+
+
+class CaptionStyle(BaseModel):
+    """Geometry expressed in the 540x960 logical preview coordinate system."""
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    enabled: bool = True
+    size: int = Field(default=24, ge=14, le=50)
+    color: str = Field(default="#ffffff", pattern=r"^#[0-9a-fA-F]{6}$")
+    background: str = Field(default="#000000", pattern=r"^#[0-9a-fA-F]{6}$")
+    opacity: float = Field(default=.765, ge=0, le=1)
+    position: float = Field(default=.76, ge=.12, le=.86)
+    font_family: Literal["sans", "serif"] = "sans"
+    uppercase: bool = False
+    outline: int = Field(default=0, ge=0, le=4)
 
 
 class AnalyzeVideo(BaseModel):
@@ -125,26 +140,37 @@ def analyze_file(path):
     return extract_file(path, transcribe=True)
 
 
-def draw_caption(image, cues, elapsed):
-    from PIL import Image, ImageDraw, ImageFont
+def draw_caption(image, cues, elapsed, style=None):
+    from PIL import Image, ImageDraw, ImageColor
     from marketing_studio_cards_v1 import font
+    style = style or CaptionStyle()
     cue = next((c for c in cues if c.start <= elapsed < c.end), None)
-    if cue is None:
+    if cue is None or not style.enabled:
         return image
     w, h = image.size
-    face = font(48, False)
+    scale = w / 540
+    text = cue.text.upper() if style.uppercase else cue.text
+    size = style.size
     overlay = Image.new("RGBA", image.size)
     draw = ImageDraw.Draw(overlay)
-    # Keep one line, shrink long text rather than cropping it.
-    size = 48
-    while draw.textlength(cue.text, font=face) > w * .84 and size > 22:
-        size -= 2
-        face = font(size, False)
-    text_width = draw.textlength(cue.text, font=face)
-    x, y = w / 2, h * .76
-    draw.rounded_rectangle((x-text_width/2-24, y-38, x+text_width/2+24, y+38),
-                           radius=16, fill=(0, 0, 0, 195))
-    draw.text((x, y), cue.text, font=face, anchor="mm", fill=(255, 255, 255, 255))
+    face = font(max(1, round(size * scale)), style.font_family == "serif")
+    while draw.textlength(text, font=face) > w * .84 and size > 11:
+        size -= 1
+        face = font(max(1, round(size * scale)), style.font_family == "serif")
+    # Keep exceptionally wide strings inside the safe area.
+    if draw.textlength(text, font=face) > w * .84:
+        face = font(max(1, round(size * scale * w * .84 / draw.textlength(text, font=face))),
+                    style.font_family == "serif")
+    text_width = draw.textlength(text, font=face)
+    x, y = w / 2, h * style.position
+    half_height = (size * .5 + 7) * scale
+    if style.opacity:
+        draw.rounded_rectangle((x-text_width/2-12*scale, y-half_height,
+                                x+text_width/2+12*scale, y+half_height),
+                               radius=round(8*scale),
+                               fill=(*ImageColor.getrgb(style.background), round(style.opacity*255)))
+    draw.text((x, y), text, font=face, anchor="mm", fill=style.color,
+              stroke_width=round(style.outline*scale), stroke_fill=style.background)
     return Image.alpha_composite(image.convert("RGBA"), overlay).convert("RGB")
 
 
