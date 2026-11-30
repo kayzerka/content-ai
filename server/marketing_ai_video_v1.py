@@ -13,6 +13,7 @@ from typing import Literal
 from fastapi import Depends, HTTPException, Query
 from marketing_director_cache_v1 import cached_analysis, file_identity
 from marketing_director_progress_v1 import report, track, status as progress_status
+from marketing_director_cpp_v1 import ASRMode
 from pydantic import BaseModel, ConfigDict, Field
 
 LOCK = threading.Lock()
@@ -46,6 +47,7 @@ class AnalyzeVideo(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: int = Field(ge=0)
     asset_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    asr_mode: ASRMode = "legacy"
 
 
 def validate_captions(cues, duration):
@@ -103,15 +105,20 @@ def words_to_plan(observed, duration):
             "transcript": " ".join(w["text"] for w in words)}
 
 
-def extract_file(path, *, transcribe=False):
+def extract_file(path, *, transcribe=False, asr_mode: ASRMode = "legacy"):
     from marketing_video_renderer_v1 import binary
     # Audio ingest requires only ffmpeg, not Whisper or an LLM.
-    if transcribe:
+    if transcribe and asr_mode == "legacy":
         from marketing_voice_zonos3_v1 import ASR, ASR_MODEL, run
         from marketing_director_asr_v1 import DIRECTOR_ASR_CODE, settings, confidence
         if not ASR.is_file():
             raise ValueError("local_whisper_not_configured")
         model,profile,beam,prompt=settings(ASR_MODEL)
+    elif transcribe:
+        from marketing_director_cpp_v1 import configuration
+        from marketing_director_asr_v1 import confidence
+        _,model,threads=configuration(asr_mode)
+        profile="fast" if asr_mode=="small" else "accurate"
     report("probe")
     probe = subprocess.run([binary("ffprobe"), "-v", "error", "-show_format", "-show_streams",
                             "-of", "json", str(path)], capture_output=True, check=True, timeout=30)
@@ -136,7 +143,7 @@ def extract_file(path, *, transcribe=False):
             raise ValueError("source_audio_invalid_size")
         plan = {}
         hit = False
-        if transcribe:
+        if transcribe and asr_mode=="legacy":
             config={"version":2,"duration":duration,"python":file_identity(ASR),
                     "model":file_identity(model),"align_code":DIRECTOR_ASR_CODE,
                     "profile":profile,"beam":beam,"prompt":prompt,"audio":"mono_pcm16_44100_v1"}
@@ -148,14 +155,26 @@ def extract_file(path, *, transcribe=False):
                                       lambda observed: words_to_plan(observed,duration),
                                       lambda found: report("whisper_cache" if found else "whisper",
                                                            model=model.name,profile=profile))
-            plan.update(asr_model=model.name,asr_profile=profile,asr_confidence=confidence(plan["words"]))
+            plan.update(asr_model=model.name,asr_profile=profile,asr_engine="pytorch",
+                        asr_mode=asr_mode,asr_confidence=confidence(plan["words"]))
+        elif transcribe:
+            from marketing_director_cpp_v1 import cache_config, recognize
+            config=cache_config(asr_mode,duration)
+            plan,hit=cached_analysis(path,"whisper_cpp",config,
+                                     lambda: recognize(wav,asr_mode,duration),
+                                     lambda observed: words_to_plan(observed,duration),
+                                     lambda found: report("whisper_cache" if found else "whisper",
+                                                          model=model.name,profile=profile,threads=threads))
+            plan.update(asr_model=model.name,asr_profile=profile,asr_engine="whisper.cpp",
+                        asr_mode=asr_mode,asr_threads=threads,asr_confidence=confidence(plan["words"]),
+                        asr_grouped_units=sum(len(w["text"].split())>1 for w in plan["words"]))
         return dict(plan, duration=duration, audio_b64=base64.b64encode(audio).decode("ascii"),
                     audio_bytes=len(audio), source="local_whisper" if transcribe else "source_audio",
                     transcript_cache_hit=hit)
 
 
-def analyze_file(path):
-    return extract_file(path, transcribe=True)
+def analyze_file(path, asr_mode: ASRMode = "legacy"):
+    return extract_file(path, transcribe=True, asr_mode=asr_mode)
 
 
 def draw_caption(image, cues, elapsed, style=None):
@@ -218,7 +237,7 @@ def register(router, auth, connect):
         try:
             path = checked()
             try:
-                result = analyze_file(path) if transcribe else extract_file(path)
+                result = analyze_file(path,body.asr_mode) if transcribe else extract_file(path)
             except subprocess.TimeoutExpired:
                 raise HTTPException(503, "source_video_analysis_timeout") from None
             except subprocess.CalledProcessError:
@@ -226,6 +245,9 @@ def register(router, auth, connect):
             except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
                 allowed = {"local_whisper_not_configured", "director_whisper_model_missing",
                            "director_whisper_invalid_profile", "director_whisper_prompt_too_long",
+                           "director_whisper_cpp_missing", "director_whisper_cpp_model_missing",
+                           "director_whisper_cpp_failed", "director_whisper_cpp_invalid_json",
+                           "director_whisper_cpp_invalid_timing",
                            "source_video_required", "source_video_has_no_audio",
                            "source_video_duration_out_of_range", "source_audio_invalid_size",
                            "no_spoken_words", "invalid_asr_timing", "invalid_caption_timing",
@@ -243,6 +265,20 @@ def register(router, auth, connect):
                 operation_id: str | None = Query(default=None, pattern=r"^[a-f0-9]{32}$")):
         with track(cid,tid,body.revision,operation_id):
             return process(cid, tid, body, True)
+
+    @router.get("/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/asr-models",
+                dependencies=[Depends(auth)])
+    def asr_models(cid: str, tid: str):
+        from marketing_campaign_core_v1 import read
+        from marketing_campaign_content_v1 import get
+        from marketing_director_cpp_v1 import available
+        db=connect()
+        try:
+            read(db,cid)
+            get(db,cid,tid)
+            return {"available":available()}
+        finally:
+            db.close()
 
     @router.get("/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/progress",
                 dependencies=[Depends(auth)])

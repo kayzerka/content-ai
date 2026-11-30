@@ -3626,6 +3626,26 @@ async function renderTab(){syncCampaignActions();
        reflectDirectorModel();
        const directorLabel=node("label","Модель AI Director");directorLabel.style.cssText="display:block;font-weight:600;margin:8px 0 4px";
        directorLabel.append(directorMode);directorPanel.append(directorLabel,directorModelInfo);
+       const asrMode=node("select",""),asrInfo=node("p","");
+       const asrLabels={small:"Whisper.cpp Small · швидкий · CPU 4",turbo:"Whisper.cpp Large V3 Turbo · точний · CPU 8",legacy:"PyTorch Whisper · резервний"};
+       const asrKey="mp-director-asr-mode-v1:"+endpoint;
+       for(const [value,label] of Object.entries(asrLabels)){const o=node("option",label);o.value=value;asrMode.append(o);}
+       asrMode.value="small";
+       try{const saved=localStorage.getItem(asrKey);if(Object.hasOwn(asrLabels,saved))asrMode.value=saved;}catch{}
+       const asrLabel=node("label","Модель розпізнавання мовлення (окремо від AI монтажу)");
+       asrLabel.style.cssText="display:block;font-weight:600;margin:8px 0 4px";
+       asrMode.setAttribute("aria-label","Модель розпізнавання мовлення");
+       asrLabel.append(asrMode);directorPanel.append(asrLabel,asrInfo);
+       function reflectASR(){asrInfo.textContent=asrLabels[asrMode.value]+" · перший аналіз локально, повторний з кешу. Зміна моделі потребує нового розпізнавання.";}
+       asrMode.onchange=()=>{try{localStorage.setItem(asrKey,asrMode.value);}catch{}reflectASR();};
+       reflectASR();
+       void api(endpoint+"/ai-director/asr-models").then(r=>{
+         if(!studio.isConnected)return;
+         for(const o of asrMode.options)o.disabled=r.available?.[o.value]!==true;
+         if(asrMode.selectedOptions[0]?.disabled){
+           asrInfo.textContent="Вибрана модель не встановлена на сервері. Виберіть доступний варіант.";
+         }
+       }).catch(()=>{if(studio.isConnected)asrInfo.textContent="Не вдалося перевірити наявність локальних моделей.";});
        const directorInfo=node("p","Підбір ефектів лише для наявних текстових шарів.");
        const textEffects=node("div","");textEffectsPanel=textEffects;textEffects.style.cssText="margin:12px 0;padding:10px;border:1px solid #cbd5e1;border-radius:8px";
        textEffects.append(node("strong","Ефекти текстових шарів"),directorInfo,selectedModelInfo,btn("Підібрати анімації тексту",async()=>{
@@ -3803,12 +3823,16 @@ async function renderTab(){syncCampaignActions();
          await ensureVideoReady();
          if(!videoBackgroundCatalogReady||videoBackgroundAsset?.kind!=="video")throw Error("Спочатку виберіть або завантажте вихідне MP4.");
          const asset=videoBackgroundAsset.asset_id;analyzed=null;importButton.hidden=true;sourceReport.textContent="Розпізнавання мовлення локально…";
-         const result=await trackedDirectorRequest("/ai-director/analyze-video",{revision:t.revision,asset_id:asset});
+         const selectedASR=asrMode.value;
+         if(asrMode.selectedOptions[0]?.disabled)throw Error("Вибрана модель розпізнавання не встановлена.");
+         const result=await trackedDirectorRequest("/ai-director/analyze-video",{revision:t.revision,asset_id:asset,asr_mode:selectedASR});
+         if(result.asr_mode!==selectedASR)throw Error("Сервер повернув іншу модель розпізнавання.");
          if(!studio.isConnected||videoBackgroundAsset?.asset_id!==asset||result.asset_id!==asset||result.revision!==t.revision)throw Error("Вихідне відео змінилося.");
          if(!validSourceCues(result.captions,result.duration)||!result.captions.length||typeof result.audio_b64!=="string")throw Error("Некоректний план субтитрів");
          analyzed=result;sourceReport.replaceChildren(node("p",result.transcript_cache_hit?"Whisper: використано збережену розшифровку.":"Whisper: нове розпізнавання збережено."),node("p","Тривалість: "+result.duration.toFixed(2)+" с · субтитрів: "+result.captions.length+" · кандидатів на вирізання пауз: "+result.pause_candidates.length),node("p","Розпізнано: "+result.transcript));
          if(result.asr_model){
-           sourceReport.prepend(node("p","Whisper: "+result.asr_model+" · "+(result.asr_profile==="accurate"?"точний профіль":"швидкий профіль")));
+           sourceReport.prepend(node("p",(result.asr_engine||"Whisper")+": "+result.asr_model+" · "+(result.asr_profile==="accurate"?"точний профіль":"швидкий профіль")+(result.asr_threads?" · CPU "+result.asr_threads:"")));
+           if(result.asr_grouped_units)sourceReport.append(node("p","Групи слів зі спільним виміряним таймінгом: "+result.asr_grouped_units+". Межі потребують перевірки."));
            const q=result.asr_confidence;
            if(q&&q.low_confidence_words){
              const review=node("details","");review.append(node("summary","Слова з низькою впевненістю Whisper: "+q.low_confidence_words+" / "+q.word_count));
@@ -3913,7 +3937,7 @@ async function renderTab(){syncCampaignActions();
        importButton.onclick=()=>void action(async()=>{try{await applyAnalyzedCaptions();}catch(e){sourceReport.append(node("p","Не застосовано: "+e.message));throw e;}});
        async function saveSemanticPlan(){
          const plan=semanticPlan;if(!plan)throw Error("Немає монтажного плану");
-         const payload={revision:t.revision,asset_id:plan.asset_id,expected_version:latestPlanVersion,provider:plan.provider,goal:plan.goal,
+         const payload={revision:t.revision,asset_id:plan.asset_id,expected_version:latestPlanVersion,provider:plan.provider,goal:plan.goal,asr_mode:plan.asr_mode||"legacy",
            analyzed_words:plan.analyzed_words,analyzed_passages:plan.analyzed_passages,visual_sample_count:plan.visual_sample_count||0,passages:plan.passages.map(p=>({id:p.id,text:p.text,score:p.score,keep:p.keep,ranges:p.ranges,visual:p.visual||null}))};
          const saved=await api(endpoint+"/ai-director/project","POST",payload);
          if(!studio.isConnected||saved.asset_id!==plan.asset_id||saved.revision!==t.revision)throw Error("Проєкт змінився");
@@ -3981,7 +4005,7 @@ async function renderTab(){syncCampaignActions();
            progress.textContent="Нарізка відео та звуку, потім повторне розпізнавання мовлення…";
            try{
              const saved=await saveSemanticPlan();
-             const result=await trackedDirectorRequest("/ai-director/semantic-cut",{revision:t.revision,asset_id:plan.asset_id,ranges,plan_version:saved.version});
+             const result=await trackedDirectorRequest("/ai-director/semantic-cut",{revision:t.revision,asset_id:plan.asset_id,ranges,plan_version:saved.version,asr_mode:plan.asr_mode||"legacy"});
              if(!studio.isConnected||result.source_asset_id!==plan.asset_id||result.revision!==t.revision||!validSourceCues(result.captions,result.duration))throw Error("Некоректний результат монтажу");
              semanticResult=result;
              directorCuts.set(result.asset_id,{asset_id:result.asset_id,source_asset_id:result.source_asset_id,plan_version:result.plan_version,duration:result.duration,time_map:result.time_map,scene_presets:result.scene_presets});
@@ -4024,7 +4048,7 @@ async function renderTab(){syncCampaignActions();
          semanticPanel.textContent="Локальний аналіз кадрів кожні 2 секунди, потім оцінка всіх розпізнаних реплік обраною моделлю…";
          const result=await trackedDirectorRequest("/ai-director/semantic-plan",{revision:t.revision,asset_id:sourcePlan.asset_id,mode,goal:goal.value.trim(),target_seconds:Number(target.value),words:sourcePlan.words,tighten:tighten.checked,strongest_first:strongest.checked});
          if(!studio.isConnected||videoBackgroundAsset?.asset_id!==sourcePlan.asset_id||result.asset_id!==sourcePlan.asset_id||result.revision!==t.revision||!Array.isArray(result.passages)||!result.passages.length)throw Error("Некоректний монтажний план");
-         semanticPlan={...result,goal:goal.value.trim(),source_duration:sourcePlan.duration,passages:result.passages.map(p=>({...p,keep:true}))};semanticResult=null;
+         semanticPlan={...result,asr_mode:sourcePlan.asr_mode||"legacy",goal:goal.value.trim(),source_duration:sourcePlan.duration,passages:result.passages.map(p=>({...p,keep:true}))};semanticResult=null;
          await saveSemanticPlan();
          await restoreDirectorProject();return true;
        }

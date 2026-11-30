@@ -16,6 +16,7 @@ import requests
 from fastapi import Depends, HTTPException, Query
 from marketing_director_cache_v1 import cached_analysis, validate_visual
 from marketing_director_progress_v1 import report, track
+from marketing_director_cpp_v1 import ASRMode
 from pydantic import BaseModel, ConfigDict, Field
 
 from marketing_studio_limits_v1 import MAX_PROJECT_SECONDS
@@ -75,6 +76,7 @@ class SavedPassage(Strict):
 
 
 class SaveProject(Source):
+    asr_mode: ASRMode = "legacy"
     expected_version: int = Field(ge=0)
     provider: Literal["local","deepseek"]
     goal: str = Field(min_length=3,max_length=1200)
@@ -85,6 +87,7 @@ class SaveProject(Source):
 
 
 class CutRequest(Source):
+    asr_mode: ASRMode = "legacy"
     ranges: list[Range] = Field(min_length=1, max_length=MAX_CLIPS)
     plan_version: int | None = Field(default=None,ge=1)
 
@@ -494,7 +497,7 @@ def register(router,auth,connect):
                     project.schema(db)
                     saved=project.read_plan(db,cid,tid,body.revision,body.plan_version)["plan"]
                     expected=[r for p in saved["passages"] if p["keep"] for r in p["ranges"]]
-                    if saved["asset_id"]!=body.asset_id or expected!=[r.model_dump() for r in body.ranges]:
+                    if saved["asset_id"]!=body.asset_id or saved.get("asr_mode","legacy")!=body.asr_mode or expected!=[r.model_dump() for r in body.ranges]:
                         raise HTTPException(409,"director_saved_plan_mismatch")
                 finally:
                     db.close()
@@ -503,7 +506,7 @@ def register(router,auth,connect):
                 report("cut")
                 mapping=cut_file(path,target,body.ranges,inspect_source(path))
                 # Re-transcribe the actual concatenated audio, not the old source.
-                result=analyze_file(target)
+                result=analyze_file(target,body.asr_mode)
                 if target.stat().st_size>100_000_000:
                     raise ValueError("director_cut_file_too_large")
                 cues=project.make_cues(mapping,result["words"],result["captions"],result["duration"])
