@@ -252,28 +252,66 @@ def validate_ranges(ranges,duration):
 
 
 def cut_file(source,destination,ranges,duration):
-    """One shared frame clock and one concat graph for video and original audio."""
+    """Render bounded sequential clips; concatenate video and continuous PCM.
+    Never buffer many minutes of decoded frames in a reordered split graph.
+    """
+    import shutil
+    import wave
     from marketing_video_renderer_v1 import binary
     frames=validate_ranges(ranges,duration)
-    n=len(ranges)
-    graph=["[0:v:0]setpts=PTS-STARTPTS,fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format=yuv420p"+(
-        ",split="+str(n)+"".join("[v"+str(i)+"]" for i in range(n)) if n>1 else "[v0]"),
-        "[0:a:0]aresample=44100:async=1:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=mono,apad"+(
-        ",asplit="+str(n)+"".join("[a"+str(i)+"]" for i in range(n)) if n>1 else "[a0]")]
     mapping=[]
     cursor=0
-    for i,r in enumerate(ranges):
-        graph += [f"[v{i}]trim=start_frame={r.start_frame}:end_frame={r.end_frame},setpts=PTS-STARTPTS[vc{i}]",
-                  f"[a{i}]atrim=start_sample={r.start_frame*1470}:end_sample={r.end_frame*1470},asetpts=PTS-STARTPTS[ac{i}]"]
-        mapping.append({"source_start_frame":r.start_frame,"source_end_frame":r.end_frame,
-                        "output_start_frame":cursor,"output_end_frame":cursor+r.end_frame-r.start_frame})
-        cursor+=r.end_frame-r.start_frame
-    graph.append("".join(f"[vc{i}][ac{i}]" for i in range(n))+f"concat=n={n}:v=1:a=1[vout][aout]")
-    subprocess.run([binary("ffmpeg"),"-nostdin","-v","error","-y","-i",str(source),
-        "-filter_complex",";".join(graph),"-map","[vout]","-map","[aout]",
-        "-c:v","libx264","-preset","veryfast","-crf","20","-maxrate","4M","-bufsize","8M",
-        "-pix_fmt","yuv420p","-r","30","-c:a","aac","-b:a","128k","-movflags","+faststart",
-        "-t",str(frames/FPS),str(destination)],capture_output=True,check=True,timeout=max(180,int(duration*12)))
+    with TemporaryDirectory(prefix="director_segments_",dir=destination.parent) as tmp:
+        root=Path(tmp)
+        if shutil.disk_usage(root).free < 256_000_000 + int(frames/FPS*1_200_000):
+            raise ValueError("director_insufficient_disk_space")
+        manifest=[]
+        pcm=root/"voice.wav"
+        with wave.open(str(pcm),"wb") as combined:
+            combined.setnchannels(1)
+            combined.setsampwidth(2)
+            combined.setframerate(44100)
+            for i,r in enumerate(ranges):
+                count=r.end_frame-r.start_frame
+                start=r.start_frame/FPS
+                seconds=count/FPS
+                video=root/f"segment_{i:03d}.mp4"
+                audio=root/f"segment_{i:03d}.wav"
+                subprocess.run([binary("ffmpeg"),"-nostdin","-v","error","-y",
+                    "-ss",f"{start:.9f}","-i",str(source),
+                    "-map","0:v:0","-an","-vf",
+                    "setpts=PTS-STARTPTS,fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=0.1",
+                    "-frames:v",str(count),"-c:v","libx264","-preset","veryfast","-crf","20",
+                    "-maxrate","4M","-bufsize","8M","-pix_fmt","yuv420p",
+                    "-video_track_timescale","90000",str(video),
+                    "-map","0:a:0","-vn","-af",
+                    f"aresample=44100:async=1:first_pts=0,apad,atrim=end_sample={count*1470}",
+                    "-t",f"{seconds:.9f}","-ac","1","-ar","44100","-c:a","pcm_s16le",str(audio)],
+                    capture_output=True,check=True,timeout=max(90,int(seconds*15)))
+                probe=json.loads(subprocess.check_output([binary("ffprobe"),"-v","error",
+                    "-select_streams","v:0","-show_entries","stream=nb_frames","-of","json",str(video)],
+                    timeout=30))
+                if int(probe["streams"][0]["nb_frames"])!=count:
+                    raise ValueError("director_segment_video_frames_mismatch")
+                with wave.open(str(audio),"rb") as wav:
+                    if wav.getnframes()!=count*1470 or wav.getnchannels()!=1 or wav.getframerate()!=44100:
+                        raise ValueError("director_segment_audio_samples_mismatch")
+                    while True:
+                        block=wav.readframes(44100)
+                        if not block:
+                            break
+                        combined.writeframesraw(block)
+                audio.unlink()
+                manifest.extend([f"file '{video.name}'",f"duration {seconds:.9f}"])
+                mapping.append({"source_start_frame":r.start_frame,"source_end_frame":r.end_frame,
+                    "output_start_frame":cursor,"output_end_frame":cursor+count})
+                cursor+=count
+        concat=root/"concat.txt"
+        concat.write_text("\n".join(manifest)+"\n")
+        subprocess.run([binary("ffmpeg"),"-nostdin","-v","error","-y","-f","concat","-safe","1",
+            "-i",str(concat),"-i",str(pcm),"-map","0:v:0","-map","1:a:0",
+            "-c:v","copy","-c:a","aac","-b:a","128k","-movflags","+faststart",str(destination)],
+            capture_output=True,check=True,timeout=max(90,int(frames/FPS*4)))
     actual=inspect_source(destination)
     if abs(actual-frames/FPS)>.12:
         raise ValueError("director_cut_duration_mismatch")
