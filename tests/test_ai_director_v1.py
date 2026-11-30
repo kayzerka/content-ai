@@ -118,3 +118,33 @@ def test_external_ai_flag_distinguishes_provider():
     cloud_result = make_plan(request("deepseek"), local_call=forbidden, deepseek_call=lambda _: GOOD)
     assert local_result["external_ai_used"] is False
     assert cloud_result["external_ai_used"] is True
+
+
+def test_speech_context_sent_to_selected_provider_only():
+    import json
+    body=request("deepseek")
+    body.speech_context="Це приклад розпізнаного мовлення."
+    seen=[]
+    def provider(prompt):
+        seen.append(json.loads(prompt))
+        return GOOD
+    result=make_plan(body,local_call=forbidden,deepseek_call=provider)
+    assert result["provider"]=="deepseek"
+    assert seen[0]["speech_context"]==body.speech_context
+
+def test_local_receives_bounded_speech_context(monkeypatch):
+    import json
+    from marketing_ai_director_v1 import local
+    monkeypatch.setenv("AI_DIRECTOR_LOCAL_URL","http://127.0.0.1:8082/completion")
+    class Response:
+        status_code=200
+        def json(self):
+            return {"content":GOOD}
+    def post(self,url,**kwargs):
+        assert "speech_context" in kwargs["json"]["prompt"]
+        assert "контекст розмови" in kwargs["json"]["prompt"]
+        return Response()
+    monkeypatch.setattr("requests.Session.post",post)
+    payload=json.dumps({"layers":[x.model_dump() for x in request("local").layers],
+                        "speech_context":"контекст розмови"},ensure_ascii=False)
+    assert json.loads(local(payload))==json.loads(GOOD)

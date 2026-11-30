@@ -100,3 +100,24 @@ def test_full_source_duration_not_clamped_in_editor():
     assert "bytes.length>MAX_SOURCE_WAV_BYTES" in source
     assert "await installSourceAudio(plan)" in source
     assert 'await loadMediaAssets(null,asset)' in source
+
+
+def test_director_model_selection_is_shared_and_used_for_video():
+    source=(Path(__file__).resolve().parents[1]/"server/static/js/marketing-publication-center-v1.js").read_text()
+    assert "directorPanel.append(directorLabel,directorModelInfo)" in source
+    assert "directorInfo,selectedModelInfo,btn" in source
+    assert "directorInfo,directorMode,btn" not in source
+    assert "const chosenMode=directorMode.value" in source
+    assert "await planDirectorEffects(chosenMode,targets,speechContext,existingLayers.length>0,false)" in source
+    assert "mode,layers:input,speech_context:speechContext" in source
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("node unavailable")
+    helper=source.split("// STUDIO_DIRECTOR_MODEL_HELPERS_BEGIN",1)[1].split("// STUDIO_DIRECTOR_MODEL_HELPERS_END",1)[0]
+    subprocess.run([node,"-e",helper+'''
+const assert=require("node:assert/strict");
+assert.deepEqual(directorSpeechSample([]),[]);
+assert.equal(directorSpeechSample([{text:"a",start:0}]).length,1);
+assert.deepEqual(directorSpeechSample(Array.from({length:9},(_,i)=>({text:String(i),start:i}))).map(x=>x.index),[0,4,8]);
+assert.equal(directorSpeechSample([{text:"x".repeat(900)}])[0].text.length,300);
+'''],check=True)

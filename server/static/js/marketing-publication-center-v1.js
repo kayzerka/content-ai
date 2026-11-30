@@ -3544,24 +3544,55 @@ async function renderTab(){syncCampaignActions();
        for(const [value,label] of [["local","Qwen · локально"],["hybrid","Гібрид · Qwen → DeepSeek"],["deepseek","DeepSeek API"]]){
          const option=node("option",label);option.value=value;directorMode.append(option);
        }
+       const directorModelKey="mp-ai-director-mode-v1:"+endpoint;
+       const directorModels={local:"Qwen · локально",deepseek:"DeepSeek API",hybrid:"Гібрид · Qwen → DeepSeek"};
        directorMode.value="local";
-       const directorInfo=node("p","Підбір ефектів для текстових шарів (не аналіз відео). DeepSeek/гібрид можуть передавати текст до API.");
+       try{const saved=localStorage.getItem(directorModelKey);if(Object.hasOwn(directorModels,saved))directorMode.value=saved;}catch{}
+       const directorModelInfo=node("p","");
+       const selectedModelInfo=node("p","");
+       function reflectDirectorModel(){
+         const mode=directorMode.value;
+         directorModelInfo.textContent=mode==="local"?"Whisper і Qwen працюють локально. Текст не передається до API.":mode==="deepseek"?"Whisper працює локально. Текстові фрази та контекст передаються до DeepSeek API для вибору ефектів.":"Whisper працює локально; Qwen перший. Якщо Qwen не поверне валідний план, текст може передаватися до DeepSeek API.";
+         selectedModelInfo.textContent="Модель: "+directorModels[mode]+" (змінюється в розділі «Монтаж»).";
+       }
+       directorMode.onchange=()=>{try{localStorage.setItem(directorModelKey,directorMode.value);}catch{}reflectDirectorModel();};
+       reflectDirectorModel();
+       const directorLabel=node("label","Модель AI Director");directorLabel.style.cssText="display:block;font-weight:600;margin:8px 0 4px";
+       directorLabel.append(directorMode);directorPanel.append(directorLabel,directorModelInfo);
+       const directorInfo=node("p","Підбір ефектів лише для наявних текстових шарів.");
        const textEffects=node("div","");textEffectsPanel=textEffects;textEffects.style.cssText="margin:12px 0;padding:10px;border:1px solid #cbd5e1;border-radius:8px";
-       textEffects.append(node("strong","Ефекти текстових шарів"),directorInfo,directorMode,btn("Підібрати анімації тексту",async()=>{
-         const snapshot=JSON.stringify(layers);
-         const input=layers.map((l,id)=>({id,text:l.text,animation:l.animation})).filter(l=>l.text.trim());
+       textEffects.append(node("strong","Ефекти текстових шарів"),directorInfo,selectedModelInfo,btn("Підібрати анімації тексту",async()=>{
+         const input=directorTextLayers();
          if(!input.length)throw Error("Немає текстових шарів");
-         const result=await api(endpoint+"/ai-director/animation-plan","POST",{revision:t.revision,mode:directorMode.value,layers:input});
-         if(snapshot!==JSON.stringify(layers)||result.revision!==t.revision)throw Error("Проєкт змінився; повторіть запит");
+         await planDirectorEffects(directorMode.value,input,"",true,true);
+       }));
+       // STUDIO_DIRECTOR_MODEL_HELPERS_BEGIN
+       function directorSpeechSample(cues){
+         if(!Array.isArray(cues)||!cues.length)return [];
+         const indexes=[...new Set([0,Math.floor((cues.length-1)/2),cues.length-1])];
+         return indexes.map(index=>({index,text:String(cues[index].text||"").trim().slice(0,300),start:cues[index].start})).filter(c=>c.text);
+       }
+       // STUDIO_DIRECTOR_MODEL_HELPERS_END
+       function directorTextLayers(){
+         return layers.map((l,id)=>({id,text:l.text,animation:l.animation})).filter(l=>l.text.trim());
+       }
+       async function planDirectorEffects(mode,input,speechContext="",applyToLayers=true,confirmApply=false){
+         const snapshot=JSON.stringify(layers);
+         const result=await api(endpoint+"/ai-director/animation-plan","POST",{revision:t.revision,mode,layers:input,speech_context:speechContext});
+         if(!studio.isConnected||snapshot!==JSON.stringify(layers)||result.revision!==t.revision)throw Error("Проєкт змінився; повторіть запит");
          const allowed=new Set(["word","zoom","left","right","bottom","fade","typing"]);
          const expected=new Set(input.map(l=>l.id));
-         if(!Array.isArray(result.choices)||result.choices.length!==expected.size||result.choices.some(c=>!expected.delete(c.id)||!allowed.has(c.animation)))throw Error("Некоректний план AI");
+         if(result.mode!==mode||!["local","deepseek"].includes(result.provider)||(mode!=="hybrid"&&result.provider!==mode)||!Array.isArray(result.choices)||result.choices.length!==expected.size||result.choices.some(c=>!expected.delete(c.id)||!allowed.has(c.animation)))throw Error("Некоректний план AI");
          const labels=new Map(Array.from(animation.options).map(o=>[o.value,o.textContent]));
-         const summary=result.choices.map(c=>(c.id+1)+". "+layers[c.id].text.slice(0,55)+" → "+labels.get(c.animation)).join("\n");
-         if(!window.confirm("AI: "+result.provider+"\n"+summary+"\n\nЗастосувати лише ефекти?")){status("AI-план не застосовано");return;}
-         for(const c of result.choices){const l=layers[c.id];if(l.animation!==c.animation){l.animation=c.animation;applyAnimationEffect(l);}}
-         status("AI-ефекти застосовано. Перевірте Live Preview перед рендерингом.");
-       }));
+         const provider=directorModels[result.provider]||result.provider;
+         const summary=result.choices.map(c=>input.find(l=>l.id===c.id).text.slice(0,75)+" → "+(labels.get(c.animation)||c.animation)).join("\n");
+         if(applyToLayers){
+           if(confirmApply&&!window.confirm("AI: "+provider+"\n"+summary+"\n\nЗастосувати лише ефекти?")){status("AI-план не застосовано");return null;}
+           for(const c of result.choices){const l=layers[c.id];if(l.animation!==c.animation){l.animation=c.animation;applyAnimationEffect(l);}}
+           status("AI-ефекти застосовано · "+provider);
+         }
+         return {provider,summary,fallback:!!result.fallback,applied:applyToLayers};
+       }
        textSection.body.append(textEffects);
        const sourcePanel=node("div","");
        sourcePanel.style.cssText="margin-top:12px;padding:10px;border-top:1px solid #aab4c3";
@@ -3695,6 +3726,7 @@ async function renderTab(){syncCampaignActions();
        // Main director action: select an explicit input, analyze, and populate
        // the existing editable timeline, rather than merely changing tabs.
        runDirector=async()=>{
+         const chosenMode=directorMode.value;
          try{
            if(!videoBackgroundCatalogReady)throw Error("Медіатека ще завантажується. Повторіть після завантаження.");
            const shownSource=previewMode==="file"&&shownAsset?.kind==="video"&&shownAsset.palette==="uploaded"&&shownAsset.revision===t.revision?shownAsset:null;
@@ -3714,14 +3746,31 @@ async function renderTab(){syncCampaignActions();
            if(sourceCaption?.captions?.length&&!window.confirm("Повторний аналіз замінить поточні субтитри. Продовжити?")){status("Монтаж не змінено.");return;}
            if(videoBackgroundAsset?.asset_id!==selectedSource.asset_id)chooseVideoBackground(selectedSource.asset_id,true);
            sourceReport.textContent="AI Director: локальний аналіз вихідного MP4…";
-           await analyzeSourceVideo();
+           const sourcePlan=await analyzeSourceVideo();
            // Caption application verifies the unchanged original WAV, project
            // duration and track geometry before changing any existing captions.
            const applied=await applyAnalyzedCaptions(false);
            if(applied){
              setPreviewMode("video",true);
-             sourceReport.append(node("p","Готово: оригінальний голос і субтитри додано до монтажу. Паузи — пропозиції; вихідний MP4 не обрізано."));
-             status("AI Director: монтаж підготовлено. Запустіть Live Preview.");
+             sourceReport.append(node("p","Whisper: оригінальний голос і субтитри додано до монтажу. Паузи — пропозиції; вихідний MP4 не обрізано."));
+             const fragments=directorSpeechSample(sourcePlan.captions);
+             const speechContext=fragments.map(c=>c.text).join(" … ").slice(0,900);
+             const existingLayers=directorTextLayers();
+             const targets=existingLayers.length?existingLayers:fragments.map((c,id)=>({id,text:c.text.slice(0,500),animation:"none"}));
+             if(!targets.length){sourceReport.append(node("p","Немає тексту для плану ефектів."));return;}
+             sourceReport.append(node("p","Підбір ефектів: "+directorModels[chosenMode]+"…"));
+             status("AI Director: "+directorModels[chosenMode]+" підбирає ефекти.");
+             try{
+               const result=await planDirectorEffects(chosenMode,targets,speechContext,existingLayers.length>0,false);
+               if(!result)return;
+               sourceReport.append(node("p","Фактично використана модель: "+result.provider+(result.fallback?" (резервний перехід)":"")));
+               const effects=node("pre",result.summary);effects.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere";
+               sourceReport.append(node("strong",result.applied?"Ефекти застосовано до текстових шарів":"Рекомендації для реплік (без створення нових шарів)"),effects);
+               status("AI Director: аналіз і план ефектів готові. Live Preview для перевірки.");
+             }catch(e){
+               sourceReport.append(node("p","Голос і субтитри збережено. Обрана модель не завершила підбір ефектів: "+e.message));
+               status("Whisper завершено; помилка AI-плану: "+e.message);
+             }
            }
          }catch(e){
            sourceReport.append(node("p","AI Director: "+e.message));
