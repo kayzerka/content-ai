@@ -3372,11 +3372,16 @@ async function renderTab(){syncCampaignActions();
        headline:cleanPromoText(headline.value),subtitle:cleanPromoText(subtitle.value),layers:renderLayers,kind,background_asset_id:(kind==="video"?videoBackgroundAsset:backgroundAsset)?.asset_id||null,aspect_ratio:kind==="image"?jpegRatio.value:null,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:tracks});
      await loadMediaAssets(rendered.asset_id);status("Рендеринг завершено. Показано новий готовий файл. Вибір для публікації не змінено, якщо вже був затверджений інший файл.");
    };
+   let directorPanel=null;
    if(mediaEditable&&supported){
      studio.append(node("p","Рендеринг поточних налаштувань без повторної AI-генерації. Кожен рендер створює новий варіант файлу."));
      if(supportsImage)imageEditorPanel.append(btn("Рендеринг JPEG",()=>renderMedia("image")));
      if(supportsVideo)videoEditorPanel.append(btn("Рендеринг MP4",()=>renderMedia("video")));
      if(supportsVideo){
+       directorPanel=node("div","");
+       directorPanel.className="mp-ai-director-panel";
+       directorPanel.style.cssText="padding:12px;margin:10px 0;border:1px solid #aab4c3;border-radius:8px";
+       directorPanel.append(node("h4","AI Director · автоматичний монтаж"));
        const directorMode=node("select","");
        directorMode.setAttribute("aria-label","AI Director: модель");
        for(const [value,label] of [["local","Qwen · локально"],["hybrid","Гібрид · Qwen → DeepSeek"],["deepseek","DeepSeek API"]]){
@@ -3384,20 +3389,20 @@ async function renderTab(){syncCampaignActions();
        }
        directorMode.value="local";
        const directorInfo=node("p","AI Director V1: пропонує ефекти для поточних шарів; не змінює текст, голос і таймінги. У режимах DeepSeek/гібрид текст може передаватися DeepSeek.");
-       videoEditorPanel.append(directorInfo,directorMode,btn("AI Director · підібрати анімації",async()=>{
+       directorPanel.append(directorInfo,directorMode,btn("AI Director · підібрати анімації",async()=>{
          const snapshot=JSON.stringify(layers);
          const input=layers.map((l,id)=>({id,text:l.text,animation:l.animation})).filter(l=>l.text.trim());
          if(!input.length)throw Error("Немає текстових шарів");
          const result=await api(endpoint+"/ai-director/animation-plan","POST",{revision:t.revision,mode:directorMode.value,layers:input});
          if(snapshot!==JSON.stringify(layers)||result.revision!==t.revision)throw Error("Проєкт змінився; повторіть запит");
-         const allowed=new Set(["none","word","zoom","left","right","bottom","fade","typing"]);
+         const allowed=new Set(["word","zoom","left","right","bottom","fade","typing"]);
          const expected=new Set(input.map(l=>l.id));
          if(!Array.isArray(result.choices)||result.choices.length!==expected.size||result.choices.some(c=>!expected.delete(c.id)||!allowed.has(c.animation)))throw Error("Некоректний план AI");
          const labels=new Map(Array.from(animation.options).map(o=>[o.value,o.textContent]));
          const summary=result.choices.map(c=>(c.id+1)+". "+layers[c.id].text.slice(0,55)+" → "+labels.get(c.animation)).join("\n");
          if(!window.confirm("AI: "+result.provider+"\n"+summary+"\n\nЗастосувати лише ефекти?")){status("AI-план не застосовано");return;}
-         for(const c of result.choices)layers[c.id].animation=c.animation;
-         editLayer();redraw();saveLayout();status("AI-ефекти застосовано. Перевірте Live Preview перед рендерингом.");
+         for(const c of result.choices){const l=layers[c.id];if(l.animation!==c.animation){l.animation=c.animation;applyAnimationEffect(l);}}
+         status("AI-ефекти застосовано. Перевірте Live Preview перед рендерингом.");
        }));
      }
    }else studio.append(node("p",supported?"Медіа доступні після збереження тексту, до активації.":"Формат локального рендерингу не підтримується."));
@@ -3463,6 +3468,7 @@ async function renderTab(){syncCampaignActions();
      }else videoBackgroundSelect.disabled=true;
      videoEditorPanel.prepend(videoBackgroundPanel);
    }
+   if(directorPanel)videoEditorPanel.prepend(directorPanel);
    if(mediaEditable&&supported){
      const uploadInput=node("input","");modeUploadInput=uploadInput;uploadInput.type="file";uploadInput.accept=outputMode==="video"?".mp4,video/mp4":"image/jpeg,image/png,image/webp";uploadInput.hidden=true;
      const uploadButton=node("button","📎 Завантажити власний файл");modeUploadButton=uploadButton;uploadButton.type="button";uploadButton.className="btn";uploadButton.onclick=()=>uploadInput.click();
@@ -3495,6 +3501,11 @@ async function renderTab(){syncCampaignActions();
      if(!allowed)continue;
      const button=node("button",label);button.type="button";button.className="btn";button.onclick=()=>setPreviewMode(mode,true);
      modeBar.append(button);previewButtons.set(mode,button);
+   }
+   if(directorPanel){
+     const jump=node("button","✨ AI Director");jump.type="button";jump.className="btn";
+     jump.onclick=()=>{setPreviewMode("video",true);directorPanel.scrollIntoView({block:"start"});};
+     modeBar.append(jump);
    }
    modeBar.append(modeStatus);
    function setPreviewMode(mode,user=false){
