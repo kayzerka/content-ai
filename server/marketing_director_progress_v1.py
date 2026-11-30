@@ -15,12 +15,19 @@ LOCK=threading.Lock()
 
 def report(stage, **fields):
     key=ACTIVE.get()
-    LOG.info("director stage=%s %s",stage," ".join(f"{k}={v}" for k,v in fields.items()))
+    previous=None
     if key is not None:
         with LOCK:
             row=STATES.get(key)
             if row:
-                row.update(stage=stage, details=fields, stage_started=time.monotonic())
+                now=time.monotonic()
+                previous=(row["stage"],round(now-row["stage_started"],2))
+                if stage=="deepseek_request" and row["stage"]=="rank_batch":
+                    fields={**row["details"],**fields}
+                row.update(stage=stage, details=fields, stage_started=now)
+    if previous:
+        LOG.info("director stage_finished=%s seconds=%s",*previous)
+    LOG.info("director stage=%s %s",stage," ".join(f"{k}={v}" for k,v in fields.items()))
 
 
 @contextmanager

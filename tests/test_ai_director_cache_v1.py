@@ -58,3 +58,48 @@ def test_visual_validation():
     assert validate_visual(good)==good
     with pytest.raises(ValueError):
         validate_visual([dict(good[0],brightness=400)])
+
+
+def test_deepseek_progress_preserves_batch_number():
+    with track("c","t",0,"d"*32):
+        report("rank_batch",provider="deepseek",batch=2,batches=4)
+        report("deepseek_request",provider="deepseek",model="deepseek-chat",batch_size=24)
+        p=status("c","t",0,"d"*32)
+        assert p["details"]["batch"]==2
+        assert p["details"]["batches"]==4
+        assert p["details"]["model"]=="deepseek-chat"
+
+
+def test_whisper_is_invoked_once_for_same_real_media(tmp_path,monkeypatch):
+    import json
+    import shutil
+    import subprocess
+    import marketing_voice_zonos3_v1 as voice
+    from marketing_ai_video_v1 import analyze_file
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg unavailable")
+    monkeypatch.setenv("AI_DIRECTOR_CACHE_DIR",str(tmp_path/"cache"))
+    model=tmp_path/"model.pt";model.write_bytes(b"fixture")
+    monkeypatch.setattr(voice,"ASR",Path(sys.executable))
+    monkeypatch.setattr(voice,"ASR_MODEL",model)
+    calls=[]
+    def recognize(*args,**kwargs):
+        calls.append(1)
+        return json.dumps([{"word":"Вітаю","start":.1,"end":.5,"probability":.99}]).encode()
+    monkeypatch.setattr(voice,"run",recognize)
+    source=tmp_path/"source.mp4"
+    subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=c=black:s=64x64:r=30",
+                    "-f","lavfi","-i","sine=frequency=440:sample_rate=44100",
+                    "-t","3","-c:v","mpeg4","-c:a","aac",str(source)],check=True)
+    before=source.read_bytes()
+    first=analyze_file(source)
+    second=analyze_file(source)
+    assert first["transcript_cache_hit"] is False
+    assert second["transcript_cache_hit"] is True
+    assert first["words"]==second["words"]
+    assert first["audio_b64"]==second["audio_b64"]
+    assert calls==[1]
+    model.write_bytes(b"changed model fixture")
+    assert analyze_file(source)["transcript_cache_hit"] is False
+    assert calls==[1,1]
+    assert source.read_bytes()==before
