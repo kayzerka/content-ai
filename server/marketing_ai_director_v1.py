@@ -200,6 +200,8 @@ def make_plan(body, *, local_call=None, deepseek_call=None):
 def register(router, auth, connect):
     from marketing_ai_video_v1 import register as register_video
     register_video(router, auth, connect)
+    from marketing_ai_semantic_cut_v1 import register as register_semantic_cut
+    register_semantic_cut(router, auth, connect)
     @router.post(
         "/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/animation-plan",
         dependencies=[Depends(auth)],

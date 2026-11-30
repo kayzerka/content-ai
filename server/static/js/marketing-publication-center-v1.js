@@ -3639,7 +3639,21 @@ async function renderTab(){syncCampaignActions();
        sourceReport.setAttribute("role","status");sourceReport.setAttribute("aria-live","polite");
        const importButton=node("button","Застосувати субтитри до оригінального голосу");
        importButton.type="button";importButton.className="btn";importButton.hidden=true;
-       let analyzed=null;
+       let analyzed=null,semanticPlan=null,semanticResult=null;
+       const goalKey="mp-director-goal-v1:"+endpoint;
+       const goal=node("textarea",""),target=node("input",""),tighten=node("input",""),strongest=node("input","");
+       goal.rows=4;goal.maxLength=1200;goal.style.width="100%";goal.placeholder="Наприклад: вибери найсильніші аргументи, прибери повтори, зроби короткий Reels для запису на консультацію.";
+       target.type="number";target.min="5";target.max="180";target.step="1";target.value="45";
+       tighten.type=strongest.type="checkbox";tighten.checked=true;
+       try{const saved=JSON.parse(localStorage.getItem(goalKey)||"null");if(saved){goal.value=String(saved.goal||"").slice(0,1200);if(Number.isInteger(saved.target)&&saved.target>=5&&saved.target<=180)target.value=String(saved.target);tighten.checked=saved.tighten!==false;strongest.checked=!!saved.strongest;}}catch{}
+       function saveGoal(){try{localStorage.setItem(goalKey,JSON.stringify({goal:goal.value,target:Number(target.value),tighten:tighten.checked,strongest:strongest.checked}));}catch{}}
+       for(const el of [goal,target,tighten,strongest])el.addEventListener("change",saveGoal);
+       const goalBox=node("div","");goalBox.style.cssText="margin:10px 0;padding:10px;border:1px solid #cbd5e1;border-radius:8px";
+       const tightLabel=node("label"," Скорочувати довгі паузи");tightLabel.prepend(tighten);
+       const hookLabel=node("label"," Найсильніша репліка першою (можна змінити порядок)");hookLabel.prepend(strongest);
+       goalBox.append(node("strong","Завдання монтажу"),goal,node("p","Максимальна тривалість ролика, секунд"),target,node("p",""),tightLabel,node("p",""),hookLabel);
+       directorPanel.append(goalBox);
+       const semanticPanel=node("div","");semanticPanel.style.cssText="margin:10px 0";
        const stylePanel=node("details",""),styleSample=node("canvas","");
        stylePanel.open=true;stylePanel.style.cssText="margin:12px 0;padding:10px;border:1px solid #cbd5e1;border-radius:8px";
        stylePanel.append(node("summary","Оформлення субтитрів"));
@@ -3717,7 +3731,7 @@ async function renderTab(){syncCampaignActions();
          importButton.hidden=false;status("Аналіз завершено. Перевірте текст і застосуйте субтитри.");
          return result;
        }
-       sourcePanel.append(sourceInfo,sourceReport,importButton);
+       sourcePanel.append(sourceInfo,sourceReport,importButton,semanticPanel);
        textSection.body.append(captionEditor);
        function requireEmptyVoice(){
          const c=audioControls[0];
@@ -3731,12 +3745,13 @@ async function renderTab(){syncCampaignActions();
          if(bytes.length!==plan.audio_bytes||bytes.length<=44||bytes.length>MAX_SOURCE_WAV_BYTES)throw Error("Некоректний WAV");
          return new File([bytes],"source-"+plan.asset_id+".wav",{type:"audio/wav"});
        }
-       async function installSourceAudio(plan){
-         const c=requireEmptyVoice(),file=sourceFileFrom(plan);
+       async function installSourceAudio(plan,replacement=null){
+         const c=replacement?audioControls[0]:requireEmptyVoice(),file=sourceFileFrom(plan);
+         if(!c||replacement&&c.file.files[0]!==replacement)throw Error("Голосова доріжка змінилася");
          if(videoBackgroundAsset?.asset_id!==plan.asset_id)throw Error("Вихідне відео змінилося");
          const context=new AudioContext();
          try{const buffer=await context.decodeAudioData(await file.arrayBuffer());if(Math.abs(buffer.duration-plan.duration)>.03)throw Error("Тривалість оригінального голосу не збігається з відео");}finally{await context.close();}
-         if(!studio.isConnected||videoBackgroundAsset?.asset_id!==plan.asset_id||c.file.files[0])throw Error("Проєкт змінився");
+         if(!studio.isConnected||videoBackgroundAsset?.asset_id!==plan.asset_id||(replacement?c.file.files[0]!==replacement:!!c.file.files[0]))throw Error("Проєкт змінився");
          await musicStorage(manualVoiceScope,"full",file,null);
          const dt=new DataTransfer();dt.items.add(file);c.file.files=dt.files;
          stopTimelinePreview();voiceManual=true;voiceMixActive=false;voiceMixSignature="";voiceAlignmentRanges=[];++voiceMixEpoch;
@@ -3806,10 +3821,78 @@ async function renderTab(){syncCampaignActions();
          return true;
        }
        importButton.onclick=()=>void action(async()=>{try{await applyAnalyzedCaptions();}catch(e){sourceReport.append(node("p","Не застосовано: "+e.message));throw e;}});
+       function showSemanticPlan(){
+         semanticPanel.replaceChildren();
+         const plan=semanticPlan;if(!plan)return;
+         semanticPanel.append(node("h4","Монтажний план · "+plan.provider),node("p","Проаналізовано "+plan.analyzed_words+" слів, "+plan.analyzed_passages+" фрагментів. Змініть порядок або виключіть репліки перед нарізкою."));
+         const total=()=>plan.passages.filter(p=>p.keep).flatMap(p=>p.ranges).reduce((s,r)=>s+(r.end_frame-r.start_frame)/30,0);
+         const lengthInfo=node("strong","");
+         semanticPanel.append(lengthInfo);
+         const list=node("div","");
+         semanticPanel.append(list);
+         function redrawList(){
+           lengthInfo.textContent="Тривалість плану: "+total().toFixed(2)+" с";
+           list.replaceChildren();
+           plan.passages.forEach((p,i)=>{
+             const row=node("div","");row.style.cssText="padding:8px;border:1px solid #cbd5e1;margin:6px 0;border-radius:6px";
+             const keep=node("input","");keep.type="checkbox";keep.checked=p.keep;keep.onchange=()=>{p.keep=keep.checked;lengthInfo.textContent="Тривалість плану: "+total().toFixed(2)+" с";};
+             const label=node("label"," "+p.text);label.prepend(keep);
+             const times=p.ranges.map(r=>(r.start_frame/30).toFixed(2)+"–"+(r.end_frame/30).toFixed(2)+" с").join(" · ");
+             const up=node("button","↑"),down=node("button","↓");
+             for(const b of [up,down]){b.type="button";b.className="btn";}up.disabled=i===0;down.disabled=i===plan.passages.length-1;
+             up.onclick=()=>{if(i>0){[plan.passages[i-1],plan.passages[i]]=[plan.passages[i],plan.passages[i-1]];redrawList();}};
+             down.onclick=()=>{if(i+1<plan.passages.length){[plan.passages[i+1],plan.passages[i]]=[plan.passages[i],plan.passages[i+1]];redrawList();}};
+             row.append(label,node("p",times+" · оцінка "+p.score+"/9"),up,down);list.append(row);
+           });
+         }
+         redrawList();
+         const progress=node("p","");
+         const cutButton=btn("Створити змонтоване відео",async()=>{
+           if(!studio.isConnected||videoBackgroundAsset?.asset_id!==plan.asset_id)throw Error("Вихідний файл змінився. Повторіть аналіз.");
+           const ranges=plan.passages.filter(p=>p.keep).flatMap(p=>p.ranges);
+           if(!ranges.length||total()<3||total()>180)throw Error("Залиште від 3 до 180 секунд");
+           progress.textContent="Нарізка відео та звуку, потім повторне розпізнавання мовлення…";
+           try{
+             const result=await api(endpoint+"/ai-director/semantic-cut","POST",{revision:t.revision,asset_id:plan.asset_id,ranges});
+             if(!studio.isConnected||result.source_asset_id!==plan.asset_id||result.revision!==t.revision||!validSourceCues(result.captions,result.duration))throw Error("Некоректний результат монтажу");
+             semanticResult=result;
+             progress.textContent="Змонтовано "+result.duration.toFixed(2)+" с. Оригінал не змінено.";
+             const video=node("video","");video.controls=true;video.playsInline=true;video.src=result.preview_url;video.style.cssText="display:block;width:100%;max-width:380px;margin:10px 0";
+             const download=node("a","Відкрити змонтований MP4");download.href=result.preview_url;download.target="_blank";download.rel="noopener";
+             const apply=btn("Використати нарізку у редакторі",async()=>{
+               const r=semanticResult;
+               if(!r||r.asset_id!==result.asset_id||videoBackgroundAsset?.asset_id!==r.source_asset_id)throw Error("Вихідне відео змінилося.");
+               await ensureVideoReady();
+               const c=audioControls[0],old=c?.file.files[0],p=c?trackParams(c):null;
+               if(!old||!voiceManual||old.name!=="source-"+r.source_asset_id+".wav"||Math.abs(p.start)>.005||Math.abs(p.offset)>.005||Math.abs(p.rate-1)>.0001||Math.abs(p.length-Number(duration.value))>.03)throw Error("Ручний монтаж голосу не буде перезаписано. Нарізку можна переглянути окремо.");
+               if(!window.confirm("Відкрити нарізку замість поточного відеоряду і голосу? Оригінальний MP4 та резервна копія голосу залишаться. Інші текстові шари й музика не перемонтовуються автоматично."))return;
+               // Preserve the full original audio and its metadata before replacing.
+               await musicStorage(manualVoiceScope+":director-backup:"+r.source_asset_id,"full",old,{duration:Number(duration.value),voice:savedVoiceTrack,captions:sourceCaption});
+               await loadMediaAssets(null,r.asset_id);
+               await installSourceAudio(r,old);
+               sourceCaption={asset_id:r.asset_id,duration:r.duration,audioName:"source-"+r.asset_id+".wav",audioBytes:r.audio_bytes,captions:r.captions};
+               saveSourceCaptions();showCaptions();setPreviewMode("video",true);redraw();
+               progress.textContent="Нарізка, оригінальний звук і нові титри відкрито у редакторі. Інші шари перевірте перед експортом.";
+             });
+             progress.after(video,download,apply);
+           }catch(e){progress.textContent="Помилка монтажу: "+e.message;throw e;}
+         });
+         semanticPanel.append(cutButton,progress);
+       }
+       async function buildSemanticPlan(sourcePlan,mode){
+         if(!goal.value.trim())return false;
+         if(goal.value.trim().length<3||!target.checkValidity()||!target.value)throw Error("Введіть завдання і тривалість 5–180 секунд");
+         semanticPanel.textContent="Модель аналізує всі розпізнані репліки за завданням…";
+         const result=await api(endpoint+"/ai-director/semantic-plan","POST",{revision:t.revision,asset_id:sourcePlan.asset_id,mode,goal:goal.value.trim(),target_seconds:Number(target.value),words:sourcePlan.words,tighten:tighten.checked,strongest_first:strongest.checked});
+         if(!studio.isConnected||videoBackgroundAsset?.asset_id!==sourcePlan.asset_id||result.asset_id!==sourcePlan.asset_id||result.revision!==t.revision||!Array.isArray(result.passages)||!result.passages.length)throw Error("Некоректний монтажний план");
+         semanticPlan={...result,passages:result.passages.map(p=>({...p,keep:true}))};semanticResult=null;
+         showSemanticPlan();return true;
+       }
        // Main director action: select an explicit input, analyze, and populate
        // the existing editable timeline, rather than merely changing tabs.
        runDirector=async()=>{
          const chosenMode=directorMode.value;
+         semanticPlan=null;semanticResult=null;semanticPanel.replaceChildren();
          try{
            if(!videoBackgroundCatalogReady)throw Error("Медіатека ще завантажується. Повторіть після завантаження.");
            const shownSource=previewMode==="file"&&shownAsset?.kind==="video"&&shownAsset.palette==="uploaded"&&shownAsset.revision===t.revision?shownAsset:null;
@@ -3836,6 +3919,10 @@ async function renderTab(){syncCampaignActions();
            if(applied){
              setPreviewMode("video",true);
              sourceReport.append(node("p","Whisper: оригінальний голос і субтитри додано до монтажу. Паузи — пропозиції; вихідний MP4 не обрізано."));
+             if(goal.value.trim()){
+               await buildSemanticPlan(sourcePlan,chosenMode);
+               status("Монтажний план готовий. Перевірте репліки і натисніть «Створити змонтоване відео».");return;
+             }
              const fragments=directorSpeechSample(sourcePlan.captions);
              const speechContext=fragments.map(c=>c.text).join(" … ").slice(0,900);
              const existingLayers=directorTextLayers();

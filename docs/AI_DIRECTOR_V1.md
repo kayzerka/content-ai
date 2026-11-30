@@ -62,3 +62,6 @@ The single provider selector is in Montage / AI Director; the Text animation too
 
 ## Caption style V7
 Text / Caption styling now offers four presets and independent enabled, size, text/background color, opacity, vertical position, font family, uppercase and outline controls. Shared logical geometry and parameters drive Live Preview and server export. A sample is rendered immediately. Style persists per material revision independently of caption text, survives reanalysis, and is copied on first text save. Disabling subtitles retains the timed cue list and avoids caption export. Browser and Pillow fonts can differ slightly; exact raster parity not certified. This change does not implement semantic editing, pause cutting, or visual-frame analysis.
+
+## Semantic rough cut V8
+See docs/AI_DIRECTOR_MASTER_PLAN.md for implementation contract. Goal, target length, optional silence tightening and strongest-first order use the existing selector. All recognized words are grouped and scored; selected complete passages can be deselected/reordered, then FFmpeg actually cuts and concatenates video/audio together. A private derivative is re-transcribed and previewed; explicit apply backs up original voice and replaces source in editor. Existing text/music are not remapped. No visual understanding or true clip timeline yet. Tests require local execution.

@@ -142,3 +142,12 @@ assert.equal(normalizeCaptionStyle({enabled:false}).enabled,false);
 assert.equal(normalizeCaptionStyle({color:"bad"}).color,"#ffffff");
 assert.equal(normalizeCaptionStyle(captionStylePresets.accent).uppercase,true);
 '''],check=True)
+
+
+def test_semantic_cut_wired_to_actual_editor():
+    source=(Path(__file__).resolve().parents[1]/"server/static/js/marketing-publication-center-v1.js").read_text()
+    assert 'await buildSemanticPlan(sourcePlan,chosenMode)' in source
+    assert '"/ai-director/semantic-plan"' in source
+    assert '"/ai-director/semantic-cut"' in source
+    assert 'await installSourceAudio(r,old)' in source
+    assert 'manualVoiceScope+":director-backup:"' in source
