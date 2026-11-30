@@ -45,11 +45,24 @@ assert.equal(studioMediaAccess({status:"ACTIVE"},task("x","2026-12-01","reels","
 
 def test_director_primary_action_is_analysis_not_navigation():
     source=(Path(__file__).resolve().parents[1]/"server/static/js/marketing-publication-center-v1.js").read_text()
-    assert "void action(runDirector,jump)" in source
-    assert "studio.insertBefore(directorPanel,previewStage)" in source
-    workflow=source.split("runDirector=async()=>{",1)[1].split("directorPanel.append(sourcePanel);",1)[0]
+    assert "void action(runDirector,directorStart)" in source
+    assert "montageSection.body.append(directorPanel)" in source
+    workflow=source.split("runDirector=async()=>{",1)[1].split("directorStart.onclick=",1)[0]
     assert "await analyzeSourceVideo()" in workflow
     assert "await applyAnalyzedCaptions(false)" in workflow
     assert 'shownAsset.palette==="uploaded"' in workflow
     assert "не перезаписує її" in workflow
     assert "Повторний аналіз замінить поточні субтитри" in workflow
+
+
+def test_studio_sections_keep_one_director_and_shared_editor():
+    source=(Path(__file__).resolve().parents[1]/"server/static/js/marketing-publication-center-v1.js").read_text()
+    assert source.count('node("button","✨ AI Director · запустити аналіз")') == 1
+    assert "AI Director · підібрати анімації" not in source
+    assert 'btn("Проаналізувати відео · Whisper"' not in source
+    for anchor in ("textSection.body.append(copy)", "textSection.body.append(layerPanel)",
+                   "textSection.body.append(captionEditor)", "mediaSection.body.prepend(sourceMedia)",
+                   "mediaSection.body.append(videoBackgroundPanel)", "montageSection.body.append(previewStage)",
+                   "voiceEditorHost.append(voiceToolbar,panel,phonetics)", "exportSection.body.append(mediaList)"):
+        assert anchor in source
+    assert 'layerPanel.parentNode!==destination' not in source
