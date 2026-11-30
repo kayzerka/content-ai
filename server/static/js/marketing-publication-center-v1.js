@@ -3838,7 +3838,7 @@ async function renderTab(){syncCampaignActions();
        async function saveSemanticPlan(){
          const plan=semanticPlan;if(!plan)throw Error("Немає монтажного плану");
          const payload={revision:t.revision,asset_id:plan.asset_id,expected_version:latestPlanVersion,provider:plan.provider,goal:plan.goal,
-           analyzed_words:plan.analyzed_words,analyzed_passages:plan.analyzed_passages,passages:plan.passages.map(p=>({id:p.id,text:p.text,score:p.score,keep:p.keep,ranges:p.ranges}))};
+           analyzed_words:plan.analyzed_words,analyzed_passages:plan.analyzed_passages,visual_sample_count:plan.visual_sample_count||0,passages:plan.passages.map(p=>({id:p.id,text:p.text,score:p.score,keep:p.keep,ranges:p.ranges,visual:p.visual||null}))};
          const saved=await api(endpoint+"/ai-director/project","POST",payload);
          if(!studio.isConnected||saved.asset_id!==plan.asset_id||saved.revision!==t.revision)throw Error("Проєкт змінився");
          latestPlanVersion=saved.version;plan.version=saved.version;plan.source_duration=saved.source_duration;
@@ -3855,6 +3855,7 @@ async function renderTab(){syncCampaignActions();
          semanticPanel.replaceChildren();
          const plan=semanticPlan;if(!plan)return;
          semanticPanel.append(node("h4","Монтажний план · "+plan.provider+" · версія "+(plan.version||"нова")),node("p","Проаналізовано "+plan.analyzed_words+" слів, "+plan.analyzed_passages+" фрагментів. Межі кліпів редагуються у кадрах (30 кадрів/с). Зміни застосовуються після нового склеювання."));
+         semanticPanel.append(node("p","Локальний аналіз кадрів: "+(plan.visual_sample_count||0)+" вимірів (кожні 2 с). Яскравість, контраст, деталізація, зміна кадру; без розпізнавання міміки."));
          if(planHistory.length){
            const history=node("select","");history.setAttribute("aria-label","Версія монтажу");
            for(const item of planHistory){const option=node("option","Версія "+item.version);option.value=String(item.version);history.append(option);}
@@ -3880,6 +3881,7 @@ async function renderTab(){syncCampaignActions();
              up.onclick=()=>{if(i>0){[plan.passages[i-1],plan.passages[i]]=[plan.passages[i],plan.passages[i-1]];redrawList();}};
              down.onclick=()=>{if(i+1<plan.passages.length){[plan.passages[i+1],plan.passages[i]]=[plan.passages[i],plan.passages[i+1]];redrawList();}};
              row.append(label,node("p",times+" · оцінка "+p.score+"/9"),up,down);
+             if(p.visual)row.append(node("small","Кадри: "+p.visual.samples+" · контраст "+p.visual.contrast+" · деталізація "+p.visual.edge_detail+" · зміна "+(p.visual.frame_change??"—")));
              for(const [j,r] of p.ranges.entries()){
                const controls=node("div","");controls.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:5px 0";
                controls.append(node("small","Кліп "+(j+1)+" · кадри"));
@@ -3943,7 +3945,7 @@ async function renderTab(){syncCampaignActions();
        async function buildSemanticPlan(sourcePlan,mode){
          if(!goal.value.trim())return false;
          if(goal.value.trim().length<3||!target.checkValidity()||!target.value)throw Error("Введіть завдання і тривалість 5–180 секунд");
-         semanticPanel.textContent="Модель аналізує всі розпізнані репліки за завданням…";
+         semanticPanel.textContent="Локальний аналіз кадрів кожні 2 секунди, потім оцінка всіх розпізнаних реплік обраною моделлю…";
          const result=await api(endpoint+"/ai-director/semantic-plan","POST",{revision:t.revision,asset_id:sourcePlan.asset_id,mode,goal:goal.value.trim(),target_seconds:Number(target.value),words:sourcePlan.words,tighten:tighten.checked,strongest_first:strongest.checked});
          if(!studio.isConnected||videoBackgroundAsset?.asset_id!==sourcePlan.asset_id||result.asset_id!==sourcePlan.asset_id||result.revision!==t.revision||!Array.isArray(result.passages)||!result.passages.length)throw Error("Некоректний монтажний план");
          semanticPlan={...result,goal:goal.value.trim(),source_duration:sourcePlan.duration,passages:result.passages.map(p=>({...p,keep:true}))};semanticResult=null;

@@ -78,3 +78,34 @@ def test_project_versions_and_cues():
     assert project.read_plan(db,"c","t",1,1)["plan"]["goal"]==payload["goal"]
     assert project.list_cuts(db,"c","t",1)[0]["cues"]==cues
     assert project.read_plan(db,"other","t",1)["plan"] is None
+
+
+def test_visual_metrics_and_sampling(tmp_path):
+    from marketing_director_visual_v1 import frame_metrics, sample_frames, summarize_interval, PIXELS
+    black=bytes(PIXELS)
+    white=bytes([255])*PIXELS
+    assert frame_metrics(black)["brightness"]==0
+    assert frame_metrics(white,black)["frame_change"]==255
+    assert frame_metrics(white)["clipped_fraction"]==1
+    assert summarize_interval([],0,1) is None
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg unavailable")
+    path=tmp_path/"video.mp4"
+    subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=s=160x240:r=30",
+                    "-t","6","-c:v","libx264","-pix_fmt","yuv420p",str(path)],check=True)
+    before=path.read_bytes()
+    samples=sample_frames(path,6)
+    assert [s["time"] for s in samples]==[0,2,4]
+    assert all(0<=s["brightness"]<=255 and s["edge_detail"]>0 for s in samples)
+    assert summarize_interval(samples,1,5)["samples"]==2
+    assert path.read_bytes()==before
+
+def test_visual_hints_and_duplicate_rejection():
+    from marketing_ai_semantic_cut_v1 import select_passages
+    words=[Word(text="Це справді важливий аргумент для клієнта.",start=0,end=3)]
+    visual={"samples":1,"brightness":120,"contrast":30,"edge_detail":15,"frame_change":None,"clipped_fraction":0}
+    rows=[{"id":i,"text":"Це справді важливий аргумент для клієнта.",
+           "words":words,"start_frame":i*120,"end_frame":i*120+90,"visual":visual} for i in range(2)]
+    result=select_passages(rows,{0:9,1:8},10,False,False)
+    assert len(result)==1
+    assert result[0]["visual"]==visual
