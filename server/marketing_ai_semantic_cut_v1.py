@@ -60,8 +60,26 @@ class Range(Strict):
     end_frame: int = Field(gt=0, le=MAX_PROJECT_SECONDS * FPS)
 
 
+class SavedPassage(Strict):
+    id: int = Field(ge=0, le=5000)
+    text: str = Field(min_length=1,max_length=6000)
+    score: int = Field(ge=0,le=9)
+    keep: bool = True
+    ranges: list[Range] = Field(min_length=1,max_length=MAX_CLIPS)
+
+
+class SaveProject(Source):
+    expected_version: int = Field(ge=0)
+    provider: Literal["local","deepseek"]
+    goal: str = Field(min_length=3,max_length=1200)
+    analyzed_words: int = Field(ge=1,le=5000)
+    analyzed_passages: int = Field(ge=1,le=5000)
+    passages: list[SavedPassage] = Field(min_length=1,max_length=MAX_CLIPS)
+
+
 class CutRequest(Source):
     ranges: list[Range] = Field(min_length=1, max_length=MAX_CLIPS)
+    plan_version: int | None = Field(default=None,ge=1)
 
 
 def inspect_source(path):
@@ -323,6 +341,7 @@ def register(router,auth,connect):
     from marketing_campaign_content_v1 import get
     from marketing_studio_cards_v1 import editable_local_media, load_file, persist_media
     from marketing_ai_video_v1 import analyze_file
+    import marketing_director_project_v1 as project
 
     def checked(db,cid,tid,body):
         c,t=read(db,cid),get(db,cid,tid)
@@ -357,6 +376,66 @@ def register(router,auth,connect):
         finally:
             LOCK.release()
 
+    @router.get("/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/project",dependencies=[Depends(auth)])
+    def get_project(cid:str,tid:str,revision:int,version:int|None=None):
+        db=connect()
+        try:
+            c,t=read(db,cid),get(db,cid,tid)
+            if revision!=t["revision"] or not editable_local_media(c,t):
+                raise HTTPException(409,"director_source_revision_conflict")
+            project.schema(db)
+            result=project.read_plan(db,cid,tid,revision,version)
+            # Do not send all cue manifests on every editor load.
+            cuts=project.list_cuts(db,cid,tid,revision)
+            result["cuts"]=[{k:x[k] for k in ("asset_id","source_asset_id","plan_version","duration","time_map")} for x in cuts]
+            db.commit()
+            return result
+        finally:
+            db.close()
+
+    @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/project",dependencies=[Depends(auth)])
+    def put_project(cid:str,tid:str,body:SaveProject):
+        def work(c,t,path):
+            duration=inspect_source(path)
+            if len({p.id for p in body.passages})!=len(body.passages) or sum(len(p.ranges) for p in body.passages)>MAX_CLIPS:
+                raise ValueError("director_invalid_passages")
+            for p in body.passages:
+                if any(not 0<=r.start_frame<r.end_frame<=math.floor(duration*FPS+1e-6) for r in p.ranges):
+                    raise ValueError("director_invalid_ranges")
+            ranges=[r for p in body.passages if p.keep for r in p.ranges]
+            frames=validate_ranges(ranges,duration)
+            payload=body.model_dump(exclude={"revision","asset_id","expected_version"})
+            payload.update(source_duration=duration,duration=frames/FPS)
+            db=connect()
+            try:
+                project.schema(db)
+                db.commit()
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    checked(db,cid,tid,body)
+                    version=project.save_plan(db,cid,tid,body.revision,body.asset_id,payload,body.expected_version)
+                return dict(payload,version=version,revision=body.revision,asset_id=body.asset_id)
+            finally:
+                db.close()
+        return run_checked(cid,tid,body,work)
+
+    @router.get("/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/cues/{asset_id}",dependencies=[Depends(auth)])
+    def get_cues(cid:str,tid:str,asset_id:str,revision:int):
+        db=connect()
+        try:
+            c,t=read(db,cid),get(db,cid,tid)
+            if revision!=t["revision"]:
+                raise HTTPException(409,"director_source_revision_conflict")
+            load_file(db,asset_id,cid,tid)
+            project.schema(db)
+            row=db.execute("""SELECT manifest FROM marketing_director_cut_v1
+                WHERE campaign_id=? AND content_id=? AND revision=? AND asset_id=?""",(cid,tid,revision,asset_id)).fetchone()
+            if not row:
+                raise HTTPException(404,"director_cues_not_found")
+            return json.loads(row[0])["cues"]
+        finally:
+            db.close()
+
     @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/semantic-plan",dependencies=[Depends(auth)])
     def plan(cid:str,tid:str,body:PlanRequest):
         def work(c,t,path):
@@ -372,6 +451,16 @@ def register(router,auth,connect):
     @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/semantic-cut",dependencies=[Depends(auth)])
     def cut(cid:str,tid:str,body:CutRequest):
         def work(c,t,path):
+            if body.plan_version is not None:
+                db=connect()
+                try:
+                    project.schema(db)
+                    saved=project.read_plan(db,cid,tid,body.revision,body.plan_version)["plan"]
+                    expected=[r for p in saved["passages"] if p["keep"] for r in p["ranges"]]
+                    if saved["asset_id"]!=body.asset_id or expected!=[r.model_dump() for r in body.ranges]:
+                        raise HTTPException(409,"director_saved_plan_mismatch")
+                finally:
+                    db.close()
             with TemporaryDirectory(prefix="director_cut_") as tmp:
                 target=Path(tmp)/"cut.mp4"
                 mapping=cut_file(path,target,body.ranges,inspect_source(path))
@@ -379,12 +468,19 @@ def register(router,auth,connect):
                 result=analyze_file(target)
                 if target.stat().st_size>100_000_000:
                     raise ValueError("director_cut_file_too_large")
+                cues=project.make_cues(mapping,result["words"],result["captions"],result["duration"])
                 db=connect()
                 try:
                     checked(db,cid,tid,body)
+                    project.schema(db)
+                    db.commit()
                     asset=persist_media(db,cid,tid,body.revision,"background","video",
                                         target.read_bytes(),c,t,private_only=True)
+                    with db:
+                        project.save_cut(db,cid,tid,body.revision,asset["asset_id"],body.asset_id,
+                                         body.plan_version or 0,{"duration":result["duration"],"time_map":mapping,"cues":cues})
                 finally:
                     db.close()
-                return dict(result,**asset,source_asset_id=body.asset_id,time_map=mapping)
+                return dict(result,**asset,source_asset_id=body.asset_id,time_map=mapping,
+                            plan_version=body.plan_version or 0,cues=cues)
         return run_checked(cid,tid,body,work)

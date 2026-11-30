@@ -50,3 +50,31 @@ def test_semantic_model_cannot_invent_ids_or_scores():
         words=[Word(text="test.",start=0,end=3)],mode="local")
     with pytest.raises(ValueError,match="director_semantic_plan_failed"):
         make_semantic_plan(body,5,ranker=lambda *_:'{"scores":[{"id":99,"score":9}]}')
+
+
+def test_project_versions_and_cues():
+    import sqlite3
+    from fastapi import HTTPException
+    import marketing_director_project_v1 as project
+    db=sqlite3.connect(":memory:")
+    project.schema(db)
+    payload={"goal":"keep useful passages","passages":[{"id":1,"keep":True,"ranges":[{"start_frame":90,"end_frame":210}]}]}
+    assert project.save_plan(db,"c","t",0,"a"*32,payload,0)==1
+    assert project.save_plan(db,"c","t",0,"a"*32,payload,1)==1
+    with pytest.raises(HTTPException) as exc:
+        project.save_plan(db,"c","t",0,"a"*32,payload,0)
+    assert exc.value.status_code==409
+    updated=dict(payload,goal="new goal")
+    assert project.save_plan(db,"c","t",0,"a"*32,updated,1)==2
+    assert project.read_plan(db,"c","t",0,1)["plan"]["goal"]==payload["goal"]
+    assert project.read_plan(db,"c","t",0)["latest_version"]==2
+    mapping=[{"source_start_frame":90,"source_end_frame":210,"output_start_frame":0,"output_end_frame":120}]
+    words=[{"text":"слово","start":.1,"end":.4}]
+    cues=project.make_cues(mapping,words,words,4)
+    assert cues["duration_frames"]==120
+    assert {e["kind"] for e in cues["events"]}=={"cut","word","caption"}
+    project.save_cut(db,"c","t",0,"b"*32,"a"*32,1,{"cues":cues,"time_map":mapping,"duration":4})
+    project.carry_first_revision(db,"c","t")
+    assert project.read_plan(db,"c","t",1,1)["plan"]["goal"]==payload["goal"]
+    assert project.list_cuts(db,"c","t",1)[0]["cues"]==cues
+    assert project.read_plan(db,"other","t",1)["plan"] is None

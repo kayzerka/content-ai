@@ -37,5 +37,7 @@ def carry_first_studio_revision(db, cid, tid):
                   AND NOT EXISTS (SELECT 1 FROM marketing_verified_asset_v1 v WHERE v.asset_id=s.asset_id)
                   AND NOT EXISTS (SELECT 1 FROM marketing_selected_asset_v1 x WHERE x.asset_id=s.asset_id)""",
                        (cid, tid))
+        from marketing_director_project_v1 import carry_first_revision
+        carry_first_revision(db,cid,tid)
     finally:
         LOCK.release()
