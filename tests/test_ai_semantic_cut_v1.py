@@ -109,3 +109,31 @@ def test_visual_hints_and_duplicate_rejection():
     result=select_passages(rows,{0:9,1:8},10,False,False)
     assert len(result)==1
     assert result[0]["visual"]==visual
+
+
+def test_scene_presets_shared_frame_clock():
+    from marketing_director_storyboard_v1 import scene_presets, zoom_at, zoom_background
+    from PIL import Image
+    mapping=[{"output_start_frame":0,"output_end_frame":90},{"output_start_frame":90,"output_end_frame":180}]
+    presets=scene_presets(mapping)
+    assert zoom_at(presets["dynamic"],0)==1
+    assert zoom_at(presets["dynamic"],1)==pytest.approx(1.08)
+    assert zoom_at(presets["dynamic"],3)==1
+    assert zoom_at(presets["subtle"],1)==pytest.approx(1.04)
+    assert zoom_at(presets["none"],1)==1
+    image=Image.new("RGB",(108,192),"red")
+    assert zoom_background(image,1.08).size==image.size
+
+def test_real_audio_mastering(tmp_path):
+    from marketing_director_storyboard_v1 import master_audio
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg unavailable")
+    source=tmp_path/"source.mp4";out=tmp_path/"master.mp4"
+    subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=s=160x240:r=30",
+                    "-f","lavfi","-i","sine=frequency=440:sample_rate=48000",
+                    "-t","8","-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac",str(source)],check=True)
+    before=source.read_bytes()
+    result=master_audio(source,out,8)
+    assert abs(result["integrated_lufs"]+14)<=1
+    assert result["true_peak_dbtp"]<=-1
+    assert source.read_bytes()==before

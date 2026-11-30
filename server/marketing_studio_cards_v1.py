@@ -5,6 +5,7 @@ HTTPS public-media configuration. Do not treat user-supplied media references as
 """
 import hashlib
 import io
+import json
 import os
 import re
 from pathlib import Path
@@ -101,6 +102,8 @@ class CardInput(BaseModel):
     audio: list[AudioTrack] = Field(default_factory=list,max_length=2)
     captions: list[CaptionCue] = Field(default_factory=list,max_length=MAX_CAPTIONS)
     caption_style: CaptionStyle = Field(default_factory=CaptionStyle)
+    director_style: Literal["none","subtle","dynamic"] = "none"
+    director_master_audio: bool = False
     revision: int = Field(ge=0)
     kind: Literal["image", "video"] = "image"
     duration: float = Field(default=8, ge=MIN_PROJECT_SECONDS, le=MAX_PROJECT_SECONDS)
@@ -443,6 +446,24 @@ def create_card(db, cid, tid, body):
             if layer.word_times is not None:
                 if body.kind!="video" or len(layer.word_times)!=len(layer.text.split()) or any(v is not None and not 0<=v[0]<v[1]<=body.duration for v in layer.word_times):
                     raise HTTPException(422,"invalid_animation_word_times")
+    director_scenes=[]
+    if body.director_style!="none" or body.director_master_audio:
+        from marketing_director_project_v1 import schema as project_schema
+        from marketing_director_storyboard_v1 import scenes_for_map
+        if body.kind!="video" or background_video is None:
+            raise HTTPException(422,"director_render_requires_cut")
+        project_schema(db)
+        row_cut=db.execute("""SELECT manifest FROM marketing_director_cut_v1
+            WHERE campaign_id=? AND content_id=? AND revision=? AND asset_id=?""",
+            (cid,tid,body.revision,body.background_asset_id)).fetchone()
+        if not row_cut:
+            raise HTTPException(422,"director_render_requires_cut")
+        manifest=json.loads(row_cut[0])
+        if abs(float(manifest["duration"])-body.duration)>.12:
+            raise HTTPException(422,"director_render_duration_mismatch")
+        director_scenes=scenes_for_map(manifest["time_map"],body.director_style)
+        if body.director_master_audio and not body.audio:
+            raise HTTPException(422,"director_master_requires_audio")
     if body.captions:
         if body.kind != "video" or background_video is None or body.layers is None or not body.audio:
             raise HTTPException(422, "captions_require_source_video_and_audio")
@@ -470,6 +491,7 @@ def create_card(db, cid, tid, body):
     if len(data) > 8_000_000:
         raise HTTPException(422, "card_image_too_large")
     kind = body.kind
+    mastering=None
     if kind == "video":
         if fmt not in {"reel", "reels", "рілс", "story", "stories", "сторіс"}:
             raise HTTPException(422, "video_format_mismatch")
@@ -498,6 +520,9 @@ def create_card(db, cid, tid, body):
                             from PIL import Image
                             with Image.open(background_frame) as picture:
                                 image = picture.convert("RGB")
+                            if director_scenes:
+                                from marketing_director_storyboard_v1 import zoom_at, zoom_background
+                                image=zoom_background(image,zoom_at(director_scenes,elapsed))
                         data = card_jpeg(row["name"],headline,subtitle,cta,body.palette,vertical=True,animation=body.animation,elapsed=elapsed,brand=brand,animations=animations,layers=body.layers,background=image)
                         if not body.captions:
                             return data
@@ -508,16 +533,30 @@ def create_card(db, cid, tid, body):
                             result.save(encoded, format="JPEG", quality=91)
                             return encoded.getvalue()
                     if background_video is not None:
-                        render_animated(output,body.duration,frame,tracks,background_video=background_video)
+                        if director_scenes:
+                            render_animated(output,body.duration,frame,tracks,background_video=background_video,fps=30)
+                        else:
+                            render_animated(output,body.duration,frame,tracks,background_video=background_video)
                     else:
                         render_animated(output,body.duration,frame,tracks)
+                if body.director_master_audio:
+                    from marketing_director_storyboard_v1 import master_audio
+                    mastered=Path(directory)/"mastered.mp4"
+                    mastering=master_audio(output,mastered,body.duration)
+                    output=mastered
                 data = output.read_bytes()
         except Exception as exc:
+            message=str(exc)
+            if isinstance(exc,ValueError) and message.startswith("director_") and len(message)<120:
+                raise HTTPException(422,message) from exc
             raise HTTPException(422, "video_render_failed") from exc
 
     # Longer editorial exports stay private; the existing publication boundary is unchanged.
-    return persist_media(db,cid,tid,body.revision,body.palette,kind,data,campaign,task,
+    asset=persist_media(db,cid,tid,body.revision,body.palette,kind,data,campaign,task,
                          private_only=kind == "video" and not 3 <= body.duration <= 60)
+    if mastering is not None:
+        asset["mastering"]=mastering
+    return asset
 
 
 def persist_media(db,cid,tid,revision,palette,kind,data,campaign,task,*,private_only=False):

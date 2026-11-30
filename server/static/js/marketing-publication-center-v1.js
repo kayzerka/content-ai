@@ -463,7 +463,7 @@ async function carryDraftBrowserState(endpoint,revision){
  const marker="mp-studio-draft-carried:"+endpoint;
  if(localStorage.getItem(marker)==="1")return;
  // Copy only known studio keys; never replace existing revision-one work.
- const prefixes=["mp-studio-video-background:","mp-director-captions-v1:","mp-director-caption-style-v1:","mp-studio-output-mode:","mp-project-duration:","mp-studio-layout-v2:","mp-studio-voice-config-v1:","mp-studio-word-options-v1:","mp-studio-voice-track-v1:","mp-voice-project-placement-v1:","mp-jpeg-ratio:","mp-active-media-preview:"];
+ const prefixes=["mp-studio-video-background:","mp-director-captions-v1:","mp-director-caption-style-v1:","mp-director-scene-style-v1:","mp-studio-output-mode:","mp-project-duration:","mp-studio-layout-v2:","mp-studio-voice-config-v1:","mp-studio-word-options-v1:","mp-studio-voice-track-v1:","mp-voice-project-placement-v1:","mp-jpeg-ratio:","mp-active-media-preview:"];
  const pairs=prefixes.map(prefix=>[prefix+endpoint+":0",prefix+endpoint+":1"]);
  for(const suffix of ["",":manual-v1",":auto-v1",":effects-v1",":text-drafts-v1"])pairs.push(["mp-word-animation:"+endpoint+":0"+suffix,"mp-word-animation:"+endpoint+":1"+suffix]);
  const existing=pairs.some(([old])=>localStorage.getItem(old)!==null);
@@ -733,10 +733,10 @@ async function renderTab(){syncCampaignActions();
  if(tab===3){
    const studio=node("div","");let backgroundAsset=null,backgroundImage=null;
    let jpegCanvas=null,videoCanvas=null,showEditablePreview=()=>{},ensureVideoReady=async()=>{};
-   function drawBackground(ctx,w,h,source=backgroundImage){
+   function drawBackground(ctx,w,h,source=backgroundImage,zoom=1){
      const sw=source?.videoWidth||source?.naturalWidth,sh=source?.videoHeight||source?.naturalHeight;
      if(!sw||!sh||source.tagName==="VIDEO"&&source.readyState<2)return;
-     const scale=Math.max(w/sw,h/sh),dw=sw*scale,dh=sh*scale;
+     const scale=Math.max(w/sw,h/sh)*zoom,dw=sw*scale,dh=sh*scale;
      ctx.drawImage(source,(w-dw)/2,(h-dh)/2,dw,dh);
    }studio.style.cssText="margin:12px 0;padding:12px;border:1px solid #b3b7c7;border-radius:8px";
    const fmt=String(t.brief.format||"").trim().toLowerCase();
@@ -747,7 +747,22 @@ async function renderTab(){syncCampaignActions();
    const supportsImage=supported&&(image||story),supportsVideo=supported&&(reel||story);
    const videoBackgroundKey="mp-studio-video-background:"+endpoint+":"+t.revision;
    let videoBackgroundChoice=null,videoBackgroundAsset=null,videoBackgroundSource=null,videoBackgroundReady=false,videoBackgroundCatalogReady=false,videoBackgroundError="",videoBackgroundEpoch=0,repaintVideoBackground=()=>{};
-   let directorCuts=new Map(),paintDirectorClips=()=>{},restoreDirectorProject=async()=>{};
+   let directorCuts=new Map(),paintDirectorClips=()=>{},restoreDirectorProject=async()=>{},updateDirectorStyleInfo=()=>{};
+   const directorStyleKey="mp-director-scene-style-v1:"+endpoint+":"+t.revision;
+   let directorStyle="subtle",directorMaster=true;
+   try{const saved=JSON.parse(localStorage.getItem(directorStyleKey)||"null");if(saved&&["none","subtle","dynamic"].includes(saved.style)){directorStyle=saved.style;directorMaster=saved.master!==false;}}catch{}
+   function saveDirectorStyle(){try{localStorage.setItem(directorStyleKey,JSON.stringify({style:directorStyle,master:directorMaster}));}catch{}}
+   function activeDirectorCut(){const cut=directorCuts.get(videoBackgroundAsset?.asset_id);return cut&&Math.abs(cut.duration-Number(duration.value))<.12?cut:null;}
+   // STUDIO_DIRECTOR_ZOOM_BEGIN
+   function directorZoomAt(scenes,time){
+     const frame=Math.floor(Math.max(0,time)*30+1e-6);
+     const scene=scenes.find(s=>s.start_frame<=frame&&frame<s.end_frame);
+     if(!scene)return 1;
+     let t=Math.min(1,(frame-scene.start_frame)/scene.ramp_frames);t=t*t*(3-2*t);
+     return scene.scale_from+(scene.scale_to-scene.scale_from)*t;
+   }
+   // STUDIO_DIRECTOR_ZOOM_END
+   function directorZoom(time){return directorZoomAt(activeDirectorCut()?.scene_presets?.[directorStyle]||[],time);}
    const sourceCaptionKey="mp-director-captions-v1:"+endpoint+":"+t.revision;
    // STUDIO_CAPTION_STYLE_BEGIN
    const captionStylePresets={
@@ -2364,7 +2379,7 @@ async function renderTab(){syncCampaignActions();
      videoLane.append(clipStrip);
      paintDirectorClips=()=>{
        const cut=directorCuts.get(videoBackgroundAsset?.asset_id),seconds=Number(duration.value);
-       clipStrip.replaceChildren();clipStrip.style.display=cut&&Math.abs(cut.duration-seconds)<.12?"block":"none";
+       clipStrip.replaceChildren();clipStrip.style.display=cut&&Math.abs(cut.duration-seconds)<.12?"block":"none";updateDirectorStyleInfo();
        if(clipStrip.style.display==="none")return;
        for(const [i,r] of cut.time_map.entries()){
          const clip=node("span","К"+(i+1));clip.style.cssText="position:absolute;top:0;bottom:0;border:1px solid #b6d2fb;border-radius:4px;box-sizing:border-box;overflow:hidden;white-space:nowrap;padding:4px;color:#fff;background:"+(i%2?"#466d91":"#335a84");
@@ -3347,7 +3362,7 @@ async function renderTab(){syncCampaignActions();
        if(!reel&&!story){paintTransport();return;}
        const ctx=live.getContext("2d"),w=540,h=960;
        const colors=brand?.configured?[brand.kit.background,brand.kit.accent,brand.kit.foreground]:({burgundy:["#2B1029","#742544","#F5CFAB"],navy:["#14263e","#536b92","#f5e2c4"],ivory:["#eee5d4","#742544","#39222a"]}[palette.value]||["#401326","#C9A66B","#FFF5E6"]);
-       const gradient=ctx.createLinearGradient(0,0,w,h);gradient.addColorStop(0,gradientInputs[0].value);gradient.addColorStop(.5,gradientInputs[1].value);gradient.addColorStop(1,gradientInputs[2].value);ctx.fillStyle=gradient;ctx.fillRect(0,0,w,h);syncVideoBackground(time,playing);drawBackground(ctx,w,h,videoBackgroundSource);
+       const gradient=ctx.createLinearGradient(0,0,w,h);gradient.addColorStop(0,gradientInputs[0].value);gradient.addColorStop(.5,gradientInputs[1].value);gradient.addColorStop(1,gradientInputs[2].value);ctx.fillStyle=gradient;ctx.fillRect(0,0,w,h);syncVideoBackground(time,playing);drawBackground(ctx,w,h,videoBackgroundSource,directorZoom(time));
        hits=[];
        const previewWarnings=[];
        layers.forEach((l,index)=>{
@@ -3578,8 +3593,8 @@ async function renderTab(){syncCampaignActions();
      const seconds=Number(duration.value);
      if(kind==="video"&&(!Number.isFinite(seconds)||seconds<MIN_PROJECT_SECONDS||seconds>MAX_PROJECT_SECONDS))throw Error("Тривалість проєкту: 0,1–600 секунд");
      const rendered=await api(endpoint+"/render-card","POST",{revision:t.revision,palette:["burgundy","navy","ivory"].includes(palette.value)?palette.value:"burgundy",gradient:gradient(),
-       headline:cleanPromoText(headline.value),subtitle:cleanPromoText(subtitle.value),layers:renderLayers,kind,background_asset_id:(kind==="video"?videoBackgroundAsset:backgroundAsset)?.asset_id||null,aspect_ratio:kind==="image"?jpegRatio.value:null,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:tracks,captions:kind==="video"&&captionStyle.enabled&&sourceCaptionReady()?sourceCaption.captions:[],caption_style:captionStyle});
-     await loadMediaAssets(rendered.asset_id);status(kind==="video"&&(seconds<3||seconds>60)?"Довгий/короткий MP4 збережено як приватний експорт. Для публікації створіть окремий ролик 3–60 с.":"Рендеринг завершено. Показано новий готовий файл. Вибір для публікації не змінено, якщо вже був затверджений інший файл.");
+       headline:cleanPromoText(headline.value),subtitle:cleanPromoText(subtitle.value),layers:renderLayers,kind,background_asset_id:(kind==="video"?videoBackgroundAsset:backgroundAsset)?.asset_id||null,aspect_ratio:kind==="image"?jpegRatio.value:null,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:tracks,captions:kind==="video"&&captionStyle.enabled&&sourceCaptionReady()?sourceCaption.captions:[],caption_style:captionStyle,director_style:kind==="video"&&activeDirectorCut()?directorStyle:"none",director_master_audio:kind==="video"&&!!activeDirectorCut()&&directorMaster&&tracks.length>0});
+     await loadMediaAssets(rendered.asset_id);if(rendered.mastering)status("Рендеринг готовий · "+rendered.mastering.integrated_lufs+" LUFS · "+rendered.mastering.true_peak_dbtp+" dBTP");else status(kind==="video"&&(seconds<3||seconds>60)?"Довгий/короткий MP4 збережено як приватний експорт. Для публікації створіть окремий ролик 3–60 с.":"Рендеринг завершено. Показано новий готовий файл. Вибір для публікації не змінено, якщо вже був затверджений інший файл.");
    };
    let directorPanel=null,runDirector=null,renderImageButton=null,renderVideoButton=null,importSourceUpload=null,reconnectSourceAudio=null;
    if(mediaEditable&&supported){
@@ -3668,6 +3683,29 @@ async function renderTab(){syncCampaignActions();
        goalBox.append(node("strong","Завдання монтажу"),goal,node("p","Максимальна тривалість ролика, секунд"),target,node("p",""),tightLabel,node("p",""),hookLabel);
        directorPanel.append(goalBox);
        const semanticPanel=node("div","");semanticPanel.style.cssText="margin:10px 0";
+       const sceneBox=node("details",""),stylePick=node("select",""),masterCheck=node("input",""),sceneInfo=node("div","");
+       sceneBox.open=true;sceneBox.style.cssText="padding:10px;border:1px solid #cbd5e1;border-radius:8px;margin:10px 0";
+       for(const [value,name] of [["none","Без зуму"],["subtle","Спокійний · до 4%"],["dynamic","Динамічний · до 8%"]]){const opt=node("option",name);opt.value=value;stylePick.append(opt);}
+       stylePick.value=directorStyle;stylePick.onchange=()=>{directorStyle=stylePick.value;saveDirectorStyle();updateDirectorStyleInfo();redraw();};
+       masterCheck.type="checkbox";masterCheck.checked=directorMaster;masterCheck.onchange=()=>{directorMaster=masterCheck.checked;saveDirectorStyle();};
+       const masterLabel=node("label"," Фінальне зведення: −14 LUFS, пік ≤ −1 dBTP");masterLabel.prepend(masterCheck);
+       sceneBox.append(node("summary","Розкадровка та динаміка нарізки"),node("p","Стиль зуму в місцях склейки"),stylePick,masterLabel,sceneInfo);
+       directorPanel.append(sceneBox);
+       updateDirectorStyleInfo=()=>{
+         sceneInfo.replaceChildren();
+         const cut=activeDirectorCut();
+         if(!cut){sceneInfo.append(node("p","Спочатку створіть нарізку і використайте її у редакторі."));return;}
+         const scenes=cut.scene_presets?.[directorStyle]||[];
+         sceneInfo.append(node("p",scenes.length+" сцен · "+scenes.filter(s=>s.kind==="zoom").length+" плавних акцентів. Зум відображається у прев’ю та фінальному MP4."));
+         const detail=node("details","");detail.append(node("summary","Таймінги сцен"));
+         for(const s of scenes)detail.append(node("p",(s.start_frame/30).toFixed(2)+"–"+(s.end_frame/30).toFixed(2)+" с · "+(s.kind==="zoom"?"Зум "+Math.round((s.scale_to-1)*100)+"%":"Прямий кадр")));
+         sceneInfo.append(detail,btn("Завантажити cues.json",async()=>{
+           const data=await api(endpoint+"/ai-director/cues/"+cut.asset_id+"?revision="+t.revision+"&style="+directorStyle);
+           const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
+           const a=node("a","");a.href=url;a.download="cues.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+         }));
+       };
+       updateDirectorStyleInfo();
        const stylePanel=node("details",""),styleSample=node("canvas","");
        stylePanel.open=true;stylePanel.style.cssText="margin:12px 0;padding:10px;border:1px solid #cbd5e1;border-radius:8px";
        stylePanel.append(node("summary","Оформлення субтитрів"));
@@ -3908,7 +3946,7 @@ async function renderTab(){syncCampaignActions();
              const result=await api(endpoint+"/ai-director/semantic-cut","POST",{revision:t.revision,asset_id:plan.asset_id,ranges,plan_version:saved.version});
              if(!studio.isConnected||result.source_asset_id!==plan.asset_id||result.revision!==t.revision||!validSourceCues(result.captions,result.duration))throw Error("Некоректний результат монтажу");
              semanticResult=result;
-             directorCuts.set(result.asset_id,{asset_id:result.asset_id,source_asset_id:result.source_asset_id,plan_version:result.plan_version,duration:result.duration,time_map:result.time_map});
+             directorCuts.set(result.asset_id,{asset_id:result.asset_id,source_asset_id:result.source_asset_id,plan_version:result.plan_version,duration:result.duration,time_map:result.time_map,scene_presets:result.scene_presets});
              progress.textContent="Змонтовано "+result.duration.toFixed(2)+" с. Оригінал не змінено.";
              const video=node("video","");video.controls=true;video.playsInline=true;video.src=result.preview_url;video.style.cssText="display:block;width:100%;max-width:380px;margin:10px 0";
              const download=node("a","Відкрити змонтований MP4");download.href=result.preview_url;download.target="_blank";download.rel="noopener";
@@ -3933,7 +3971,7 @@ async function renderTab(){syncCampaignActions();
                progress.textContent="Нарізка, оригінальний звук і нові титри відкрито у редакторі. Інші шари перевірте перед експортом.";
              });
              const cues=btn("Зберегти cues.json",async()=>{
-               const data=await api(endpoint+"/ai-director/cues/"+result.asset_id+"?revision="+t.revision);
+               const data=await api(endpoint+"/ai-director/cues/"+result.asset_id+"?revision="+t.revision+"&style="+directorStyle);
                const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
                const a=node("a","");a.href=url;a.download="cues.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
              });

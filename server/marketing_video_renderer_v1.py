@@ -109,7 +109,7 @@ def audio_track_filter(index, track):
     return f"[{index}:a]" + ",".join(filters) + f"[a{index}]"
 
 
-def render_animated(destination, duration, frame, tracks, background_video=None):
+def render_animated(destination, duration, frame, tracks, background_video=None, *, fps=12):
     """Render original frames and mix explicitly supplied local audio fragments."""
     from tempfile import TemporaryDirectory
     destination = Path(destination)
@@ -119,7 +119,8 @@ def render_animated(destination, duration, frame, tracks, background_video=None)
         raise ValueError("invalid_video_duration")
     with TemporaryDirectory() as directory:
         root = Path(directory)
-        fps = 12
+        if fps not in (12,30):
+            raise ValueError("invalid_render_fps")
         import math
         count = math.ceil(duration * fps)
         # The existing renderer materializes JPEG frames. Reserve conservative

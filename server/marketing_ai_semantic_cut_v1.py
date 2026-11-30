@@ -360,6 +360,7 @@ def register(router,auth,connect):
     from marketing_studio_cards_v1 import editable_local_media, load_file, persist_media
     from marketing_ai_video_v1 import analyze_file
     import marketing_director_project_v1 as project
+    from marketing_director_storyboard_v1 import Style, scene_presets, scenes_for_map
 
     def checked(db,cid,tid,body):
         c,t=read(db,cid),get(db,cid,tid)
@@ -405,7 +406,7 @@ def register(router,auth,connect):
             result=project.read_plan(db,cid,tid,revision,version)
             # Do not send all cue manifests on every editor load.
             cuts=project.list_cuts(db,cid,tid,revision)
-            result["cuts"]=[{k:x[k] for k in ("asset_id","source_asset_id","plan_version","duration","time_map")} for x in cuts]
+            result["cuts"]=[dict({k:x[k] for k in ("asset_id","source_asset_id","plan_version","duration","time_map")},scene_presets=scene_presets(x["time_map"])) for x in cuts]
             db.commit()
             return result
         finally:
@@ -438,7 +439,7 @@ def register(router,auth,connect):
         return run_checked(cid,tid,body,work)
 
     @router.get("/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/cues/{asset_id}",dependencies=[Depends(auth)])
-    def get_cues(cid:str,tid:str,asset_id:str,revision:int):
+    def get_cues(cid:str,tid:str,asset_id:str,revision:int,style:Style="subtle"):
         db=connect()
         try:
             c,t=read(db,cid),get(db,cid,tid)
@@ -450,7 +451,8 @@ def register(router,auth,connect):
                 WHERE campaign_id=? AND content_id=? AND revision=? AND asset_id=?""",(cid,tid,revision,asset_id)).fetchone()
             if not row:
                 raise HTTPException(404,"director_cues_not_found")
-            return json.loads(row[0])["cues"]
+            manifest=json.loads(row[0])
+            return dict(manifest["cues"],visual_style=style,visual_events=scenes_for_map(manifest["time_map"],style),audio_events=[])
         finally:
             db.close()
 
@@ -503,5 +505,5 @@ def register(router,auth,connect):
                 finally:
                     db.close()
                 return dict(result,**asset,source_asset_id=body.asset_id,time_map=mapping,
-                            plan_version=body.plan_version or 0,cues=cues)
+                            plan_version=body.plan_version or 0,cues=cues,scene_presets=scene_presets(mapping))
         return run_checked(cid,tid,body,work)
