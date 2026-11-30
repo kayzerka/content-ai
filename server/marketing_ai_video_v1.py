@@ -1,0 +1,184 @@
+"""Local source-video analysis and independent timed captions. Never edits the original."""
+import base64
+import json
+import math
+import os
+import subprocess
+import threading
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import UUID
+
+from fastapi import Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+LOCK = threading.Lock()
+MAX_DURATION = 60.0
+
+
+class CaptionCue(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    start: float = Field(ge=0, le=60)
+    end: float = Field(gt=0, le=60)
+    text: str = Field(min_length=1, max_length=100)
+
+
+class AnalyzeVideo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=1)
+    asset_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+def validate_captions(cues, duration):
+    last = 0.0
+    if len(cues) > 160:
+        raise ValueError("too_many_captions")
+    for cue in cues:
+        if not (last <= cue.start < cue.end <= duration + 1e-6) or not cue.text.strip():
+            raise ValueError("invalid_caption_timing")
+        if "\n" in cue.text or "\r" in cue.text:
+            raise ValueError("caption_single_line_required")
+        last = cue.end
+    return cues
+
+
+def words_to_plan(observed, duration):
+    """Use actual ASR timestamps, never invented word intervals. Keep original order."""
+    words = []
+    last = 0.0
+    for item in observed:
+        text = " ".join(str(item["word"]).split())
+        start, end = float(item["start"]), float(item["end"])
+        if not text:
+            continue
+        if not math.isfinite(start) or not math.isfinite(end):
+            raise ValueError("invalid_asr_timing")
+        start, end = max(last, start, 0), min(end, duration)
+        if end <= start:
+            continue
+        words.append({"text": text, "start": round(start, 6), "end": round(end, 6),
+                      "probability": max(0., min(1., float(item.get("probability", 0))))})
+        last = end
+    if not words:
+        raise ValueError("no_spoken_words")
+    gaps = [{"start": a["end"], "end": b["start"]}
+            for a, b in zip(words, words[1:]) if b["start"] - a["end"] >= .65]
+    cues, group = [], []
+    def flush():
+        if group:
+            cues.append(CaptionCue(start=group[0]["start"], end=group[-1]["end"],
+                                   text=" ".join(w["text"] for w in group)))
+            group.clear()
+    for word in words:
+        if group and (len(group) >= 3 or len(" ".join(w["text"] for w in group)) + len(word["text"]) + 1 > 72
+                      or word["start"] - group[-1]["end"] >= .35
+                      or word["end"] - group[0]["start"] > 2.5):
+            flush()
+        group.append(word)
+        if word["text"].endswith((".", "!", "?")):
+            flush()
+    flush()
+    validate_captions(cues, duration)
+    return {"words": words, "captions": [c.model_dump() for c in cues],
+            "pause_candidates": gaps,
+            "transcript": " ".join(w["text"] for w in words)}
+
+
+def analyze_file(path):
+    from marketing_video_renderer_v1 import binary
+    from marketing_voice_zonos3_v1 import ASR, ASR_MODEL, ALIGN_CODE, run
+    if not ASR.is_file() or not ASR_MODEL.is_file():
+        raise ValueError("local_whisper_not_configured")
+    probe = subprocess.run([binary("ffprobe"), "-v", "error", "-show_format", "-show_streams",
+                            "-of", "json", str(path)], capture_output=True, check=True, timeout=30)
+    info = json.loads(probe.stdout)
+    streams = info.get("streams", [])
+    if not any(s.get("codec_type") == "video" for s in streams):
+        raise ValueError("source_video_required")
+    if not any(s.get("codec_type") == "audio" for s in streams):
+        raise ValueError("source_video_has_no_audio")
+    duration = float(info["format"]["duration"])
+    if not math.isfinite(duration) or not 3 <= duration <= MAX_DURATION:
+        raise ValueError("source_video_must_be_3_to_60_seconds")
+    with TemporaryDirectory(prefix="studio_source_") as tmp:
+        wav = Path(tmp) / "voice.wav"
+        subprocess.run([binary("ffmpeg"), "-nostdin", "-v", "error", "-y", "-i", str(path),
+                        "-map", "0:a:0", "-vn", "-af", "aresample=44100:async=1:first_pts=0,apad",
+                        "-t", str(duration), "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le", str(wav)],
+                       capture_output=True, check=True, timeout=90)
+        audio = wav.read_bytes()
+        if not 44 < len(audio) <= 11_000_000:
+            raise ValueError("source_audio_invalid_size")
+        raw = run(["nice", "-n", "19", ASR, "-c", ALIGN_CODE, wav, ASR_MODEL], timeout=600)
+        plan = words_to_plan(json.loads(raw.decode().splitlines()[-1]), duration)
+        return dict(plan, duration=duration, audio_b64=base64.b64encode(audio).decode("ascii"),
+                    audio_bytes=len(audio), source="local_whisper")
+
+
+def draw_caption(image, cues, elapsed):
+    from PIL import Image, ImageDraw, ImageFont
+    from marketing_studio_cards_v1 import font
+    cue = next((c for c in cues if c.start <= elapsed < c.end), None)
+    if cue is None:
+        return image
+    w, h = image.size
+    face = font(48, False)
+    overlay = Image.new("RGBA", image.size)
+    draw = ImageDraw.Draw(overlay)
+    # Keep one line, shrink long text rather than cropping it.
+    size = 48
+    while draw.textlength(cue.text, font=face) > w * .84 and size > 22:
+        size -= 2
+        face = font(size, False)
+    text_width = draw.textlength(cue.text, font=face)
+    x, y = w / 2, h * .76
+    draw.rounded_rectangle((x-text_width/2-24, y-38, x+text_width/2+24, y+38),
+                           radius=16, fill=(0, 0, 0, 195))
+    draw.text((x, y), cue.text, font=face, anchor="mm", fill=(255, 255, 255, 255))
+    return Image.alpha_composite(image.convert("RGBA"), overlay).convert("RGB")
+
+
+def register(router, auth, connect):
+    @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/analyze-video",
+                 dependencies=[Depends(auth)])
+    def analyze(cid: str, tid: str, body: AnalyzeVideo):
+        if os.getenv("AI_DIRECTOR_ENABLED", "0") != "1":
+            raise HTTPException(503, "ai_director_disabled")
+        from marketing_campaign_core_v1 import read
+        from marketing_campaign_content_v1 import get
+        from marketing_studio_cards_v1 import editable_media, load_file
+        def checked():
+            db = connect()
+            try:
+                campaign, task = read(db, cid), get(db, cid, tid)
+                if campaign["product_stale"] or task["revision"] != body.revision or not editable_media(campaign, task):
+                    raise HTTPException(409, "source_video_revision_conflict")
+                path = load_file(db, body.asset_id, cid, tid)
+                row = db.execute("SELECT kind,revision,palette FROM marketing_studio_card_v1 WHERE asset_id=?",
+                                 (body.asset_id,)).fetchone()
+                if row["kind"] != "video" or row["revision"] != body.revision or row["palette"] not in ("uploaded", "background"):
+                    raise HTTPException(422, "invalid_source_video_asset")
+                return path
+            finally:
+                db.close()
+        if not LOCK.acquire(blocking=False):
+            raise HTTPException(409, "source_video_analysis_busy")
+        try:
+            path = checked()
+            try:
+                result = analyze_file(path)
+            except subprocess.TimeoutExpired:
+                raise HTTPException(503, "source_video_analysis_timeout") from None
+            except subprocess.CalledProcessError:
+                raise HTTPException(422, "source_video_decode_failed") from None
+            except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                allowed = {"local_whisper_not_configured", "source_video_required", "source_video_has_no_audio",
+                           "source_video_must_be_3_to_60_seconds", "source_audio_invalid_size",
+                           "no_spoken_words", "invalid_asr_timing", "invalid_caption_timing",
+                           "too_many_captions", "local_voice_command_failed"}
+                code = str(exc)
+                raise HTTPException(422, code if code in allowed else "source_video_analysis_failed") from None
+            checked()
+            return dict(result, asset_id=body.asset_id, revision=body.revision)
+        finally:
+            LOCK.release()

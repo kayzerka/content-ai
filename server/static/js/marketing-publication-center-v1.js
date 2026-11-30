@@ -638,6 +638,22 @@ async function renderTab(){syncCampaignActions();
    const supportsImage=supported&&(image||story),supportsVideo=supported&&(reel||story);
    const videoBackgroundKey="mp-studio-video-background:"+endpoint+":"+t.revision;
    let videoBackgroundChoice=null,videoBackgroundAsset=null,videoBackgroundSource=null,videoBackgroundReady=false,videoBackgroundCatalogReady=false,videoBackgroundError="",videoBackgroundEpoch=0,repaintVideoBackground=()=>{};
+   const sourceCaptionKey="mp-director-captions-v1:"+endpoint+":"+t.revision;
+   let sourceCaption=null;
+   try{sourceCaption=JSON.parse(localStorage.getItem(sourceCaptionKey)||"null");}catch{}
+   function saveSourceCaptions(){try{if(sourceCaption)localStorage.setItem(sourceCaptionKey,JSON.stringify(sourceCaption));else localStorage.removeItem(sourceCaptionKey);}catch(e){status("Не вдалося зберегти субтитри: "+e.message);}}
+   function validSourceCues(cues,seconds){
+     if(!Array.isArray(cues)||cues.length>160)return false;
+     let last=0;
+     return cues.every(c=>{const ok=typeof c.text==="string"&&c.text.trim()&&c.text.length<=100&&!/[\r\n]/.test(c.text)&&Number.isFinite(c.start)&&Number.isFinite(c.end)&&last<=c.start&&c.start<c.end&&c.end<=seconds+1e-6;last=c.end;return ok;});
+   }
+   function sourceCaptionReady(){
+     const c=audioControls[0],file=c?.file.files[0],state=sourceCaption;
+     if(!state||!Array.isArray(state.captions)||!state.captions.length)return false;
+     if(state.asset_id!==videoBackgroundAsset?.asset_id||!voiceManual||!file||file.name!==state.audioName||file.size!==state.audioBytes)return false;
+     const p=trackParams(c),seconds=Number(duration.value);
+     return Math.abs(seconds-state.duration)<.005&&Math.abs(p.start)<.005&&Math.abs(p.offset)<.005&&Math.abs(p.rate-1)<.0001&&Math.abs(p.length-seconds)<.03&&validSourceCues(state.captions,seconds);
+   }
    try{videoBackgroundChoice=localStorage.getItem(videoBackgroundKey);}catch{}
    function backgroundTime(time,seconds){return Number.isFinite(seconds)&&seconds>0?Math.max(0,Number(time)||0)%seconds:0;}
    function pauseVideoBackground(){if(videoBackgroundSource?.tagName==="VIDEO")videoBackgroundSource.pause();}
@@ -3187,6 +3203,10 @@ async function renderTab(){syncCampaignActions();
            });
          }ctx.restore();
        });
+       if(sourceCaptionReady()&&!layout){
+         const cue=sourceCaption.captions.find(c=>c.start<=time&&time<c.end);
+         if(cue){ctx.save();let size=24;ctx.font=size+"px Arial, sans-serif";while(ctx.measureText(cue.text).width>w*.84&&size>11){size--;ctx.font=size+"px Arial, sans-serif";}const tw=ctx.measureText(cue.text).width,x=w/2,y=h*.76;ctx.fillStyle="rgba(0,0,0,.765)";ctx.fillRect(x-tw/2-12,y-19,tw+24,38);ctx.fillStyle="#fff";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(cue.text,x,y);ctx.restore();}
+       }else if(sourceCaption?.captions?.length&&!sourceCaptionReady()){previewWarnings.push("Субтитри: джерело або параметри голосу змінено. Відновіть оригінальну доріжку або приберіть субтитри.");}
        const warning=previewWarnings.length?(layout?"Макет: показано весь текст. ":"Прев’ю: слова без точних міток можуть з’явитися разом із наступним словом або наприкінці фрази. ")+"Потрібна ручна прив’язка — "+previewWarnings.join(" · "):(layout?"Макет тексту · Play або клік по шкалі покаже анімацію.":"");
        if(textPreviewStatus.textContent!==warning)textPreviewStatus.textContent=warning;
        textPreviewStatus.style.color=previewWarnings.length?"#f5b942":"#cbd5e1";
@@ -3363,13 +3383,14 @@ async function renderTab(){syncCampaignActions();
        if(!videoBackgroundCatalogReady||videoBackgroundAsset&&!videoBackgroundReady)throw Error(videoBackgroundError||"Дочекайтеся завантаження фону відео.");
        if(layers.some(l=>cleanPromoText(l.text)!==l.text.trim()))throw Error("Приберіть службові мітки з текстових шарів та оновіть озвучення перед рендерингом.");
      }
+     if(kind==="video"&&sourceCaption?.captions?.length&&!sourceCaptionReady())throw Error("Субтитри не відповідають поточному відео/голосу. Відновіть вихідні параметри або приберіть субтитри.");
      const tracks=kind==="video"?await readTracks():[];
      if(kind==="video"&&layers.some(activeVoiceSync))await ensureWordAlignment();
      const renderLayers=layers.filter(l=>cleanPromoText(l.text)).map(l=>{const out={...l,text:cleanPromoText(l.text)};if(kind==="image"){out.animation="none";delete out.word_times;return out;}if(kind==="video"&&activeVoiceSync(l)){if(out.text!==l.text)throw Error("Приберіть службові мітки з текстового шару та оновіть його озвучення.");const times=projectWordTimes(l);if(!times?.length)throw Error("Не готові часові мітки слів");if(mergedLayerTimes(l).some(x=>x===null))throw Error("Не всі слова зіставлено. Прив’яжіть пропущені слова вручну або вимкніть синхронізацію цього шару.");out.word_times=times;}return out;});
      const seconds=Number(duration.value);
      if(kind==="video"&&(!Number.isFinite(seconds)||seconds<3||seconds>60))throw Error("Тривалість: 3–60 секунд");
      const rendered=await api(endpoint+"/render-card","POST",{revision:t.revision,palette:["burgundy","navy","ivory"].includes(palette.value)?palette.value:"burgundy",gradient:gradient(),
-       headline:cleanPromoText(headline.value),subtitle:cleanPromoText(subtitle.value),layers:renderLayers,kind,background_asset_id:(kind==="video"?videoBackgroundAsset:backgroundAsset)?.asset_id||null,aspect_ratio:kind==="image"?jpegRatio.value:null,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:tracks});
+       headline:cleanPromoText(headline.value),subtitle:cleanPromoText(subtitle.value),layers:renderLayers,kind,background_asset_id:(kind==="video"?videoBackgroundAsset:backgroundAsset)?.asset_id||null,aspect_ratio:kind==="image"?jpegRatio.value:null,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:tracks,captions:kind==="video"&&sourceCaptionReady()?sourceCaption.captions:[]});
      await loadMediaAssets(rendered.asset_id);status("Рендеринг завершено. Показано новий готовий файл. Вибір для публікації не змінено, якщо вже був затверджений інший файл.");
    };
    let directorPanel=null;
@@ -3404,6 +3425,70 @@ async function renderTab(){syncCampaignActions();
          for(const c of result.choices){const l=layers[c.id];if(l.animation!==c.animation){l.animation=c.animation;applyAnimationEffect(l);}}
          status("AI-ефекти застосовано. Перевірте Live Preview перед рендерингом.");
        }));
+       const sourcePanel=node("div","");
+       sourcePanel.style.cssText="margin-top:12px;padding:10px;border-top:1px solid #aab4c3";
+       const sourceInfo=node("p","Обирає поточну MP4-підкладку. Локальний Whisper: оригінальний звук, субтитри та паузи. Відео не обрізається.");
+       const sourceReport=node("div",""),captionEditor=node("div","");
+       const importButton=node("button","Застосувати оригінальний голос і субтитри");
+       importButton.type="button";importButton.className="btn";importButton.hidden=true;
+       let analyzed=null;
+       function showCaptions(){
+         captionEditor.replaceChildren();
+         if(!sourceCaption?.captions?.length)return;
+         const detail=node("details",""),summary=node("summary","Доріжка субтитрів · "+sourceCaption.captions.length+" фрагментів");
+         detail.append(summary);
+         for(const cue of sourceCaption.captions){
+           const row=node("div","");row.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:5px 0";
+           const a=node("input",""),b=node("input",""),text=node("input","");
+           for(const [el,key,label] of [[a,"start","Початок"],[b,"end","Кінець"]]){
+             el.type="number";el.min="0";el.max=String(sourceCaption.duration);el.step="any";el.value=String(cue[key]);el.setAttribute("aria-label",label);el.style.cssText="width:90px";
+             el.onchange=()=>{const old=cue[key];cue[key]=Number(el.value);if(!validSourceCues(sourceCaption.captions,sourceCaption.duration)){cue[key]=old;el.value=String(old);status("Некоректний таймінг субтитрів");return;}saveSourceCaptions();redraw();};
+           }
+           text.value=cue.text;text.maxLength=100;text.style.cssText="flex:1;min-width:160px";
+           text.onchange=()=>{const old=cue.text;cue.text=text.value.trim();if(!validSourceCues(sourceCaption.captions,sourceCaption.duration)){cue.text=old;text.value=old;return;}saveSourceCaptions();redraw();};
+           row.append(a,b,text);detail.append(row);
+         }
+         const clear=btn("Прибрати субтитри",async()=>{sourceCaption=null;saveSourceCaptions();showCaptions();redraw();status("Субтитри прибрано. Голос і відео збережено.");});
+         captionEditor.append(detail,clear);
+       }
+       showCaptions();
+       sourcePanel.append(node("strong","Монтаж із вихідного відео"),sourceInfo,btn("Проаналізувати відео · Whisper",async()=>{
+         await ensureVideoReady();
+         if(!videoBackgroundCatalogReady||!videoBackgroundReady||videoBackgroundAsset?.kind!=="video")throw Error("Спочатку виберіть або завантажте MP4 як підкладку.");
+         const asset=videoBackgroundAsset.asset_id;analyzed=null;importButton.hidden=true;sourceReport.textContent="Розпізнавання мовлення локально…";
+         const result=await api(endpoint+"/ai-director/analyze-video","POST",{revision:t.revision,asset_id:asset});
+         if(!studio.isConnected||videoBackgroundAsset?.asset_id!==asset||result.asset_id!==asset||result.revision!==t.revision)throw Error("Вихідне відео змінилося.");
+         if(!validSourceCues(result.captions,result.duration)||!result.captions.length||typeof result.audio_b64!=="string")throw Error("Некоректний план субтитрів");
+         analyzed=result;sourceReport.replaceChildren(node("p","Тривалість: "+result.duration.toFixed(2)+" с · субтитрів: "+result.captions.length+" · кандидатів на вирізання пауз: "+result.pause_candidates.length),node("p","Розпізнано: "+result.transcript));
+         if(result.pause_candidates.length){const gaps=node("details","");gaps.append(node("summary","Паузи (лише пропозиції, відео не змінено)"));for(const gap of result.pause_candidates)gaps.append(node("p",gap.start.toFixed(2)+"–"+gap.end.toFixed(2)+" с"));sourceReport.append(gaps);}
+         importButton.hidden=false;status("Аналіз завершено. Перевірте розпізнаний текст і застосуйте оригінальний голос.");
+       }),sourceReport,importButton,captionEditor);
+       importButton.onclick=()=>void action(async()=>{
+         const plan=analyzed;if(!plan||videoBackgroundAsset?.asset_id!==plan.asset_id||plan.revision!==t.revision)throw Error("Повторіть аналіз актуального відео");
+         await ensureVideoReady();
+         const c=audioControls[0];
+         if(!c||!studio.isConnected)throw Error("Голосова доріжка недоступна");
+         if(c.file.files[0]||currentVoiceTracks().length||savedVoiceTrack.source==="manual")throw Error("У проєкті вже є голосова доріжка. Щоб не перезаписувати монтаж, використайте матеріал без голосу.");
+         if(!window.confirm("Додати оригінальний голос та "+plan.captions.length+" субтитрів? Тривалість проєкту стане "+plan.duration.toFixed(2)+" с. Текстові шари та музика залишаться."))return;
+         const bytes=Uint8Array.from(atob(plan.audio_b64),ch=>ch.charCodeAt(0));
+         if(bytes.length!==plan.audio_bytes||bytes.length>11000000)throw Error("Некоректний WAV");
+         const name="source-"+plan.asset_id+".wav",file=new File([bytes],name,{type:"audio/wav"});
+         const context=new AudioContext();
+         try{const buffer=await context.decodeAudioData(await file.arrayBuffer());if(Math.abs(buffer.duration-plan.duration)>.03)throw Error("Тривалість оригінального голосу не збігається з відео");}finally{await context.close();}
+         if(!studio.isConnected||videoBackgroundAsset?.asset_id!==plan.asset_id||c.file.files[0])throw Error("Проєкт змінився");
+         // Existing manual voice storage and decoder, not a second audio engine.
+         await musicStorage(manualVoiceScope,"full",file,null);
+         const dt=new DataTransfer();dt.items.add(file);c.file.files=dt.files;
+         stopTimelinePreview();voiceManual=true;voiceMixActive=false;voiceMixSignature="";voiceAlignmentRanges=[];++voiceMixEpoch;
+         for(const l of layers){layerAlignmentMemory.delete(l);layerSyncErrors.delete(l);}
+         duration.value=String(plan.duration);saveProjectDuration();
+         for(const [key,value] of [["start",0],["offset",0],["rate",1],["volume",0],["fade_in",0],["fade_out",0]])c[key].value=String(value);
+         await c.file.onchange(undefined,true);c.length.value=String(plan.duration);c.clampRange();saveVoiceTrack(c,"manual",plan.duration);
+         sourceCaption={asset_id:plan.asset_id,duration:plan.duration,audioName:name,audioBytes:bytes.length,captions:plan.captions};
+         saveSourceCaptions();showCaptions();renderSyncProgress();redraw();importButton.hidden=true;analyzed=null;status("Оригінальний голос та субтитри додано. Live Preview для перевірки; вихідний MP4 не змінено.");
+       });
+       directorPanel.append(sourcePanel);
+
      }
    }else studio.append(node("p",supported?"Медіа доступні після збереження тексту, до активації.":"Формат локального рендерингу не підтримується."));
    const mediaList=node("div","");const mediaStatus=node("p","Завантаження медіаматеріалів…");mediaList.append(mediaStatus);studio.append(mediaList);box.append(studio);

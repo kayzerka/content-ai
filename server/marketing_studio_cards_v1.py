@@ -20,6 +20,7 @@ from marketing_campaign_core_v1 import now, read
 from marketing_campaign_content_v1 import get
 from marketing_promo_copy_policy_v1 import clean_public_copy
 from marketing_verified_assets_v1 import schema as verified_schema
+from marketing_ai_video_v1 import CaptionCue, validate_captions, draw_caption
 
 ASSET_ROOT = Path(__file__).resolve().parent / "data" / "marketing_studio_cards"
 PALETTES = {
@@ -94,6 +95,7 @@ class CardInput(BaseModel):
     cta_animation: Animation | None = None
     animation: Literal["none","word","zoom","left","right","bottom","fade","typing"] = "none"
     audio: list[AudioTrack] = Field(default_factory=list,max_length=2)
+    captions: list[CaptionCue] = Field(default_factory=list,max_length=160)
     revision: int = Field(ge=1)
     kind: Literal["image", "video"] = "image"
     duration: float = Field(default=8, ge=3, le=60)
@@ -426,6 +428,13 @@ def create_card(db, cid, tid, body):
             if layer.word_times is not None:
                 if body.kind!="video" or len(layer.word_times)!=len(layer.text.split()) or any(v is not None and not 0<=v[0]<v[1]<=body.duration for v in layer.word_times):
                     raise HTTPException(422,"invalid_animation_word_times")
+    if body.captions:
+        if body.kind != "video" or background_video is None or body.layers is None or not body.audio:
+            raise HTTPException(422, "captions_require_source_video_and_audio")
+        try:
+            validate_captions(body.captions, body.duration)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
     animations={k:getattr(body,k+"_animation") for k in ("headline","subtitle","cta")}
     headline = clean_public_copy(body.headline or task["brief"]["hook"], internal_values=internal_values)
     subtitle = clean_public_copy(body.subtitle, internal_values=internal_values)
@@ -474,7 +483,15 @@ def create_card(db, cid, tid, body):
                             from PIL import Image
                             with Image.open(background_frame) as picture:
                                 image = picture.convert("RGB")
-                        return card_jpeg(row["name"],headline,subtitle,cta,body.palette,vertical=True,animation=body.animation,elapsed=elapsed,brand=brand,animations=animations,layers=body.layers,background=image)
+                        data = card_jpeg(row["name"],headline,subtitle,cta,body.palette,vertical=True,animation=body.animation,elapsed=elapsed,brand=brand,animations=animations,layers=body.layers,background=image)
+                        if not body.captions:
+                            return data
+                        from PIL import Image
+                        with Image.open(io.BytesIO(data)) as original:
+                            result = draw_caption(original, body.captions, elapsed)
+                            encoded = io.BytesIO()
+                            result.save(encoded, format="JPEG", quality=91)
+                            return encoded.getvalue()
                     if background_video is not None:
                         render_animated(output,body.duration,frame,tracks,background_video=background_video)
                     else:
