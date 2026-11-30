@@ -41,3 +41,15 @@ for(const c of ["PLAN_READY","REVIEW_REQUIRED"]){
 assert.equal(studioMediaAccess({status:"ACTIVE"},task("x","2026-12-01","reels","DRAFT",0)).ok,false);
 '''
     subprocess.run([node,"-e",code],check=True)
+
+
+def test_director_primary_action_is_analysis_not_navigation():
+    source=(Path(__file__).resolve().parents[1]/"server/static/js/marketing-publication-center-v1.js").read_text()
+    assert "void action(runDirector,jump)" in source
+    assert "studio.insertBefore(directorPanel,previewStage)" in source
+    workflow=source.split("runDirector=async()=>{",1)[1].split("directorPanel.append(sourcePanel);",1)[0]
+    assert "await analyzeSourceVideo()" in workflow
+    assert "await applyAnalyzedCaptions(false)" in workflow
+    assert 'shownAsset.palette==="uploaded"' in workflow
+    assert "не перезаписує її" in workflow
+    assert "Повторний аналіз замінить поточні субтитри" in workflow

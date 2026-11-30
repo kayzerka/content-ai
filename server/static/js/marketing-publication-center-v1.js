@@ -3498,7 +3498,7 @@ async function renderTab(){syncCampaignActions();
        headline:cleanPromoText(headline.value),subtitle:cleanPromoText(subtitle.value),layers:renderLayers,kind,background_asset_id:(kind==="video"?videoBackgroundAsset:backgroundAsset)?.asset_id||null,aspect_ratio:kind==="image"?jpegRatio.value:null,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:tracks,captions:kind==="video"&&sourceCaptionReady()?sourceCaption.captions:[]});
      await loadMediaAssets(rendered.asset_id);status("Рендеринг завершено. Показано новий готовий файл. Вибір для публікації не змінено, якщо вже був затверджений інший файл.");
    };
-   let directorPanel=null;
+   let directorPanel=null,runDirector=null;
    if(mediaEditable&&supported){
      studio.append(node("p",access.localOnly?"Рендеринг приватної чернетки. Публікація недоступна до збереження та погодження тексту.":"Рендеринг поточних налаштувань без повторної AI-генерації. Кожен рендер створює новий варіант файлу."));
      if(supportsImage)imageEditorPanel.append(btn("Рендеринг JPEG",()=>renderMedia("image")));
@@ -3507,7 +3507,7 @@ async function renderTab(){syncCampaignActions();
        directorPanel=node("div","");
        directorPanel.className="mp-ai-director-panel";
        directorPanel.style.cssText="padding:12px;margin:10px 0;border:1px solid #aab4c3;border-radius:8px";
-       directorPanel.append(node("h4","AI Director · автоматичний монтаж"));
+       directorPanel.append(node("h4","AI Director · аналіз та підготовка монтажу"));
        const directorMode=node("select","");
        directorMode.setAttribute("aria-label","AI Director: модель");
        for(const [value,label] of [["local","Qwen · локально"],["hybrid","Гібрид · Qwen → DeepSeek"],["deepseek","DeepSeek API"]]){
@@ -3534,6 +3534,7 @@ async function renderTab(){syncCampaignActions();
        sourcePanel.style.cssText="margin-top:12px;padding:10px;border-top:1px solid #aab4c3";
        const sourceInfo=node("p","Вихідне MP4 зі звуком автоматично додає голос і тривалість. Whisper запускається окремо для субтитрів. Підкладка без звуку залишається в окремому блоці нижче.");
        const sourceReport=node("div",""),captionEditor=node("div","");
+       sourceReport.setAttribute("role","status");sourceReport.setAttribute("aria-live","polite");
        const importButton=node("button","Застосувати субтитри до оригінального голосу");
        importButton.type="button";importButton.className="btn";importButton.hidden=true;
        let analyzed=null;
@@ -3557,9 +3558,9 @@ async function renderTab(){syncCampaignActions();
          captionEditor.append(detail,clear);
        }
        showCaptions();
-       sourcePanel.append(node("strong","Монтаж із вихідного відео"),sourceInfo,btn("Проаналізувати відео · Whisper",async()=>{
+       async function analyzeSourceVideo(){
          await ensureVideoReady();
-         if(!videoBackgroundCatalogReady||!videoBackgroundReady||videoBackgroundAsset?.kind!=="video")throw Error("Спочатку виберіть або завантажте MP4 як підкладку.");
+         if(!videoBackgroundCatalogReady||videoBackgroundAsset?.kind!=="video")throw Error("Спочатку виберіть або завантажте вихідне MP4.");
          const asset=videoBackgroundAsset.asset_id;analyzed=null;importButton.hidden=true;sourceReport.textContent="Розпізнавання мовлення локально…";
          const result=await api(endpoint+"/ai-director/analyze-video","POST",{revision:t.revision,asset_id:asset});
          if(!studio.isConnected||videoBackgroundAsset?.asset_id!==asset||result.asset_id!==asset||result.revision!==t.revision)throw Error("Вихідне відео змінилося.");
@@ -3567,7 +3568,9 @@ async function renderTab(){syncCampaignActions();
          analyzed=result;sourceReport.replaceChildren(node("p","Тривалість: "+result.duration.toFixed(2)+" с · субтитрів: "+result.captions.length+" · кандидатів на вирізання пауз: "+result.pause_candidates.length),node("p","Розпізнано: "+result.transcript));
          if(result.pause_candidates.length){const gaps=node("details","");gaps.append(node("summary","Паузи (лише пропозиції, відео не змінено)"));for(const gap of result.pause_candidates)gaps.append(node("p",gap.start.toFixed(2)+"–"+gap.end.toFixed(2)+" с"));sourceReport.append(gaps);}
          importButton.hidden=false;status("Аналіз завершено. Перевірте текст і застосуйте субтитри.");
-       }),sourceReport,importButton,captionEditor);
+         return result;
+       }
+       sourcePanel.append(node("strong","Монтаж із вихідного відео"),sourceInfo,btn("Проаналізувати відео · Whisper",async()=>{try{if(outputMode!=="video")setPreviewMode("video",true);await analyzeSourceVideo();}catch(e){sourceReport.textContent="Помилка аналізу: "+e.message;throw e;}}),sourceReport,importButton,captionEditor);
        function requireEmptyVoice(){
          const c=audioControls[0];
          if(!c||!studio.isConnected)throw Error("Голосова доріжка недоступна");
@@ -3630,7 +3633,7 @@ async function renderTab(){syncCampaignActions();
          status("Вихідний MP4 і оригінальна звукова доріжка готові. Whisper ще не запускався.");
        });};
        sourcePanel.prepend(sourceUpload,sourceFile,btn("Витягнути звук із вибраного MP4",importExistingSource));
-       importButton.onclick=()=>void action(async()=>{
+       async function applyAnalyzedCaptions(confirmApply=true){
          const plan=analyzed;if(!plan||videoBackgroundAsset?.asset_id!==plan.asset_id||plan.revision!==t.revision)throw Error("Повторіть аналіз актуального відео");
          await ensureVideoReady();
          const c=audioControls[0],expected=sourceFileFrom(plan);
@@ -3641,15 +3644,53 @@ async function renderTab(){syncCampaignActions();
            if(!voiceManual||existing.name!==expected.name||existing.size!==expected.size||Math.abs(Number(duration.value)-plan.duration)>.005||Math.abs(p.start)>.005||Math.abs(p.offset)>.005||Math.abs(p.rate-1)>.0001||Math.abs(p.length-plan.duration)>.03)throw Error("Поточний голос або таймінги не відповідають вихідному MP4. Субтитри не застосовано.");
            const a=new Uint8Array(await existing.arrayBuffer()),b=new Uint8Array(await expected.arrayBuffer());
            if(!a.every((v,i)=>v===b[i]))throw Error("Голосова доріжка змінена. Субтитри не застосовано.");
-           if(!window.confirm("Застосувати "+plan.captions.length+" субтитрів до поточного оригінального голосу?"))return;
+           if(confirmApply&&!window.confirm("Застосувати "+plan.captions.length+" субтитрів до поточного оригінального голосу?"))return false;
          }else{
            requireEmptyVoice();
-           if(!window.confirm("Додати оригінальний голос та "+plan.captions.length+" субтитрів?"))return;
+           if(confirmApply&&!window.confirm("Додати оригінальний голос та "+plan.captions.length+" субтитрів?"))return false;
            await installSourceAudio(plan);
          }
          sourceCaption={asset_id:plan.asset_id,duration:plan.duration,audioName:expected.name,audioBytes:expected.size,captions:plan.captions};
          saveSourceCaptions();showCaptions();renderSyncProgress();redraw();importButton.hidden=true;analyzed=null;status("Субтитри додано до оригінального голосу. Перевірте Live Preview.");
-       });
+         return true;
+       }
+       importButton.onclick=()=>void action(async()=>{try{await applyAnalyzedCaptions();}catch(e){sourceReport.append(node("p","Не застосовано: "+e.message));throw e;}});
+       // Main director action: select an explicit input, analyze, and populate
+       // the existing editable timeline, rather than merely changing tabs.
+       runDirector=async()=>{
+         try{
+           if(!videoBackgroundCatalogReady)throw Error("Медіатека ще завантажується. Повторіть після завантаження.");
+           const shownSource=previewMode==="file"&&shownAsset?.kind==="video"&&shownAsset.palette==="uploaded"&&shownAsset.revision===t.revision?shownAsset:null;
+           const selectedSource=shownSource||(videoBackgroundAsset?.kind==="video"?videoBackgroundAsset:null);
+           if(!selectedSource){
+             sourceReport.textContent="Виберіть вихідне відео або завантажте MP4 зі звуком. Готовий рендер не є вихідним файлом.";
+             directorPanel.scrollIntoView({block:"start"});
+             throw Error("Немає вихідного MP4");
+           }
+           if(outputMode!=="video")setPreviewMode("video",true);
+           await ensureVideoReady();
+           const c=audioControls[0],existing=c?.file.files[0];
+           if(existing&&(!voiceManual||existing.name!=="source-"+selectedSource.asset_id+".wav")){
+             throw Error("У проєкті вже є інша голосова доріжка. AI Director не перезаписує її.");
+           }
+           if(!existing)requireEmptyVoice();
+           if(sourceCaption?.captions?.length&&!window.confirm("Повторний аналіз замінить поточні субтитри. Продовжити?")){status("Монтаж не змінено.");return;}
+           if(videoBackgroundAsset?.asset_id!==selectedSource.asset_id)chooseVideoBackground(selectedSource.asset_id,true);
+           sourceReport.textContent="AI Director: локальний аналіз вихідного MP4…";
+           await analyzeSourceVideo();
+           // Caption application verifies the unchanged original WAV, project
+           // duration and track geometry before changing any existing captions.
+           const applied=await applyAnalyzedCaptions(false);
+           if(applied){
+             setPreviewMode("video",true);
+             sourceReport.append(node("p","Готово: оригінальний голос і субтитри додано до монтажу. Паузи — пропозиції; вихідний MP4 не обрізано."));
+             status("AI Director: монтаж підготовлено. Запустіть Live Preview.");
+           }
+         }catch(e){
+           sourceReport.append(node("p","AI Director: "+e.message));
+           throw e;
+         }
+       };
        directorPanel.append(sourcePanel);
 
      }
@@ -3724,7 +3765,7 @@ async function renderTab(){syncCampaignActions();
      }else videoBackgroundSelect.disabled=true;
      videoEditorPanel.prepend(videoBackgroundPanel);
    }
-   if(directorPanel)videoEditorPanel.prepend(directorPanel);
+   // The director remains visible in both source editor and ready-file preview.
    if(mediaEditable&&supported){
      const uploadInput=node("input","");modeUploadInput=uploadInput;uploadInput.type="file";uploadInput.accept=outputMode==="video"?".mp4,video/mp4":"image/jpeg,image/png,image/webp";uploadInput.hidden=true;
      const uploadButton=node("button","📎 Завантажити власний файл");modeUploadButton=uploadButton;uploadButton.type="button";uploadButton.className="btn";uploadButton.onclick=()=>uploadInput.click();
@@ -3748,6 +3789,7 @@ async function renderTab(){syncCampaignActions();
    previewStage.style.cssText="margin:12px 0";
    activePreview.style.cssText="text-align:center;margin:auto";
    studio.insertBefore(previewStage,mediaList);
+   if(directorPanel)studio.insertBefore(directorPanel,previewStage);
    previewStage.append(imageEditorPanel,videoEditorPanel,renderedFilePanel);
    const previewButtons=new Map();
    let previewMode=outputMode,preferredEditMode=outputMode,shownAsset=null,previewInteracted=false;
@@ -3759,8 +3801,8 @@ async function renderTab(){syncCampaignActions();
      modeBar.append(button);previewButtons.set(mode,button);
    }
    if(directorPanel){
-     const jump=node("button",mediaEditable?"✨ AI Director":"AI Director · заблоковано");jump.type="button";jump.className="btn";
-     jump.onclick=()=>{setPreviewMode("video",true);directorPanel.scrollIntoView({block:"start"});};
+     const jump=node("button",mediaEditable?"✨ AI Director · запустити аналіз":"AI Director · заблоковано");jump.type="button";jump.className="btn";
+     jump.onclick=()=>{if(busy)return;directorPanel.scrollIntoView({block:"start"});if(runDirector)void action(runDirector,jump);};
      modeBar.append(jump);
    }
    modeBar.append(modeStatus);
