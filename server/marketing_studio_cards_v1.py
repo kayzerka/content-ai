@@ -102,6 +102,7 @@ class CardInput(BaseModel):
     audio: list[AudioTrack] = Field(default_factory=list,max_length=2)
     captions: list[CaptionCue] = Field(default_factory=list,max_length=MAX_CAPTIONS)
     caption_style: CaptionStyle = Field(default_factory=CaptionStyle)
+    director_export: bool = False
     director_style: Literal["none","subtle","dynamic"] = "none"
     director_master_audio: bool = False
     revision: int = Field(ge=0)
@@ -447,7 +448,7 @@ def create_card(db, cid, tid, body):
                 if body.kind!="video" or len(layer.word_times)!=len(layer.text.split()) or any(v is not None and not 0<=v[0]<v[1]<=body.duration for v in layer.word_times):
                     raise HTTPException(422,"invalid_animation_word_times")
     director_scenes=[]
-    if body.director_style!="none" or body.director_master_audio:
+    if body.director_export or body.director_style!="none" or body.director_master_audio:
         from marketing_director_project_v1 import schema as project_schema
         from marketing_director_storyboard_v1 import scenes_for_map
         if body.kind!="video" or background_video is None:
@@ -492,6 +493,7 @@ def create_card(db, cid, tid, body):
         raise HTTPException(422, "card_image_too_large")
     kind = body.kind
     mastering=None
+    qa=None
     if kind == "video":
         if fmt not in {"reel", "reels", "рілс", "story", "stories", "сторіс"}:
             raise HTTPException(422, "video_format_mismatch")
@@ -544,6 +546,9 @@ def create_card(db, cid, tid, body):
                     mastered=Path(directory)/"mastered.mp4"
                     mastering=master_audio(output,mastered,body.duration)
                     output=mastered
+                if director_scenes:
+                    from marketing_director_storyboard_v1 import verify_export
+                    qa=verify_export(output,body.duration)
                 data = output.read_bytes()
         except Exception as exc:
             message=str(exc)
@@ -556,6 +561,8 @@ def create_card(db, cid, tid, body):
                          private_only=kind == "video" and not 3 <= body.duration <= 60)
     if mastering is not None:
         asset["mastering"]=mastering
+    if qa is not None:
+        asset["qa"]=qa
     return asset
 
 

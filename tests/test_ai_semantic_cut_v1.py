@@ -137,3 +137,17 @@ def test_real_audio_mastering(tmp_path):
     assert abs(result["integrated_lufs"]+14)<=1
     assert result["true_peak_dbtp"]<=-1
     assert source.read_bytes()==before
+
+
+def test_director_export_qa_actual_streams(tmp_path):
+    from marketing_director_storyboard_v1 import verify_export
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg unavailable")
+    source=tmp_path/"vertical.mp4"
+    subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=c=gray:s=1080x1920:r=30",
+                    "-f","lavfi","-i","sine=frequency=440:sample_rate=48000",
+                    "-t","3","-c:v","libx264","-preset","ultrafast","-pix_fmt","yuv420p","-c:a","aac",str(source)],check=True)
+    qa=verify_export(source,3)
+    assert qa["validated"] and qa["frames"]==90
+    with pytest.raises(ValueError):
+        verify_export(source,4)

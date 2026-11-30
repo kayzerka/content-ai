@@ -85,3 +85,34 @@ def master_audio(source,destination,duration):
     except Exception:
         destination.unlink(missing_ok=True)
         raise
+
+
+def verify_export(source,duration):
+    """Check actual encoded streams before the existing publication boundary."""
+    from fractions import Fraction
+    from marketing_video_renderer_v1 import binary
+    data=json.loads(subprocess.check_output([binary("ffprobe"),"-v","error","-show_streams",
+        "-show_format","-of","json",str(source)],timeout=30))
+    video=next((s for s in data["streams"] if s.get("codec_type")=="video"),None)
+    audio=next((s for s in data["streams"] if s.get("codec_type")=="audio"),None)
+    if not video or not audio:
+        raise ValueError("director_qa_missing_stream")
+    if (video.get("width"),video.get("height"),video.get("codec_name"))!=(1080,1920,"h264") or audio.get("codec_name")!="aac":
+        raise ValueError("director_qa_invalid_format")
+    try:
+        fps=float(Fraction(video["avg_frame_rate"]))
+        frames=int(video["nb_frames"])
+        video_sec=float(video["duration"])
+        audio_sec=float(audio["duration"])
+        actual=float(data["format"]["duration"])
+    except (ValueError,TypeError,KeyError,ZeroDivisionError):
+        raise ValueError("director_qa_missing_timing") from None
+    if not all(math.isfinite(x) for x in (fps,video_sec,audio_sec,actual)):
+        raise ValueError("director_qa_missing_timing")
+    if abs(fps-30)>.05 or abs(frames-round(duration*30))>2:
+        raise ValueError("director_qa_frame_count")
+    if max(abs(video_sec-duration),abs(audio_sec-duration),abs(actual-duration),abs(video_sec-audio_sec))>.15:
+        raise ValueError("director_qa_duration_mismatch")
+    return {"width":1080,"height":1920,"fps":fps,"frames":frames,
+            "video_duration":video_sec,"audio_duration":audio_sec,"duration":actual,
+            "video_codec":"h264","audio_codec":"aac","validated":True}
