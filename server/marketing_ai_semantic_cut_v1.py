@@ -13,7 +13,9 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 import requests
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Query
+from marketing_director_cache_v1 import cached_analysis, validate_visual
+from marketing_director_progress_v1 import report, track
 from pydantic import BaseModel, ConfigDict, Field
 
 from marketing_studio_limits_v1 import MAX_PROJECT_SECONDS
@@ -187,8 +189,10 @@ def rank_batch(provider, goal, batch):
     if not key:
         raise ValueError("director_deepseek_not_configured")
     base = (os.getenv("DEEPSEEK_API_BASE") or os.getenv("DEEPSEEK_BASE_URL") or "https://api.deepseek.com").rstrip("/")
+    model=os.getenv("DEEPSEEK_MODEL","deepseek-chat")
+    report("deepseek_request",provider="deepseek",model=model,batch_size=len(batch))
     response = requests.post(base+"/chat/completions",headers={"Authorization":"Bearer "+key},
-        json={"model":os.getenv("DEEPSEEK_MODEL","deepseek-chat"),
+        json={"model":model,
               "messages":[{"role":"system","content":SYSTEM},{"role":"user","content":data}],
               "temperature":.2,"max_tokens":80+30*len(batch),"stream":False,
               "response_format":{"type":"json_object"}},timeout=(5,120))
@@ -259,7 +263,10 @@ def make_semantic_plan(body,duration,ranker=rank_batch,visual_samples=None):
         try:
             for i in range(0,len(rows),size):
                 batch=rows[i:i+size]
+                report("rank_batch",provider=provider,batch=i//size+1,batches=math.ceil(len(rows)/size))
                 scores.update(checked_scores(ranker(provider,body.goal,batch),batch))
+                report("rank_batch_done",provider=provider,batch=i//size+1,batches=math.ceil(len(rows)/size))
+            report("select_passages",provider=provider)
             chosen=select_passages(rows,scores,body.target_seconds,body.tighten,body.strongest_first)
             return {"provider":provider,"fallback":bool(failures),"external_ai_used":provider=="deepseek",
                     "analyzed_words":len(body.words),"analyzed_passages":len(rows),
@@ -268,6 +275,7 @@ def make_semantic_plan(body,duration,ranker=rank_batch,visual_samples=None):
                     "duration":sum(r.end_frame-r.start_frame for c in chosen for r in c["ranges"])/FPS,
                     "outbound":False}
         except (ValueError,TypeError,KeyError,IndexError,requests.RequestException) as exc:
+            report("provider_failed",provider=provider,error=type(exc).__name__)
             failures.append(provider+":"+("transport_error" if isinstance(exc,requests.RequestException) else "invalid_or_unavailable_plan"))
     raise ValueError("director_semantic_plan_failed:"+",".join(failures))
 
@@ -457,22 +465,28 @@ def register(router,auth,connect):
             db.close()
 
     @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/semantic-plan",dependencies=[Depends(auth)])
-    def plan(cid:str,tid:str,body:PlanRequest):
+    def plan(cid:str,tid:str,body:PlanRequest,
+             operation_id: str | None = Query(default=None,pattern=r"^[a-f0-9]{32}$")):
         def work(c,t,path):
             from marketing_director_visual_v1 import sample_frames
+            report("probe")
             duration=inspect_source(path)
-            samples=sample_frames(path,duration)
+            samples,hit=cached_analysis(path,"visual",{"version":1,"duration":duration,"width":96,"height":54,"interval":2},
+                                        lambda: sample_frames(path,duration),validate_visual,
+                                        lambda found: report("visual_cache" if found else "visual"))
             result=make_semantic_plan(body,duration,visual_samples=samples)
             db=connect()
             try:
                 checked(db,cid,tid,body)
             finally:
                 db.close()
-            return dict(result,asset_id=body.asset_id,revision=body.revision)
-        return run_checked(cid,tid,body,work)
+            return dict(result,asset_id=body.asset_id,revision=body.revision,visual_cache_hit=hit)
+        with track(cid,tid,body.revision,operation_id):
+            return run_checked(cid,tid,body,work)
 
     @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/semantic-cut",dependencies=[Depends(auth)])
-    def cut(cid:str,tid:str,body:CutRequest):
+    def cut(cid:str,tid:str,body:CutRequest,
+            operation_id: str | None = Query(default=None,pattern=r"^[a-f0-9]{32}$")):
         def work(c,t,path):
             if body.plan_version is not None:
                 db=connect()
@@ -486,6 +500,7 @@ def register(router,auth,connect):
                     db.close()
             with TemporaryDirectory(prefix="director_cut_") as tmp:
                 target=Path(tmp)/"cut.mp4"
+                report("cut")
                 mapping=cut_file(path,target,body.ranges,inspect_source(path))
                 # Re-transcribe the actual concatenated audio, not the old source.
                 result=analyze_file(target)
@@ -506,4 +521,5 @@ def register(router,auth,connect):
                     db.close()
                 return dict(result,**asset,source_asset_id=body.asset_id,time_map=mapping,
                             plan_version=body.plan_version or 0,cues=cues,scene_presets=scene_presets(mapping))
-        return run_checked(cid,tid,body,work)
+        with track(cid,tid,body.revision,operation_id):
+            return run_checked(cid,tid,body,work)

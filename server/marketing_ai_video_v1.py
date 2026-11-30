@@ -10,7 +10,9 @@ from tempfile import TemporaryDirectory
 from uuid import UUID
 from typing import Literal
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Query
+from marketing_director_cache_v1 import cached_analysis, file_identity
+from marketing_director_progress_v1 import report, track, status as progress_status
 from pydantic import BaseModel, ConfigDict, Field
 
 LOCK = threading.Lock()
@@ -108,6 +110,7 @@ def extract_file(path, *, transcribe=False):
         from marketing_voice_zonos3_v1 import ASR, ASR_MODEL, ALIGN_CODE, run
         if not ASR.is_file() or not ASR_MODEL.is_file():
             raise ValueError("local_whisper_not_configured")
+    report("probe")
     probe = subprocess.run([binary("ffprobe"), "-v", "error", "-show_format", "-show_streams",
                             "-of", "json", str(path)], capture_output=True, check=True, timeout=30)
     info = json.loads(probe.stdout)
@@ -121,6 +124,7 @@ def extract_file(path, *, transcribe=False):
         raise ValueError("source_video_duration_out_of_range")
     with TemporaryDirectory(prefix="studio_source_") as tmp:
         wav = Path(tmp) / "voice.wav"
+        report("extract_audio")
         subprocess.run([binary("ffmpeg"), "-nostdin", "-v", "error", "-y", "-i", str(path),
                         "-map", "0:a:0", "-vn", "-af", "aresample=44100:async=1:first_pts=0,apad",
                         "-t", str(duration), "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le", str(wav)],
@@ -129,11 +133,22 @@ def extract_file(path, *, transcribe=False):
         if not 44 < len(audio) <= MAX_SOURCE_WAV_BYTES:
             raise ValueError("source_audio_invalid_size")
         plan = {}
+        hit = False
         if transcribe:
-            raw = run(["nice", "-n", "19", ASR, "-c", ALIGN_CODE, wav, ASR_MODEL], timeout=max(600, int(duration * 10)))
-            plan = words_to_plan(json.loads(raw.decode().splitlines()[-1]), duration)
+            config={"version":1,"duration":duration,"python":file_identity(ASR),
+                    "model":file_identity(ASR_MODEL),"align_code":ALIGN_CODE,
+                    "audio":"mono_pcm16_44100_v1"}
+            def recognize():
+                raw = run(["nice", "-n", "19", ASR, "-c", ALIGN_CODE, wav, ASR_MODEL],
+                          timeout=max(600, int(duration * 10)))
+                return json.loads(raw.decode().splitlines()[-1])
+            plan,hit = cached_analysis(path,"whisper",config,recognize,
+                                      lambda observed: words_to_plan(observed,duration),
+                                      lambda found: report("whisper_cache" if found else "whisper",
+                                                           model=ASR_MODEL.name))
         return dict(plan, duration=duration, audio_b64=base64.b64encode(audio).decode("ascii"),
-                    audio_bytes=len(audio), source="local_whisper" if transcribe else "source_audio")
+                    audio_bytes=len(audio), source="local_whisper" if transcribe else "source_audio",
+                    transcript_cache_hit=hit)
 
 
 def analyze_file(path):
@@ -219,8 +234,26 @@ def register(router, auth, connect):
 
     @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/analyze-video",
                  dependencies=[Depends(auth)])
-    def analyze(cid: str, tid: str, body: AnalyzeVideo):
-        return process(cid, tid, body, True)
+    def analyze(cid: str, tid: str, body: AnalyzeVideo,
+                operation_id: str | None = Query(default=None, pattern=r"^[a-f0-9]{32}$")):
+        with track(cid,tid,body.revision,operation_id):
+            return process(cid, tid, body, True)
+
+    @router.get("/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/progress",
+                dependencies=[Depends(auth)])
+    def progress(cid: str, tid: str, revision: int,
+                 operation_id: str = Query(pattern=r"^[a-f0-9]{32}$")):
+        from marketing_campaign_core_v1 import read
+        from marketing_campaign_content_v1 import get
+        db=connect()
+        try:
+            read(db,cid)
+            task=get(db,cid,tid)
+            if task["revision"]!=revision:
+                raise HTTPException(409,"source_video_revision_conflict")
+            return progress_status(cid,tid,revision,operation_id)
+        finally:
+            db.close()
 
     @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/extract-source-audio",
                  dependencies=[Depends(auth)])

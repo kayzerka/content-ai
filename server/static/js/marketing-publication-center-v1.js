@@ -3665,6 +3665,34 @@ async function renderTab(){syncCampaignActions();
        sourcePanel.style.cssText="margin-top:12px;padding:10px;border-top:1px solid #aab4c3";
        const sourceInfo=node("p","Завдання монтажу → аналіз усіх реплік → редагований план → склеювання відео й звуку. Без завдання — тільки субтитри та ефекти.");
        const sourceReport=node("div",""),captionEditor=node("div","");
+       const liveProgress=node("p","");
+       liveProgress.setAttribute("role","status");liveProgress.setAttribute("aria-live","polite");
+       liveProgress.style.cssText="font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere";
+       const stageLabels={pending:"Очікування сервера",checking:"Перевірка файлу",probe:"FFprobe · перевірка медіа",extract_audio:"FFmpeg · витягування звуку",whisper:"Whisper · локальне розпізнавання",whisper_cache:"Whisper · використано кеш",visual:"FFmpeg · аналіз кадрів",visual_cache:"Аналіз кадрів · використано кеш",rank_batch:"Оцінювання реплік",deepseek_request:"Запит до DeepSeek API",rank_batch_done:"Пакет оцінено",provider_failed:"Помилка моделі",select_passages:"Відбір фрагментів",cut:"FFmpeg · склеювання відео",done:"Етап завершено",failed:"Етап завершився помилкою"};
+       async function trackedDirectorRequest(route,body){
+         const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
+         let stopped=false,timer=null;
+         const started=Date.now();
+         liveProgress.textContent="Очікування сервера…";
+         async function poll(){
+           if(stopped||!studio.isConnected)return;
+           try{
+             const p=await api(endpoint+"/ai-director/progress?revision="+t.revision+"&operation_id="+id);
+             if(stopped||!studio.isConnected)return;
+             const d=p.details||{};
+             liveProgress.textContent=(stageLabels[p.stage]||p.stage)+(d.provider?" · "+d.provider:"")+(d.model?" · "+d.model:"")+(d.batch?" · пакет "+d.batch+"/"+d.batches:"")+
+               " · "+Math.floor(p.elapsed_seconds??((Date.now()-started)/1000))+" с"+(p.stage_seconds===undefined?"":" (етап "+Math.floor(p.stage_seconds)+" с)");
+           }catch(e){if(!stopped)liveProgress.textContent="Діагностика тимчасово недоступна · "+Math.floor((Date.now()-started)/1000)+" с";}
+           if(!stopped)timer=setTimeout(poll,1200);
+         }
+         timer=setTimeout(poll,300);
+         try{
+           const result=await api(endpoint+route+"?operation_id="+id,"POST",body);
+           liveProgress.textContent="Етап завершено · "+Math.floor((Date.now()-started)/1000)+" с";
+           return result;
+         }catch(e){liveProgress.textContent="Помилка: "+e.message;throw e;}
+         finally{stopped=true;clearTimeout(timer);}
+       }
        sourceReport.setAttribute("role","status");sourceReport.setAttribute("aria-live","polite");
        const importButton=node("button","Застосувати субтитри до оригінального голосу");
        importButton.type="button";importButton.className="btn";importButton.hidden=true;
@@ -3775,10 +3803,10 @@ async function renderTab(){syncCampaignActions();
          await ensureVideoReady();
          if(!videoBackgroundCatalogReady||videoBackgroundAsset?.kind!=="video")throw Error("Спочатку виберіть або завантажте вихідне MP4.");
          const asset=videoBackgroundAsset.asset_id;analyzed=null;importButton.hidden=true;sourceReport.textContent="Розпізнавання мовлення локально…";
-         const result=await api(endpoint+"/ai-director/analyze-video","POST",{revision:t.revision,asset_id:asset});
+         const result=await trackedDirectorRequest("/ai-director/analyze-video",{revision:t.revision,asset_id:asset});
          if(!studio.isConnected||videoBackgroundAsset?.asset_id!==asset||result.asset_id!==asset||result.revision!==t.revision)throw Error("Вихідне відео змінилося.");
          if(!validSourceCues(result.captions,result.duration)||!result.captions.length||typeof result.audio_b64!=="string")throw Error("Некоректний план субтитрів");
-         analyzed=result;sourceReport.replaceChildren(node("p","Тривалість: "+result.duration.toFixed(2)+" с · субтитрів: "+result.captions.length+" · кандидатів на вирізання пауз: "+result.pause_candidates.length),node("p","Розпізнано: "+result.transcript));
+         analyzed=result;sourceReport.replaceChildren(node("p",result.transcript_cache_hit?"Whisper: використано збережену розшифровку.":"Whisper: нове розпізнавання збережено."),node("p","Тривалість: "+result.duration.toFixed(2)+" с · субтитрів: "+result.captions.length+" · кандидатів на вирізання пауз: "+result.pause_candidates.length),node("p","Розпізнано: "+result.transcript));
          if(result.pause_candidates.length){const gaps=node("details","");gaps.append(node("summary","Паузи (лише пропозиції, відео не змінено)"));for(const gap of result.pause_candidates)gaps.append(node("p",gap.start.toFixed(2)+"–"+gap.end.toFixed(2)+" с"));sourceReport.append(gaps);}
          importButton.hidden=false;status("Аналіз завершено. Перевірте текст і застосуйте субтитри.");
          return result;
@@ -3943,7 +3971,7 @@ async function renderTab(){syncCampaignActions();
            progress.textContent="Нарізка відео та звуку, потім повторне розпізнавання мовлення…";
            try{
              const saved=await saveSemanticPlan();
-             const result=await api(endpoint+"/ai-director/semantic-cut","POST",{revision:t.revision,asset_id:plan.asset_id,ranges,plan_version:saved.version});
+             const result=await trackedDirectorRequest("/ai-director/semantic-cut",{revision:t.revision,asset_id:plan.asset_id,ranges,plan_version:saved.version});
              if(!studio.isConnected||result.source_asset_id!==plan.asset_id||result.revision!==t.revision||!validSourceCues(result.captions,result.duration))throw Error("Некоректний результат монтажу");
              semanticResult=result;
              directorCuts.set(result.asset_id,{asset_id:result.asset_id,source_asset_id:result.source_asset_id,plan_version:result.plan_version,duration:result.duration,time_map:result.time_map,scene_presets:result.scene_presets});
@@ -3984,7 +4012,7 @@ async function renderTab(){syncCampaignActions();
          if(!goal.value.trim())return false;
          if(goal.value.trim().length<3||!target.checkValidity()||!target.value)throw Error("Введіть завдання і тривалість 5–180 секунд");
          semanticPanel.textContent="Локальний аналіз кадрів кожні 2 секунди, потім оцінка всіх розпізнаних реплік обраною моделлю…";
-         const result=await api(endpoint+"/ai-director/semantic-plan","POST",{revision:t.revision,asset_id:sourcePlan.asset_id,mode,goal:goal.value.trim(),target_seconds:Number(target.value),words:sourcePlan.words,tighten:tighten.checked,strongest_first:strongest.checked});
+         const result=await trackedDirectorRequest("/ai-director/semantic-plan",{revision:t.revision,asset_id:sourcePlan.asset_id,mode,goal:goal.value.trim(),target_seconds:Number(target.value),words:sourcePlan.words,tighten:tighten.checked,strongest_first:strongest.checked});
          if(!studio.isConnected||videoBackgroundAsset?.asset_id!==sourcePlan.asset_id||result.asset_id!==sourcePlan.asset_id||result.revision!==t.revision||!Array.isArray(result.passages)||!result.passages.length)throw Error("Некоректний монтажний план");
          semanticPlan={...result,goal:goal.value.trim(),source_duration:sourcePlan.duration,passages:result.passages.map(p=>({...p,keep:true}))};semanticResult=null;
          await saveSemanticPlan();
@@ -4052,7 +4080,7 @@ async function renderTab(){syncCampaignActions();
        };
        const directorStart=node("button","✨ AI Director · запустити аналіз");directorStart.type="button";directorStart.className="btn mp-edit-main";
        directorStart.onclick=()=>{if(!busy)void action(runDirector,directorStart);};
-       directorPanel.append(directorStart,sourcePanel);
+       directorPanel.append(directorStart,liveProgress,sourcePanel);
 
      }
    }else{
