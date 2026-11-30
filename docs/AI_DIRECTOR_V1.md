@@ -1,0 +1,28 @@
+# AI Director V1 — initial integration
+
+Base: kayzerka/content-ai sync/voice-local-20261128, c300601 (studio 6.14.44). Never merge into Render main. This is a staged, opt-in feature for the local studio; no Render changes.
+
+## Implemented
+- Read-only AI animation proposal for existing text layers (no new text, timing, media, or publishing).
+- Local-only, DeepSeek-only, and explicitly selected hybrid (local first, DeepSeek on invalid/unavailable local output).
+- Strict JSON, allowed effects, exact layer IDs, campaign/content revision checks, existing CRM authorization.
+- Studio controls preview the proposed effects and ask before applying; existing render path remains unchanged.
+- AI output never executes code or supplies file paths.
+
+## Configuration on Mac
+- AI_DIRECTOR_ENABLED=1 enables the route.
+- AI_DIRECTOR_LOCAL_URL must be the verified, dedicated lightweight Qwen llama.cpp /completion loopback endpoint. No default, no automatic model startup, no reuse of LOCAL_LLM_URL. Verify the served model before setting this variable (port 8082 is only a candidate, not confirmed).
+- DeepSeek uses existing DEEPSEEK_API_KEY, DEEPSEEK_MODEL and DEEPSEEK_API_BASE/DEEPSEEK_BASE_URL.
+- Hybrid sends only current layer text and effect IDs to DeepSeek if local fails. Local mode never calls DeepSeek.
+- No new Python dependencies. No Anthropic or OpenAI API.
+
+## Test
+From repository root: python -m pytest -q tests/test_ai_director_v1.py tests/test_studio_word_animation_sync_v1.py
+Also check node --check server/static/js/marketing-publication-center-v1.js, existing studio tests, and manually verify preview/export with a real Qwen and DeepSeek before enabling. Do not merge over uncommitted local changes.
+
+## Next stages (not implemented)
+1. Server-side revisioned timeline and media storage, cue IDs/word alignment reuse, job queue.
+2. iPhone MOV/HEVC/HDR ingest, resumable uploads and proxies; editable video clips.
+3. Storyboard and silence cuts, licensed SFX, true 30 FPS renderer and preview/export parity.
+4. Dedicated least-privilege mobile auth and HTTPS route; PWA manifest, touch controls, progress. Never expose CRM admin session/token to the phone. Keep existing Meta gateway and tunnel configuration intact.
+5. Existing approved asset publication pathway, no auto-publish without explicit approval.

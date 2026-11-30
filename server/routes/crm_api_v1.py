@@ -1050,6 +1050,8 @@ from marketing_integration_status_v1 import register as _register_marketing_inte
 _register_marketing_integrations_v1(router, admin_auth, db_connect)
 from marketing_studio_cards_v1 import register as _register_marketing_studio_cards_v1
 _register_marketing_studio_cards_v1(router, admin_auth, db_connect)
+from marketing_ai_director_v1 import register as _register_ai_director_v1
+_register_ai_director_v1(router, admin_auth, db_connect)
 from marketing_campaign_preflight_v1 import register as _register_marketing_preflight_v1
 _register_marketing_preflight_v1(router, admin_auth, db_connect)
 

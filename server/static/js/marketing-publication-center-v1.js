@@ -3376,6 +3376,30 @@ async function renderTab(){syncCampaignActions();
      studio.append(node("p","Рендеринг поточних налаштувань без повторної AI-генерації. Кожен рендер створює новий варіант файлу."));
      if(supportsImage)imageEditorPanel.append(btn("Рендеринг JPEG",()=>renderMedia("image")));
      if(supportsVideo)videoEditorPanel.append(btn("Рендеринг MP4",()=>renderMedia("video")));
+     if(supportsVideo){
+       const directorMode=node("select","");
+       directorMode.setAttribute("aria-label","AI Director: модель");
+       for(const [value,label] of [["local","Qwen · локально"],["hybrid","Гібрид · Qwen → DeepSeek"],["deepseek","DeepSeek API"]]){
+         const option=node("option",label);option.value=value;directorMode.append(option);
+       }
+       directorMode.value="local";
+       const directorInfo=node("p","AI Director V1: пропонує ефекти для поточних шарів; не змінює текст, голос і таймінги. У режимах DeepSeek/гібрид текст може передаватися DeepSeek.");
+       videoEditorPanel.append(directorInfo,directorMode,btn("AI Director · підібрати анімації",async()=>{
+         const snapshot=JSON.stringify(layers);
+         const input=layers.map((l,id)=>({id,text:l.text,animation:l.animation})).filter(l=>l.text.trim());
+         if(!input.length)throw Error("Немає текстових шарів");
+         const result=await api(endpoint+"/ai-director/animation-plan","POST",{revision:t.revision,mode:directorMode.value,layers:input});
+         if(snapshot!==JSON.stringify(layers)||result.revision!==t.revision)throw Error("Проєкт змінився; повторіть запит");
+         const allowed=new Set(["none","word","zoom","left","right","bottom","fade","typing"]);
+         const expected=new Set(input.map(l=>l.id));
+         if(!Array.isArray(result.choices)||result.choices.length!==expected.size||result.choices.some(c=>!expected.delete(c.id)||!allowed.has(c.animation)))throw Error("Некоректний план AI");
+         const labels=new Map(Array.from(animation.options).map(o=>[o.value,o.textContent]));
+         const summary=result.choices.map(c=>(c.id+1)+". "+layers[c.id].text.slice(0,55)+" → "+labels.get(c.animation)).join("\n");
+         if(!window.confirm("AI: "+result.provider+"\n"+summary+"\n\nЗастосувати лише ефекти?")){status("AI-план не застосовано");return;}
+         for(const c of result.choices)layers[c.id].animation=c.animation;
+         editLayer();redraw();saveLayout();status("AI-ефекти застосовано. Перевірте Live Preview перед рендерингом.");
+       }));
+     }
    }else studio.append(node("p",supported?"Медіа доступні після збереження тексту, до активації.":"Формат локального рендерингу не підтримується."));
    const mediaList=node("div","");const mediaStatus=node("p","Завантаження медіаматеріалів…");mediaList.append(mediaStatus);studio.append(mediaList);box.append(studio);
    let modeUploadInput=null,modeUploadButton=null;
