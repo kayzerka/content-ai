@@ -30,12 +30,16 @@ PALETTES = {
 }
 
 
+from marketing_studio_limits_v1 import (MAX_PROJECT_SECONDS, MIN_PROJECT_SECONDS,
+                                        MAX_CAPTIONS, MAX_EXPORT_AUDIO_BYTES, MAX_EXPORT_AUDIO_BASE64)
+
+
 class AudioTrack(BaseModel):
-    offset: float = Field(default=0, ge=0, le=60)
+    offset: float = Field(default=0, ge=0, le=MAX_PROJECT_SECONDS)
     rate: float = Field(default=1, ge=.5, le=2)
-    data: str = Field(max_length=15000000)
+    data: str = Field(max_length=MAX_EXPORT_AUDIO_BASE64)
     start: float = Field(default=0, ge=0, le=36000)
-    length: float = Field(default=8, gt=0, le=60)
+    length: float = Field(default=8, gt=0, le=MAX_PROJECT_SECONDS)
     volume: float = Field(default=1, ge=0, le=2)
     fade_in: float = Field(default=0, ge=0, le=10)
     fade_out: float = Field(default=0, ge=0, le=10)
@@ -74,7 +78,7 @@ class TextLayer(BaseModel):
     serif: bool = True
     align: Literal["left","center","right"] = "center"
     animation: Animation = "none"
-    start: float = Field(default=0,ge=0,le=60)
+    start: float = Field(default=0,ge=0,le=MAX_PROJECT_SECONDS)
     speed: float = Field(default=1.2,ge=.1,le=60)
     # Absolute project seconds from the exact voice track used for export.
     # None entries are words removed by source trimming.
@@ -95,10 +99,10 @@ class CardInput(BaseModel):
     cta_animation: Animation | None = None
     animation: Literal["none","word","zoom","left","right","bottom","fade","typing"] = "none"
     audio: list[AudioTrack] = Field(default_factory=list,max_length=2)
-    captions: list[CaptionCue] = Field(default_factory=list,max_length=160)
+    captions: list[CaptionCue] = Field(default_factory=list,max_length=MAX_CAPTIONS)
     revision: int = Field(ge=0)
     kind: Literal["image", "video"] = "image"
-    duration: float = Field(default=8, ge=3, le=60)
+    duration: float = Field(default=8, ge=MIN_PROJECT_SECONDS, le=MAX_PROJECT_SECONDS)
     palette: Literal["burgundy", "navy", "ivory"] = "burgundy"
     headline: str = Field(default="", max_length=150)
     subtitle: str = Field(default="", max_length=350)
@@ -482,7 +486,7 @@ def create_card(db, cid, tid, body):
                     tracks=[]
                     for i,track in enumerate(body.audio):
                         raw=base64.b64decode(track.data,validate=True)
-                        if len(raw)>11_000_000 or not raw:
+                        if len(raw)>MAX_EXPORT_AUDIO_BYTES or not raw:
                             raise ValueError("invalid_audio_size")
                         audio_path=Path(directory)/("audio"+str(i))
                         audio_path.write_bytes(raw)
@@ -510,10 +514,12 @@ def create_card(db, cid, tid, body):
         except Exception as exc:
             raise HTTPException(422, "video_render_failed") from exc
 
-    return persist_media(db,cid,tid,body.revision,body.palette,kind,data,campaign,task)
+    # Longer editorial exports stay private; the existing publication boundary is unchanged.
+    return persist_media(db,cid,tid,body.revision,body.palette,kind,data,campaign,task,
+                         private_only=kind == "video" and not 3 <= body.duration <= 60)
 
 
-def persist_media(db,cid,tid,revision,palette,kind,data,campaign,task):
+def persist_media(db,cid,tid,revision,palette,kind,data,campaign,task,*,private_only=False):
     extension = ".mp4" if kind == "video" else ".jpg"
     asset_id = uuid4().hex
     digest = hashlib.sha256(data).hexdigest()
@@ -527,7 +533,7 @@ def persist_media(db,cid,tid,revision,palette,kind,data,campaign,task):
             os.fsync(f.fileno())
         tmp.replace(path)
         base = public_base()
-        url = base + "/marketing-media/v1/" + asset_id + extension if base and revision>0 and palette!="background" else None
+        url = base + "/marketing-media/v1/" + asset_id + extension if base and revision>0 and palette!="background" and not private_only else None
         with db:
             db.execute("BEGIN IMMEDIATE")
             fresh, actual = read(db, cid), get(db, cid, tid)
@@ -541,7 +547,7 @@ def persist_media(db,cid,tid,revision,palette,kind,data,campaign,task):
                 (asset_id,campaign_id,content_id,revision,sha256,palette,created_at,kind)
                 VALUES(?,?,?,?,?,?,?,?)""",
                 (asset_id,cid,tid,revision,digest,palette,now(),kind))
-            if revision>0 and palette!="background":
+            if revision>0 and palette!="background" and not private_only:
                 db.execute("""INSERT INTO marketing_media_reference_v1 VALUES(?,?,?,?,?,?)""",
                            (tid, revision, "local-card:" + asset_id,
                             asset_id, kind, now()))

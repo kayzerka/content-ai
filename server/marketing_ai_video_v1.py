@@ -13,13 +13,15 @@ from fastapi import Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 LOCK = threading.Lock()
-MAX_DURATION = 60.0
+from marketing_studio_limits_v1 import (MAX_PROJECT_SECONDS, MIN_PROJECT_SECONDS,
+                                        MAX_CAPTIONS, MAX_SOURCE_WAV_BYTES)
+MAX_DURATION = MAX_PROJECT_SECONDS
 
 
 class CaptionCue(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    start: float = Field(ge=0, le=60)
-    end: float = Field(gt=0, le=60)
+    start: float = Field(ge=0, le=MAX_DURATION)
+    end: float = Field(gt=0, le=MAX_DURATION)
     text: str = Field(min_length=1, max_length=100)
 
 
@@ -31,7 +33,7 @@ class AnalyzeVideo(BaseModel):
 
 def validate_captions(cues, duration):
     last = 0.0
-    if len(cues) > 160:
+    if len(cues) > MAX_CAPTIONS:
         raise ValueError("too_many_captions")
     for cue in cues:
         if not (last <= cue.start < cue.end <= duration + 1e-6) or not cue.text.strip():
@@ -100,20 +102,20 @@ def extract_file(path, *, transcribe=False):
     if not any(s.get("codec_type") == "audio" for s in streams):
         raise ValueError("source_video_has_no_audio")
     duration = float(info["format"]["duration"])
-    if not math.isfinite(duration) or not 3 <= duration <= MAX_DURATION:
-        raise ValueError("source_video_must_be_3_to_60_seconds")
+    if not math.isfinite(duration) or not MIN_PROJECT_SECONDS <= duration <= MAX_DURATION:
+        raise ValueError("source_video_duration_out_of_range")
     with TemporaryDirectory(prefix="studio_source_") as tmp:
         wav = Path(tmp) / "voice.wav"
         subprocess.run([binary("ffmpeg"), "-nostdin", "-v", "error", "-y", "-i", str(path),
                         "-map", "0:a:0", "-vn", "-af", "aresample=44100:async=1:first_pts=0,apad",
                         "-t", str(duration), "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le", str(wav)],
-                       capture_output=True, check=True, timeout=90)
+                       capture_output=True, check=True, timeout=max(90, int(duration * 2)))
         audio = wav.read_bytes()
-        if not 44 < len(audio) <= 11_000_000:
+        if not 44 < len(audio) <= MAX_SOURCE_WAV_BYTES:
             raise ValueError("source_audio_invalid_size")
         plan = {}
         if transcribe:
-            raw = run(["nice", "-n", "19", ASR, "-c", ALIGN_CODE, wav, ASR_MODEL], timeout=600)
+            raw = run(["nice", "-n", "19", ASR, "-c", ALIGN_CODE, wav, ASR_MODEL], timeout=max(600, int(duration * 10)))
             plan = words_to_plan(json.loads(raw.decode().splitlines()[-1]), duration)
         return dict(plan, duration=duration, audio_b64=base64.b64encode(audio).decode("ascii"),
                     audio_bytes=len(audio), source="local_whisper" if transcribe else "source_audio")
@@ -148,7 +150,7 @@ def draw_caption(image, cues, elapsed):
 
 def register(router, auth, connect):
     def process(cid: str, tid: str, body: AnalyzeVideo, transcribe: bool):
-        if os.getenv("AI_DIRECTOR_ENABLED", "0") != "1":
+        if transcribe and os.getenv("AI_DIRECTOR_ENABLED", "0") != "1":
             raise HTTPException(503, "ai_director_disabled")
         from marketing_campaign_core_v1 import read
         from marketing_campaign_content_v1 import get
@@ -179,7 +181,7 @@ def register(router, auth, connect):
                 raise HTTPException(422, "source_video_decode_failed") from None
             except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
                 allowed = {"local_whisper_not_configured", "source_video_required", "source_video_has_no_audio",
-                           "source_video_must_be_3_to_60_seconds", "source_audio_invalid_size",
+                           "source_video_duration_out_of_range", "source_audio_invalid_size",
                            "no_spoken_words", "invalid_asr_timing", "invalid_caption_timing",
                            "too_many_captions", "local_voice_command_failed"}
                 code = str(exc)

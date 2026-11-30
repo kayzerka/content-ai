@@ -5,6 +5,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from uuid import uuid4
+from marketing_studio_limits_v1 import MAX_PROJECT_SECONDS, MIN_PROJECT_SECONDS
 
 def binary(name):
     value = os.getenv(name.upper() + "_BIN") or shutil.which(name)
@@ -20,7 +21,7 @@ def render_reel(source, destination, duration=8):
         raise ValueError("source_image_missing")
     if destination.exists():
         raise ValueError("immutable_video_exists")
-    if not 3 <= duration <= 60:
+    if not MIN_PROJECT_SECONDS <= duration <= MAX_PROJECT_SECONDS:
         raise ValueError("invalid_video_duration")
 
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -43,7 +44,7 @@ def render_reel(source, destination, duration=8):
             "-c:a", "aac", "-b:a", "128k",
             "-movflags", "+faststart",
             "-shortest", str(tmp)
-        ], check=True, timeout=180, capture_output=True)
+        ], check=True, timeout=max(180, int(duration * 12)), capture_output=True)
 
         result = subprocess.run([
             binary("ffprobe"),
@@ -114,11 +115,17 @@ def render_animated(destination, duration, frame, tracks, background_video=None)
     destination = Path(destination)
     if destination.exists():
         raise ValueError("immutable_video_exists")
+    if not MIN_PROJECT_SECONDS <= duration <= MAX_PROJECT_SECONDS:
+        raise ValueError("invalid_video_duration")
     with TemporaryDirectory() as directory:
         root = Path(directory)
         fps = 12
         import math
         count = math.ceil(duration * fps)
+        # The existing renderer materializes JPEG frames. Reserve conservative
+        # headroom before starting long jobs rather than filling the disk.
+        if shutil.disk_usage(root).free < count * 500_000 * (2 if background_video is not None else 1) + 128_000_000:
+            raise ValueError("insufficient_render_disk_space")
         backgrounds = None
         if background_video is not None:
             # Match the canvas cover crop and repeat short clips. Source audio
@@ -131,7 +138,7 @@ def render_animated(destination, duration, frame, tracks, background_video=None)
                 "-vf", f"fps={fps},scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1",
                 "-frames:v", str(count), "-start_number", "0", "-q:v", "2",
                 str(backgrounds / "%05d.jpg")
-            ], check=True, timeout=180, capture_output=True)
+            ], check=True, timeout=max(180, int(duration * 12)), capture_output=True)
             if not all((backgrounds / ("%05d.jpg" % n)).is_file() for n in range(count)):
                 raise ValueError("background_video_frames_missing")
         for n in range(count):
@@ -150,5 +157,5 @@ def render_animated(destination, duration, frame, tracks, background_video=None)
             args += ["-f","lavfi","-i","anullsrc=r=48000:cl=stereo","-map","0:v","-map","1:a"]
         tmp = root / "render.mp4"
         args += ["-t",str(duration),"-vf","scale=1080:1920,setsar=1,format=yuv420p","-r","30","-c:v","libx264","-preset","fast","-crf","21","-c:a","aac","-movflags","+faststart",str(tmp)]
-        subprocess.run(args,check=True,timeout=240,capture_output=True)
+        subprocess.run(args,check=True,timeout=max(240, int(duration * 16)),capture_output=True)
         shutil.copyfile(tmp,destination)

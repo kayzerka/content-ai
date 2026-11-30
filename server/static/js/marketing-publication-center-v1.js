@@ -3,6 +3,7 @@
 const root = document.getElementById("marketing-publication-root");
 if (!root) return;
 const base = "/api/crm/marketing/v1";
+const MAX_PROJECT_SECONDS=600,MIN_PROJECT_SECONDS=.1,MAX_SOURCE_WAV_BYTES=55000000,MAX_EXPORT_AUDIO_BYTES=110000000,MAX_CAPTIONS=2000;
 let current = null, products = [], campaigns = [], busy = false;
 let musicStorageConnection=null;
 function openMusicStorage(){
@@ -751,7 +752,7 @@ async function renderTab(){syncCampaignActions();
    try{sourceCaption=JSON.parse(localStorage.getItem(sourceCaptionKey)||"null");}catch{}
    function saveSourceCaptions(){try{if(sourceCaption)localStorage.setItem(sourceCaptionKey,JSON.stringify(sourceCaption));else localStorage.removeItem(sourceCaptionKey);}catch(e){status("Не вдалося зберегти субтитри: "+e.message);}}
    function validSourceCues(cues,seconds){
-     if(!Array.isArray(cues)||cues.length>160)return false;
+     if(!Array.isArray(cues)||cues.length>MAX_CAPTIONS)return false;
      let last=0;
      return cues.every(c=>{const ok=typeof c.text==="string"&&c.text.trim()&&c.text.length<=100&&!/[\r\n]/.test(c.text)&&Number.isFinite(c.start)&&Number.isFinite(c.end)&&last<=c.start&&c.start<c.end&&c.end<=seconds+1e-6;last=c.end;return ok;});
    }
@@ -832,11 +833,11 @@ async function renderTab(){syncCampaignActions();
    mediaSection.body.append(node("p","Кольори лише цього матеріалу; фірмовий стиль не змінюється."));
    const mediaEditable=access.ok;
    const duration=node("input","");
-   duration.type="number";duration.min="3";duration.max="60";duration.step="any";duration.value="8";
+   duration.type="number";duration.min=String(MIN_PROJECT_SECONDS);duration.max=String(MAX_PROJECT_SECONDS);duration.step="any";duration.value="8";
    const projectDurationKey="mp-project-duration:"+endpoint+":"+t.revision;
    let savedProjectDuration=null;
-   try{const value=Number(localStorage.getItem(projectDurationKey));if(value>=3&&value<=60){savedProjectDuration=value;duration.value=String(value);}}catch{}
-   function saveProjectDuration(){const value=Number(duration.value);if(Number.isFinite(value)&&value>=3&&value<=60){savedProjectDuration=value;try{localStorage.setItem(projectDurationKey,String(value));}catch{}}}
+   try{const value=Number(localStorage.getItem(projectDurationKey));if(value>=MIN_PROJECT_SECONDS&&value<=MAX_PROJECT_SECONDS){savedProjectDuration=value;duration.value=String(value);}}catch{}
+   function saveProjectDuration(){const value=Number(duration.value);if(Number.isFinite(value)&&value>=MIN_PROJECT_SECONDS&&value<=MAX_PROJECT_SECONDS){savedProjectDuration=value;try{localStorage.setItem(projectDurationKey,String(value));}catch{}}}
    duration.addEventListener("input",saveProjectDuration);
    duration.addEventListener("change",saveProjectDuration);
    if(supportsVideo)montageSection.body.append(node("p","Тривалість монтажу, секунд"),duration);
@@ -881,7 +882,7 @@ async function renderTab(){syncCampaignActions();
      for(const entry of savedLayout.layers){
        const l=defaults.get(entry.key)||{};
        const value=entry.layer;
-       Object.assign(l,{text:typeof value.text==="string"?value.text.slice(0,500):"",x:Math.max(0,Math.min(1,Number(value.x)||0)),y:Math.max(0,Math.min(1,Number(value.y)||0)),size:Math.max(10,Math.min(100,Math.round(Number(value.size)||28))),color:/^#[0-9a-f]{6}$/i.test(value.color)?value.color:"#FFF5E9",serif:value.serif!==false,align:["left","center","right"].includes(value.align)?value.align:"center",animation:["none","word","zoom","left","right","bottom","fade","typing"].includes(value.animation)?value.animation:"none",start:Math.max(0,Math.min(60,Number(value.start)||0)),speed:Math.max(.1,Math.min(60,Number(value.speed)||1.2))});
+       Object.assign(l,{text:typeof value.text==="string"?value.text.slice(0,500):"",x:Math.max(0,Math.min(1,Number(value.x)||0)),y:Math.max(0,Math.min(1,Number(value.y)||0)),size:Math.max(10,Math.min(100,Math.round(Number(value.size)||28))),color:/^#[0-9a-f]{6}$/i.test(value.color)?value.color:"#FFF5E9",serif:value.serif!==false,align:["left","center","right"].includes(value.align)?value.align:"center",animation:["none","word","zoom","left","right","bottom","fade","typing"].includes(value.animation)?value.animation:"none",start:Math.max(0,Math.min(MAX_PROJECT_SECONDS,Number(value.start)||0)),speed:Math.max(.1,Math.min(60,Number(value.speed)||1.2))});
        voiceKeys.set(l,entry.key);restored.push(l);
      }
      layers.splice(0,layers.length,...restored);
@@ -1550,7 +1551,7 @@ async function renderTab(){syncCampaignActions();
        const value=savedVoiceTrack.values?.[k];if(value===undefined||!Number.isFinite(Number(value)))continue;
        const old=c[k].value;c[k].value=String(value);if(!c[k].checkValidity())c[k].value=old;
      }
-     if(savedVoiceTrack.full){c.start.value="0";c.length.value=String(Math.min(60,sourceDuration));}
+     if(savedVoiceTrack.full){c.start.value="0";c.length.value=String(Math.min(MAX_PROJECT_SECONDS,sourceDuration));}
      c.clampRange();return true;
    }
    async function refreshVoiceMix(revealClipId=null,appendKey=null,movedInterval=null,generatedKey=null){
@@ -2066,7 +2067,7 @@ async function renderTab(){syncCampaignActions();
      layerSelect.replaceChildren();layers.forEach((l,i)=>{const o=node("option",(i+1)+" · "+(l.text.slice(0,35)||"Текст"));o.value=i;layerSelect.append(o);});layerSelect.value=selected;
      voiceLayerSelect.replaceChildren(...Array.from(layerSelect.options,o=>o.cloneNode(true)));voiceLayerSelect.value=selected;
      disposeVoiceAudition();editor.replaceChildren();voiceEditorHost.replaceChildren();voiceToolbar.replaceChildren();const l=layers[selected];if(!l){if(supportsVideo&&outputMode==="video"){voiceToolbar.append(node("p","ZONOS3 · виберіть текстовий шар для озвучення"));voiceEditorHost.append(voiceToolbar);}return;}
-     const field=(label,key,type,options)=>{const wrap=node("label",label+" ");wrap.style.cssText="display:inline-flex;align-items:center;gap:5px;margin:4px;flex-wrap:wrap";const el=node(type==="select"?"select":type==="textarea"?"textarea":"input","");if(type==="select"){for(const [v,n] of options){const o=node("option",n);o.value=v;el.append(o);}}else if(type!=="textarea")el.type=type;el.value=String(l[key]);if(key==="start")el.dataset.voiceLayerStart="1";if(key==="animation")el.dataset.voiceLayerAnimation="1";if(type==="number"){el.min=key==="size"?10:key==="speed"?.1:0;el.max=key==="size"?100:60;el.step=key==="size"?1:key==="start"?"any":.1;}if(type==="textarea"){el.rows=3;el.maxLength=500;el.style.width="100%";wrap.style.display="block";}else el.style.width="auto";el.oninput=()=>{if(!el.checkValidity())return;const previous=l[key];l[key]=type==="number"?Number(el.value):key==="serif"?el.value==="true":el.value;if(key==="text"){onLayerTextEdited(l,previous);const option=layerSelect.options[selected];if(option)option.textContent=(selected+1)+" · "+(l.text.slice(0,35)||"Текст");}if(key==="animation"){if(previous!==l.animation)applyAnimationEffect(l);return;}saveLayout();redraw();};wrap.append(el);editor.append(wrap);if(key==="text"&&supportsVideo&&outputMode==="video"){voiceEditor(l,el);el.addEventListener("change",()=>{if(voiceMixActive)void refreshVoiceMix().catch(e=>status(e.message));});}if(key==="start")el.addEventListener("change",()=>{if(projectVoiceTimeline&&voiceRecords.has(voiceKey(l))){const key=voiceKey(l);try{saveVoicePlacement({starts:{...voicePlacement.starts,[key]:Math.round(l.start*44100)},moves:{...voicePlacement.moves}});}catch(e){status(e.message);return;}}if(voiceMixActive){voiceMixSignature="";void refreshVoiceMix().catch(e=>status(e.message));}});};
+     const field=(label,key,type,options)=>{const wrap=node("label",label+" ");wrap.style.cssText="display:inline-flex;align-items:center;gap:5px;margin:4px;flex-wrap:wrap";const el=node(type==="select"?"select":type==="textarea"?"textarea":"input","");if(type==="select"){for(const [v,n] of options){const o=node("option",n);o.value=v;el.append(o);}}else if(type!=="textarea")el.type=type;el.value=String(l[key]);if(key==="start")el.dataset.voiceLayerStart="1";if(key==="animation")el.dataset.voiceLayerAnimation="1";if(type==="number"){el.min=key==="size"?10:key==="speed"?.1:0;el.max=key==="size"?100:key==="start"?MAX_PROJECT_SECONDS:60;el.step=key==="size"?1:key==="start"?"any":.1;}if(type==="textarea"){el.rows=3;el.maxLength=500;el.style.width="100%";wrap.style.display="block";}else el.style.width="auto";el.oninput=()=>{if(!el.checkValidity())return;const previous=l[key];l[key]=type==="number"?Number(el.value):key==="serif"?el.value==="true":el.value;if(key==="text"){onLayerTextEdited(l,previous);const option=layerSelect.options[selected];if(option)option.textContent=(selected+1)+" · "+(l.text.slice(0,35)||"Текст");}if(key==="animation"){if(previous!==l.animation)applyAnimationEffect(l);return;}saveLayout();redraw();};wrap.append(el);editor.append(wrap);if(key==="text"&&supportsVideo&&outputMode==="video"){voiceEditor(l,el);el.addEventListener("change",()=>{if(voiceMixActive)void refreshVoiceMix().catch(e=>status(e.message));});}if(key==="start")el.addEventListener("change",()=>{if(projectVoiceTimeline&&voiceRecords.has(voiceKey(l))){const key=voiceKey(l);try{saveVoicePlacement({starts:{...voicePlacement.starts,[key]:Math.round(l.start*44100)},moves:{...voicePlacement.moves}});}catch(e){status(e.message);return;}}if(voiceMixActive){voiceMixSignature="";void refreshVoiceMix().catch(e=>status(e.message));}});};
      for(const [box] of syncBoxes)if(!box.isConnected&&studio.isConnected)syncBoxes.delete(box);
      field("Текст","text","textarea");field("Розмір","size","number");field("Колір","color","color");field("Шрифт","serif","select",[["true","Georgia"],["false","Arial"]]);field("Вирівнювання","align","select",[["left","Ліворуч"],["center","Центр"],["right","Праворуч"]]);if(supportsVideo&&outputMode==="video"){field("Ефект","animation","select",Array.from(animation.options).map(o=>[o.value,o.textContent]));field("Початок, с","start","number");field("Анімація, с","speed","number");}
      if(supportsVideo&&outputMode==="video"&&!originalLayers.slice(1,4).includes(l))editor.append(syncCheckbox(l)); // single sync control per layer
@@ -2289,10 +2290,10 @@ async function renderTab(){syncCampaignActions();
    function trackTrimGeometry(s,len,o,speed,total,delta,mode){
      const min=Math.min(.1,total),ds=delta*speed;
      if(mode==="left"){
-       const change=Math.max(-s,-o*speed,len-60,Math.min(len-min,ds));
+       const change=Math.max(-s,-o*speed,len-600,Math.min(len-min,ds));
        return {s:Math.max(0,s+change),len:Math.max(min,len-change),o:Math.max(0,o+change/speed)};
      }
-     if(mode==="right")return {s,len:Math.max(min,Math.min(total-s,60,len+ds)),o};
+     if(mode==="right")return {s,len:Math.max(min,Math.min(total-s,600,len+ds)),o};
      return {s,len,o};
    }
    function timelineClickTime(clientX,rect,seconds){
@@ -2327,8 +2328,8 @@ async function renderTab(){syncCampaignActions();
        const upload=node("button","+ "+label);upload.type="button";upload.onclick=()=>file.click();
        const info=node("span"," Аудіо не вибрано");const preview=node("audio","");preview.preload="metadata";
        const number=(value,min,max,step)=>{const i=node("input","");i.type="number";i.value=String(value);i.min=String(min);i.max=String(max);i.step=String(step);i.style.cssText="width:64px!important;padding:3px";return i;};
-       const start=number(0,0,36000,"any"),length=number(8,0.1,60,"any"),volume=number(vol,0,2,0.05),fade_in=number(0.5,0,10,0.1),fade_out=number(1,0,10,0.1);
-       const offset=number(0,0,60,"any"),rate=number(1,.5,2,.05);
+       const start=number(0,0,36000,"any"),length=number(8,0.1,MAX_PROJECT_SECONDS,"any"),volume=number(vol,0,2,0.05),fade_in=number(0.5,0,10,0.1),fade_out=number(1,0,10,0.1);
+       const offset=number(0,0,MAX_PROJECT_SECONDS,"any"),rate=number(1,.5,2,.05);
        const initialDb=Math.round(20*Math.log10(vol)*2)/2;
        // The canonical value remains signed dB for preview and export.
        volume.type="range";volume.min="-60";volume.max="6";volume.step=".05";volume.value=String(initialDb);
@@ -3100,7 +3101,7 @@ async function renderTab(){syncCampaignActions();
        volumeSlider.oninput=()=>{volume.value=String(trackVolumeDb(Number(volumeSlider.value)));updateTrackVolume();};
        volumeReset.onclick=()=>{volume.value="0";updateTrackVolume();};
        duration.addEventListener("input",()=>drawLane());
-       const clamp=()=>{if(total){const min=Math.min(.1,total),s=Math.max(0,Math.min(Math.max(0,total-min),Number(start.value)||0));start.value=String(s);length.value=String(Math.max(min,Math.min(60,total-s,Number(length.value)||min)));}drawLane();};
+       const clamp=()=>{if(total){const min=Math.min(.1,total),s=Math.max(0,Math.min(Math.max(0,total-min),Number(start.value)||0));start.value=String(s);length.value=String(Math.max(min,Math.min(MAX_PROJECT_SECONDS,total-s,Number(length.value)||min)));}drawLane();};
        file.onchange=async(_event,strict=false)=>{const selected=file.files[0];if(!selected)return;
          if(isMusic){
            const epoch=++musicEpoch;musicLoading=true;musicState=null;rangeSelection=null;rangeDrag=null;selectedClipId=null;selectedBaseKey=null;glueFirst=null;spliceRanges=[];baseRanges=[];total=0;peaks=[];
@@ -3506,7 +3507,7 @@ async function renderTab(){syncCampaignActions();
      for(const c of audioControls){const source=c.file.files[0];if(!source)continue;
        const params=trackParams(c);for(const key of timelineParamKeys){if(!c[key].checkValidity()||!Number.isFinite(params[key]))throw Error("Перевірте параметри аудіо");}
        const edited=c.exportAudio?c.exportAudio():null,file=edited?.file||source;
-       if(file.size>11000000)throw Error("Аудіофайл для експорту має бути до 11 МБ");
+       if(file.size>MAX_EXPORT_AUDIO_BYTES)throw Error("Аудіофайл для експорту перевищує 110 МБ");
        const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]);reader.onerror=reject;reader.readAsDataURL(file);});
        const track={data,...params};if(edited){track.start=edited.start;track.length=edited.length;}tracks.push(track);
      }return tracks;
@@ -3523,10 +3524,10 @@ async function renderTab(){syncCampaignActions();
      if(kind==="video"&&layers.some(activeVoiceSync))await ensureWordAlignment();
      const renderLayers=layers.filter(l=>cleanPromoText(l.text)).map(l=>{const out={...l,text:cleanPromoText(l.text)};if(kind==="image"){out.animation="none";delete out.word_times;return out;}if(kind==="video"&&activeVoiceSync(l)){if(out.text!==l.text)throw Error("Приберіть службові мітки з текстового шару та оновіть його озвучення.");const times=projectWordTimes(l);if(!times?.length)throw Error("Не готові часові мітки слів");if(mergedLayerTimes(l).some(x=>x===null))throw Error("Не всі слова зіставлено. Прив’яжіть пропущені слова вручну або вимкніть синхронізацію цього шару.");out.word_times=times;}return out;});
      const seconds=Number(duration.value);
-     if(kind==="video"&&(!Number.isFinite(seconds)||seconds<3||seconds>60))throw Error("Тривалість: 3–60 секунд");
+     if(kind==="video"&&(!Number.isFinite(seconds)||seconds<MIN_PROJECT_SECONDS||seconds>MAX_PROJECT_SECONDS))throw Error("Тривалість проєкту: 0,1–600 секунд");
      const rendered=await api(endpoint+"/render-card","POST",{revision:t.revision,palette:["burgundy","navy","ivory"].includes(palette.value)?palette.value:"burgundy",gradient:gradient(),
        headline:cleanPromoText(headline.value),subtitle:cleanPromoText(subtitle.value),layers:renderLayers,kind,background_asset_id:(kind==="video"?videoBackgroundAsset:backgroundAsset)?.asset_id||null,aspect_ratio:kind==="image"?jpegRatio.value:null,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:tracks,captions:kind==="video"&&sourceCaptionReady()?sourceCaption.captions:[]});
-     await loadMediaAssets(rendered.asset_id);status("Рендеринг завершено. Показано новий готовий файл. Вибір для публікації не змінено, якщо вже був затверджений інший файл.");
+     await loadMediaAssets(rendered.asset_id);status(kind==="video"&&(seconds<3||seconds>60)?"Довгий/короткий MP4 збережено як приватний експорт. Для публікації створіть окремий ролик 3–60 с.":"Рендеринг завершено. Показано новий готовий файл. Вибір для публікації не змінено, якщо вже був затверджений інший файл.");
    };
    let directorPanel=null,runDirector=null,renderImageButton=null,renderVideoButton=null,importSourceUpload=null,reconnectSourceAudio=null;
    if(mediaEditable&&supported){
@@ -3611,9 +3612,9 @@ async function renderTab(){syncCampaignActions();
          return c;
        }
        function sourceFileFrom(plan){
-         if(plan.revision!==t.revision||!Number.isFinite(plan.duration)||plan.duration<3||plan.duration>60||!/^[a-f0-9]{32}$/.test(plan.asset_id))throw Error("Некоректне джерело");
+         if(plan.revision!==t.revision||!Number.isFinite(plan.duration)||plan.duration<MIN_PROJECT_SECONDS||plan.duration>MAX_PROJECT_SECONDS||!/^[a-f0-9]{32}$/.test(plan.asset_id))throw Error("Некоректне джерело");
          const bytes=Uint8Array.from(atob(plan.audio_b64),ch=>ch.charCodeAt(0));
-         if(bytes.length!==plan.audio_bytes||bytes.length<=44||bytes.length>11000000)throw Error("Некоректний WAV");
+         if(bytes.length!==plan.audio_bytes||bytes.length<=44||bytes.length>MAX_SOURCE_WAV_BYTES)throw Error("Некоректний WAV");
          return new File([bytes],"source-"+plan.asset_id+".wav",{type:"audio/wav"});
        }
        async function installSourceAudio(plan){
@@ -3626,9 +3627,10 @@ async function renderTab(){syncCampaignActions();
          const dt=new DataTransfer();dt.items.add(file);c.file.files=dt.files;
          stopTimelinePreview();voiceManual=true;voiceMixActive=false;voiceMixSignature="";voiceAlignmentRanges=[];++voiceMixEpoch;
          for(const l of layers){layerAlignmentMemory.delete(l);layerSyncErrors.delete(l);}
-         duration.value=String(plan.duration);saveProjectDuration();
+         duration.value=String(plan.duration);saveProjectDuration();duration.dispatchEvent(new Event("input",{bubbles:true}));
          for(const [key,value] of [["start",0],["offset",0],["rate",1],["volume",0],["fade_in",0],["fade_out",0]])c[key].value=String(value);
          await c.file.onchange(undefined,true);c.length.value=String(plan.duration);c.clampRange();saveVoiceTrack(c,"manual",plan.duration);
+         videoBackgroundStatus.textContent="Вихідне MP4 · "+plan.duration.toFixed(2)+" с · оригінальний звук на доріжці «Голос»";
          // Old captions cannot belong to a newly imported source.
          sourceCaption=null;saveSourceCaptions();showCaptions();renderSyncProgress();redraw();
          return file;
@@ -3657,7 +3659,7 @@ async function renderTab(){syncCampaignActions();
          try{
            plan=await api(endpoint+"/ai-director/extract-source-audio","POST",{revision:t.revision,asset_id:asset});
          }catch(e){
-           await loadMediaAssets();
+           await loadMediaAssets(null,asset);
            throw Error("MP4 збережено в медіатеці, але звук не імпортовано: "+e.message);
          }
          if(plan.asset_id!==asset||!studio.isConnected)throw Error("Джерело змінилося");
@@ -3770,7 +3772,21 @@ async function renderTab(){syncCampaignActions();
      videoBackgroundSelect.value=asset?.asset_id||"none";
      stopTimelinePreview();setVideoBackground(asset);repaintVideoBackground();
    }
-   videoBackgroundSelect.onchange=()=>chooseVideoBackground(videoBackgroundSelect.value);
+   videoBackgroundSelect.onchange=()=>{
+     chooseVideoBackground(videoBackgroundSelect.value);
+     if(!reconnectSourceAudio||mediaImportMode?.value!=="auto"||videoBackgroundAsset?.kind!=="video"||busy)return;
+     void action(async()=>{
+       try{
+         setPreviewMode("video",true);await ensureVideoReady();
+         if(audioControls[0]?.file.files[0]||currentVoiceTracks().length||savedVoiceTrack.source==="manual"){
+           mediaImportReport.textContent="Відеоряд вибрано. Наявний голос збережено без перезапису.";return;
+         }
+         mediaImportReport.textContent="Відновлення оригінального звуку з медіатеки…";
+         await reconnectSourceAudio();
+         mediaImportReport.textContent="Відео та оригінальний звук відновлено.";montageSection.details.open=true;
+       }catch(e){mediaImportReport.textContent="Помилка імпорту: "+e.message;throw e;}
+     });
+   };
    function updateVideoBackgroundOptions(assets,requested){
      videoBackgroundOptions=assets.filter(a=>a.revision===t.revision&&["background","uploaded"].includes(a.palette)&&["image","video"].includes(a.kind));
      videoBackgroundSelect.replaceChildren();
@@ -3850,7 +3866,7 @@ async function renderTab(){syncCampaignActions();
            }
          }
        }catch(e){
-         const explanations={source_video_must_be_3_to_60_seconds:"Підтримується відео тривалістю 3–60 секунд.",source_video_has_no_audio:"У MP4 немає аудіодоріжки. Для німого відео виберіть «Лише фон».",invalid_media_or_ffprobe_unavailable:"Файл не вдалося перевірити; потрібен MP4 H.264 або підтримуване фото.",unsupported_mp4_video_codec:"Відеокодек не підтримується. Потрібен MP4 H.264 (не HEVC/H.265).",invalid_mp4_container:"Файл не є коректним MP4.",media_probe_failed:"FFprobe не зміг прочитати файл."};
+         const explanations={source_video_duration_out_of_range:"Вихідний проєкт підтримує від 0,1 секунди до 10 хвилин.",source_video_has_no_audio:"У MP4 немає аудіодоріжки. Для німого відео виберіть «Лише фон».",invalid_media_or_ffprobe_unavailable:"Файл не вдалося перевірити; потрібен MP4 H.264 або підтримуване фото.",unsupported_mp4_video_codec:"Відеокодек не підтримується. Потрібен MP4 H.264 (не HEVC/H.265).",invalid_mp4_container:"Файл не є коректним MP4.",media_probe_failed:"FFprobe не зміг прочитати файл."};
          const detail=Object.entries(explanations).find(([key])=>e.message.includes(key))?.[1];
          report("Помилка імпорту: "+e.message+(detail?"\n"+detail:""));throw e;
        }

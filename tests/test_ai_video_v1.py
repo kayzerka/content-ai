@@ -83,3 +83,41 @@ def test_source_without_audio_rejected(tmp_path):
                     "-t","4","-c:v","mpeg4",str(path)],check=True)
     with pytest.raises(ValueError,match="source_video_has_no_audio"):
         extract_file(path)
+
+
+@pytest.mark.parametrize("seconds",[.5,65,125])
+def test_source_duration_and_full_pcm_beyond_old_limit(tmp_path,seconds):
+    import base64
+    import io
+    import shutil
+    import subprocess
+    import wave
+    from marketing_ai_video_v1 import extract_file
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("local ffmpeg/ffprobe unavailable")
+    path=tmp_path/"long.mp4"
+    subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=c=black:s=64x64:r=10",
+                    "-f","lavfi","-i","sine=frequency=440:sample_rate=44100",
+                    "-t",str(seconds),"-c:v","mpeg4","-c:a","aac",str(path)],check=True)
+    before=path.read_bytes()
+    result=extract_file(path)
+    assert result["duration"]==pytest.approx(seconds,abs=.1)
+    raw=base64.b64decode(result["audio_b64"])
+    with wave.open(io.BytesIO(raw),"rb") as wav:
+        assert wav.getnframes()/44100==pytest.approx(result["duration"],abs=.03)
+        wav.setpos(max(0,wav.getnframes()-2205))
+        assert any(wav.readframes(2205))
+    assert path.read_bytes()==before
+
+def test_long_captions_and_export_model():
+    from marketing_studio_cards_v1 import CardInput, AudioTrack, TextLayer
+    plan=words_to_plan([{"word":"Слово","start":90.1,"end":90.6}],125)
+    assert plan["captions"][0]["start"]==90.1
+    cues=[CaptionCue(start=i,end=i+.5,text="тест") for i in range(220)]
+    validate_captions(cues,240)
+    body=CardInput(revision=0,kind="video",duration=240,captions=cues,
+                   audio=[AudioTrack(data="AA==",offset=90,length=150)])
+    assert body.duration==240
+    assert body.audio[0].length==150
+    with pytest.raises(ValueError):
+        CardInput(revision=0,kind="video",duration=601)

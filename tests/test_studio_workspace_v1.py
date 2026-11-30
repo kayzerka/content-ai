@@ -89,3 +89,14 @@ assert.throws(()=>mediaImportRoute("image/jpeg","finished",true,false,"video"));
     assert 'node("button","📎 Завантажити фон (фото / MP4)")' not in source
     assert 'node("button","📎 Імпортувати готовий файл")' not in source
     assert 'await installSourceAudio(plan)' in source
+
+
+def test_full_source_duration_not_clamped_in_editor():
+    source=(Path(__file__).resolve().parents[1]/"server/static/js/marketing-publication-center-v1.js").read_text()
+    assert "MAX_PROJECT_SECONDS=600" in source
+    assert "Math.min(MAX_PROJECT_SECONDS,total-s" in source
+    assert "Math.min(MAX_PROJECT_SECONDS,sourceDuration)" in source
+    assert 'duration.value=String(plan.duration);saveProjectDuration();duration.dispatchEvent(new Event("input",{bubbles:true}))' in source
+    assert "bytes.length>MAX_SOURCE_WAV_BYTES" in source
+    assert "await installSourceAudio(plan)" in source
+    assert 'await loadMediaAssets(null,asset)' in source
