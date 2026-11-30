@@ -50,3 +50,6 @@ The top AI Director button runs the local source video analysis and applies orig
 
 ## Studio sections V3
 The existing editor DOM is organized into Media, Montage, Text, Voice and Export collapsible sections. One shared preview/timeline remains; section navigation does not run AI or recreate tracks. Exactly one main AI Director button runs the existing local video workflow. Animation suggestions are a separate text tool, not a second Director. Voice editing follows the same selected text layer with a synchronized selector. JPEG input belongs to Media; importing finished MP4 belongs to Export. No changes to backend, storage keys, models, or publishing permissions. Browser layout/restore and actual controls require verification on Mac.
+
+## Unified media import V4
+One file picker in Media. Default auto routes MP4 to private source video with immediate audio extraction, duration and existing timeline; JPEG/PNG/WebP are routed according to current material format. Explicit silent background and finished-file modes use the same picker. Existing source audio remains protected against replacement. Upload errors are shown inline; codec/container errors are distinct. H.264 MP4, 3–60 seconds for source audio, 100 MB video and 8 MB image limits remain. Existing media and publication controls unchanged. Browser end-to-end testing required.

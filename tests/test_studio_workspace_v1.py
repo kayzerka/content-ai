@@ -61,8 +61,31 @@ def test_studio_sections_keep_one_director_and_shared_editor():
     assert "AI Director · підібрати анімації" not in source
     assert 'btn("Проаналізувати відео · Whisper"' not in source
     for anchor in ("textSection.body.append(copy)", "textSection.body.append(layerPanel)",
-                   "textSection.body.append(captionEditor)", "mediaSection.body.prepend(sourceMedia)",
+                   "textSection.body.append(captionEditor)", "mediaSection.body.prepend(importer)",
                    "mediaSection.body.append(videoBackgroundPanel)", "montageSection.body.append(previewStage)",
                    "voiceEditorHost.append(voiceToolbar,panel,phonetics)", "exportSection.body.append(mediaList)"):
         assert anchor in source
     assert 'layerPanel.parentNode!==destination' not in source
+
+
+def test_unified_media_import_routes():
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("node unavailable")
+    source=(Path(__file__).resolve().parents[1]/"server/static/js/marketing-publication-center-v1.js").read_text()
+    helper=source.split("// STUDIO_MEDIA_IMPORT_BEGIN",1)[1].split("// STUDIO_MEDIA_IMPORT_END",1)[0]
+    subprocess.run([node,"-e",helper+'''
+const assert=require("node:assert/strict");
+assert.deepEqual(mediaImportRoute("video/mp4","auto",true,false,"video"),{purpose:"background",mode:"video",source:true});
+assert.deepEqual(mediaImportRoute("video/mp4","silent",true,false,"video"),{purpose:"background",mode:"video",source:false});
+assert.deepEqual(mediaImportRoute("video/mp4","finished",true,false,"video"),{purpose:"publication",mode:"video",source:false});
+assert.deepEqual(mediaImportRoute("image/jpeg","auto",true,false,"video"),{purpose:"background",mode:"video",source:false});
+assert.deepEqual(mediaImportRoute("image/png","auto",false,true,"image"),{purpose:"publication",mode:"image",source:false});
+assert.deepEqual(mediaImportRoute("image/webp","auto",true,true,"image"),{purpose:"publication",mode:"image",source:false});
+assert.throws(()=>mediaImportRoute("video/mp4","auto",false,true,"image"));
+assert.throws(()=>mediaImportRoute("image/jpeg","finished",true,false,"video"));
+'''],check=True)
+    assert source.count('node("button","📎 Завантажити файл")')==1
+    assert 'node("button","📎 Завантажити фон (фото / MP4)")' not in source
+    assert 'node("button","📎 Імпортувати готовий файл")' not in source
+    assert 'await installSourceAudio(plan)' in source

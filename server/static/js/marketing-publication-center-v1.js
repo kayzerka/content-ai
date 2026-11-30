@@ -3528,7 +3528,7 @@ async function renderTab(){syncCampaignActions();
        headline:cleanPromoText(headline.value),subtitle:cleanPromoText(subtitle.value),layers:renderLayers,kind,background_asset_id:(kind==="video"?videoBackgroundAsset:backgroundAsset)?.asset_id||null,aspect_ratio:kind==="image"?jpegRatio.value:null,duration:kind==="video"?seconds:8,animation:kind==="video"?animation.value:"none",headline_animation:kind==="video"?animation.value:null,subtitle_animation:kind==="video"?subtitleAnimation.value:null,cta_animation:kind==="video"?ctaAnimation.value:null,audio:tracks,captions:kind==="video"&&sourceCaptionReady()?sourceCaption.captions:[]});
      await loadMediaAssets(rendered.asset_id);status("Рендеринг завершено. Показано новий готовий файл. Вибір для публікації не змінено, якщо вже був затверджений інший файл.");
    };
-   let directorPanel=null,runDirector=null,renderImageButton=null,renderVideoButton=null;
+   let directorPanel=null,runDirector=null,renderImageButton=null,renderVideoButton=null,importSourceUpload=null,reconnectSourceAudio=null;
    if(mediaEditable&&supported){
      exportSection.body.append(node("p",access.localOnly?"Приватна чернетка. Публікація потребує збереження та погодження тексту.":"Експорт створює новий файл із поточного монтажу."));
      if(supportsImage){renderImageButton=btn("Рендеринг JPEG",async()=>{if(outputMode!=="image")setPreviewMode("image",true);await renderMedia("image");});exportSection.body.append(renderImageButton);}
@@ -3644,31 +3644,30 @@ async function renderTab(){syncCampaignActions();
          sourceReport.textContent="Оригінальний голос додано · "+plan.duration.toFixed(2)+" с. Whisper ще не запускався.";
          status("Відео та оригінальний голос синхронізовано.");
        }
-       const sourceFile=node("input",""),sourceUpload=node("button","Завантажити вихідне MP4 зі звуком");
-       sourceFile.type="file";sourceFile.accept=".mp4,video/mp4";sourceFile.hidden=true;
-       sourceUpload.type="button";sourceUpload.className="btn";sourceUpload.onclick=()=>sourceFile.click();
-       sourceFile.onchange=()=>{const file=sourceFile.files[0];sourceFile.value="";if(!file)return;void action(async()=>{
-         if(outputMode!=="video")setPreviewMode("video",true);
+       importSourceUpload=async(file,upload,report)=>{
+         setPreviewMode("video",true);
          await ensureVideoReady();requireEmptyVoice();
-         if(!/\.mp4$/i.test(file.name)||file.size>100000000||!file.size)throw Error("Потрібен MP4 до 100 МБ");
-         sourceReport.textContent="Завантаження вихідного відео…";
-         const url=base+endpoint+"/studio-assets/upload?revision="+encodeURIComponent(t.revision)+"&purpose=background";
-         const opts={method:"POST",credentials:"same-origin",headers:{"Content-Type":"video/mp4","X-CRM-Local-Session":"1"},body:file};
-         let response=await fetch(url,opts);
-         if(response.status===401){const session=await fetch("/api/crm/local-session",{method:"POST",credentials:"same-origin",headers:{"X-CRM-Local-Session":"1"}});if(session.ok)response=await fetch(url,opts);}
-         const uploaded=await response.json();if(!response.ok)throw Error(uploaded.detail||"HTTP "+response.status);
+         report("Завантаження вихідного відео…");
+         const uploaded=await upload(file,"video/mp4","background");
          const asset=uploaded.asset_id;
-         sourceReport.textContent="Витягування оригінального аудіо…";
-         const plan=await api(endpoint+"/ai-director/extract-source-audio","POST",{revision:t.revision,asset_id:asset});
+         report("Витягування оригінального звуку…");
+         // The file is already saved privately. Keep it selectable even if
+         // audio extraction rejects the duration, codec or absence of audio.
+         let plan;
+         try{
+           plan=await api(endpoint+"/ai-director/extract-source-audio","POST",{revision:t.revision,asset_id:asset});
+         }catch(e){
+           await loadMediaAssets();
+           throw Error("MP4 збережено в медіатеці, але звук не імпортовано: "+e.message);
+         }
          if(plan.asset_id!==asset||!studio.isConnected)throw Error("Джерело змінилося");
          await loadMediaAssets(null,asset);
          await installSourceAudio(plan);
-         sourceReport.textContent="Відео та голос імпортовано · "+plan.duration.toFixed(2)+" с.";
-         status("Вихідний MP4 і оригінальна звукова доріжка готові. Whisper ще не запускався.");
-       });};
-       const sourceMedia=node("div","");sourceMedia.style.cssText="padding:10px;margin:8px 0;border:1px solid #cbd5e1;border-radius:8px";
-       sourceMedia.append(node("strong","Вихідне відео для монтажу"),node("p","MP4 з оригінальним звуком. Аудіодоріжка додається автоматично."),sourceUpload,sourceFile,btn("Витягнути звук із вибраного MP4",async()=>{if(outputMode!=="video")setPreviewMode("video",true);await importExistingSource();}));
-       mediaSection.body.prepend(sourceMedia);
+         setPreviewMode("video",true);montageSection.details.open=true;
+         report("Відео й оригінальна аудіодоріжка готові · "+plan.duration.toFixed(2)+" с. Наступний крок — AI Director.");
+         status("Відео та звук імпортовано. Live Preview готовий.");
+       };
+       reconnectSourceAudio=async()=>{setPreviewMode("video",true);await importExistingSource();};
        async function applyAnalyzedCaptions(confirmApply=true){
          const plan=analyzed;if(!plan||videoBackgroundAsset?.asset_id!==plan.asset_id||plan.revision!==t.revision)throw Error("Повторіть аналіз актуального відео");
          await ensureVideoReady();
@@ -3742,12 +3741,12 @@ async function renderTab(){syncCampaignActions();
      }
    }
    const mediaList=node("div","");const mediaStatus=node("p","Завантаження медіаматеріалів…");mediaList.append(mediaStatus);exportSection.body.append(mediaList);box.append(studio);
-   let modeUploadInput=null,modeUploadButton=null;
+   let mediaImportMode=null;
    const videoBackgroundSelect=node("select",""),videoBackgroundStatus=node("small","");
    videoBackgroundSelect.setAttribute("aria-label","Фон відео");videoBackgroundStatus.style.cssText="display:block;margin:6px 0";
    const videoBackgroundPanel=node("div","");
    videoBackgroundPanel.style.cssText="padding:10px;margin:10px 0;border:1px solid #aab4c3;border-radius:8px";
-   videoBackgroundPanel.append(node("strong","Підкладка для анімації тексту"),node("p","Власне фото або MP4 під текстом. Коротке відео повторюється; його звук вимкнено."),videoBackgroundSelect,videoBackgroundStatus);
+   videoBackgroundPanel.append(node("strong","Вибраний файл відеоряду / фону"),node("p","Відеоряд зі звуком відтворюється разом з окремою доріжкою «Голос». Фон без звуку — лише зображення або відеоряд."),videoBackgroundSelect,videoBackgroundStatus);
    let videoBackgroundOptions=[];
    function setVideoBackground(asset){
      if((asset?.asset_id||null)===(videoBackgroundAsset?.asset_id||null)&&(!asset||videoBackgroundSource&&!videoBackgroundError))return;
@@ -3784,45 +3783,82 @@ async function renderTab(){syncCampaignActions();
      if(!videoBackgroundAsset)videoBackgroundStatus.textContent="Фірмовий градієнт";
    }
    if(supportsVideo){
-     if(mediaEditable){
-       const file=node("input",""),upload=node("button","📎 Завантажити фон (фото / MP4)");
-       file.type="file";file.accept="image/jpeg,image/png,image/webp,.mp4,video/mp4";file.style.display="none";upload.type="button";upload.className="btn";upload.onclick=()=>file.click();
-       file.onchange=()=>{const selected=file.files[0];file.value="";if(!selected)return;void action(async()=>{
-         const mime=selected.type||({jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",mp4:"video/mp4"}[selected.name.split(".").pop().toLowerCase()]);
-         if(!["image/jpeg","image/png","image/webp","video/mp4"].includes(mime)||selected.size>(mime==="video/mp4"?100000000:8000000))throw Error("Непідтримуваний або завеликий файл фону");
-         stopTimelinePreview();
-         const opts={method:"POST",credentials:"same-origin",headers:{"Content-Type":mime,"X-CRM-Local-Session":"1"},body:selected};
-         const url=base+endpoint+"/studio-assets/upload?revision="+encodeURIComponent(t.revision)+"&purpose=background";
-         status("Завантаження фону "+selected.name+"…");
-         let response=await fetch(url,opts);
-         if(response.status===401){const session=await fetch("/api/crm/local-session",{method:"POST",credentials:"same-origin",headers:{"X-CRM-Local-Session":"1"}});if(session.ok)response=await fetch(url,opts);}
-         const result=await response.json();if(!response.ok)throw Error(result.detail||"HTTP "+response.status);
-         await loadMediaAssets(null,result.asset_id);status("Фон збережено. Текстові шари та аудіомонтаж не змінено.");
-       });};
-       videoBackgroundPanel.append(upload,file);
-     }else videoBackgroundSelect.disabled=true;
+     if(!mediaEditable)videoBackgroundSelect.disabled=true;
+     if(reconnectSourceAudio){
+       const recover=btn("Підключити звук вибраного MP4",async()=>{try{await reconnectSourceAudio();mediaImportReport.textContent="Оригінальний звук підключено.";}catch(e){mediaImportReport.textContent="Помилка: "+e.message;throw e;}});
+       const recoveryState=()=>{recover.hidden=videoBackgroundAsset?.kind!=="video"||!!audioControls[0]?.file.files[0];};
+       videoBackgroundSelect.addEventListener("change",recoveryState);
+       videoBackgroundPanel.append(recover);
+       const oldRepaint=repaintVideoBackground;repaintVideoBackground=()=>{oldRepaint();recoveryState();};
+       recoveryState();
+     }
      mediaSection.body.append(videoBackgroundPanel);
    }
-   // The director remains visible in both source editor and ready-file preview.
+   const mediaImportReport=node("p","");
+   mediaImportReport.setAttribute("role","status");mediaImportReport.setAttribute("aria-live","polite");mediaImportReport.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere";
+   // STUDIO_MEDIA_IMPORT_BEGIN
+   function mediaImportRoute(mime,intent,videoAllowed,imageAllowed,editMode){
+     const isVideo=mime==="video/mp4",isImage=["image/jpeg","image/png","image/webp"].includes(mime);
+     if(!isVideo&&!isImage)throw Error("Підтримуються MP4, JPEG, PNG та WebP.");
+     if(isVideo&&!videoAllowed)throw Error("Цей матеріал призначений для зображення, а не MP4.");
+     if(intent==="finished"){
+       if(isImage&&!imageAllowed)throw Error("Для Reels готовим файлом може бути лише MP4.");
+       return {purpose:"publication",mode:isVideo?"video":"image",source:false};
+     }
+     if(isVideo)return {purpose:"background",mode:"video",source:intent!=="silent"};
+     if(videoAllowed&&(!imageAllowed||editMode==="video"||intent==="silent"))return {purpose:"background",mode:"video",source:false};
+     return {purpose:"publication",mode:"image",source:false};
+   }
+   // STUDIO_MEDIA_IMPORT_END
    if(mediaEditable&&supported){
-     const uploadInput=node("input","");modeUploadInput=uploadInput;uploadInput.type="file";uploadInput.accept=outputMode==="video"?".mp4,video/mp4":"image/jpeg,image/png,image/webp";uploadInput.hidden=true;
-     const uploadButton=node("button","📎 Імпортувати готовий файл");modeUploadButton=uploadButton;uploadButton.type="button";uploadButton.className="btn";uploadButton.onclick=()=>uploadInput.click();
-     uploadInput.onchange=()=>{const file=uploadInput.files[0];if(!file)return;uploadInput.value="";void action(async()=>{
-       const mime=file.type||({jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",mp4:"video/mp4"}[file.name.split(".").pop().toLowerCase()]);
-       if(!mime||file.size>(mime==="video/mp4"?100000000:8000000))throw Error("Завеликий або непідтримуваний файл");
-       if((outputMode==="video")!==(mime==="video/mp4"))throw Error("Файл не відповідає вибраному режиму генерації.");
-       const opts={method:"POST",credentials:"same-origin",headers:{"Content-Type":mime,"X-CRM-Local-Session":"1"},body:file};
-       const url=base+endpoint+"/studio-assets/upload?revision="+encodeURIComponent(t.revision);
-       status("Завантаження "+file.name+"…");
+     const file=node("input",""),upload=node("button","📎 Завантажити файл"),intent=node("select","");
+     mediaImportMode=intent;intent.setAttribute("aria-label","Призначення медіафайлу");
+     for(const [value,label] of [["auto","Автоматично: відео зі звуком / фото"],...(supportsVideo?[["silent","Лише фон, без імпорту звуку"]]:[]),["finished","Готовий файл для експорту / публікації"]]){
+       const opt=node("option",label);opt.value=value;intent.append(opt);
+     }
+     file.type="file";file.accept=supportsVideo?".mp4,video/mp4,image/jpeg,image/png,image/webp":"image/jpeg,image/png,image/webp";file.hidden=true;file.style.display="none";
+     upload.type="button";upload.className="btn mp-edit-main";upload.onclick=()=>file.click();
+     const report=message=>{mediaImportReport.textContent=message;};
+     async function uploadMedia(selected,mime,purpose){
+       const url=base+endpoint+"/studio-assets/upload?revision="+encodeURIComponent(t.revision)+"&purpose="+encodeURIComponent(purpose);
+       const opts={method:"POST",credentials:"same-origin",headers:{"Content-Type":mime,"X-CRM-Local-Session":"1"},body:selected};
        let response=await fetch(url,opts);
        if(response.status===401){const session=await fetch("/api/crm/local-session",{method:"POST",credentials:"same-origin",headers:{"X-CRM-Local-Session":"1"}});if(session.ok)response=await fetch(url,opts);}
-       const result=await response.json();if(!response.ok)throw Error(result.detail||"HTTP "+response.status);
-       await loadMediaAssets(result.asset_id);status("Файл збережено · "+result.status+". Показано завантажений файл. Публікацію не запущено.");
-     });};
-     exportSection.body.insertBefore(uploadButton,mediaList);exportSection.body.insertBefore(uploadInput,mediaList);
+       const data=await response.json();
+       if(!response.ok)throw Error("HTTP "+response.status+" · "+(typeof data.detail==="string"?data.detail:JSON.stringify(data.detail||data)));
+       return data;
+     }
+     file.onchange=()=>{const selected=file.files[0],requested=intent.value;file.value="";if(!selected)return;void action(async()=>{
+       try{
+         const mime=({jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",mp4:"video/mp4"}[selected.name.split(".").pop().toLowerCase()])||selected.type;
+         if(!selected.size||selected.size>(mime==="video/mp4"?100000000:8000000))throw Error("Файл порожній або перевищує ліміт: MP4 100 МБ, фото 8 МБ.");
+         const route=mediaImportRoute(mime,requested,supportsVideo,supportsImage,outputMode);
+         if(route.source){
+           if(!importSourceUpload)throw Error("Імпорт вихідного відео недоступний.");
+           await importSourceUpload(selected,uploadMedia,report);
+         }else{
+           setPreviewMode(route.mode,true);
+           report("Завантаження "+selected.name+"…");
+           const result=await uploadMedia(selected,mime,route.purpose);
+           if(route.purpose==="background"){
+             await loadMediaAssets(null,result.asset_id);setPreviewMode(route.mode,true);
+             report("Фон додано. Існуючий голос не змінено.");
+           }else{
+             await loadMediaAssets(result.asset_id);
+             if(requested!=="finished"){setPreviewMode(route.mode,true);report("Зображення завантажено в редактор.");}
+             else{exportSection.details.open=true;report("Готовий файл збережено. Публікацію не запущено.");}
+           }
+         }
+       }catch(e){
+         const explanations={source_video_must_be_3_to_60_seconds:"Підтримується відео тривалістю 3–60 секунд.",source_video_has_no_audio:"У MP4 немає аудіодоріжки. Для німого відео виберіть «Лише фон».",invalid_media_or_ffprobe_unavailable:"Файл не вдалося перевірити; потрібен MP4 H.264 або підтримуване фото.",unsupported_mp4_video_codec:"Відеокодек не підтримується. Потрібен MP4 H.264 (не HEVC/H.265).",invalid_mp4_container:"Файл не є коректним MP4.",media_probe_failed:"FFprobe не зміг прочитати файл."};
+         const detail=Object.entries(explanations).find(([key])=>e.message.includes(key))?.[1];
+         report("Помилка імпорту: "+e.message+(detail?"\n"+detail:""));throw e;
+       }
+     },upload);};
+     const importer=node("div","");importer.style.cssText="padding:12px;margin:8px 0;border:1px solid #cbd5e1;border-radius:8px";
+     importer.append(node("strong","Імпорт медіа"),intent,upload,file,mediaImportReport);
+     mediaSection.body.prepend(importer);
    }
-   // Generation mode controls the complete editor, not just canvas visibility.
-   // Shared text-layer DOM is moved between modes; no duplicated layers or canvases.
    const previewStage=node("div",""),activePreview=renderedFilePanel;
    previewStage.style.cssText="margin:12px 0";
    activePreview.style.cssText="text-align:center;margin:auto";
@@ -3859,8 +3895,7 @@ async function renderTab(){syncCampaignActions();
      if(mode!=="file"&&supported){
        if(oldMode!==mode){editLayer();redraw();}
      }
-     if(modeUploadInput)modeUploadInput.accept=outputMode==="video"?".mp4,video/mp4":"image/jpeg,image/png,image/webp";
-     if(modeUploadButton){modeUploadButton.hidden=false;modeUploadButton.style.display="";modeUploadButton.textContent=outputMode==="video"?"📎 Імпортувати готовий MP4":"📎 Завантажити зображення";if(outputMode==="image"){mediaSection.body.append(modeUploadButton,modeUploadInput);}else{exportSection.body.insertBefore(modeUploadButton,mediaList);exportSection.body.insertBefore(modeUploadInput,mediaList);}}
+
      if(renderImageButton)renderImageButton.hidden=outputMode!=="image";
      if(renderVideoButton)renderVideoButton.hidden=outputMode!=="video";
      textAnimationPanel.hidden=outputMode!=="video";if(textEffectsPanel)textEffectsPanel.hidden=outputMode!=="video";

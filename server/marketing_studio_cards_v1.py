@@ -680,9 +680,13 @@ def register(router, auth, connect):
                             source.write_bytes(raw)
                             probe=subprocess.run(["ffprobe","-v","error","-show_format","-show_streams","-of","json",str(source)],capture_output=True,check=True,timeout=30)
                             meta=json.loads(probe.stdout)
-                            if "mp4" not in meta["format"]["format_name"].split(",") or not any(x.get("codec_type")=="video" and x.get("codec_name")=="h264" for x in meta["streams"]):
-                                raise ValueError("invalid_mp4")
+                            if "mp4" not in meta["format"]["format_name"].split(","):
+                                raise HTTPException(422,"invalid_mp4_container")
+                            if not any(x.get("codec_type")=="video" and x.get("codec_name")=="h264" for x in meta["streams"]):
+                                raise HTTPException(422,"unsupported_mp4_video_codec")
                         data=bytes(raw)
+                except HTTPException:
+                    raise
                 except Exception as exc:
                     raise HTTPException(422,"invalid_media_or_ffprobe_unavailable") from exc
                 return persist_media(db,cid,tid,revision,"background" if purpose=="background" else "uploaded",kind,data,campaign,task)
