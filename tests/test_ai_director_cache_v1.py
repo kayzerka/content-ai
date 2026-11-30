@@ -88,7 +88,9 @@ def test_whisper_is_invoked_once_for_same_real_media(tmp_path,monkeypatch):
     calls=[]
     def recognize(*args,**kwargs):
         assert args[0][-2]=="5" and args[0][-1]=="Українська, аркан, помірність"
-        assert "beam_size=beam" in args[0][4]
+        command = args[0]
+        assert command[:3] == ["nice", "-n", "19"]
+        assert "beam_size=beam" in command[command.index("-c") + 1]
         calls.append(1)
         return json.dumps([{"word":"Вітаю","start":.1,"end":.5,"probability":.99}]).encode()
     monkeypatch.setattr(voice,"run",recognize)
