@@ -73,6 +73,70 @@ class StudioCardsTest(unittest.TestCase):
         db.row_factory = sqlite3.Row
         return db
 
+    def test_draft_render_private_and_carry_on_first_text_save(self):
+        from marketing_campaign_content_v1 import register as register_content
+        from marketing_voice_zonos3_v1 import scope
+        self.db.execute("DELETE FROM marketing_content_version_v1 WHERE content_id='content'")
+        self.db.execute("UPDATE marketing_content_v1 SET revision=0,status='DRAFT' WHERE id='content'")
+        self.db.execute("UPDATE marketing_campaign_v1 SET status='PLAN_READY' WHERE id='campaign'")
+        self.db.commit()
+        config={"MARKETING_STUDIO_PUBLIC_ENABLED":"1",
+                "MARKETING_STUDIO_PUBLIC_BASE_URL":"https://studio.example.org",
+                "MARKETING_MEDIA_PUBLIC_HOSTS":"studio.example.org"}
+        with patch.dict(os.environ, config), patch("marketing_voice_zonos3_v1.STORE",Path(self.tmp.name)/"voices"):
+            source=scope("campaign","content",0)
+            source.mkdir(parents=True)
+            asset="a"*32
+            (source/(asset+".json")).write_text(json.dumps({"revision":0,"asset_id":asset}))
+            (source/(asset+".wav")).write_bytes(b"draft fixture")
+            (source/"headline.latest").write_text(asset)
+            response=self.client.post(self.url+"/render-card",json=dict(self.body,revision=0))
+            self.assertEqual(response.status_code,200,response.text)
+            result=response.json()
+            self.assertEqual(result["status"],"PREVIEW_ONLY")
+            self.assertIsNone(result["public_url"])
+            self.assertFalse(result["outbound"])
+            self.assertEqual(self.client.get(result["preview_url"]).status_code,200)
+            self.assertEqual(self.client.get("/marketing-media/v1/"+result["asset_id"]+".jpg").status_code,404)
+            self.assertEqual(self.client.post(self.url+"/studio-assets/"+result["asset_id"]+"/select").status_code,409)
+            self.assertEqual(self.db.execute("SELECT COUNT(*) FROM marketing_verified_asset_v1").fetchone()[0],0)
+            self.assertEqual(self.db.execute("SELECT COUNT(*) FROM marketing_selected_asset_v1").fetchone()[0],0)
+            app=FastAPI()
+            router=APIRouter(prefix="/api/crm")
+            register_content(router,lambda:None,self.connect)
+            app.include_router(router)
+            saved=TestClient(app).put(self.url,json={"revision":1,"text":"Перший текст"})
+            self.assertEqual(saved.status_code,200,saved.text)
+            assets=self.client.get(self.url+"/studio-assets").json()
+            migrated=next(a for a in assets if a["asset_id"]==result["asset_id"])
+            self.assertEqual(migrated["revision"],1)
+            self.assertEqual(migrated["status"],"PREVIEW_ONLY")
+            self.assertFalse(migrated["selected"])
+            self.assertIsNone(resolver(self.connect)("content",1))
+            self.assertEqual(json.loads((source/(asset+".json")).read_text())["revision"],0)
+            target=scope("campaign","content",1)
+            self.assertEqual(json.loads((target/(asset+".json")).read_text())["revision"],1)
+            self.assertEqual((target/(asset+".wav")).read_bytes(),b"draft fixture")
+            self.assertEqual((target/"headline.latest").read_text(),asset)
+
+    def test_draft_ai_director_allowed_but_active_denied(self):
+        from marketing_ai_director_v1 import register as register_director
+        self.db.execute("UPDATE marketing_content_v1 SET revision=0,status='DRAFT' WHERE id='content'")
+        self.db.execute("UPDATE marketing_campaign_v1 SET status='PLAN_READY' WHERE id='campaign'")
+        self.db.commit()
+        app=FastAPI()
+        router=APIRouter(prefix="/api/crm")
+        register_director(router,lambda:None,self.connect)
+        app.include_router(router)
+        client=TestClient(app)
+        payload={"revision":0,"mode":"local","layers":[{"id":0,"text":"Вітаю","animation":"none"}]}
+        with patch.dict(os.environ,{"AI_DIRECTOR_ENABLED":"1"}),patch("marketing_ai_director_v1.make_plan",return_value={"provider":"local","choices":[{"id":0,"animation":"zoom"}]}):
+            response=client.post(self.url+"/ai-director/animation-plan",json=payload)
+            self.assertEqual(response.status_code,200,response.text)
+            self.db.execute("UPDATE marketing_campaign_v1 SET status='ACTIVE' WHERE id='campaign'")
+            self.db.commit()
+            self.assertEqual(client.post(self.url+"/ai-director/animation-plan",json=payload).status_code,409)
+
     def test_card_preview_only_no_public_leak(self):
         with patch.dict(os.environ, {"MARKETING_STUDIO_PUBLIC_ENABLED": "0"}):
             response = self.client.post(self.url + "/render-card", json=self.body)

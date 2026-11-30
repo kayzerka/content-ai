@@ -96,7 +96,7 @@ class CardInput(BaseModel):
     animation: Literal["none","word","zoom","left","right","bottom","fade","typing"] = "none"
     audio: list[AudioTrack] = Field(default_factory=list,max_length=2)
     captions: list[CaptionCue] = Field(default_factory=list,max_length=160)
-    revision: int = Field(ge=1)
+    revision: int = Field(ge=0)
     kind: Literal["image", "video"] = "image"
     duration: float = Field(default=8, ge=3, le=60)
     palette: Literal["burgundy", "navy", "ivory"] = "burgundy"
@@ -379,11 +379,21 @@ def editable_media(campaign, task):
     return False
 
 
+def editable_local_media(campaign, task):
+    """Allow private editorial work before the first publication text version."""
+    if campaign.get("product_stale"):
+        return False
+    if task["revision"] == 0:
+        return (campaign["status"] in ("PLAN_READY", "REVIEW_REQUIRED")
+                and task["status"] == "DRAFT")
+    return task["revision"] > 0 and editable_media(campaign, task)
+
+
 def create_card(db, cid, tid, body):
     schema(db)
     campaign = read(db, cid)
     task = get(db, cid, tid)
-    if (campaign["product_stale"] or not editable_media(campaign,task) or
+    if (campaign["product_stale"] or not editable_local_media(campaign,task) or
         task["revision"] != body.revision):
         raise HTTPException(409, "card_requires_current_reviewed_draft")
     product_id = task["brief"]["product_id"]
@@ -517,11 +527,11 @@ def persist_media(db,cid,tid,revision,palette,kind,data,campaign,task):
             os.fsync(f.fileno())
         tmp.replace(path)
         base = public_base()
-        url = base + "/marketing-media/v1/" + asset_id + extension if base and palette!="background" else None
+        url = base + "/marketing-media/v1/" + asset_id + extension if base and revision>0 and palette!="background" else None
         with db:
             db.execute("BEGIN IMMEDIATE")
             fresh, actual = read(db, cid), get(db, cid, tid)
-            if (fresh["product_stale"] or not editable_media(fresh,actual) or
+            if (fresh["product_stale"] or not editable_local_media(fresh,actual) or
                 actual["revision"] != revision or
                 actual["status"] != task["status"] or
                 fresh["status"] != campaign["status"] or
@@ -531,7 +541,7 @@ def persist_media(db,cid,tid,revision,palette,kind,data,campaign,task):
                 (asset_id,campaign_id,content_id,revision,sha256,palette,created_at,kind)
                 VALUES(?,?,?,?,?,?,?,?)""",
                 (asset_id,cid,tid,revision,digest,palette,now(),kind))
-            if palette!="background":
+            if revision>0 and palette!="background":
                 db.execute("""INSERT INTO marketing_media_reference_v1 VALUES(?,?,?,?,?,?)""",
                            (tid, revision, "local-card:" + asset_id,
                             asset_id, kind, now()))
@@ -584,7 +594,7 @@ def select_card(db, cid, tid, asset_id):
     with db:
         db.execute("BEGIN IMMEDIATE")
         c, t = read(db,cid), get(db,cid,tid)
-        if c["product_stale"] or not editable_media(c,t):
+        if c["product_stale"] or t["revision"]<=0 or not editable_media(c,t):
             raise HTTPException(409,"card_selection_requires_current_review")
         r=db.execute("""SELECT s.asset_id,s.kind,v.url FROM marketing_studio_card_v1 s
             JOIN marketing_verified_asset_v1 v ON v.asset_id=s.asset_id
@@ -641,7 +651,7 @@ def register(router, auth, connect):
             try:
                 schema(db)
                 campaign,task=read(db,cid),get(db,cid,tid)
-                if campaign["product_stale"] or not editable_media(campaign,task) or task["revision"]!=revision:
+                if campaign["product_stale"] or not editable_local_media(campaign,task) or task["revision"]!=revision:
                     raise HTTPException(409,"card_requires_current_reviewed_draft")
                 kind="video" if mime=="video/mp4" else "image"
                 fmt=str(task["brief"].get("format","")).strip().casefold()

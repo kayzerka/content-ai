@@ -441,7 +441,8 @@ function studioStatus(status){
 }
 function studioMediaAccess(c,t){
  if(c.product_stale)return {ok:false,reason:"Дані продукту змінилися. Оновіть кампанію перед монтажем."};
- if(!(t.revision>0))return {ok:false,reason:"Спочатку згенеруйте або введіть текст і натисніть «Зберегти версію»."};
+ if(t.revision===0&&t.status==="DRAFT"&&["PLAN_READY","REVIEW_REQUIRED"].includes(c.status))return {ok:true,localOnly:true,reason:"Локальний монтаж доступний без тексту. Для публікації збережіть текст, погодьте матеріал і створіть фінальний файл."};
+ if(!(t.revision>0))return {ok:false,reason:"Редагування цієї чернетки недоступне в поточному статусі кампанії."};
  if(c.status==="REVIEW_REQUIRED"&&["REVIEW_REQUIRED","APPROVED"].includes(t.status))return {ok:true,reason:""};
  if(["READY","SCHEDULED"].includes(c.status)&&t.status==="APPROVED")return {ok:true,reason:""};
  return {ok:false,reason:"Монтаж заблоковано: кампанія — "+studioStatus(c.status)+", матеріал — "+studioStatus(t.status)+". Потрібна актуальна збережена версія до активації."};
@@ -456,6 +457,28 @@ function studioGroups(tasks,filter={}){
  return [...groups.entries()];
 }
 // STUDIO_NAV_HELPERS_END
+async function carryDraftBrowserState(endpoint,revision){
+ if(revision!==1)return;
+ const marker="mp-studio-draft-carried:"+endpoint;
+ if(localStorage.getItem(marker)==="1")return;
+ // Copy only known studio keys; never replace existing revision-one work.
+ const prefixes=["mp-studio-video-background:","mp-director-captions-v1:","mp-studio-output-mode:","mp-project-duration:","mp-studio-layout-v2:","mp-studio-voice-config-v1:","mp-studio-word-options-v1:","mp-studio-voice-track-v1:","mp-voice-project-placement-v1:","mp-jpeg-ratio:","mp-active-media-preview:"];
+ const pairs=prefixes.map(prefix=>[prefix+endpoint+":0",prefix+endpoint+":1"]);
+ for(const suffix of ["",":manual-v1",":auto-v1",":effects-v1",":text-drafts-v1"])pairs.push(["mp-word-animation:"+endpoint+":0"+suffix,"mp-word-animation:"+endpoint+":1"+suffix]);
+ const existing=pairs.some(([old])=>localStorage.getItem(old)!==null);
+ if(existing){
+   for(const suffix of ["",":manual-voice"]){
+     const oldScope=endpoint+"?revision=0"+suffix,newScope=endpoint+"?revision=1"+suffix;
+     const before=await musicStorage(oldScope,"read"),after=await musicStorage(newScope,"read");
+     if(after.audio==null&&after.settings==null&&(before.audio!=null||before.settings!=null)){
+       if(before.audio!=null)await musicStorage(newScope,"full",before.audio,before.settings??null);
+       else await musicStorage(newScope,"settings",null,before.settings);
+     }
+   }
+   for(const [old,next] of pairs){const value=localStorage.getItem(old);if(value!==null&&localStorage.getItem(next)===null)localStorage.setItem(next,value);}
+ }
+ localStorage.setItem(marker,"1");
+}
 function studioDateLabel(date){
  const parts=String(date).match(/^(\d{4})-(\d{2})-(\d{2})$/);
  if(!parts)return String(date);
@@ -679,7 +702,7 @@ async function renderTab(){syncCampaignActions();
      for(const t of items){
        const f=studioFormat(t),access=studioMediaAccess(current,t),b=node("button","");
        b.type="button";b.className="mp-studio-item";b.setAttribute("aria-pressed",String(t.id===chosen?.id));
-       b.append(node("small",f.label+" · "+t.brief.platform),node("strong",t.brief.topic||"Без назви"),node("small",studioStatus(t.status)+" · "+((f.video||f.image)?access.ok?"Монтаж доступний":"Монтаж заблоковано":"Текстовий матеріал")));
+       b.append(node("small",f.label+" · "+t.brief.platform),node("strong",t.brief.topic||"Без назви"),node("small",studioStatus(t.status)+" · "+((f.video||f.image)?access.ok?(access.localOnly?"Локальний монтаж · без тексту":"Монтаж доступний"):"Монтаж заблоковано":"Текстовий матеріал")));
        b.onclick=()=>{if(busy||navigationPending)return;if(t.id===chosen?.id)return;studioSelections.set(cid,t.id);void action(renderTab);};
        navList.append(b);
      }
@@ -694,6 +717,7 @@ async function renderTab(){syncCampaignActions();
  const f=studioFormat(t),access=studioMediaAccess(current,t);
  box.append(node("h4",tab===3?studioDateLabel(t.brief.date)+" · "+t.brief.topic:t.brief.date+" · "+t.brief.topic),node("p",tab===3?f.label+" · "+t.brief.platform+" · "+studioStatus(t.status)+" · версія "+t.revision:t.status+" · "+t.brief.platform+" · "+t.brief.format+" · версія "+t.revision));
  const endpoint=p+"/content/"+t.id,draftKey=endpoint+":"+t.revision;
+ if(tab===3&&t.revision===1){try{await carryDraftBrowserState(endpoint,t.revision);}catch(e){status("Не вдалося перенести локальний монтаж чернетки: "+e.message);box.append(node("p","Попередній монтаж збережено. Відкрийте матеріал повторно для відновлення."));cards.append(box);continue;}}
  const input=node("textarea","");input.rows=5;input.style.width="100%";input.value=tab===3?(studioTextDrafts.get(draftKey)??t.text??""):(t.text||"");
  const copy=tab===3?node("details",""):box;
  if(tab===3){
@@ -701,7 +725,7 @@ async function renderTab(){syncCampaignActions();
    const summary=node("summary","Текст публікації · "+(input.value===(t.text||"")?"збережена версія":"є незбережені зміни"));
    copy.append(summary);box.append(copy);
    input.addEventListener("input",()=>{if(input.value===(t.text||""))studioTextDrafts.delete(draftKey);else studioTextDrafts.set(draftKey,input.value);summary.textContent="Текст публікації · "+(input.value===(t.text||"")?"збережена версія":"є незбережені зміни");});
-   if(!access.ok&&(f.video||f.image)){const note=node("p",access.reason);note.style.cssText="padding:10px;background:#fff7e6;border:1px solid #e4ce9b;border-radius:8px";box.append(note);}
+   if((!access.ok||access.localOnly)&&(f.video||f.image)){const note=node("p",access.reason);note.style.cssText="padding:10px;background:#fff7e6;border:1px solid #e4ce9b;border-radius:8px";box.append(note);}
  }
  copy.append(input);
  copy.append(btn("AI-генерація тексту",async()=>{if(tab===3&&input.value!==(t.text||"")&&!window.confirm("Замінити незбережений текст?"))return;await api(endpoint+"/generate","POST",{revision:t.revision});studioTextDrafts.delete(draftKey);await refreshCurrent();await renderTab()}),btn("Зберегти версію",async()=>{if(input.value===(t.text||"")){status("Текст не змінено. Поточна версія та монтаж збережені.");return;}await api(endpoint,"PUT",{revision:t.revision+1,text:input.value});studioTextDrafts.delete(draftKey);await refreshCurrent();await renderTab()}),btn("Погодити",async()=>{if(input.value!==(t.text||""))throw Error("Спочатку збережіть зміни");await api(endpoint+"/approve","POST",{revision:t.revision});await refreshCurrent();await renderTab()}));
@@ -3476,7 +3500,7 @@ async function renderTab(){syncCampaignActions();
    };
    let directorPanel=null;
    if(mediaEditable&&supported){
-     studio.append(node("p","Рендеринг поточних налаштувань без повторної AI-генерації. Кожен рендер створює новий варіант файлу."));
+     studio.append(node("p",access.localOnly?"Рендеринг приватної чернетки. Публікація недоступна до збереження та погодження тексту.":"Рендеринг поточних налаштувань без повторної AI-генерації. Кожен рендер створює новий варіант файлу."));
      if(supportsImage)imageEditorPanel.append(btn("Рендеринг JPEG",()=>renderMedia("image")));
      if(supportsVideo)videoEditorPanel.append(btn("Рендеринг MP4",()=>renderMedia("video")));
      if(supportsVideo){

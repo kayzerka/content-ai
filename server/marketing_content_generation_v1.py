@@ -65,6 +65,9 @@ def register(router,auth,connect):
                 if fresh["product_stale"] or fresh["status"] not in ("PLAN_READY","REVIEW_REQUIRED") or task["revision"]!=body.revision or fresh["product_digest"]!=c["product_digest"]:
                     raise HTTPException(409,"content_changed_during_generation")
                 rev=body.revision+1
+                if rev==1:
+                    from marketing_studio_draft_v1 import carry_first_studio_revision
+                    carry_first_studio_revision(db,cid,tid)
                 db.execute("INSERT INTO marketing_content_version_v1 VALUES(?,?,?,?)",(tid,rev,copy,now()))
                 db.execute("UPDATE marketing_content_v1 SET revision=?,status='REVIEW_REQUIRED' WHERE id=?",(rev,tid))
                 db.execute("UPDATE marketing_campaign_v1 SET status='REVIEW_REQUIRED',revision=revision+1,updated_at=? WHERE id=?",(now(),cid))

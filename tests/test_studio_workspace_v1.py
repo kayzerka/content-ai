@@ -33,5 +33,11 @@ for(const c of ["DRAFT","PLAN_READY","REVIEW_REQUIRED","READY","SCHEDULED","ACTI
 }
 assert.equal(studioMediaAccess({status:"REVIEW_REQUIRED",product_stale:true},tasks[0]).ok,false);
 assert.equal(studioMediaAccess({status:"REVIEW_REQUIRED"},task("x","2026-12-01","reels","REVIEW_REQUIRED",0)).ok,false);
+for(const c of ["PLAN_READY","REVIEW_REQUIRED"]){
+ const access=studioMediaAccess({status:c},task("x","2026-12-01","reels","DRAFT",0));
+ assert.equal(access.ok,true);
+ assert.equal(access.localOnly,true);
+}
+assert.equal(studioMediaAccess({status:"ACTIVE"},task("x","2026-12-01","reels","DRAFT",0)).ok,false);
 '''
     subprocess.run([node,"-e",code],check=True)

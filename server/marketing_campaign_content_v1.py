@@ -68,6 +68,9 @@ def register(router,auth,connect):
                 t=get(db,cid,tid)
                 if c["product_stale"] or c["status"] not in ("PLAN_READY","REVIEW_REQUIRED") or body.revision!=t["revision"]+1:
                     raise HTTPException(409,"revision_state_or_product_conflict")
+                if t["revision"]==0 and body.revision==1:
+                    from marketing_studio_draft_v1 import carry_first_studio_revision
+                    carry_first_studio_revision(db,cid,tid)
                 db.execute("INSERT INTO marketing_content_version_v1 VALUES(?,?,?,?)",(tid,body.revision,body.text,now()))
                 db.execute("UPDATE marketing_content_v1 SET revision=?,status='REVIEW_REQUIRED' WHERE id=?",(body.revision,tid))
                 db.execute("UPDATE marketing_campaign_v1 SET status='REVIEW_REQUIRED',revision=revision+1,updated_at=? WHERE id=?",(now(),cid))

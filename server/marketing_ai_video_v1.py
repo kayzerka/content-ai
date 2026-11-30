@@ -25,7 +25,7 @@ class CaptionCue(BaseModel):
 
 class AnalyzeVideo(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    revision: int = Field(ge=1)
+    revision: int = Field(ge=0)
     asset_id: str = Field(pattern=r"^[a-f0-9]{32}$")
 
 
@@ -152,12 +152,12 @@ def register(router, auth, connect):
             raise HTTPException(503, "ai_director_disabled")
         from marketing_campaign_core_v1 import read
         from marketing_campaign_content_v1 import get
-        from marketing_studio_cards_v1 import editable_media, load_file
+        from marketing_studio_cards_v1 import editable_local_media, load_file
         def checked():
             db = connect()
             try:
                 campaign, task = read(db, cid), get(db, cid, tid)
-                if campaign["product_stale"] or task["revision"] != body.revision or not editable_media(campaign, task):
+                if campaign["product_stale"] or task["revision"] != body.revision or not editable_local_media(campaign, task):
                     raise HTTPException(409, "source_video_revision_conflict")
                 path = load_file(db, body.asset_id, cid, tid)
                 row = db.execute("SELECT kind,revision,palette FROM marketing_studio_card_v1 WHERE asset_id=?",

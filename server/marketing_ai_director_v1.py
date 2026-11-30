@@ -22,7 +22,7 @@ class Layer(BaseModel):
 
 class PlanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    revision: int = Field(ge=1)
+    revision: int = Field(ge=0)
     mode: Mode = "local"
     layers: list[Layer] = Field(min_length=1, max_length=12)
 
@@ -199,13 +199,13 @@ def register(router, auth, connect):
             raise HTTPException(503, "ai_director_disabled")
         from marketing_campaign_core_v1 import read
         from marketing_campaign_content_v1 import get
-        from marketing_studio_cards_v1 import editable_media
+        from marketing_studio_cards_v1 import editable_local_media
 
         db = connect()
         try:
             campaign, task = read(db, cid), get(db, cid, tid)
             if (campaign["product_stale"] or task["revision"] != body.revision
-                    or not editable_media(campaign, task)):
+                    or not editable_local_media(campaign, task)):
                 raise HTTPException(409, "ai_director_revision_or_state_conflict")
         finally:
             db.close()
@@ -220,7 +220,7 @@ def register(router, auth, connect):
         try:
             campaign, task = read(db, cid), get(db, cid, tid)
             if (campaign["product_stale"] or task["revision"] != body.revision
-                    or not editable_media(campaign, task)):
+                    or not editable_local_media(campaign, task)):
                 raise HTTPException(409, "ai_director_revision_or_state_conflict")
         finally:
             db.close()
