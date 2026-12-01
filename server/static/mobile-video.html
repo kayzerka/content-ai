@@ -43,7 +43,14 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 </section>
 <section>
 <h2>2. Завдання для AI Director</h2>
+<select id="promptSelect" aria-label="Вибрати збережений промпт"><option value="">Вибрати промпт…</option></select>
 <textarea id="goal" rows="4" maxlength="1200" placeholder="Наприклад: зроби Reels на 45 секунд, залиш найсильніші фрази, прибери паузи…"></textarea>
+<button id="promptSaveToggle" type="button">＋ Зберегти поточний промпт</button>
+<div id="promptSavePanel" hidden>
+<label for="promptName">Назва промпту</label><input id="promptName" maxlength="80" placeholder="Наприклад: Мій Reels">
+<div class="actions"><button id="promptSave" type="button">Зберегти</button><button id="promptCancel" type="button">Скасувати</button></div>
+</div>
+<p id="promptStatus" class="hint" role="status" aria-live="polite"></p>
 <label for="target">Бажана тривалість, секунд</label><input id="target" type="number" min="5" max="180" value="45">
 <details><summary>Додаткові параметри AI</summary>
 <label for="model">Модель аналізу</label><select id="model"><option value="local">Qwen — локально</option><option value="deepseek">DeepSeek API</option><option value="hybrid">Qwen → DeepSeek</option></select>
@@ -84,6 +91,6 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <a id="download" class="button primary" hidden>↓ Завантажити готове відео</a>
 </section>
 </main>
-<script src="/mobile-video.js?v=20261201-1"></script>
+<script src="/mobile-video.js?v=20261201-prompts-2"></script>
 </body>
 </html>
