@@ -58,8 +58,14 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <p class="hint">Додай до 6 прикладів для стилю. Вимірюємо зміни кадру, ритм мови та гучність. Кольори й шрифти — з твого брендингу.</p>
 <p id="visionStatus" class="hint" role="status">Перевірка локальної vision-моделі…</p>
 <button id="checkVision" type="button">Перевірити vision і трекінг</button>
+<label for="refUrls">Посилання на відеореференси</label>
+<textarea id="refUrls" rows="4" placeholder="https://www.instagram.com/reel/…&#10;https://www.tiktok.com/…&#10;https://www.youtube.com/shorts/…"></textarea>
+<p class="hint">До 6 посилань, кожне з нового рядка. Mac сам отримує доступні публічні відео та аналізує їх.</p>
+<button id="importRefUrls" type="button" class="primary">✦ Аналізувати посилання</button>
+<div id="refLinkStatus" class="hint" role="status" aria-live="polite"></div>
+<details><summary>Або додати відеофайл</summary>
 <input id="refFiles" type="file" accept="video/*,.mov,.mp4" multiple hidden>
-<button id="addRefs" type="button">＋ Аналіз відеореференсів</button>
+<button id="addRefs" type="button">＋ Завантажити відеофайли</button></details>
 <div id="refList"></div>
 <button id="saveRefStyle" type="button">Створити стиль за вибраними референсами</button>
 </details>
@@ -149,6 +155,6 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <div id="qaReport" class="hint" hidden></div><a id="creditsLink" class="button" href="/api/mobile/credits" hidden>Авторство звуків</a>
 </section>
 </main>
-<script src="/mobile-video.js?v=20261201-vision-8"></script>
+<script src="/mobile-video.js?v=20261201-reference-links-9"></script>
 </body>
 </html>
