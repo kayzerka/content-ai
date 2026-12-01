@@ -700,7 +700,7 @@ async function renderTab(){syncCampaignActions();
    dateSelect.onchange=kindSelect.onchange=()=>void applyFilter();
    search.onchange=()=>void applyFilter();search.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();search.blur();}};
    const navList=node("div","");navList.className="mp-studio-nav-list";
-   nav.append(node("strong","Матеріали за датами"),node("p",matched.length+" із "+tasks.length+" матеріалів"),node("label","Дата"),dateSelect,node("label","Формат"),kindSelect,node("label","Пошук"),search,navList);
+   nav.append(node("strong",editorOnly?"Відео за датами":"Матеріали за датами"),node("p",matched.length+" із "+tasks.length+" матеріалів"),node("label","Дата"),dateSelect,node("label","Формат"),kindSelect,node("label","Пошук"),search,navList);
    for(const [date,items] of groups){
      const day=node("div",studioDateLabel(date)+" · "+items.length);day.className="mp-studio-date";navList.append(day);
      for(const t of items){
@@ -4887,9 +4887,9 @@ async function renderTab(){syncCampaignActions();
    async function loadMediaAssets(requested=null,requestedBackground=null){const epoch=++mediaLoadEpoch;try{
    let assets=await api(endpoint+"/studio-assets");
    if(epoch!==mediaLoadEpoch||!studio.isConnected)return;
-   let eligible=assets.filter(a=>a.palette!=="background"&&a.revision===t.revision&&supported&&(story||(reel?a.kind==="video":a.kind==="image")));
+   let eligible=assets.filter(a=>a.palette!=="background"&&a.revision===t.revision&&supported&&(editorOnly?a.kind==="video":story||(reel?a.kind==="video":a.kind==="image")));
    let active=eligible.find(a=>a.selected)||eligible[0];
-   if(active&&!active.selected&&active.status==="VERIFIED_PUBLIC"&&mediaEditable){
+   if(!editorOnly&&active&&!active.selected&&active.status==="VERIFIED_PUBLIC"&&mediaEditable){
      await api(endpoint+"/studio-assets/"+active.asset_id+"/select","POST");
      assets=await api(endpoint+"/studio-assets");
      if(epoch!==mediaLoadEpoch||!studio.isConnected)return;
@@ -4908,7 +4908,7 @@ async function renderTab(){syncCampaignActions();
    }
    redraw();
    mediaList.replaceChildren(mediaStatus);
-   const publicationAssets=assets.filter(a=>a.palette!=="background");
+   const publicationAssets=assets.filter(a=>a.palette!=="background"&&(!editorOnly||a.kind==="video"));
    mediaStatus.textContent=publicationAssets.length?"":"Медіаматеріалів ще немає.";
    if(publicationAssets.length)mediaList.append(node("h4","Варіанти для перегляду"));
    for(const asset of publicationAssets){
