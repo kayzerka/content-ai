@@ -1,0 +1,151 @@
+"""Local measured reference profiles, frame-anchored graphics and recorded SFX.
+No image/audio semantic claims beyond measured values. No external publication.
+"""
+import json
+import math
+import re
+import subprocess
+import wave
+from array import array
+from pathlib import Path
+from statistics import median
+from marketing_video_renderer_v1 import binary
+
+FPS=30
+KINDS=("hit","pop","ding","whoosh")
+
+
+def reference_metrics(path, asr_mode="turbo"):
+    from marketing_ai_semantic_cut_v1 import inspect_source
+    from marketing_ai_video_v1 import analyze_file
+    from marketing_director_storyboard_v1 import measurement
+    duration=inspect_source(path)
+    if duration>180:
+        raise ValueError("reference_limit_180_seconds")
+    proc=subprocess.run([binary("ffmpeg"),"-nostdin","-hide_banner","-v","info","-i",str(path),
+                         "-an","-vf","scale=320:-2,select='gt(scene,0.3)',showinfo","-f","null","-"],
+                        capture_output=True,check=True,timeout=180)
+    cuts=sorted(set(float(x) for x in re.findall(r"pts_time:([0-9.]+)",proc.stderr.decode(errors="replace")) if 0<float(x)<duration))
+    intervals=[b-a for a,b in zip([0]+cuts,cuts+[duration])]
+    result={"duration":duration,"detected_changes":len(cuts),"median_scene_seconds":round(median(intervals),3),
+            "words_per_minute":None,"speech_fraction":None,"lufs":None,"peak_dbtp":None}
+    try:
+        raw=analyze_file(path,asr_mode)
+        words=raw["words"]
+        result["words_per_minute"]=round(sum(len(w["text"].split()) for w in words)*60/duration,1)
+        result["speech_fraction"]=round(min(1,sum(w["end"]-w["start"] for w in words)/duration),3)
+    except Exception as exc:
+        result["speech_warning"]=str(exc)[:200]
+    try:
+        levels=measurement(path,duration)
+        result.update(lufs=levels["input_i"],peak_dbtp=levels["input_tp"])
+    except Exception as exc:
+        result["audio_warning"]=str(exc)[:200]
+    return result
+
+
+def summarize_references(rows):
+    if not rows:
+        raise ValueError("no_reference_measurements")
+    def med(key):
+        values=[r[key] for r in rows if r.get(key) is not None]
+        return round(median(values),3) if values else None
+    return {"count":len(rows),"scene_seconds":med("median_scene_seconds"),
+            "words_per_minute":med("words_per_minute"),"speech_fraction":med("speech_fraction"),
+            "lufs":med("lufs"),"peak_dbtp":med("peak_dbtp")}
+
+
+def storyboard(words,cues,mapping,duration,interval=2.5):
+    """Only real ASR units trigger graphics. Corrected cue must contain the unit."""
+    events=[]
+    end_frame=math.floor(duration*FPS+1e-6)
+    def add(kind,text,start,end,sound):
+        a=max(0,math.ceil(start*FPS-1e-6));b=min(end_frame,max(a+1,math.ceil(end*FPS)))
+        if b>a:
+            events.append(dict(kind=kind,text=text[:80],start_frame=a,end_frame=b,sound=sound))
+    if not cues:
+        return events
+    valid=[w for w in words if w["text"].strip() and any(
+        c.start<=w["start"]+1e-6 and w["end"]<=c.end+1e-6 and
+        w["text"].casefold().strip(".,!?…") in c.text.casefold() for c in cues)]
+    first=cues[0]
+    if first.start<3:
+        add("hook",first.text.upper(),first.start,min(3,first.start+2.5),"hit")
+    next_time=max(3,first.start+2.5)
+    for w in valid:
+        if w["start"]<next_time:
+            continue
+        token=w["text"].strip(".,!?…:;«»")
+        number=any(ch.isdigit() for ch in token)
+        if not number and len(token)<5:
+            continue
+        add("card" if number else "accent",token.upper(),w["start"],min(duration,w["start"]+1.15),"ding" if number else "pop")
+        next_time=w["start"]+max(2,interval)
+    # Scene transitions may be audible when separated from another accent.
+    for r in mapping[1:]:
+        a=r["output_start_frame"]
+        if a<end_frame and all(abs(e["start_frame"]-a)>=2*FPS for e in events):
+            events.append(dict(kind="cut",text="",start_frame=a,end_frame=min(end_frame,a+1),sound="whoosh"))
+    return sorted(events,key=lambda e:e["start_frame"])
+
+
+def draw_event(image,event,elapsed,look):
+    if not event or event["kind"]=="cut":
+        return image
+    from PIL import Image,ImageDraw,ImageColor
+    from marketing_studio_cards_v1 import font
+    w,h=image.size
+    scale=w/540
+    t=max(0,min(1,(elapsed*FPS-event["start_frame"])/8))
+    size=round((look.accent_size if event["kind"]!="hook" else look.accent_size*1.12)*scale*(.86+.14*t))
+    face=font(size,look.captions.font_family=="serif")
+    layer=Image.new("RGBA",image.size)
+    d=ImageDraw.Draw(layer)
+    while size>14 and d.textlength(event["text"],font=face)>w*.78:
+        size-=1;face=font(size,look.captions.font_family=="serif")
+    tw=d.textlength(event["text"],font=face)
+    x,y=w/2,h*.33
+    if event["kind"] in ("card","hook"):
+        d.rounded_rectangle((x-tw/2-18*scale,y-size*.8,x+tw/2+18*scale,y+size*.8),
+                            radius=round(14*scale),fill=(*ImageColor.getrgb(look.brand_background),220))
+    d.text((x,y),event["text"],font=face,anchor="mm",fill=look.accent_color,
+           stroke_width=max(1,round(scale)),stroke_fill=look.captions.background)
+    return Image.alpha_composite(image.convert("RGBA"),layer).convert("RGB")
+
+
+def normalize_sound(source,target):
+    # Decode the supplied recording; no synthetic fallback.
+    subprocess.run([binary("ffmpeg"),"-nostdin","-v","error","-y","-i",str(source),"-vn",
+                    "-t","4","-ac","1","-ar","48000","-c:a","pcm_s16le",str(target)],
+                   check=True,capture_output=True,timeout=45)
+    with wave.open(str(target),"rb") as f:
+        rate=f.getframerate()
+        data=array("h",f.readframes(f.getnframes()))
+    if len(data)<rate*.03 or not any(data):
+        raise ValueError("sound_empty")
+    import sys
+    if sys.byteorder!="little":data.byteswap()
+    peak=max(abs(x) for x in data)
+    peak_index=max(range(len(data)),key=lambda i:abs(data[i]))
+    return {"duration":len(data)/rate,"peak_time":peak_index/rate,"peak":peak/32768}
+
+
+def sound_tracks(events,sounds,root,duration):
+    tracks=[];credits=[];missing=set()
+    by_kind={k:[s for s in sounds if s["kind"]==k and (root/(s["id"]+".wav")).is_file()] for k in KINDS}
+    for e in events:
+        k=e["sound"]
+        choices=by_kind.get(k,[])
+        if not choices:
+            missing.add(k);continue
+        s=choices[0]
+        anchor=e["start_frame"]/FPS
+        offset=anchor-(s["peak_time"] if k=="whoosh" else 0)
+        start=max(0,-offset);offset=max(0,offset)
+        length=min(s["duration"]-start,duration-offset)
+        if length<=.03:continue
+        tracks.append({"path":root/(s["id"]+".wav"),"start":start,"offset":offset,"length":length,
+                       "fade_in":min(.006,length/2),"fade_out":min(.012,length/2),
+                       "volume":min(1,.15/max(.05,s["peak"]))})
+        if s not in credits:credits.append(s)
+    return tracks,credits,sorted(missing)
