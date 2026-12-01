@@ -39,6 +39,7 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 #passages .fragment-order button{min-height:48px;margin:0}
 #passages .fragment-order select{grid-column:1/-1}
 #passages .fragment-delete{color:#fca5a5;border-color:#804447;min-height:44px}
+.look-heading{font-size:15px;margin:18px 0 8px}.graphic-sample{display:flex;align-items:center;justify-content:center;min-height:84px;margin:12px 0;background:linear-gradient(135deg,#26354a,#586780);border-radius:8px;overflow:hidden}.graphic-sample span{border-radius:7px;padding:8px 12px;font-weight:700;max-width:95%;overflow-wrap:anywhere}
 #passages .fragment-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
 #planStatus{white-space:pre-wrap}
 #directorProgress{background:#101827;border:1px solid var(--line);border-radius:12px;padding:12px;margin:12px 0}
@@ -76,10 +77,10 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <details><summary>Стилі та постійні правила</summary>
 <label for="styleGuidance">Правила відбору для стилю</label><textarea id="styleGuidance" rows="3" maxlength="800" placeholder="Наприклад: зберігай послідовність аргументів"></textarea>
 <label for="styleName">Назва нового стилю</label><input id="styleName" maxlength="80" placeholder="Мій стиль">
-<button id="saveStyle" type="button">Зберегти поточний стиль і брендинг</button>
+<button id="saveStyle" type="button">Зберегти поточний стиль</button>
 <button id="updateStyle" type="button" hidden>Оновити вибраний власний стиль</button>
 <details><summary>Навчити стиль за відеореференсами</summary>
-<p class="hint">Додай до 6 прикладів для стилю. Вимірюємо зміни кадру, ритм мови та гучність. Кольори й шрифти — з твого брендингу.</p>
+<p class="hint">Додай до 6 прикладів для стилю. Вимірюємо зміни кадру, ритм мови та гучність. Кольори й шрифти — з твоїх налаштувань оформлення.</p>
 <p id="visionStatus" class="hint" role="status">Перевірка локальної vision-моделі…</p>
 <button id="checkVision" type="button">Перевірити vision і трекінг</button>
 <label for="refUrls">Посилання на відеореференси</label>
@@ -139,7 +140,7 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <label for="trackLabel">Текст, що рухається разом із ціллю</label><input id="trackLabel" maxlength="80" placeholder="Порожньо — використовувати акцентні слова">
 <p id="trackingStatus" class="hint" role="status"></p>
 <p class="hint">Для ручного трекінгу зупини відео, виділи рамкою руку або предмет. Трек завершується на склейці або при втраті об’єкта; підсумок дивись у тестовому рендері.</p></details>
-<p id="previewTip">Швидке прев’ю титрів і брендингу. Для повної перевірки ефектів і звуку — тестовий рендер.</p>
+<p id="previewTip">Швидке прев’ю субтитрів та необов’язкового підпису. Для повної перевірки ефектів і звуку — тестовий рендер.</p>
 <button id="renderPreview" type="button" disabled>▶ Тестове відео до 15 с</button>
 <video id="renderedPreview" controls playsinline preload="metadata" style="width:100%;max-height:60vh;border-radius:12px" hidden></video>
 <details id="storyPanel" hidden><summary>Розкадровка · графіка і звук</summary>
@@ -157,7 +158,8 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <details id="subtitlePanel" hidden><summary>Виправити субтитри</summary><div id="cues" class="cueList"></div></details>
 </section>
 <section>
-<h2>4. Титри та брендинг</h2>
+<h2>4. Оформлення відео</h2>
+<h3 class="look-heading">Субтитри</h3>
 <label class="check"><input id="enabled" type="checkbox" checked>Показувати субтитри</label>
 <div class="grid"><div><label>Колір тексту</label><input id="color" type="color" value="#ffffff"></div><div><label>Колір підкладки</label><input id="background" type="color" value="#000000"></div></div>
 <label>Розмір титрів</label><input id="size" type="range" min="14" max="50" value="24">
@@ -165,19 +167,30 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <label>Прозорість підкладки</label><input id="opacity" type="range" min="0" max="1" step=".01" value=".765">
 <div class="grid"><div><label>Шрифт</label><select id="font"><option value="sans">Без засічок</option><option value="serif">Із засічками</option></select></div><div><label>Контур</label><input id="outline" type="number" min="0" max="4" value="0"></div></div>
 <label class="check"><input id="uppercase" type="checkbox">Великі літери</label>
-<label>Бренд / підпис (необов’язково)</label><input id="brand" maxlength="80" placeholder="Назва бренду або ім’я">
-<div class="grid"><div><label>Колір бренду</label><input id="brandColor" type="color" value="#ffffff"></div><div><label>Фон бренду</label><input id="brandBg" type="color" value="#681f39"></div></div>
-<details><summary>Оформлення та звук</summary>
-<label>Розмір бренду</label><input id="brandSize" type="range" min="14" max="50" value="22">
-<label>Позиція бренду</label><input id="brandPos" type="range" min=".04" max=".30" step=".01" value=".10">
-<label>Прозорість фону бренду</label><input id="brandOpacity" type="range" min="0" max="1" step=".01" value=".85">
+<details id="signaturePanel"><summary>Постійний підпис / водяний знак (необов’язково)</summary>
+<label class="check"><input id="brandEnabled" type="checkbox">Показувати постійний підпис</label>
+<div id="signatureFields" hidden>
+<label for="brand">Текст підпису</label><input id="brand" maxlength="80" placeholder="Наприклад, @мій_акаунт">
+<div class="grid"><div><label for="brandColor">Колір тексту підпису</label><input id="brandColor" type="color" value="#ffffff"></div><div><label for="brandBg">Фон підпису</label><input id="brandBg" type="color" value="#681f39"></div></div>
+<label for="brandSize">Розмір підпису</label><input id="brandSize" type="range" min="14" max="50" value="22">
+<label for="brandPos">Позиція підпису</label><input id="brandPos" type="range" min=".04" max=".30" step=".01" value=".10">
+<label for="brandOpacity">Непрозорість підкладки підпису</label><input id="brandOpacity" type="range" min="0" max="1" step=".01" value=".85">
+</div>
+</details>
+<details open><summary>Графіка, монтаж та звук</summary>
 <label>Зум у місцях склейки</label><select id="zoom"><option value="none">Без зуму</option><option value="subtle" selected>Плавний · 4%</option><option value="dynamic">Динамічний · 8%</option></select>
 <label class="check"><input id="master" type="checkbox">Фінальне зведення −14 LUFS</label>
 <label class="check"><input id="wordHighlight" type="checkbox">Підсвічування вимовлених слів</label>
 <label for="rhythmSeconds">Ритм зуму, с (0 — лише склейки)</label><input id="rhythmSeconds" type="number" min="0" max="10" step=".1" value="0">
 <label class="check"><input id="graphics" type="checkbox">Акцентні слова, хук і графічні картки</label>
 <details><summary>Графічні прийоми стилю</summary><div id="techniqueControls"></div><p class="hint">Підтримувані прийоми можна змінювати вручну. Розпізнані, але ще не підтримувані прийоми показуються в аналізі референса.</p></details>
-<div class="grid"><div><label for="accentColor">Колір акцентів</label><input id="accentColor" type="color" value="#ffffff"></div><div><label for="accentSize">Розмір</label><input id="accentSize" type="range" min="20" max="65" value="38"></div></div>
+<h3 class="look-heading">Оформлення графічних акцентів</h3>
+<p class="hint">Ці параметри діють на хук, картки, акцентні слова й прив’язаний до об’єкта текст. Колір вихідного відео не змінюється.</p>
+<div class="grid"><div><label for="accentColor">Колір тексту графіки</label><input id="accentColor" type="color" value="#ffffff"></div><div><label for="accentBg">Колір карток і графічних панелей</label><input id="accentBg" type="color" value="#681f39"></div><div><label for="accentOutlineColor">Колір контуру графіки</label><input id="accentOutlineColor" type="color" value="#000000"></div><div><label for="accentFont">Шрифт графіки</label><select id="accentFont"><option value="sans">Без засічок</option><option value="serif">Із засічками</option></select></div></div>
+<label for="accentOpacity">Непрозорість графічних карток</label><input id="accentOpacity" type="range" min="0" max="1" step=".01" value=".862745098">
+<label for="accentSize">Розмір тексту графіки</label><input id="accentSize" type="range" min="20" max="65" value="38">
+<div class="graphic-sample"><span id="accentSample">АКЦЕНТ</span></div>
+<p class="hint">Зразок кольорів картки. У відео графіка з’являється лише на відповідних моментах; панель split screen має суцільний графічний фон.</p>
 <label for="accentInterval">Інтервал акцентів, с</label><input id="accentInterval" type="number" min="2" max="4" step=".1" value="2.5">
 <label class="check"><input id="soundEffects" type="checkbox">Звукові ефекти з бібліотеки</label>
 <details><summary>Бібліотека реальних звуків</summary>
@@ -198,6 +211,6 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 </section>
 </main>
 <script id="builtinPresets" type="application/json">__MOBILE_BUILTIN_PRESETS__</script>
-<script src="/mobile-video.js?v=20261201-fragment-delete-13"></script>
+<script src="/mobile-video.js?v=20261201-graphic-style-14"></script>
 </body>
 </html>
