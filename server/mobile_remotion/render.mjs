@@ -14,10 +14,12 @@ send('bundle');
 const serveUrl=await bundle({entryPoint:resolve(root,'src/index.jsx'),publicDir:resolve(publicDir),outDir:resolve(dirname(jobPath),'bundle')});
 send('select');
 const composition=await selectComposition({serveUrl,id:'MobileReels',inputProps,...options});
-let previous=-1;
+let previous=-1,encoding=false;
+send('render');
 await renderMedia({serveUrl,composition,inputProps,codec:'h264',outputLocation:resolve(out),muted:true,
-  scale:inputProps.preview?.5:1,concurrency:1,overwrite:false,crf:20,pixelFormat:'yuv420p',
+  scale:inputProps.preview ? 0.5 : 1,concurrency:1,overwrite:false,crf:20,pixelFormat:'yuv420p',
   ...options,onProgress:p=>{
     if(p.renderedFrames!==previous){previous=p.renderedFrames;send('frames',{done:p.renderedFrames,total:composition.durationInFrames});}
+    if(p.renderedFrames>=composition.durationInFrames&&!encoding){encoding=true;send('encode');}
   }});
 send('done');
