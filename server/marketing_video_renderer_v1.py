@@ -112,6 +112,7 @@ def audio_track_filter(index, track):
 def render_animated(destination, duration, frame, tracks, background_video=None, *, fps=12):
     """Render original frames and mix explicitly supplied local audio fragments."""
     from tempfile import TemporaryDirectory
+    from marketing_director_progress_v1 import report
     destination = Path(destination)
     if destination.exists():
         raise ValueError("immutable_video_exists")
@@ -127,6 +128,7 @@ def render_animated(destination, duration, frame, tracks, background_video=None,
         # headroom before starting long jobs rather than filling the disk.
         if shutil.disk_usage(root).free < count * 500_000 * (2 if background_video is not None else 1) + 128_000_000:
             raise ValueError("insufficient_render_disk_space")
+        report("mobile_phase",phase="prepare_frames")
         backgrounds = None
         if background_video is not None:
             # Match the canvas cover crop and repeat short clips. Source audio
@@ -142,9 +144,11 @@ def render_animated(destination, duration, frame, tracks, background_video=None,
             ], check=True, timeout=max(180, int(duration * 12)), capture_output=True)
             if not all((backgrounds / ("%05d.jpg" % n)).is_file() for n in range(count)):
                 raise ValueError("background_video_frames_missing")
+        report("mobile_phase",phase="render_graphics")
         for n in range(count):
             data = frame(n / fps, backgrounds / ("%05d.jpg" % n)) if backgrounds is not None else frame(n / fps)
             (root / ("%05d.jpg" % n)).write_bytes(data)
+            if n==0 or (n+1)%max(1,fps)==0 or n+1==count:report("render_frames",done=n+1,total=count)
         args = [binary("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin",
                 "-framerate", str(fps), "-i", str(root / "%05d.jpg")]
         filters = []
@@ -158,5 +162,6 @@ def render_animated(destination, duration, frame, tracks, background_video=None,
             args += ["-f","lavfi","-i","anullsrc=r=48000:cl=stereo","-map","0:v","-map","1:a"]
         tmp = root / "render.mp4"
         args += ["-t",str(duration),"-vf","scale=1080:1920,setsar=1,format=yuv420p","-r","30","-c:v","libx264","-preset","fast","-crf","21","-c:a","aac","-movflags","+faststart",str(tmp)]
+        report("mobile_phase",phase="encode")
         subprocess.run(args,check=True,timeout=max(240, int(duration * 16)),capture_output=True)
         shutil.copyfile(tmp,destination)
