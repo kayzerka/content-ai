@@ -4,6 +4,7 @@ Reuse the local Director, ASR, caption and video renderer modules directly.
 Each upload is an immutable project; the current project is remembered on Mac.
 """
 import argparse
+import asyncio
 import hmac
 import io
 import json
@@ -67,6 +68,11 @@ class Look(BaseModel):
     brand_size: int = Field(default=22, ge=14, le=50)
     zoom: Literal["none", "subtle", "dynamic"] = "subtle"
     master: bool = False
+    graphics: bool = False
+    accent_color: str = Field(default="#ffffff",pattern=COLOR)
+    accent_size: int = Field(default=38,ge=20,le=65)
+    accent_interval: float = Field(default=2.5,ge=2,le=4)
+    sound_effects: bool = False
 
 
 class Method(BaseModel):
@@ -90,7 +96,7 @@ def default_styles():
     return [
         dict(id="reels-dynamic", **StyleInput(name="Динамічний Reels",
             guidance="Віддай перевагу сильному початку, конкретним тезам і коротким самодостатнім реплікам.",
-            look=Look(zoom="dynamic",master=True), strongest_first=True).model_dump()),
+            look=Look(zoom="dynamic",master=True,graphics=True,sound_effects=True), strongest_first=True).model_dump()),
         dict(id="expert-natural", **StyleInput(name="Спокійний експертний",
             guidance="Збережи послідовність аргументації та зміст пояснення.",
             look=Look(zoom="subtle",master=True), strongest_first=False).model_dump()),
@@ -108,6 +114,10 @@ def plan_with_rules(body,duration,method,style,visual,ranker=None):
         return ranker(provider,combined,batch)
     return make_semantic_plan(body,duration,ranker=rank,visual_samples=visual,
                               pause_targets=(method.word_pause,method.sentence_pause))
+
+
+class ReferenceStyle(StyleInput):
+    reference_ids: list[str] = Field(min_length=1,max_length=6)
 
 
 class Edit(BaseModel):
@@ -186,25 +196,36 @@ def make_cut(folder, state, passages):
         target.unlink(missing_ok=True)
         raise
     state.update(passages=passages, cut=target.name, duration=result["duration"], captions=result["captions"],
-                 correction_report=result["correction_report"], time_map=mapping, exported=None)
+                 correction_report=result["correction_report"], time_map=mapping, words=result["words"],
+                 exported=None,preview=None,qa=None,credits=[])
 
 
-def export_project(folder, state, body):
+def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=False):
     from PIL import Image, ImageDraw, ImageColor
     from marketing_studio_cards_v1 import font
     from marketing_ai_video_v1 import draw_caption
     from marketing_video_renderer_v1 import render_animated
     from marketing_director_storyboard_v1 import scenes_for_map, zoom_at, zoom_background, master_audio, verify_export
-    duration = state["duration"]
-    validate_captions(body.captions, duration)
+    from mobile_video_editorial_v1 import storyboard,draw_event,sound_tracks
+    validate_captions(body.captions,state["duration"])
+    duration = min(15,state["duration"]) if preview else state["duration"]
     look = body.look
     source = folder / state["cut"]
-    output = folder / ("export-" + uuid4().hex + ".mp4")
+    output = folder / (("preview-" if preview else "export-") + uuid4().hex + ".mp4")
     scenes = scenes_for_map(state["time_map"], look.zoom)
+    events=storyboard(state.get("words",[]),body.captions,state["time_map"],duration,look.accent_interval) if look.graphics or look.sound_effects else []
+    tracks=[{"path":source,"start":0,"length":duration,"fade_in":0,"fade_out":0,"volume":1}]
+    credits=[];missing=[]
+    if look.sound_effects:
+        extra,credits,missing=sound_tracks(events,sounds,sound_root,duration)
+        tracks.extend(extra)
     def frame(elapsed, background):
         with Image.open(background) as im:
             picture = zoom_background(im.convert("RGB"), zoom_at(scenes, elapsed))
         picture = draw_caption(picture, body.captions, elapsed, look.captions)
+        if look.graphics:
+            event=next((e for e in events if e["start_frame"]<=elapsed*30<e["end_frame"] and e["kind"]!="cut"),None)
+            picture=draw_event(picture,event,elapsed,look)
         if look.brand.strip():
             w,h = picture.size
             overlay = Image.new("RGBA", picture.size)
@@ -224,18 +245,27 @@ def export_project(folder, state, body):
         picture.save(buf,"JPEG",quality=92)
         return buf.getvalue()
     try:
-        render_animated(output,duration,frame,[{"path":source,"start":0,"length":duration,"fade_in":0,"fade_out":0,"volume":1}],
+        render_animated(output,duration,frame,tracks,
                         background_video=source,fps=30)
-        if look.master:
+        if look.master and not preview:
             mastered=folder/("export-"+uuid4().hex+".mp4")
             master_audio(output,mastered,duration)
             output.unlink()
             output=mastered
-        verify_export(output,duration)
+        qa=verify_export(output,duration)
+        if not preview:
+            from marketing_director_storyboard_v1 import measurement
+            levels=measurement(output,duration)
+            qa.update(lufs=levels["input_i"],peak_dbtp=levels["input_tp"],missing_sounds=missing,
+                      audio_target_met=abs(levels["input_i"]+14)<=1 and levels["input_tp"]<=-1)
     except Exception:
         output.unlink(missing_ok=True)
         raise
-    state.update(exported=output.name,look=look.model_dump(),captions=[c.model_dump() for c in body.captions])
+    if preview:
+        state.update(preview=output.name,preview_missing_sounds=missing)
+    else:
+        state.update(exported=output.name,look=look.model_dump(),captions=[c.model_dump() for c in body.captions],qa=qa,credits=credits,storyboard=events)
+        (folder/(output.stem+"-credits.txt")).write_text("\n".join(f"{s['name']} — {s['author']} — {s['license']} — {s['url']}" for s in credits),encoding="utf-8")
 
 
 def create_app(owner, public_host, storage=None):
@@ -249,6 +279,9 @@ def create_app(owner, public_host, storage=None):
     prompts_path=root/"prompts.json"
     method_path=root/"method.json"
     styles_path=root/"styles.json"
+    refs_dir=root/"references";refs_dir.mkdir(exist_ok=True)
+    sounds_dir=root/"sounds";sounds_dir.mkdir(exist_ok=True)
+    sound_index=sounds_dir/"index.json"
     prompts_lock=threading.Lock()
     lock=threading.Lock()
     app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
@@ -386,12 +419,115 @@ def create_app(owner, public_host, storage=None):
             atomic_json(styles_path,[*custom,entry])
             return entry
 
+    def reference_rows():
+        return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(refs_dir.glob("*.json"))]
+
+    def read_sounds():
+        return json.loads(sound_index.read_text(encoding="utf-8")) if sound_index.exists() else []
+
+    async def receive(request,path,limit):
+        size=0
+        with path.open("wb") as stream:
+            async for chunk in request.stream():
+                size+=len(chunk)
+                if size>limit or shutil.disk_usage(path.parent).free<len(chunk)+128_000_000:
+                    raise HTTPException(413,"Файл завеликий або недостатньо місця.")
+                stream.write(chunk)
+        if not size:raise HTTPException(422,"Порожній файл.")
+
+    @app.get("/api/mobile/references")
+    def references():
+        return reference_rows()
+
+    @app.post("/api/mobile/references")
+    async def add_reference(request:Request, name:str="Reference", asr_mode:Literal["legacy","small","turbo"]="turbo"):
+        from mobile_video_editorial_v1 import reference_metrics
+        if not lock.acquire(False):raise HTTPException(409,"Інший монтаж уже виконується.")
+        key=uuid4().hex;path=refs_dir/(key+".video")
+        try:
+            if len(reference_rows())>=30:raise HTTPException(422,"Ліміт 30 референсів.")
+            await receive(request,path,500_000_000)
+            # Finish CPU work even if the request disconnects, before releasing the shared lock.
+            task=asyncio.create_task(asyncio.to_thread(reference_metrics,path,asr_mode))
+            try:metrics=await asyncio.shield(task)
+            except asyncio.CancelledError:
+                await task
+                raise
+            entry=dict(id=key,name=name[:120],**metrics)
+            atomic_json(refs_dir/(key+".json"),entry)
+            return entry
+        except HTTPException:raise
+        except Exception as exc:
+            LOG.exception("reference analysis failed")
+            raise HTTPException(422,str(exc)[:400]) from exc
+        finally:
+            path.unlink(missing_ok=True)
+            lock.release()
+
+    @app.post("/api/mobile/reference-style")
+    def reference_style(body:ReferenceStyle):
+        from mobile_video_editorial_v1 import summarize_references
+        with prompts_lock:
+            selected=[r for r in reference_rows() if r["id"] in body.reference_ids]
+            if len(selected)!=len(set(body.reference_ids)):raise HTTPException(422,"Референс не знайдено.")
+            summary=summarize_references(selected)
+            styles=read_styles()
+            if any(p["name"].casefold()==body.name.casefold() for p in styles):
+                raise HTTPException(409,"Стиль з такою назвою вже існує.")
+            custom=[p for p in styles if re.fullmatch(ID,p["id"])]
+            if len(custom)>=100:raise HTTPException(422,"Ліміт 100 стилів.")
+            look=body.look.model_copy(update={"graphics":True,"accent_interval":max(2,min(4,summary["scene_seconds"])),
+                                             "zoom":"dynamic" if summary["scene_seconds"]<=3 else "subtle","master":True})
+            entry=dict(id=uuid4().hex,**body.model_dump(exclude={"reference_ids","look"}),look=look.model_dump(),measurements=summary,reference_ids=body.reference_ids)
+            atomic_json(styles_path,[*custom,entry])
+            return entry
+
+    @app.get("/api/mobile/sounds")
+    def list_sounds():
+        return read_sounds()
+
+    @app.post("/api/mobile/sounds")
+    async def add_sound(request:Request,kind:Literal["hit","pop","ding","whoosh"],name:str,
+                        license:Literal["CC0","CC BY","own"],author:str="",url:str=""):
+        from mobile_video_editorial_v1 import normalize_sound
+        if not name.strip() or len(name)>120 or len(author)>200 or len(url)>1000 or (license=="CC BY" and (not author.strip() or not url.startswith("https://"))):
+            raise HTTPException(422,"Для CC BY потрібні автор і HTTPS-посилання на джерело.")
+        if not lock.acquire(False):raise HTTPException(409,"Інший монтаж уже виконується.")
+        key=uuid4().hex;path=sounds_dir/(key+".upload");target=sounds_dir/(key+".wav")
+        try:
+            sounds=read_sounds()
+            if len(sounds)>=100:raise HTTPException(422,"Ліміт 100 звуків.")
+            await receive(request,path,20_000_000)
+            # Short local decode, use the same cancellation-safe lock.
+            task=asyncio.create_task(asyncio.to_thread(normalize_sound,path,target))
+            try:metrics=await asyncio.shield(task)
+            except asyncio.CancelledError:
+                await task
+                raise
+            entry=dict(id=key,kind=kind,name=name,license=license,author=author,url=url,**metrics)
+            atomic_json(sound_index,[*sounds,entry])
+            return entry
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
+        finally:
+            path.unlink(missing_ok=True)
+            lock.release()
+
+    @app.post("/api/mobile/storyboard")
+    def get_storyboard(body:Export):
+        from mobile_video_editorial_v1 import storyboard
+        folder,data=load()
+        if not data or not data.get("cut"):raise HTTPException(422,"Спочатку виконайте монтаж.")
+        validate_captions(body.captions,data["duration"])
+        return storyboard(data.get("words",[]),body.captions,data["time_map"],data["duration"],body.look.accent_interval)
+
     @app.get("/api/mobile/state")
     def state():
         folder,data=load()
         if data is None:
             return {"stage":"empty"}
-        if data["stage"] in ("normalize","analyze","cut","export") and not lock.locked():
+        if data["stage"] in ("normalize","analyze","cut","export","preview") and not lock.locked():
             data=dict(data,stage="error",error="Попередню операцію перервано перезапуском. Повторіть її.")
         return data
 
@@ -473,11 +609,28 @@ def create_app(owner, public_host, storage=None):
         folder,data=load()
         if not data or not data.get("cut"):
             raise HTTPException(422,"Спочатку виконайте монтаж")
+        # Existing callers without SFX retain the old renderer contract.
+        if body.look.sound_effects:
+            return job("export",folder,data,lambda working:export_project(folder,working,body,sounds=read_sounds(),sound_root=sounds_dir))
         return job("export",folder,data,lambda working:export_project(folder,working,body))
+
+    @app.post("/api/mobile/preview")
+    def preview(body:Export):
+        folder,data=load()
+        if not data or not data.get("cut"):raise HTTPException(422,"Спочатку виконайте монтаж.")
+        return job("preview",folder,data,lambda working:export_project(folder,working,body,sounds=read_sounds(),sound_root=sounds_dir,preview=True))
+
+    @app.get("/api/mobile/credits")
+    def credits():
+        folder,data=load()
+        if not data or not data.get("exported"):raise HTTPException(404)
+        path=folder/(Path(data["exported"]).stem+"-credits.txt")
+        if not path.is_file():raise HTTPException(404)
+        return FileResponse(path,filename="credits.txt",media_type="text/plain")
 
     @app.get("/media/{project}/{name}")
     def media(project:str,name:str,download:bool=False):
-        if not re.fullmatch(ID,project) or not re.fullmatch(r"(?:source|(?:cut|export)-[a-f0-9]{32})\.mp4",name):
+        if not re.fullmatch(ID,project) or not re.fullmatch(r"(?:source|(?:cut|export|preview)-[a-f0-9]{32})\.mp4",name):
             raise HTTPException(404)
         path=root/project/name
         if not path.is_file():
