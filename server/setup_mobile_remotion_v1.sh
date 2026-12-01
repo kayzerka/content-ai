@@ -6,6 +6,8 @@ PY="$ROOT/venv/bin/python"
 DIR="$ROOT/server/mobile_remotion"
 command -v node >/dev/null || { echo "Node.js is required"; exit 1; }
 command -v npm >/dev/null || { echo "npm is required"; exit 1; }
+command -v ffmpeg >/dev/null || { echo "ffmpeg is required for the real render test"; exit 1; }
+command -v ffprobe >/dev/null || { echo "ffprobe is required for the real render test"; exit 1; }
 node --version
 npm --version
 mkdir -p "$DIR/.remotion"
