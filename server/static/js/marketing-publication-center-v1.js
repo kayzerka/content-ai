@@ -752,6 +752,9 @@ async function renderTab(){syncCampaignActions();
    const directorEditKey=id=>"mp-director-timeline-v2:"+endpoint+":"+t.revision+":"+id;
    // DIRECTOR_EDIT_GEOMETRY_BEGIN
    function directorVideoFrames(video){return video.reduce((s,r)=>s+r.end_frame-r.start_frame,0);}
+   function directorTimelineScale(draft,asset,fallback){
+     return draft&&asset&&draft.asset_id===asset.asset_id&&Array.isArray(draft.video)&&draft.video.length?directorVideoFrames(draft.video)/30:Number(fallback);
+   }
    function directorLinked(video,audio){
      let at=0;
      return video.length===audio.length&&video.every((v,i)=>{
@@ -3575,7 +3578,7 @@ async function renderTab(){syncCampaignActions();
      }
      function paintTransport(){
        videoLabel.textContent=(reel||story?"Відео · ":"Аудіо · ")+Number(duration.value).toFixed(1)+" с";seek.max=String(Number(duration.value)||8);seek.value=String(projectCursor);for(const c of audioControls)c.drawLane(projectCursor);clock.textContent=projectCursor.toFixed(2)+" с";playhead.style.left=(100*projectCursor/Math.max(1,Number(duration.value)))+"%";
-       const scale=directorDraft&&videoBackgroundAsset&&directorDraft.asset_id===videoBackgroundAsset.asset_id?directorVideoFrames(directorDraft.video)/30:Number(duration.value);
+       const scale=directorTimelineScale(directorDraft,videoBackgroundAsset,duration.value);
        for(const head of [directorVideoHead,directorAudioHead])if(head)head.style.left=(100*projectCursor/Math.max(.1,scale))+"%";
        playhead.style.display=directorVideoHead?"none":"block";
      }
