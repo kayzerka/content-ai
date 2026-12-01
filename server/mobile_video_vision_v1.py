@@ -162,7 +162,10 @@ class FrameTracker:
     def initialize(self,frame,box):
         factory=getattr(self.cv,"TrackerCSRT_create",None) or self.cv.legacy.TrackerCSRT_create
         tracker=factory()
-        ok=tracker.init(frame,tuple(int(v) for v in box))
+        try:
+            ok=tracker.init(frame,tuple(int(v) for v in box))
+        except self.cv.error:
+            return False
         if ok is False:return False
         self.tracker=tracker
         return True
@@ -181,7 +184,8 @@ class FrameTracker:
             if not self.manual_started:
                 self.manual_started=True
                 x,y,bw,bh=self.config.box
-                box=(round(x*target_w),round(y*target_h),round(bw*target_w),round(bh*target_h))
+                left,top=round(x*target_w),round(y*target_h)
+                box=(left,top,min(target_w-left,round(bw*target_w)),min(target_h-top,round(bh*target_h)))
                 if not self.initialize(frame,box):self.manual_ended=True;box=None
             elif self.manual_ended:
                 self.missing+=1;return None
@@ -192,7 +196,8 @@ class FrameTracker:
                 box=tuple(max(found,key=lambda r:r[2]*r[3]))
                 if not self.initialize(frame,box):box=None
         if box is None and self.tracker is not None:
-            ok,box=self.tracker.update(frame)
+            try:ok,box=self.tracker.update(frame)
+            except cv.error:ok,box=False,None
             if not ok:
                 self.tracker=None;box=None
                 if self.config.mode=="object":self.manual_ended=True
