@@ -235,3 +235,33 @@ def test_state_rechecks_after_worker_completion_between_read_and_lock(tmp_path, 
             interrupted=await client.get("/api/mobile/state",headers=AUTH)
             assert interrupted.json()["stage"]=="error"
     asyncio.run(run())
+
+
+def test_builtin_presets_are_embedded_and_custom_presets_survive(tmp_path):
+    import json
+    import re
+    async def run():
+        app=mobile.create_app(OWNER,HOST,tmp_path)
+        transport=httpx.ASGITransport(app=app,client=("127.0.0.1",50000))
+        async with httpx.AsyncClient(transport=transport,base_url="https://"+HOST) as client:
+            page=(await client.get("/",headers=AUTH)).text
+            match=re.search(r'<script id="builtinPresets" type="application/json">(.*?)</script>',page,re.S)
+            assert match
+            builtins=json.loads(match[1])
+            assert {p["id"] for p in builtins["prompts"]}>={"reels","expert","sales","natural","gladkova-reels"}
+            assert {s["id"] for s in builtins["styles"]}>={"reels-dynamic","expert-natural","gladkova-reels-v1"}
+            guide=next(s for s in builtins["styles"] if s["id"]=="gladkova-reels-v1")
+            assert guide["look"]["word_highlight"] and guide["look"]["graphics"]
+            assert guide["look"]["master"] and guide["look"]["sound_effects"]
+            assert guide["look"]["rhythm_seconds"]==2
+            assert guide["strongest_first"] and guide["tighten"]
+            assert "split_screen" in guide["look"]["techniques"]
+            prompt=await client.post("/api/mobile/prompts",headers=WRITE,json={"name":"My own prompt","text":"Keep the context."})
+            style=await client.post("/api/mobile/styles",headers=WRITE,json={"name":"My own style","look":{"brand":"My brand"}})
+            assert prompt.status_code==200,prompt.text
+            assert style.status_code==200,style.text
+        again=mobile.create_app(OWNER,HOST,tmp_path)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=again,client=("127.0.0.1",50000)),base_url="https://"+HOST) as client:
+            assert (await client.get("/api/mobile/prompts",headers=AUTH)).json()==builtins["prompts"]+[prompt.json()]
+            assert (await client.get("/api/mobile/styles",headers=AUTH)).json()==builtins["styles"]+[style.json()]
+    asyncio.run(run())
