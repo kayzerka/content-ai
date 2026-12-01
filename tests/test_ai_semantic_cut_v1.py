@@ -45,6 +45,70 @@ def test_real_av_cut_reordered_and_original_unchanged(tmp_path):
     assert {s["codec_type"] for s in info["streams"]}=={"video","audio"}
     assert source.read_bytes()==before
 
+
+def test_audio_edit_ranges_and_sample_exact_fades():
+    from marketing_ai_semantic_cut_v1 import AudioRange, default_audio_ranges, validate_audio_ranges, audio_filter
+    video=[Range(start_frame=150,end_frame=210),Range(start_frame=0,end_frame=60)]
+    audio=default_audio_ranges(video)
+    assert [(a.start_frame,a.end_frame,a.position_frame) for a in audio]==[(150,210,0),(0,60,60)]
+    assert all(a.fade_in_ms==a.fade_out_ms==12 for a in audio)
+    assert audio_filter(audio[0]).endswith("afade=t=in:ss=0:ns=529,afade=t=out:ss=87671:ns=529")
+    edited=[AudioRange(start_frame=140,end_frame=200,position_frame=10,gain_db=-3),
+            AudioRange(start_frame=0,end_frame=40,position_frame=80)]
+    assert validate_audio_ranges(edited[::-1],8,120)==edited
+    for bad in [
+        [AudioRange(start_frame=0,end_frame=60,position_frame=70)],
+        [AudioRange(start_frame=235,end_frame=241,position_frame=0)],
+        [AudioRange(start_frame=0,end_frame=60,position_frame=0),
+         AudioRange(start_frame=100,end_frame=140,position_frame=59)],
+        [AudioRange(start_frame=100,end_frame=100,position_frame=0)]
+    ]:
+        with pytest.raises(ValueError,match="director_audio_overlap_or_out_of_bounds"):
+            validate_audio_ranges(bad,8,120)
+
+
+def test_real_independent_audio_trim_fades_and_silence(tmp_path):
+    import array
+    from marketing_ai_semantic_cut_v1 import AudioRange
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg unavailable")
+    source=tmp_path/"source.mp4";out=tmp_path/"cut.mp4"
+    # Distinct source-time tone frequencies prove audio is read from the
+    # original source handles and not stretched or copied from cut video.
+    subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=s=160x240:r=30",
+                    "-f","lavfi","-i","sine=frequency=440:sample_rate=44100:duration=4",
+                    "-f","lavfi","-i","sine=frequency=880:sample_rate=44100:duration=4",
+                    "-filter_complex","[1:a][2:a]concat=n=2:v=0:a=1[a]",
+                    "-map","0:v","-map","[a]","-t","8","-c:v","libx264","-pix_fmt","yuv420p",
+                    "-c:a","aac",str(source)],check=True)
+    before=source.read_bytes()
+    video=[Range(start_frame=0,end_frame=60),Range(start_frame=150,end_frame=210)]
+    audio=[AudioRange(start_frame=135,end_frame=180,position_frame=15,fade_in_ms=12,fade_out_ms=12),
+           AudioRange(start_frame=0,end_frame=45,position_frame=75,fade_in_ms=12,fade_out_ms=12)]
+    mapping=cut_file(source,out,video,8,audio)
+    assert mapping[0]["source_start_frame"]==0 and mapping[-1]["output_end_frame"]==120
+    raw=subprocess.check_output(["ffmpeg","-v","error","-i",str(out),"-map","0:a:0","-f","s16le","-ac","1","-ar","44100","-"])
+    pcm=array.array("h");pcm.frombytes(raw)
+    if sys.byteorder!="little":pcm.byteswap()
+    assert abs(len(pcm)-4*44100)<=2048
+    def peak(a,b):
+        return max(abs(v) for v in pcm[round(a*44100):round(b*44100)])
+    def crossings(a,b):
+        segment=pcm[round(a*44100):round(b*44100)]
+        return sum(x<=0<y for x,y in zip(segment,segment[1:]))/(b-a)
+    assert peak(.1,.3)<100 and peak(2.1,2.3)<100
+    assert crossings(.75,1.25)==pytest.approx(880,abs=15)
+    assert crossings(2.75,3.25)==pytest.approx(440,abs=15)
+    # AAC can smear a short fade across samples. Use averages within the
+    # attack/release instead of requiring a particular encoded sample.
+    def rms(a,b):
+        s=pcm[round(a*44100):round(b*44100)]
+        return (sum(x*x for x in s)/len(s))**.5
+    assert rms(.5,.503)<rms(.53,.56)*.65
+    assert rms(1.997,2)<rms(1.94,1.97)*.65
+    assert source.read_bytes()==before
+
+
 def test_semantic_model_cannot_invent_ids_or_scores():
     body=PlanRequest(revision=0,asset_id="a"*32,goal="test",target_seconds=5,
         words=[Word(text="test.",start=0,end=3)],mode="local")
