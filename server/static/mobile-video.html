@@ -43,6 +43,19 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 </section>
 <section>
 <h2>2. Завдання для AI Director</h2>
+<label for="styleSelect">Стиль монтажу</label>
+<select id="styleSelect"><option value="">Мої поточні налаштування</option></select>
+<details><summary>Стилі та постійні правила</summary>
+<label for="styleGuidance">Правила відбору для стилю</label><textarea id="styleGuidance" rows="3" maxlength="800" placeholder="Наприклад: зберігай послідовність аргументів"></textarea>
+<label for="styleName">Назва нового стилю</label><input id="styleName" maxlength="80" placeholder="Мій стиль">
+<button id="saveStyle" type="button">Зберегти поточний стиль і брендинг</button>
+<label for="methodRules">Постійні правила AI Director</label><textarea id="methodRules" rows="3" maxlength="1200"></textarea>
+<div class="grid"><div><label for="wordPause">Пауза між словами, с</label><input id="wordPause" type="number" min=".10" max="1" step=".01" value=".16"></div><div><label for="sentencePause">Пауза між реченнями, с</label><input id="sentencePause" type="number" min=".16" max="2" step=".01" value=".35"></div></div>
+<button id="saveMethod" type="button">Зберегти постійні правила</button>
+<p class="hint">Параметри пауз діють на виміряні проміжки всередині фрагментів; точність залежить від таймкодів Whisper та 30 FPS.</p>
+<p id="styleStatus" class="hint" role="status" aria-live="polite"></p>
+</details>
+<label for="promptSelect">Завдання конкретного відео</label>
 <select id="promptSelect" aria-label="Вибрати збережений промпт"><option value="">Вибрати промпт…</option></select>
 <textarea id="goal" rows="4" maxlength="1200" placeholder="Наприклад: зроби Reels на 45 секунд, залиш найсильніші фрази, прибери паузи…"></textarea>
 <button id="promptSaveToggle" type="button">＋ Зберегти поточний промпт</button>
@@ -91,6 +104,6 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <a id="download" class="button primary" hidden>↓ Завантажити готове відео</a>
 </section>
 </main>
-<script src="/mobile-video.js?v=20261201-prompts-2"></script>
+<script src="/mobile-video.js?v=20261201-styles-3"></script>
 </body>
 </html>
