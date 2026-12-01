@@ -9,7 +9,7 @@ import time
 import urllib.request
 
 from dotenv import load_dotenv
-from mobile_video_gateway_v1 import create_app
+from mobile_video_standalone_v1 import create_app
 
 HERE = Path(__file__).resolve().parent
 LABEL = "local.content-ai.mobile-video-editor"
@@ -22,7 +22,7 @@ def main():
     args = parser.parse_args()
     load_dotenv(HERE / ".env")
     # Validate settings before touching any existing agent.
-    create_app(args.owner, args.host, os.getenv("CRM_ADMIN_TOKEN", ""))
+    create_app(args.owner, args.host)
     agents = Path.home() / "Library" / "LaunchAgents"
     logs = Path.home() / "Library" / "Logs"
     agents.mkdir(parents=True, exist_ok=True)
@@ -35,9 +35,10 @@ def main():
         subprocess.run([launchctl, "bootout", service], check=True)
     settings = {
         "Label": LABEL,
-        "ProgramArguments": [sys.executable, str(HERE / "mobile_video_gateway_v1.py"),
+        "ProgramArguments": [sys.executable, str(HERE / "mobile_video_standalone_v1.py"),
                              "--owner", args.owner, "--host", args.host],
         "WorkingDirectory": str(HERE),
+        "EnvironmentVariables": {"PATH": os.environ.get("PATH", "/usr/bin:/bin") + ":/usr/local/bin:/opt/homebrew/bin"},
         "RunAtLoad": True,
         "KeepAlive": True,
         "ThrottleInterval": 10,
@@ -54,7 +55,7 @@ def main():
     for _ in range(20):
         try:
             with opener.open(request, timeout=1) as response:
-                if b'data-editor-only="1"' in response.read():
+                if b'data-mobile-video="1"' in response.read():
                     print("Private video editor ready on 127.0.0.1:8001")
                     return
         except OSError:
