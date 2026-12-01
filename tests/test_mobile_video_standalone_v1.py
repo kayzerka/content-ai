@@ -163,3 +163,45 @@ def test_method_and_style_change_real_ranking_and_cut_geometry():
     candidate=candidates(body.words,5)[0]
     assert len(passage_ranges(candidate,True))==1  # desktop legacy threshold remains intact
     assert len(passage_ranges(candidate,True,pause_targets=(.16,.35)))==2
+
+
+def test_mobile_fragment_reorder_and_text_correction_reach_new_cut(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    import marketing_ai_semantic_cut_v1 as semantic
+    import marketing_ai_video_v1 as video
+    first={"id":1,"text":"помилка","score":8,"keep":True,
+           "ranges":[{"start_frame":0,"end_frame":60}],
+           "original_text":"помилка","text_ranges":[{"start_frame":0,"end_frame":60}]}
+    second={"id":2,"text":"друга репліка","score":7,"keep":True,
+            "ranges":[{"start_frame":90,"end_frame":150}],
+            "original_text":"друга репліка","text_ranges":[{"start_frame":90,"end_frame":150}]}
+    state={"source_duration":5.0,"cut":"cut-"+"a"*32+".mp4",
+           "passages":[first,second],"settings":{"asr_mode":"turbo"}}
+    body=mobile.Edit(passages=[second,dict(first,text="правильне слово",original_text="wrong anchor")],
+                     expected_cut=state["cut"])
+    edited=mobile.edited_passages(body,state)
+    assert [p["id"] for p in edited]==[2,1]
+    assert edited[1]["original_text"]=="помилка"
+    def cut(source,target,ranges,duration,audio,**kwargs):
+        assert [(r.start_frame,r.end_frame) for r in ranges]==[(90,150),(0,60)]
+        assert [(a.start_frame,a.position_frame) for a in audio]==[(90,0),(0,60)]
+        target.write_bytes(b"new cut")
+        return [{"source_start_frame":90,"source_end_frame":150,"output_start_frame":0,"output_end_frame":60},
+                {"source_start_frame":0,"source_end_frame":60,"output_start_frame":60,"output_end_frame":120}]
+    def transcribe(path, mode):
+        return dict(duration=4.0,**video.words_to_plan([
+            {"word":"друга репліка","start":.2,"end":.9,"probability":.9},
+            {"word":"помилка","start":2.2,"end":2.8,"probability":.9}],4.0))
+    monkeypatch.setattr(semantic,"cut_file",cut)
+    monkeypatch.setattr(video,"analyze_file",transcribe)
+    mobile.make_cut(tmp_path,state,edited)
+    assert [p["id"] for p in state["passages"]]==[2,1]
+    assert state["correction_report"]["applied"]==[1]
+    assert "правильне слово" in " ".join(c["text"] for c in state["captions"])
+    assert state["time_map"][0]["source_start_frame"]==90
+    with pytest.raises(HTTPException) as stale:
+        mobile.edited_passages(body,state)
+    assert stale.value.status_code==409
+    with pytest.raises(HTTPException) as duplicate:
+        mobile.edited_passages(mobile.Edit(passages=[first,first]),state)
+    assert duplicate.value.status_code==422
