@@ -144,6 +144,10 @@ def test_director_browser_edit_geometry():
     geometry=js.split("// DIRECTOR_EDIT_GEOMETRY_BEGIN",1)[1].split("// DIRECTOR_EDIT_GEOMETRY_END",1)[0]
     code=geometry+"""
 const assert=require("node:assert/strict");
+assert.equal(directorTimelineScale(null,null,"8"),8);
+assert.equal(directorTimelineScale(undefined,undefined,44.2),44.2);
+assert.equal(directorTimelineScale({asset_id:"a",video:[{start_frame:0,end_frame:90}]},{asset_id:"a"},8),3);
+assert.equal(directorTimelineScale({asset_id:"a",video:[]},{asset_id:"a"},8),8);
 const video=[{start_frame:30,end_frame:90},{start_frame:150,end_frame:240},{start_frame:300,end_frame:360}];
 let at=0;
 const audio=video.map(r=>{const a={...r,position_frame:at,gain_db:0,fade_in_ms:12,fade_out_ms:12};at+=r.end_frame-r.start_frame;return a;});
@@ -167,6 +171,36 @@ assert.equal(n.video[1].end_frame,300);
 assert.equal(d.video[1].start_frame,150);assert.equal(d.audio[1].position_frame,60);
 """
     subprocess.run(["node","-e",code],check=True)
+
+
+def test_manual_transcript_correction_keeps_observed_timing():
+    from marketing_director_text_v1 import plan_corrections, apply_corrections
+    from marketing_ai_semantic_cut_v1 import AudioRange
+    from marketing_ai_video_v1 import words_to_plan
+    ranges=[{"start_frame":60,"end_frame":150}]
+    corrections=plan_corrections([{"id":7,"text":"У своє коло.","original_text":"У своє коло",
+                                  "text_ranges":ranges,"ranges":ranges,"keep":True}])
+    observed=[{"word":"У","start":.1,"end":.3},{"word":"свае","start":.3,"end":.7},
+              {"word":"коло","start":.7,"end":1.1}]
+    result=dict(words_to_plan(observed,3),duration=3)
+    audio=[AudioRange(start_frame=60,end_frame=150,position_frame=0)]
+    edited=apply_corrections(result,corrections,audio)
+    assert edited["transcript"]=="У своє коло."
+    assert [(w["start"],w["end"]) for w in edited["words"]]==[(.1,.3),(.3,.7),(.7,1.1)]
+    assert edited["correction_report"]=={"applied":[7],"skipped":[]}
+    assert result["transcript"]=="У свае коло"
+    shortened=[AudioRange(start_frame=90,end_frame=150,position_frame=0)]
+    skipped=apply_corrections(result,corrections,shortened)
+    assert skipped["transcript"]==result["transcript"]
+    assert skipped["correction_report"]["skipped"][0]["id"]==7
+
+
+def test_proofreading_response_validation():
+    from marketing_ai_semantic_cut_v1 import checked_proofread
+    assert checked_proofread('{"text":"Ми в своє коло."}',"Ми в свае коло")=="Ми в своє коло."
+    for raw in ['{"text":""}','{"text":12}','{"text":"слово","extra":1}']:
+        with pytest.raises(ValueError,match="director_invalid_proofreading"):
+            checked_proofread(raw,"Ми в своє коло")
 
 
 def test_semantic_model_cannot_invent_ids_or_scores():
