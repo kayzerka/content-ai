@@ -15,6 +15,46 @@ HERE = Path(__file__).resolve().parent
 LABEL = "local.content-ai.mobile-video-editor"
 
 
+def register_agent(plist, domain, service, *, timeout=25):
+    """Allow launchd to release the old registration before reloading it."""
+    launchctl = "/bin/launchctl"
+    def call(*args):
+        return subprocess.run([launchctl, *args], capture_output=True, text=True)
+    def loaded():
+        return call("print", service).returncode == 0
+
+    subprocess.run(["/usr/bin/plutil", "-lint", str(plist)], check=True)
+    if loaded():
+        result = call("bootout", service)
+        if result.returncode and loaded():
+            raise RuntimeError("Cannot unload mobile editor: " + result.stderr.strip())
+        deadline = time.monotonic() + timeout
+        while loaded() and time.monotonic() < deadline:
+            time.sleep(.5)
+        if loaded():
+            raise RuntimeError("Previous mobile editor is still registered: " + service)
+    result = call("enable", service)
+    if result.returncode:
+        raise RuntimeError("Cannot enable mobile editor: " + result.stderr.strip())
+    deadline = time.monotonic() + timeout
+    while True:
+        result = call("bootstrap", domain, str(plist))
+        if result.returncode == 0:
+            return
+        if loaded():
+            # A registration may complete despite the transient bootstrap error.
+            return
+        if time.monotonic() >= deadline:
+            details = call("print-disabled", domain)
+            matching = "\n".join(line for line in details.stdout.splitlines() if LABEL in line)
+            raise RuntimeError(
+                "Cannot register mobile editor: " + result.stderr.strip() +
+                "\nService: " + service + "\n" + matching +
+                "\nCheck launchctl print " + service + " and macOS launchd logs."
+            )
+        time.sleep(1)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--owner", required=True)
@@ -30,9 +70,6 @@ def main():
     plist = agents / (LABEL + ".plist")
     domain = f"gui/{os.getuid()}"
     service = domain + "/" + LABEL
-    launchctl = "/bin/launchctl"
-    if subprocess.run([launchctl, "print", service], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
-        subprocess.run([launchctl, "bootout", service], check=True)
     settings = {
         "Label": LABEL,
         "ProgramArguments": [sys.executable, str(HERE / "mobile_video_standalone_v1.py"),
@@ -45,14 +82,16 @@ def main():
         "StandardOutPath": str(logs / (LABEL + ".log")),
         "StandardErrorPath": str(logs / (LABEL + ".err.log")),
     }
-    with plist.open("wb") as stream:
+    temp = plist.with_suffix(".plist.tmp")
+    with temp.open("wb") as stream:
         plistlib.dump(settings, stream)
-    os.chmod(plist, 0o600)
-    subprocess.run([launchctl, "bootstrap", domain, str(plist)], check=True)
+    os.chmod(temp, 0o600)
+    os.replace(temp, plist)
+    register_agent(plist, domain, service)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     request = urllib.request.Request("http://127.0.0.1:8001/",
                                      headers={"Tailscale-User-Login": args.owner})
-    for _ in range(20):
+    for _ in range(60):
         try:
             with opener.open(request, timeout=1) as response:
                 if b'data-mobile-video="1"' in response.read():
