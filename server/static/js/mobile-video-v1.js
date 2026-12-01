@@ -38,7 +38,13 @@ function controls(){
  $("trackingMode").disabled=busy;$("selectTrack").disabled=busy||!state.cut;$("trackLabel").disabled=busy;
  $("renderPreview").disabled=busy||!state.cut||dirtyPlan||!validTracking();$("showStoryboard").disabled=busy||!state.cut||dirtyPlan;
  for(const id of ["addRefs","saveRefStyle","addSound","findSounds","importRefUrls"])$(id).disabled=busy;
- for(const n of document.querySelectorAll("#passages input,#passages textarea,#passages button,#cues input"))n.disabled=busy;
+ // Reference imports block server work, not local draft editing.
+ const editLocked=active||localBusy||running(state.stage);
+ for(const n of document.querySelectorAll("#passages input,#passages textarea,#passages select,#passages button,#cues input")){
+   const disabled=editLocked||n.dataset.boundary==="1"||(n.dataset.serverAction==="1"&&busy);
+   if(n.disabled!==disabled)n.disabled=disabled;
+ }
+ updatePlanStatus();
  $("progress").hidden=!busy;
  if(running(state.stage))$("progress").removeAttribute("value");
 }
@@ -313,27 +319,63 @@ function paintOverlay(){
  const brand=$("brandPreview");brand.hidden=!l.brand.trim();
  if(!brand.hidden)paint(brand,l.brand,l.brand_color,l.brand_background,l.brand_opacity,l.brand_position,l.brand_size,"Arial,sans-serif",0);
 }
-function planChanged(){dirtyPlan=true;store();invalidate();controls();}
+let planMessage="";
+function updatePlanStatus(){
+ const kept=draftPassages.filter(p=>p.keep!==false),frames=kept.reduce((total,p)=>total+p.ranges.reduce((n,r)=>n+Math.max(0,r.end_frame-r.start_frame),0),0);
+ const parts=[kept.length+" із "+draftPassages.length+" фрагментів · "+(frames/30).toFixed(2)+" с"];
+ if(dirtyPlan)parts.push("Правки збережено в чернетці. Застосуй їх до монтажу.");
+ if(linkRunning&&dirtyPlan)parts.push("Застосування доступне після завершення аналізу референсів.");
+ if(state.stage==="cut")parts.push("Оновлюємо відео, звук і субтитри…");
+ const skipped=state.correction_report?.skipped||[];
+ if(skipped.length&&!dirtyPlan)parts.push("Деякі виправлення потребують ручного уточнення в субтитрах ("+skipped.length+").");
+ if(planMessage)parts.push(planMessage);
+ $("planStatus").textContent=parts.join("\n");
+}
+function planChanged(){dirtyPlan=true;planMessage="";store();invalidate();controls();}
+function movePassage(from,to){
+ if(!Number.isInteger(from)||!Number.isInteger(to)||from<0||to<0||from>=draftPassages.length||to>=draftPassages.length||from===to)return;
+ const [passage]=draftPassages.splice(from,1);draftPassages.splice(to,0,passage);
+ planChanged();renderPlan();controls();
+}
+function applyPlan(){
+ if(!dirtyPlan)return;
+ const fail=m=>{planMessage=m;updatePlanStatus();};
+ const kept=draftPassages.filter(p=>p.keep!==false);
+ if(!kept.length)return fail("Залиши хоча б один фрагмент.");
+ if(draftPassages.some(p=>!p.text.trim()))return fail("Текст фрагмента не може бути порожнім. Непотрібний фрагмент можна вимкнути галочкою.");
+ const limit=Math.floor(state.source_duration*30+1e-6);
+ if(kept.some(p=>p.ranges.some(r=>!Number.isInteger(r.start_frame)||!Number.isInteger(r.end_frame)||r.start_frame<0||r.end_frame<=r.start_frame||r.end_frame>limit)))return fail("Перевір початок і кінець фрагментів.");
+ const frames=kept.reduce((n,p)=>n+p.ranges.reduce((v,r)=>v+r.end_frame-r.start_frame,0),0);
+ if(frames<90||frames>5400)return fail("Загальна тривалість монтажу має бути від 3 до 180 секунд.");
+ planMessage="";
+ void operation("cut",{passages:draftPassages,expected_cut:state.cut||null});
+}
 function renderPlan(){
  const host=$("passages");host.replaceChildren();
  $("planPanel").hidden=!draftPassages.length;
  draftPassages.forEach((p,i)=>{
-   const row=el("div");row.className="passage";
+   const row=el("div");row.className="passage";row.dataset.passageId=String(p.id);
    const label=el("label"," Фрагмент "+(i+1));label.className="check";
    const keep=el("input");keep.type="checkbox";keep.checked=p.keep!==false;keep.onchange=()=>{p.keep=keep.checked;planChanged();};label.prepend(keep);
-   const text=el("textarea");text.value=p.text;text.rows=3;text.maxLength=6000;text.lang="uk";text.spellcheck=true;
+   const text=el("textarea");text.value=p.text;text.rows=4;text.maxLength=6000;text.lang="uk";text.spellcheck=true;
+   text.setAttribute("aria-label","Текст фрагмента "+(i+1));text.setAttribute("autocapitalize","sentences");
    text.oninput=()=>{p.text=text.value;planChanged();};
    const actions=el("div");actions.className="actions";
-   const proof=el("button","Правопис"),up=el("button","↑"),down=el("button","↓");
-   up.disabled=i===0;down.disabled=i===draftPassages.length-1;
-   function move(to){if(to<0||to>=draftPassages.length)return;[draftPassages[i],draftPassages[to]]=[draftPassages[to],draftPassages[i]];planChanged();renderPlan();}
-   up.onclick=()=>move(i-1);down.onclick=()=>move(i+1);
+   const proof=el("button","Перевірити правопис"),up=el("button","↑ Вище"),down=el("button","↓ Нижче");
+   proof.type=up.type=down.type="button";proof.dataset.serverAction="1";
+   up.dataset.boundary=i===0?"1":"0";down.dataset.boundary=i===draftPassages.length-1?"1":"0";
+   const order=el("div");order.className="fragment-order";
+   const position=el("select");position.setAttribute("aria-label","Позиція фрагмента "+(i+1));
+   for(let j=0;j<draftPassages.length;j++){const option=el("option","Позиція "+(j+1)+" із "+draftPassages.length);option.value=String(j);position.append(option);}
+   position.value=String(i);
+   up.onclick=()=>movePassage(i,i-1);down.onclick=()=>movePassage(i,i+1);position.onchange=()=>movePassage(i,Number(position.value));
+   order.append(up,down,position);
    const suggestion=el("div");suggestion.className="proof";
    proof.onclick=async()=>{if(localBusy||running(state.stage))return;const before=text.value.trim();if(!before)return;localBusy=true;controls();suggestion.textContent="Перевірка…";try{
      const r=await request("proofread",{text:before,provider:value("model")==="deepseek"?"deepseek":"local"});
      suggestion.replaceChildren(el("p",r.text));if(r.text!==before){const accept=el("button","Прийняти виправлення");accept.onclick=()=>{p.text=r.text;text.value=r.text;suggestion.replaceChildren();planChanged();};suggestion.append(accept);}
    }catch(e){suggestion.textContent=e.message;}finally{localBusy=false;controls();}};
-   actions.append(proof,up,down);row.append(label,text,actions,suggestion);
+   actions.append(proof);row.append(label,text,order,actions,suggestion);
    for(const r of p.ranges){
      const fields=el("div");fields.className="range";
      for(const [key,name] of [["start_frame","Початок, с"],["end_frame","Кінець, с"]]){
@@ -356,9 +398,9 @@ function adopt(s){
    selectedStyle=chosen;if(!d&&!s.cut&&remembered){set("tighten",remembered.tighten);set("strongest",remembered.strongest_first);}renderStyles();
    if(d&&d.cut===(s.cut||null)){draftPassages=d.passages||s.passages||[];draftCues=d.cues||s.captions||[];dirtyPlan=!!d.dirtyPlan;}
    else{draftPassages=structuredClone(s.passages||[]);draftCues=structuredClone(s.captions||[]);dirtyPlan=false;}
-   restoreTracking(d&&d.cut===(s.cut||null)?d.tracking||s.tracking:s.tracking);renderPlan();renderCues();
+   restoreTracking(d&&d.cut===(s.cut||null)?d.tracking||s.tracking:s.tracking);renderPlan();renderCues();if(draftPassages.length)$("planPanel").open=true;
  }else if(newCut){
-   draftPassages=structuredClone(s.passages||[]);draftCues=structuredClone(s.captions||[]);dirtyPlan=false;restoreTracking(null);renderPlan();renderCues();store();
+   draftPassages=structuredClone(s.passages||[]);draftCues=structuredClone(s.captions||[]);dirtyPlan=false;planMessage="";restoreTracking(null);renderPlan();renderCues();$("planPanel").open=true;store();
  }
  if(first||transition||newCut||s.exported!==previous.exported){
    $("sourceInfo").textContent=s.source_duration?"Відео завантажено · "+s.source_duration.toFixed(1)+" с":"Вибери відео з галереї iPhone.";
@@ -379,7 +421,7 @@ function adopt(s){
  controls();paintOverlay();
 }
 async function refresh(){if(polling)return;polling=true;try{adopt(await request("state"));}catch(e){status("Немає зв’язку з Mac. "+e.message,true);}finally{polling=false;}}
-async function operation(path,body){if(active||localBusy||running(state.stage))return;active=true;controls();store();try{await request(path,body);await refresh();}catch(e){status(e.message,true);}finally{active=false;controls();}}
+async function operation(path,body){if(active||localBusy||linkRunning||linkSubmitting||running(state.stage))return;active=true;controls();store();try{await request(path,body);await refresh();}catch(e){status(e.message,true);if(path==="cut")planMessage=e.message;}finally{active=false;controls();}}
 $("upload").onclick=()=>$("file").click();
 $("file").onchange=()=>{
  const file=$("file").files[0];$("file").value="";if(!file)return;
@@ -392,7 +434,7 @@ $("file").onchange=()=>{
  req.send(file);
 };
 $("analyze").onclick=()=>{if(settings().goal.length<3){status("Впиши завдання для AI Director.",true);return;}void operation("analyze",settings());};
-$("applyCut").onclick=()=>void operation("cut",{passages:draftPassages});
+$("applyCut").onclick=applyPlan;
 $("export").onclick=()=>void operation("export",{look:look(),captions:draftCues,tracking:tracking()});
 $("renderPreview").onclick=()=>void operation("preview",{look:look(),captions:draftCues,tracking:tracking()});
 for(const id of settingIds)$(id).addEventListener("input",store);
