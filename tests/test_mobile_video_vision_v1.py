@@ -64,7 +64,7 @@ def test_reference_techniques_affect_real_storyboard_and_composition():
     assert events and all(e["technique"]=="split_screen" for e in events)
     from mobile_video_standalone_v1 import Look
     image=Image.new("RGB",(270,480),"#226644")
-    result=editorial.draw_event(image,events[0],.2,Look(graphics=True,brand_background="#681f39"))
+    result=editorial.draw_event(image,events[0],.2,Look(graphics=True,accent_background="#681f39",brand_background="#00ff00"))
     assert result.size==image.size
     assert result.getpixel((5,465))==(104,31,57)
 
