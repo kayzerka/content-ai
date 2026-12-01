@@ -159,19 +159,21 @@ def run_with_progress(args,folder,timeout,report):
     log=Path(folder)/"whisper-progress.log"
     started=time.monotonic()
     last=-1
+    carry=b""
     with log.open("wb") as out,log.open("rb") as reader:
         proc=subprocess.Popen(args,stdout=out,stderr=subprocess.STDOUT)
         try:
             while True:
-                block=reader.read()
-                # whisper-cli prints progress = N%; ignore timestamps/transcript.
+                code=proc.poll()
+                block=carry+reader.read()
+                # Preserve a split progress line between reads.
                 matches=re.findall(rb"progress\s*=\s*(\d{1,3})%",block)
+                carry=block[-128:]
                 for value in matches:
                     percent=min(100,int(value))
                     if percent>last:
                         last=percent
                         report("whisper_percent",percent=percent)
-                code=proc.poll()
                 if code is not None:
                     return SimpleNamespace(returncode=code)
                 if time.monotonic()-started>timeout:
