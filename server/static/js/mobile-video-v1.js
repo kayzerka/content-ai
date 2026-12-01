@@ -15,8 +15,9 @@ function look(){return {captions:{enabled:checked("enabled"),color:value("color"
 function set(id,v){if(v===undefined)return;const n=$(id);if(n.type==="checkbox")n.checked=!!v;else n.value=v;}
 function restoreSettings(s){for(const [id,k] of [["goal","goal"],["target","target_seconds"],["model","mode"],["asr","asr_mode"],["tighten","tighten"],["strongest","strongest_first"]])set(id,s?.[k]);}
 function restoreLook(v){for(const k of ["enabled","color","background","size","position","opacity","outline","uppercase"])set(k,v?.captions?.[k]);set("font",v?.captions?.font_family);for(const [id,k] of [["brand","brand"],["brandColor","brand_color"],["brandBg","brand_background"],["brandSize","brand_size"],["brandPos","brand_position"],["brandOpacity","brand_opacity"],["zoom","zoom"],["master","master"]])set(id,v?.[k]);}
-function store(){try{localStorage.setItem("mobile-video-look",JSON.stringify(look()));if(state.id)localStorage.setItem("mobile-video-draft:"+state.id,JSON.stringify({settings:settings(),look:look(),cut:state.cut||null,passages:draftPassages,cues:draftCues,dirtyPlan}));}catch{}}
+function store(){try{localStorage.setItem("mobile-video-last-goal",value("goal"));localStorage.setItem("mobile-video-look",JSON.stringify(look()));if(state.id)localStorage.setItem("mobile-video-draft:"+state.id,JSON.stringify({settings:settings(),look:look(),cut:state.cut||null,passages:draftPassages,cues:draftCues,dirtyPlan}));}catch{}}
 function savedLook(){try{return JSON.parse(localStorage.getItem("mobile-video-look")||"null");}catch{return null;}}
+function lastGoal(){try{return localStorage.getItem("mobile-video-last-goal");}catch{return null;}}
 function readDraft(){try{return JSON.parse(localStorage.getItem("mobile-video-draft:"+state.id)||"null");}catch{return null;}}
 function invalidate(){ $("download").hidden=true; }
 function controls(){
@@ -36,6 +37,38 @@ async function request(path,body){
  if(!r.ok)throw Error(typeof data.detail==="string"?data.detail:JSON.stringify(data.detail||data));
  return data;
 }
+let prompts=[],promptSaving=false,promptLoading=false;
+function promptMessage(message){$("promptStatus").textContent=message;}
+function renderPrompts(){
+ const picker=$("promptSelect");
+ picker.replaceChildren();
+ const empty=el("option","Вибрати промпт…");empty.value="";picker.append(empty);
+ for(const p of prompts){const option=el("option",p.name);option.value=p.id;picker.append(option);}
+ picker.disabled=promptLoading||!prompts.length;
+}
+async function loadPrompts(){
+ if(promptLoading)return;
+ promptLoading=true;
+ try{const items=await request("prompts");if(!Array.isArray(items))throw Error("Некоректний список промптів");prompts=items;promptMessage("");}
+ catch(e){promptMessage("Не вдалося завантажити промпти. "+e.message);}
+ finally{promptLoading=false;renderPrompts();}
+}
+$("promptSelect").onchange=()=>{
+ const p=prompts.find(p=>p.id===value("promptSelect"));
+ if(p){$("goal").value=p.text;store();promptMessage("Вибрано: "+p.name);}
+ $("promptSelect").value="";
+};
+$("promptSaveToggle").onclick=()=>{$("promptSavePanel").hidden=false;$("promptName").focus();};
+$("promptCancel").onclick=()=>{if(!promptSaving){$("promptSavePanel").hidden=true;$("promptName").value="";}};
+$("promptSave").onclick=async()=>{
+ if(promptSaving)return;
+ const name=value("promptName").trim(),text=value("goal").trim();
+ if(!name||text.length<3){promptMessage("Введіть назву і текст промпту.");return;}
+ promptSaving=true;$("promptSave").disabled=true;
+ try{const p=await request("prompts",{name,text});prompts.push(p);renderPrompts();$("promptName").value="";$("promptSavePanel").hidden=true;store();promptMessage("Збережено: "+p.name);}
+ catch(e){promptMessage(e.message);}
+ finally{promptSaving=false;$("promptSave").disabled=false;}
+};
 function paintOverlay(){
  const v=$("video"),l=look(),c=l.captions,scale=$("preview").clientWidth/540;
  const cue=draftCues.find(x=>x.start<=v.currentTime&&v.currentTime<x.end);
@@ -86,7 +119,7 @@ function adopt(s){
  const previous=state,first=s.id!==previous.id,newCut=s.cut!==previous.cut,transition=s.stage!==previous.stage;
  state=s;
  if(first||!seen){
-   const d=readDraft();restoreSettings(d?.settings||s.settings);restoreLook(d?.look||savedLook()||s.look);
+   const d=readDraft(),rememberedGoal=lastGoal();restoreSettings(d?.settings||s.settings);if(!d&&rememberedGoal!==null)set("goal",rememberedGoal);restoreLook(d?.look||savedLook()||s.look);
    if(d&&d.cut===(s.cut||null)){draftPassages=d.passages||s.passages||[];draftCues=d.cues||s.captions||[];dirtyPlan=!!d.dirtyPlan;}
    else{draftPassages=structuredClone(s.passages||[]);draftCues=structuredClone(s.captions||[]);dirtyPlan=false;}
    renderPlan();renderCues();
@@ -127,7 +160,7 @@ for(const id of lookIds)$(id).addEventListener("input",()=>{store();invalidate()
 for(const event of ["timeupdate","seeked","loadeddata"])$("video").addEventListener(event,paintOverlay);
 window.addEventListener("resize",paintOverlay);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)void refresh();});
-window.addEventListener("online",()=>void refresh());
+window.addEventListener("online",()=>{void refresh();void loadPrompts();});
 restoreSettings({goal:"Вибери найсильніші фрагменти, прибери повтори та довгі паузи."});
-void refresh();setInterval(()=>{if(!active&&!localBusy)void refresh();},2500);
+if(lastGoal()!==null)set("goal",lastGoal());void loadPrompts();void refresh();setInterval(()=>{if(!active&&!localBusy)void refresh();},2500);
 })();
