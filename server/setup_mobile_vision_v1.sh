@@ -42,3 +42,18 @@ done
 # Register only this dedicated service (8089, loopback, CPU, low priority).
 "$PY" "$ROOT/server/install_mobile_vision_v1.py" --binary "$BIN" \
   --model "$MODELS/$MODEL" --mmproj "$MODELS/$MMPROJ"
+
+# Verify a genuine image request, not just HTTP readiness.
+PYTHONPATH="$ROOT/server" "$PY" - <<'PYTEST'
+from PIL import Image, ImageDraw
+from io import BytesIO
+from mobile_video_vision_v1 import classify_sheet
+im=Image.new("RGB",(576,368),"#242424")
+d=ImageDraw.Draw(im)
+for i in range(3):
+    d.rectangle((i*192+12,60,i*192+180,290),fill="#505050")
+    d.rounded_rectangle((i*192+28,110,i*192+164,155),radius=8,fill="#eeeeee")
+    d.text((i*192+45,125),"CARD",fill="#111111")
+b=BytesIO();im.save(b,"JPEG")
+print("Vision image request OK:",classify_sheet(b.getvalue(),[0.,.6,1.2]))
+PYTEST
