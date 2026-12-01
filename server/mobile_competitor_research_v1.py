@@ -34,7 +34,7 @@ def bridge(username,limit):
         raise DiscoveryError("Render discovery bridge unavailable") from None
     if not r.ok:
         detail=data.get("detail") if isinstance(data,dict) else None
-        safe=detail if isinstance(detail,str) and re.fullmatch(r"[A-Za-z0-9 (),=._:-]{1,180}",detail) else "Request rejected"
+        safe=detail if isinstance(detail,str) and re.fullmatch(r"[A-Za-z0-9 (),=._:/-]{1,240}",detail) else "Request rejected"
         raise DiscoveryError(f"Render HTTP {r.status_code}: {safe}",r.status_code)
     if not isinstance(data,dict) or data.get("source")!="instagram_graph_v25_business_discovery":
         raise DiscoveryError("Unexpected bridge response")
