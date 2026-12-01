@@ -15,7 +15,7 @@ from typing import Literal
 
 TECHNIQUES=("kinetic_text","ui_card","split_screen","zoom_blur","whip_pan","text_behind_person",
             "background_blur","collage","progress_check","hand_attached_graphic","cta_pill")
-SUPPORTED=("kinetic_text","ui_card","split_screen","zoom_blur","background_blur","progress_check","cta_pill")
+SUPPORTED=TECHNIQUES
 FPS=30
 
 
