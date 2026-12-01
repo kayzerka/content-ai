@@ -228,14 +228,14 @@ def draw_tracking_label(image,box,text,look):
     w,h=image.size;x,y,bw,bh=box
     if x+bw<=0 or x>=1 or y+bh<=0 or y>=1:return image
     scale=w/540
-    face=font(round(25*scale))
+    face=font(round(look.accent_size*scale),look.accent_font_family=="serif")
     layer=Image.new("RGBA",image.size);d=ImageDraw.Draw(layer)
-    while d.textlength(text,font=face)>w*.78 and face.size>12:face=font(face.size-1)
+    while d.textlength(text,font=face)>w*.78 and face.size>12:face=font(face.size-1,look.accent_font_family=="serif")
     tw=d.textlength(text,font=face);pad=12*scale
     cx=max(tw/2+pad,min(w-tw/2-pad,(x+bw/2)*w))
     cy=max(30*scale,min(h-30*scale,y*h-30*scale if y>.12 else (y+bh)*h+30*scale))
     d.rounded_rectangle((cx-tw/2-pad,cy-19*scale,cx+tw/2+pad,cy+19*scale),
-                        radius=round(8*scale),fill=(*ImageColor.getrgb(look.brand_background),230))
+                        radius=round(8*scale),fill=(*ImageColor.getrgb(look.accent_background),round(255*look.accent_opacity)))
     d.text((cx,cy),text,font=face,anchor="mm",fill=look.accent_color)
     return Image.alpha_composite(image.convert("RGBA"),layer).convert("RGB")
 
@@ -265,10 +265,10 @@ def draw_behind_object(image,box,text,look):
     if not .12<=fraction<=.97:return image,False
     alpha=Image.fromarray(foreground.astype(np.uint8)*255).resize((w,h),Image.Resampling.BILINEAR)
     layer=Image.new("RGBA",image.size);d=ImageDraw.Draw(layer)
-    face=font(round(look.accent_size*w/540))
-    while d.textlength(text,font=face)>w*.86 and face.size>12:face=font(face.size-1)
+    face=font(round(look.accent_size*w/540),look.accent_font_family=="serif")
+    while d.textlength(text,font=face)>w*.86 and face.size>12:face=font(face.size-1,look.accent_font_family=="serif")
     d.text((w/2,max(.12,min(.85,y+bh*.6))*h),text,font=face,anchor="mm",
-           fill=look.accent_color,stroke_width=max(1,round(w/540)),stroke_fill=look.captions.background)
+           fill=look.accent_color,stroke_width=max(1,round(w/540)),stroke_fill=look.accent_outline_color)
     composited=Image.alpha_composite(image.convert("RGBA"),layer).convert("RGB")
     composited.paste(image,(0,0),alpha)
     return composited,True
