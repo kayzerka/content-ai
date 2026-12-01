@@ -19,11 +19,38 @@ def test_parse_offsets_and_probabilities():
 
 
 @pytest.mark.parametrize("rows",[[seg("слово",-10,100)],[seg("слово",100,100)],
-                                 [seg("один",0,1000),seg("два",500,1200)],
-                                 [seg("слово",0,16000)]])
+                                 [seg("один",100,100),seg("два",300,300)],
+                                 [seg("один",1000,1200),seg("два",500,600)],
+                                 [seg("слово",200,100)],[seg("слово",15100,16000)],
+                                 [seg("слово",0,float("nan"))]])
 def test_invalid_timing_rejected(rows):
     with pytest.raises(ValueError,match="director_whisper_cpp_invalid_timing"):
         parse_json({"transcription":rows},15)
+
+
+def test_zero_duration_words_preserved_with_observed_group():
+    rows=[seg("На",0,0,.7),seg("початку",0,500,.9),seg(",",500,500,.8),
+          seg("слово",800,1200,.9),seg("!",1200,1200,.6)]
+    result=parse_json({"transcription":rows},15)
+    assert result==[
+        {"word":"На початку ,","start":0.,"end":.5,"probability":.7},
+        {"word":"слово !","start":.8,"end":1.2,"probability":.6}]
+    from marketing_ai_video_v1 import words_to_plan
+    assert words_to_plan(result,15)["transcript"]=="На початку , слово !"
+
+
+def test_overlapping_intervals_preserve_text_and_observed_union():
+    rows=[seg("один",0,1000),seg("два",500,1200,.6),seg("три",1200,1500)]
+    result=parse_json({"transcription":rows},15)
+    assert result==[
+        {"word":"один два","start":0.,"end":1.2,"probability":.6},
+        {"word":"три","start":1.2,"end":1.5,"probability":.8}]
+
+
+def test_final_interval_clipped_to_media_and_boundary_punctuation_retained():
+    rows=[seg("кінець",14000,16000),seg(".",15000,15000)]
+    result=parse_json({"transcription":rows},15)
+    assert result==[{"word":"кінець .","start":14.,"end":15.,"probability":.8}]
 
 
 def test_missing_models_and_separate_cache(tmp_path,monkeypatch):
