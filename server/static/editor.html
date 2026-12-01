@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="AI Video">
+<meta name="theme-color" content="#172231">
+<title>AI Video Studio</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f5f9;color:#172033;font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.editor-header{background:#172231;color:#fff;padding:calc(12px + env(safe-area-inset-top)) 16px 12px;font-size:19px;font-weight:700}
+main{width:100%;max-width:1100px;margin:auto;padding:8px max(8px,env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
+#marketing-publication-root{min-width:0;overflow-wrap:anywhere}
+button,.btn{font:inherit;min-height:40px;padding:8px 12px;border:1px solid #aab4c3;border-radius:8px;background:#fff;color:#172033;cursor:pointer;text-decoration:none}
+button:disabled{opacity:.55;cursor:default}
+button:focus-visible,a:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+input,select,textarea{font:inherit}
+input[type=checkbox]{width:20px;height:20px;accent-color:#2563eb}
+summary{cursor:pointer}
+#mp-status:empty{display:none}
+#mp-status{font-size:14px;white-space:pre-wrap}
+.mp-editor-project-picker{background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:8px}
+.mp-studio-workspace{grid-template-columns:minmax(0,1fr)!important}
+.mp-studio-nav>summary{font-weight:700}
+.mp-studio-nav-list{max-height:42vh!important}
+.mp-edit-jumpbar{position:sticky;top:0;z-index:10;background:#f1f5f9;padding:5px 0}
+canvas,video,img{max-width:100%}
+@media(max-width:600px){
+ #marketing-publication-root>div:not([hidden]){max-width:100%;min-width:0}
+ .mp-studio-task-card{padding:8px!important;border:0!important}
+ .mp-edit-body{padding:8px!important}
+ .mp-edit-section>summary{padding:10px!important}
+ .mp-edit-jumpbar button{padding:7px;min-height:40px}
+ #marketing-publication-root input:not([type=checkbox]):not([type=range]),#marketing-publication-root select,#marketing-publication-root textarea{font-size:16px!important}
+}
+</style>
+</head>
+<body>
+<header class="editor-header">AI Video Studio</header>
+<main><div id="marketing-publication-root" data-editor-only="1"></div></main>
+<script src="/static/js/marketing-publication-center-v1.js?v=20261201-video-editor-only-v1"></script>
+</body>
+</html>
