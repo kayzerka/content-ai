@@ -297,3 +297,47 @@ def test_deleted_fragment_removed_from_video_audio_and_subtitles(tmp_path, monke
     assert state["duration"]==4.0
     assert all("видалити" not in cue["text"] for cue in state["captions"])
     assert source.read_bytes()==b"immutable source"
+
+
+def test_signature_is_opt_in_and_graphic_palette_is_independent():
+    from PIL import Image
+    from mobile_video_editorial_v1 import draw_event
+    from mobile_video_vision_v1 import draw_tracking_label
+    image=Image.new("RGB",(540,960),"#404040")
+    off=mobile.Look(brand="Account",brand_background="#ff0000",
+                    accent_background="#0000ff",accent_color="#ffffff",accent_opacity=1)
+    assert mobile.draw_optional_signature(image,off) is image
+    on=off.model_copy(update={"brand_enabled":True})
+    signature=mobile.draw_optional_signature(image,on)
+    assert signature.getpixel((10,500))==image.getpixel((10,500))
+    assert signature.tobytes()!=image.tobytes()
+    event={"kind":"hook","text":"TEST","start_frame":0,"end_frame":90,"technique":"ui_card"}
+    other=off.model_copy(update={"brand_background":"#00ff00","brand_enabled":True,
+                                 "brand_color":"#ffff00"})
+    assert draw_event(image,event,.5,off).tobytes()==draw_event(image,event,.5,other).tobytes()
+    assert draw_tracking_label(image,(.25,.25,.25,.25),"TEST",off).tobytes()==draw_tracking_label(image,(.25,.25,.25,.25),"TEST",other).tobytes()
+    assert draw_event(image,None,.5,on) is image
+    changed=off.model_copy(update={"accent_background":"#00ff00"})
+    assert draw_event(image,event,.5,off).tobytes()!=draw_event(image,event,.5,changed).tobytes()
+
+
+def test_legacy_style_palette_migrates_without_enabling_signature(tmp_path):
+    import json
+    from pathlib import Path
+    app=mobile.create_app(OWNER,HOST,tmp_path)
+    path=tmp_path/"styles.json"
+    old=[{"id":"a"*32,"name":"Old style","guidance":"","tighten":True,
+          "strongest_first":False,"look":{"brand":"Old label","brand_background":"#123456",
+                                              "captions":{"font_family":"serif"}}}]
+    path.write_text(json.dumps(old))
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app,client=("127.0.0.1",50000)),base_url="https://"+HOST) as client:
+            response=await client.get("/api/mobile/styles",headers=AUTH)
+            assert response.status_code==200,response.text
+            restored=next(p["look"] for p in response.json() if p["id"]=="a"*32)
+            assert restored["accent_background"]=="#123456"
+            assert restored["accent_font_family"]=="serif"
+            assert restored["brand"]=="Old label"
+            assert restored["brand_enabled"] is False
+    asyncio.run(run())
+    assert json.loads(path.read_text())==old
