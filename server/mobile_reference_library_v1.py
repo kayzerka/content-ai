@@ -40,6 +40,19 @@ def design_context(rows,style):
         r for r in rows if r.get("group","common") in ("common",sid)]
     eligible=[r for r in eligible if (r.get("vision") or {}).get("status")=="analyzed"]
     eligible.sort(key=lambda r:(r.get("group")!=sid,-int((r.get("vision") or {}).get("design_version",0)),r.get("id","")))
+    # Preserve the selected style and mix research categories with manual design examples.
+    if not explicit:
+        groups=[ [r for r in eligible if r.get("group")==sid and sid!="common"],
+                 [r for r in eligible if r.get("group","common")=="common" and not r.get("research_source")],
+                 [r for r in eligible if (r.get("research_source") or {}).get("group")=="sales"],
+                 [r for r in eligible if (r.get("research_source") or {}).get("group")=="niche"],
+                 [r for r in eligible if (r.get("research_source") or {}).get("group")=="custom"]]
+        mixed=[];seen=set()
+        for i in range(6):
+            for g in groups:
+                if i<len(g) and g[i]["id"] not in seen:
+                    mixed.append(g[i]);seen.add(g[i]["id"])
+        eligible=mixed+[r for r in eligible if r["id"] not in seen]
     result=[]
     for row in eligible[:6]:
         v=row["vision"]
@@ -52,3 +65,22 @@ def design_context(rows,style):
           "sampled_windows":v.get("sampled_windows",0),
           "techniques":[{"technique":e["technique"],"time":e.get("time"),"evidence":str(e.get("evidence",""))[:300]} for e in events]})
     return result
+
+def research_context(rows):
+    """Reusable observed principles only; no verbatim source captions in generation."""
+    buckets={}
+    for row in rows:
+        if row.get("research_status")!="analyzed":continue
+        source=row.get("research_source") or {}
+        group=source.get("group")
+        if group not in ("sales","niche","custom"):continue
+        for obs in row.get("research_observations",[])[:3]:
+            if isinstance(obs,dict) and isinstance(obs.get("principle"),str):
+                buckets.setdefault(group,[]).append({"reference_id":row["id"],"category":obs.get("category"),
+                    "principle":obs["principle"][:300]})
+    result=[]
+    for i in range(6):
+        for group in ("sales","niche","custom"):
+            if i<len(buckets.get(group,[])):
+                result.append(dict(buckets[group][i],group=group))
+    return result[:12]

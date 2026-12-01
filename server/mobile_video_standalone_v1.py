@@ -961,9 +961,10 @@ def create_app(owner, public_host, storage=None):
             if body.style_id and style is None:
                 raise HTTPException(422,"Стиль монтажу не знайдено.")
         def work(working):
-            from mobile_reference_library_v1 import design_context
+            from mobile_reference_library_v1 import design_context,research_context
+            refs=reference_rows()
             working.update(method_snapshot=method.model_dump(),style_snapshot=style,
-                           reference_design=design_context(reference_rows(),style))
+                           reference_design=design_context(refs,style),research_principles=research_context(refs))
             analyze_project(folder,working,body)
             if automatic is not None:
                 working.update(look=automatic.look.model_dump(),director_scene_notes=automatic.scene_notes)

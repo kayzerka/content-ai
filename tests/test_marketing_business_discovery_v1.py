@@ -55,3 +55,14 @@ def test_bridge_reuses_sync_authorization(monkeypatch):
     auth={"Authorization":"Bearer existing-sync"}
     assert c.post(url,headers=auth,json={"username":"example","limit":25}).json()=={"username":"example","limit":25}
     assert c.post(url,headers=auth,json={"username":"x){bad}"}).status_code==422
+
+def test_content_observations_require_real_transcript_evidence():
+    raw={"observations":[
+        {"category":"hook","evidence":"перша фраза","principle":"Почати з конкретної проблеми глядача."},
+        {"category":"proof","evidence":"вигаданий результат","principle":"Обіцяти продажі."},
+    ]}
+    rows=research.checked_observations(raw,"Це перша фраза відео.")
+    assert len(rows)==1 and rows[0]["category"]=="hook"
+    from mobile_reference_library_v1 import research_context
+    context=research_context([{"id":"abc","research_status":"analyzed","research_source":{"group":"sales"},"research_observations":rows}])
+    assert len(context)==1 and "evidence" not in context[0]

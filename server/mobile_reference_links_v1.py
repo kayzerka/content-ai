@@ -66,11 +66,9 @@ def download_reference(url,directory):
     cmd=[sys.executable,"-m","yt_dlp","--ignore-config","--no-plugin-dirs",
          "--no-playlist","--playlist-items","1","--no-warnings","--no-progress",
          "--socket-timeout","20","--retries","1","--fragment-retries","1",
-         "--use-extractors","(?i)youtube.*,(?i)instagram.*,(?i)tiktok.*,(?i)facebook.*,(?i)fbwatch",
          "--js-runtimes","node","--xff","never",
-         "--match-filters","duration <= 180 & !is_live",
+         "--match-filters","duration <=? 180 & !is_live",
          "--max-filesize","500M","--ffmpeg-location",binary("ffmpeg"),
-         "-f","bv*[height<=720]+ba/b[height<=720]",
          "--merge-output-format","mp4","--no-write-thumbnail",
          "-o",str(directory/"reference.%(ext)s"),
          "--print","after_move:%(title)j","--",url]
@@ -80,7 +78,11 @@ def download_reference(url,directory):
         raise RuntimeError("Платформа не відповіла вчасно.") from exc
     files=[p for p in directory.glob("reference.*") if p.is_file() and p.suffix.lower() in (".mp4",".webm",".mkv",".mov",".m4v")]
     if result.returncode or len(files)!=1:
-        raise RuntimeError("Не вдалося отримати публічне відео. Можливі обмеження платформи, вимога входу або тривалість понад 180 с.")
+        # Do not expose cookies, signed CDN URLs or other credentials from stderr.
+        errors=[line for line in result.stderr.splitlines() if line.startswith("ERROR:")]
+        detail=errors[-1] if errors else "Немає завершеного відеофайлу"
+        detail=re.sub(r"https?://[^\s]+","[URL]",detail)
+        raise RuntimeError("Не вдалося отримати відео: "+detail[:240])
     path=files[0]
     if not 0<path.stat().st_size<=MAX_BYTES:raise RuntimeError("Відео перевищує допустимий розмір.")
     from marketing_ai_semantic_cut_v1 import inspect_source
