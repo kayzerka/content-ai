@@ -84,7 +84,8 @@ def test_real_independent_audio_trim_fades_and_silence(tmp_path):
     before=source.read_bytes()
     video=[Range(start_frame=0,end_frame=60),Range(start_frame=150,end_frame=210)]
     audio=[AudioRange(start_frame=135,end_frame=180,position_frame=15,fade_in_ms=12,fade_out_ms=12),
-           AudioRange(start_frame=0,end_frame=45,position_frame=75,fade_in_ms=12,fade_out_ms=12)]
+           AudioRange(start_frame=0,end_frame=45,position_frame=75,fade_in_ms=12,fade_out_ms=12),
+           AudioRange(start_frame=0,end_frame=10,position_frame=40)]
     mapping=cut_file(source,out,video,8,audio)
     assert mapping[0]["source_start_frame"]==0 and mapping[-1]["output_end_frame"]==120
     raw=subprocess.check_output(["ffmpeg","-v","error","-i",str(out),"-map","0:a:0","-f","s16le","-ac","1","-ar","44100","-"])
@@ -99,6 +100,13 @@ def test_real_independent_audio_trim_fades_and_silence(tmp_path):
     assert peak(.1,.3)<100 and peak(2.1,2.3)<100
     assert crossings(.75,1.25)==pytest.approx(880,abs=15)
     assert crossings(2.75,3.25)==pytest.approx(440,abs=15)
+    import math
+    def tone(a,b,hz):
+        samples=pcm[round(a*44100):round(b*44100)]
+        real=sum(s*math.cos(2*math.pi*hz*i/44100) for i,s in enumerate(samples))
+        imag=sum(s*math.sin(2*math.pi*hz*i/44100) for i,s in enumerate(samples))
+        return math.hypot(real,imag)/len(samples)
+    assert tone(1.40,1.60,440)>600 and tone(1.40,1.60,880)>600
     # AAC can smear a short fade across samples. Use averages within the
     # attack/release instead of requiring a particular encoded sample.
     def rms(a,b):
