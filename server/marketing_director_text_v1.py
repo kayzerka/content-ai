@@ -9,7 +9,7 @@ from difflib import SequenceMatcher
 
 def plan_corrections(passages):
     return [{"id":p["id"],"original_text":p["original_text"],"text":" ".join(p["text"].split()),
-             "ranges":p["text_ranges"] or p["ranges"]}
+             "ranges":p.get("text_ranges") or p["ranges"]}
             for p in passages if p.get("keep",True) and p.get("original_text")
             and " ".join(p["original_text"].split())!=" ".join(p["text"].split())]
 
