@@ -40,6 +40,21 @@ class Settings(BaseModel):
     strongest_first: bool = False
 
 
+# Prompt library is independent of the current upload and browser storage.
+DEFAULT_PROMPTS = (
+    {"id":"reels","name":"Динамічний Reels","text":"Вибери найсильніші самодостатні фрагменти для Reels. Почни з чіпкої репліки, прибери повтори, зайві відступи та довгі паузи. Збережи логіку і природне мовлення."},
+    {"id":"expert","name":"Експертне відео","text":"Залиши чітке пояснення основної думки, важливі аргументи та практичні висновки. Прибери повтори й слова-паразити. Збережи контекст і послідовність пояснення."},
+    {"id":"sales","name":"Продаж / презентація послуги","text":"Вибери репліки, які розкривають потребу клієнта, цінність послуги, конкретну користь та наявний у відео заклик до дії. Прибери повтори. Не додавай вигаданих обіцянок."},
+    {"id":"natural","name":"Природний монтаж","text":"Збережи послідовність і зміст розповіді. Прибери лише явні повтори, невдалі дублі, зайві відступи та довгі паузи. Не виривай репліки з контексту."},
+)
+
+
+class PromptInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=80)
+    text: str = Field(min_length=3, max_length=1200)
+
+
 class Look(BaseModel):
     model_config = ConfigDict(extra="forbid")
     captions: CaptionStyle = Field(default_factory=CaptionStyle)
@@ -188,6 +203,8 @@ def create_app(owner, public_host, storage=None):
     root=Path(storage or os.getenv("MOBILE_VIDEO_DATA_DIR", str(HERE/"data"/"mobile-video"))).resolve()
     root.mkdir(parents=True,exist_ok=True)
     current=root/"current.json"
+    prompts_path=root/"prompts.json"
+    prompts_lock=threading.Lock()
     lock=threading.Lock()
     app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 
@@ -268,6 +285,26 @@ def create_app(owner, public_host, storage=None):
         out=io.BytesIO()
         im.save(out,"PNG")
         return Response(out.getvalue(),media_type="image/png")
+
+    def read_prompts():
+        return json.loads(prompts_path.read_text(encoding="utf-8")) if prompts_path.exists() else []
+
+    @app.get("/api/mobile/prompts")
+    def list_prompts():
+        with prompts_lock:
+            return [*DEFAULT_PROMPTS, *read_prompts()]
+
+    @app.post("/api/mobile/prompts")
+    def save_prompt(body:PromptInput):
+        with prompts_lock:
+            custom=read_prompts()
+            if any(p["name"].casefold()==body.name.casefold() for p in [*DEFAULT_PROMPTS,*custom]):
+                raise HTTPException(409,"Промпт з такою назвою вже існує. Введіть іншу назву.")
+            if len(custom)>=100:
+                raise HTTPException(422,"Досягнуто ліміт 100 власних промптів.")
+            entry=dict(id=uuid4().hex,**body.model_dump())
+            atomic_json(prompts_path,[*custom,entry])
+            return entry
 
     @app.get("/api/mobile/state")
     def state():
