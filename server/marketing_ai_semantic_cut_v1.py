@@ -97,7 +97,7 @@ class CutRequest(Source):
     asr_mode: ASRMode = "legacy"
     ranges: list[Range] = Field(min_length=1, max_length=MAX_CLIPS)
     plan_version: int | None = Field(default=None,ge=1)
-    audio_ranges: list[AudioRange] | None = Field(default=None, max_length=MAX_CLIPS)
+    audio_ranges: list[AudioRange] | None = Field(default=None, min_length=1, max_length=MAX_CLIPS)
 
 
 def inspect_source(path):
@@ -320,12 +320,18 @@ def default_audio_ranges(ranges):
 
 def validate_audio_ranges(ranges,duration,frames):
     limit=math.floor(duration*FPS+1e-6)
-    last=0
-    for r in sorted(ranges,key=lambda r:r.position_frame):
+    if not 1<=len(ranges)<=MAX_CLIPS:
+        raise ValueError("director_invalid_audio_ranges")
+    total=0
+    for r in ranges:
         count=r.end_frame-r.start_frame
-        if not (0<=r.start_frame<r.end_frame<=limit and last<=r.position_frame and r.position_frame+count<=frames):
+        if not (0<=r.start_frame<r.end_frame<=limit and 0<=r.position_frame and r.position_frame+count<=frames):
             raise ValueError("director_audio_overlap_or_out_of_bounds")
-        last=r.position_frame+count
+        total+=count
+    # J/L edits may overlap. Bound cumulative decode/mix work independently
+    # of the output duration, so a malicious plan cannot request 80x180s.
+    if total>MAX_PROJECT_SECONDS*FPS:
+        raise ValueError("director_audio_work_limit")
     return sorted(ranges,key=lambda r:r.position_frame)
 
 
@@ -382,37 +388,45 @@ def cut_file(source,destination,ranges,duration,audio_ranges=None):
             mapping.append({"source_start_frame":r.start_frame,"source_end_frame":r.end_frame,
                 "output_start_frame":cursor,"output_end_frame":cursor+count})
             cursor+=count
+        # Independently placed clips can overlap. Sum in signed 32-bit PCM,
+        # then saturate once at the final output; gaps remain digital silence.
+        import array
+        import sys
+        mix=array.array("i",[0])*(frames*SAMPLES_PER_FRAME)
+        for i,r in enumerate(audio_ranges):
+            count=r.end_frame-r.start_frame
+            audio=root/f"audio_{i:03d}.wav"
+            subprocess.run([binary("ffmpeg"),"-nostdin","-v","error","-y",
+                "-ss",f"{r.start_frame/FPS:.9f}","-i",str(source),
+                "-map","0:a:0","-vn","-af",audio_filter(r),
+                "-t",f"{count/FPS:.9f}","-ac","1","-ar","44100","-c:a","pcm_s16le",str(audio)],
+                capture_output=True,check=True,timeout=max(90,int(count/FPS*15)))
+            with wave.open(str(audio),"rb") as wav:
+                if wav.getnframes()!=count*SAMPLES_PER_FRAME or wav.getnchannels()!=1 or wav.getframerate()!=44100 or wav.getsampwidth()!=2:
+                    raise ValueError("director_segment_audio_samples_mismatch")
+                offset=r.position_frame*SAMPLES_PER_FRAME
+                while True:
+                    block=wav.readframes(44100)
+                    if not block:
+                        break
+                    samples=array.array("h")
+                    samples.frombytes(block)
+                    if sys.byteorder!="little":
+                        samples.byteswap()
+                    for j,sample in enumerate(samples,offset):
+                        mix[j]+=sample
+                    offset+=len(samples)
+            audio.unlink()
         with wave.open(str(pcm),"wb") as combined:
             combined.setnchannels(1)
             combined.setsampwidth(2)
             combined.setframerate(44100)
-            cursor=0
-            def silence(frames):
-                samples=frames*SAMPLES_PER_FRAME
-                while samples:
-                    count=min(samples,44100)
-                    combined.writeframesraw(bytes(count*2))
-                    samples-=count
-            for i,r in enumerate(audio_ranges):
-                count=r.end_frame-r.start_frame
-                silence(r.position_frame-cursor)
-                audio=root/f"audio_{i:03d}.wav"
-                subprocess.run([binary("ffmpeg"),"-nostdin","-v","error","-y",
-                    "-ss",f"{r.start_frame/FPS:.9f}","-i",str(source),
-                    "-map","0:a:0","-vn","-af",audio_filter(r),
-                    "-t",f"{count/FPS:.9f}","-ac","1","-ar","44100","-c:a","pcm_s16le",str(audio)],
-                    capture_output=True,check=True,timeout=max(90,int(count/FPS*15)))
-                with wave.open(str(audio),"rb") as wav:
-                    if wav.getnframes()!=count*SAMPLES_PER_FRAME or wav.getnchannels()!=1 or wav.getframerate()!=44100:
-                        raise ValueError("director_segment_audio_samples_mismatch")
-                    while True:
-                        block=wav.readframes(44100)
-                        if not block:
-                            break
-                        combined.writeframesraw(block)
-                audio.unlink()
-                cursor=r.position_frame+count
-            silence(frames-cursor)
+            for i in range(0,len(mix),44100):
+                block=array.array("h",(max(-32768,min(32767,s)) for s in mix[i:i+44100]))
+                if sys.byteorder!="little":
+                    block.byteswap()
+                combined.writeframesraw(block.tobytes())
+        del mix
         concat=root/"concat.txt"
         concat.write_text("\n".join(manifest)+"\n")
         subprocess.run([binary("ffmpeg"),"-nostdin","-v","error","-y","-f","concat","-safe","1",
@@ -484,7 +498,7 @@ def register(router,auth,connect):
                             source_duration=x.get("source_duration"),asr_mode=x.get("asr_mode","legacy"))
                 if item["source_duration"] is None and x["plan_version"]:
                     old=project.read_plan(db,cid,tid,revision,x["plan_version"])["plan"]
-                    item["source_duration"]=old["source_duration"]
+                    item["source_duration"]=old.get("source_duration")
                     item["asr_mode"]=old.get("asr_mode","legacy")
                 result["cuts"].append(item)
             db.commit()
