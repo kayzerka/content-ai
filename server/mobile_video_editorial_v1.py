@@ -168,8 +168,8 @@ def draw_event(image,event,elapsed,look):
         from PIL import ImageFilter,ImageOps
         source=image
         if technique=="split_screen":
-            # Actual two-part composition: source video above, branded text panel below.
-            image=Image.new("RGB",(w,h),look.brand_background)
+            # Actual two-part composition: source video above, graphic text panel below.
+            image=Image.new("RGB",(w,h),look.accent_background)
             upper=ImageOps.fit(source,(w,round(h*.56)))
             image.paste(upper,(0,0))
         else:
@@ -178,26 +178,26 @@ def draw_event(image,event,elapsed,look):
             image.paste(inset,((w-inset.width)//2,round(h*.04)))
 
     size=round((look.accent_size if event["kind"]!="hook" else look.accent_size*1.12)*scale*(.86+.14*t))
-    face=font(size,look.captions.font_family=="serif")
+    face=font(size,look.accent_font_family=="serif")
     layer=Image.new("RGBA",image.size)
     d=ImageDraw.Draw(layer)
     while size>14 and d.textlength(event["text"],font=face)>w*.78:
-        size-=1;face=font(size,look.captions.font_family=="serif")
+        size-=1;face=font(size,look.accent_font_family=="serif")
     if d.textlength(event["text"],font=face)>w*.78:
-        face=font(max(1,round(size*w*.78/d.textlength(event["text"],font=face))),look.captions.font_family=="serif")
+        face=font(max(1,round(size*w*.78/d.textlength(event["text"],font=face))),look.accent_font_family=="serif")
     tw=d.textlength(event["text"],font=face)
     x,y=w/2,h*(.64 if technique=="split_screen" else .70 if technique=="background_blur" else .33)
     if technique=="progress_check":
         draw_text="✓ "+event["text"]
-        face=font(max(12,round(size*.8)),look.captions.font_family=="serif")
-        while d.textlength(draw_text,font=face)>w*.78 and face.size>12:face=font(face.size-1,look.captions.font_family=="serif")
+        face=font(max(12,round(size*.8)),look.accent_font_family=="serif")
+        while d.textlength(draw_text,font=face)>w*.78 and face.size>12:face=font(face.size-1,look.accent_font_family=="serif")
         tw=d.textlength(draw_text,font=face)
     else:draw_text=event["text"]
     if event["kind"] in ("card","hook") or technique in ("ui_card","cta_pill","progress_check"):
         d.rounded_rectangle((x-tw/2-18*scale,y-size*.8,x+tw/2+18*scale,y+size*.8),
-                            radius=round(14*scale),fill=(*ImageColor.getrgb(look.brand_background),220))
+                            radius=round(14*scale),fill=(*ImageColor.getrgb(look.accent_background),round(255*look.accent_opacity)))
     d.text((x,y),draw_text,font=face,anchor="mm",fill=look.accent_color,
-           stroke_width=max(1,round(scale)),stroke_fill=look.captions.background)
+           stroke_width=max(1,round(scale)),stroke_fill=look.accent_outline_color)
     return Image.alpha_composite(image.convert("RGBA"),layer).convert("RGB")
 
 
