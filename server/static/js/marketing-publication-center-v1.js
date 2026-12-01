@@ -2088,7 +2088,6 @@ async function renderTab(){syncCampaignActions();
          body.stress_override={start:selection.start,end:selection.end,vowel:stressVowel,method:method.value==="original"?"acoustic":method.value};
        }
        if(wholeStress){if(mode.value!=="stress"||!selection||method.value!=="acute")throw Error("Акустична корекція виконується лише для слова");
-         if(old&&!window.confirm("Перегенерувати ВСЮ фразу? Поточний запис залишиться в архіві, монтажна доріжка буде оновлена."))return;
          // Whole-phrase stress runs do not silently reuse other experimental rules.
          body.use_saved_pronunciations=false;
          body.remember_stress=remember.checked;
@@ -2109,7 +2108,6 @@ async function renderTab(){syncCampaignActions();
          takeCounter.seed=(takeCounter.seed+1)%2147483648;takeCounter.count++;body.settings.seed=takeCounter.seed;takeLabel.textContent="Дубль № "+takeCounter.count;
          resetCandidate();candidateInfo.textContent="Генеруємо лише слово «"+selection.word+"» · дубль № "+takeCounter.count+"…";
        }
-       if(!edit&&(phrasePhonetics||contextual||body.phrase_stress_overrides?.length)&&old?.montage?.clips?.length&&!window.confirm("Створити нову фонетичну версію всієї фрази? Поточний монтаж залишиться в архіві, а новий запис замінить активну доріжку."))return;
        if(!edit && audioControls[0]?.file.files[0]&&!voiceMixActive&&!window.confirm("Замінити завантажену голосову доріжку згенерованою? Музика залишиться."))return;
        const epoch=requestEpoch;voiceLoading=true;msg.textContent=edit?(body.original_pcm_take?" Акустичне виправлення наголосу…":" Генерація окремого слова…"):" Генерація голосу…";
        if(body.original_pcm_take)candidateInfo.textContent=body.original_word_bounds?"Обробляємо оригінальне слово за готовими таймкодами…":"Шукаємо межі вибраного слова в оригінальному аудіо…";
@@ -3906,7 +3904,6 @@ async function renderTab(){syncCampaignActions();
          const provider=directorModels[result.provider]||result.provider;
          const summary=result.choices.map(c=>input.find(l=>l.id===c.id).text.slice(0,75)+" → "+(labels.get(c.animation)||c.animation)).join("\n");
          if(applyToLayers){
-           if(confirmApply&&!window.confirm("AI: "+provider+"\n"+summary+"\n\nЗастосувати лише ефекти?")){status("AI-план не застосовано");return null;}
            for(const c of result.choices){const l=layers[c.id];if(l.animation!==c.animation){l.animation=c.animation;applyAnimationEffect(l);}}
            status("AI-ефекти застосовано · "+provider);
          }
@@ -4193,17 +4190,21 @@ async function renderTab(){syncCampaignActions();
            if(!voiceManual||existing.name!==expected.name||existing.size!==expected.size||Math.abs(Number(duration.value)-plan.duration)>.005||Math.abs(p.start)>.005||Math.abs(p.offset)>.005||Math.abs(p.rate-1)>.0001||Math.abs(p.length-plan.duration)>.03)throw Error("Поточний голос або таймінги не відповідають вихідному MP4. Субтитри не застосовано.");
            const a=new Uint8Array(await existing.arrayBuffer()),b=new Uint8Array(await expected.arrayBuffer());
            if(!a.every((v,i)=>v===b[i]))throw Error("Голосова доріжка змінена. Субтитри не застосовано.");
-           if(confirmApply&&!window.confirm("Застосувати "+plan.captions.length+" субтитрів до поточного оригінального голосу?"))return false;
          }else{
            requireEmptyVoice();
-           if(confirmApply&&!window.confirm("Додати оригінальний голос та "+plan.captions.length+" субтитрів?"))return false;
            await installSourceAudio(plan);
          }
+         if(sourceCaption?.captions?.length)try{localStorage.setItem(sourceCaptionKey+":before-analysis",JSON.stringify(sourceCaption));}catch(e){throw Error("Не вдалося зберегти попередні субтитри: "+e.message);}
          sourceCaption={asset_id:plan.asset_id,duration:plan.duration,audioName:expected.name,audioBytes:expected.size,captions:plan.captions};
          saveSourceCaptions();showCaptions();renderSyncProgress();redraw();importButton.hidden=true;analyzed=null;status("Субтитри додано до оригінального голосу. Перевірте Live Preview.");
          return true;
        }
        importButton.onclick=()=>void action(async()=>{try{await applyAnalyzedCaptions();}catch(e){sourceReport.append(node("p","Не застосовано: "+e.message));throw e;}});
+       async function backupSemanticDraft(){
+         if(!semanticPlan)return;
+         try{localStorage.setItem("mp-director-before-action:"+endpoint+":"+t.revision,JSON.stringify(semanticPlan));}
+         catch(e){throw Error("Не вдалося зберегти резервну копію плану: "+e.message);}
+       }
        function correctionSummary(result){const r=result.correction_report;return r?"Виправлені фрагменти: "+(r.applied?.length||0)+(r.skipped?.length?" · потребують ручної перевірки субтитрів: "+r.skipped.length:"")+".":"";}
        async function saveSemanticPlan(){
          const plan=semanticPlan;if(!plan)throw Error("Немає монтажного плану");
@@ -4231,7 +4232,7 @@ async function renderTab(){syncCampaignActions();
            const history=node("select","");history.setAttribute("aria-label","Версія монтажу");
            for(const item of planHistory){const option=node("option","Версія "+item.version);option.value=String(item.version);history.append(option);}
            history.value=String(plan.version||latestPlanVersion);
-           semanticPanel.append(history,btn("Відкрити версію плану",async()=>{if(window.confirm("Відкрити збережений план? Незбережені зміни поточного плану буде втрачено."))await restoreDirectorProject(Number(history.value));}));
+           semanticPanel.append(history,btn("Відкрити версію плану",async()=>{await backupSemanticDraft();await restoreDirectorProject(Number(history.value));}));
          }
          semanticPanel.append(btn("Зберегти версію монтажу",async()=>{await saveSemanticPlan();await restoreDirectorProject();status("Монтажний план збережено на сервері.");}));
          const total=()=>plan.passages.filter(p=>p.keep).flatMap(p=>p.ranges).reduce((s,r)=>s+(r.end_frame-r.start_frame)/30,0);
@@ -4259,7 +4260,6 @@ async function renderTab(){syncCampaignActions();
                const before=transcript.value.trim();
                if(!before)throw Error("Введіть текст фрагмента");
                const provider=directorMode.value==="deepseek"?"deepseek":"local";
-               if(provider==="deepseek"&&!window.confirm("Передати лише текст цього фрагмента до DeepSeek для перевірки правопису?"))return;
                review.textContent="Перевірка правопису · "+(provider==="local"?"Qwen локально":"DeepSeek API")+"…";
                try{
                  const result=await api(endpoint+"/ai-director/proofread","POST",{revision:t.revision,asset_id:plan.asset_id,text:before,provider});
@@ -4273,6 +4273,7 @@ async function renderTab(){syncCampaignActions();
                  review.replaceChildren(node("strong","Запропонований варіант"),suggestion,accept,dismiss);
                }catch(e){review.textContent="Перевірка не виконана: "+e.message;throw e;}
              });
+             proof.title="Перевірка через вибрану модель: Qwen локально; у режимі DeepSeek текст фрагмента передається до API.";
              const original=node("details","");original.append(node("summary","Початковий текст Whisper"),node("p",p.original_text));
              const revert=node("button","Відновити текст Whisper");revert.type="button";revert.onclick=()=>{if(busy)return;p.text=p.original_text;transcript.value=p.text;review.replaceChildren();updateTextState();};
              const times=p.ranges.map(r=>(r.start_frame/30).toFixed(2)+"–"+(r.end_frame/30).toFixed(2)+" с").join(" · ");
@@ -4319,7 +4320,6 @@ async function renderTab(){syncCampaignActions();
                await ensureVideoReady();
                const c=audioControls[0],old=c?.file.files[0],p=c?trackParams(c):null;
                if(!old||!voiceManual||old.name!=="source-"+activeId+".wav"||Math.abs(p.start)>.005||Math.abs(p.offset)>.005||Math.abs(p.rate-1)>.0001||Math.abs(p.length-Number(duration.value))>.03)throw Error("Ручний монтаж голосу не буде перезаписано. Нарізку можна переглянути окремо.");
-               if(!window.confirm("Відкрити нарізку замість поточного відеоряду і голосу? Оригінальний MP4 та резервна копія голосу залишаться. Інші текстові шари й музика не перемонтовуються автоматично."))return;
                // Byte-check the current source audio, not just its name, before replacing.
                const active=await api(endpoint+"/ai-director/extract-source-audio","POST",{revision:t.revision,asset_id:activeId});
                const expected=sourceFileFrom(active);
@@ -4356,8 +4356,7 @@ async function renderTab(){syncCampaignActions();
        // the existing editable timeline, rather than merely changing tabs.
        runDirector=async()=>{
          const chosenMode=directorMode.value;
-         if(semanticPlan&&!window.confirm("Створити новий монтажний план? Збережені версії залишаться."))return;
-         semanticPlan=null;semanticResult=null;semanticPanel.replaceChildren();
+         await backupSemanticDraft();
          try{
            if(!videoBackgroundCatalogReady)throw Error("Медіатека ще завантажується. Повторіть після завантаження.");
            const shownSource=previewMode==="file"&&shownAsset?.kind==="video"&&shownAsset.palette==="uploaded"&&shownAsset.revision===t.revision?shownAsset:null;
@@ -4374,7 +4373,6 @@ async function renderTab(){syncCampaignActions();
              throw Error("У проєкті вже є інша голосова доріжка. AI Director не перезаписує її.");
            }
            if(!existing)requireEmptyVoice();
-           if(sourceCaption?.captions?.length&&!window.confirm("Повторний аналіз замінить поточні субтитри. Продовжити?")){status("Монтаж не змінено.");return;}
            if(videoBackgroundAsset?.asset_id!==selectedSource.asset_id)chooseVideoBackground(selectedSource.asset_id,true);
            sourceReport.textContent="AI Director: локальний аналіз вихідного MP4…";
            const sourcePlan=await analyzeSourceVideo();
