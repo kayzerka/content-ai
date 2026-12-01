@@ -29,14 +29,41 @@ def test_download_hosts_are_restricted():
     assert not e.download_url("http://cdn.freesound.org/a")
 
 def test_fft_numerical_contract_and_json_guard():
-    import numpy as np
+    import os
+    import subprocess
     import pytest
-    from scipy import fft
-    from mobile_earshot_numerics_v1 import verify_fft, require_finite_json, _adapter
-    verify_fft(np.fft)
-    verify_fft(fft)
-    output=np.empty(5,dtype=complex)
-    assert _adapter(fft.rfft)(np.ones(8),out=output) is output
-    np.testing.assert_allclose(output,[8,0,0,0,0])
+    from mobile_earshot_numerics_v1 import require_finite_json
+
+    # JSON checks belong to the editor, and do not require SciPy.
+    require_finite_json({"rank":{"results":[{"z":4.47}]}})
     with pytest.raises(RuntimeError,match=r"rank\.results\[0\]\.z"):
         require_finite_json({"rank":{"results":[{"z":float("nan")}]}})
+
+    # FFT belongs to the isolated Earshot environment, not the editor venv.
+    py=e.runtime_python()
+    if not py.is_file():
+        if os.environ.get("MOBILE_EARSHOT_REQUIRE_RUNTIME") == "1":
+            pytest.fail("Earshot runtime missing; run server/setup_mobile_earshot_v1.sh")
+        pytest.skip("Optional Earshot runtime is not installed")
+    assert e.status()["verified"], "Earshot runtime exists but setup verification is missing"
+    script = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from mobile_earshot_worker_v1 import configure_runtime
+info = configure_runtime()
+import numpy as np
+from scipy import fft
+from mobile_earshot_numerics_v1 import verify_fft, _adapter
+assert info["fft"] in ("numpy", "scipy")
+verify_fft(np.fft)
+verify_fft(fft)
+output = np.empty(5, dtype=complex)
+assert _adapter(fft.rfft)(np.ones(8), out=output) is output
+np.testing.assert_allclose(output, [8,0,0,0,0])
+print("Earshot isolated FFT contract passed")
+"""
+    env={**os.environ,"MOBILE_EARSHOT_HOME":str(e.RUNTIME),"EARSHOT_THREADS":"3","CUDA_VISIBLE_DEVICES":""}
+    proc=subprocess.run([str(py),"-c",script,str(e.HERE)],
+                        env=env,capture_output=True,text=True,timeout=180)
+    assert proc.returncode==0, proc.stdout+"\n"+proc.stderr
+    assert "Earshot isolated FFT contract passed" in proc.stdout
