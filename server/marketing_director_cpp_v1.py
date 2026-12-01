@@ -58,6 +58,7 @@ def parse_json(data,duration):
     words=[]
     grouped=0
     clipped=0
+    trimmed=0
     previous_start=0.
     has_positive=False
 
@@ -99,6 +100,11 @@ def parse_json(data,duration):
             if t and not t.startswith("[_") and type(p) in (float,int) and math.isfinite(p) and 0<=p<=1:
                 probs.append(p)
         unit={"word":text,"start":start,"end":end,"probability":min(probs) if probs else 0.}
+        # A small boundary overlap can be resolved using the previous
+        # observed end, preserving individual timed words.
+        if words and 0<words[-1]["end"]-start<=.08+1e-9 and end>words[-1]["end"] and end>start:
+            unit["start"]=words[-1]["end"]
+            trimmed+=1
         # Word splitting can emit punctuation or words with zero-length
         # offsets, and adjacent intervals can overlap. Keep their text in
         # an observed timed group, not a fake individual word interval.
@@ -114,9 +120,9 @@ def parse_json(data,duration):
         raise ValueError("no_spoken_words")
     if not has_positive or any(w["end"]<=w["start"] for w in words):
         invalid(len(data["transcription"])-1,words[0]["start"],words[-1]["end"],"no_positive_interval")
-    if grouped or clipped:
-        LOG.warning("director whisper.cpp timing normalized grouped=%s clipped=%s units=%s duration=%s",
-                    grouped,clipped,len(words),duration)
+    if grouped or clipped or trimmed:
+        LOG.warning("director whisper.cpp timing normalized grouped=%s clipped=%s trimmed=%s units=%s duration=%s",
+                    grouped,clipped,trimmed,len(words),duration)
     return words
 
 
