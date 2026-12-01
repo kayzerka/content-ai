@@ -1,5 +1,6 @@
 """Local whisper.cpp adapter. Uses observed segment offsets, never inferred word timing."""
 import json
+import logging
 import math
 import os
 import subprocess
@@ -7,6 +8,8 @@ from pathlib import Path
 from typing import Literal
 
 from marketing_director_cache_v1 import file_identity
+
+LOG = logging.getLogger("uvicorn.error")
 
 ASRMode = Literal["legacy", "small", "turbo"]
 ROOT_DEFAULT = "/Volumes/B/Regresolog/whisper_director"
@@ -43,7 +46,7 @@ def cache_config(mode,duration):
     cli,model,threads=configuration(mode)
     # Include linked libraries as well: replacing the dylib can change decoding.
     libs=sorted(p for p in cli.parent.glob("*.dylib") if p.is_file())
-    return {"version":1,"engine":"whisper.cpp","mode":mode,"duration":duration,
+    return {"version":2,"engine":"whisper.cpp","mode":mode,"duration":duration,
             "cli":file_identity(cli),"libs":[file_identity(p) for p in libs],
             "model":file_identity(model),"threads":threads,"language":"uk",
             "context":1500,"beam":1,"best_of":1,"word_split":True,"audio":"pcm16_16000_v1"}
@@ -53,35 +56,65 @@ def parse_json(data,duration):
     if not isinstance(data,dict) or not isinstance(data.get("transcription"),list):
         raise ValueError("director_whisper_cpp_invalid_json")
     words=[]
-    last=0.
-    for segment in data["transcription"]:
+    grouped=0
+    clipped=0
+    previous_start=0.
+
+    def invalid(index,start,end,reason):
+        LOG.warning("director whisper.cpp invalid timing segment=%s start=%s end=%s duration=%s reason=%s",
+                    index,start,end,duration,reason)
+        raise ValueError("director_whisper_cpp_invalid_timing")
+
+    def combine(left,right):
+        # Preserve text and the union of observed intervals; do not interpolate.
+        return {"word":left["word"]+" "+right["word"],
+                "start":min(left["start"],right["start"]),
+                "end":max(left["end"],right["end"]),
+                "probability":min(left["probability"],right["probability"])}
+
+    for index,segment in enumerate(data["transcription"]):
         text=" ".join(segment["text"].split())
         if not text:
             continue
         offsets=segment["offsets"]
         start=float(offsets["from"])/1000
         end=float(offsets["to"])/1000
-        if not math.isfinite(start) or not math.isfinite(end) or start<0 or end>duration+.1 or end<=start or start<last-.08:
-            raise ValueError("director_whisper_cpp_invalid_timing")
-        start=max(last,start)
-        end=min(end,duration)
-        if end<=start:
-            raise ValueError("director_whisper_cpp_invalid_timing")
-        # Full JSON contains token-level probabilities. Exclude control tokens.
+        if not math.isfinite(start) or not math.isfinite(end) or start<0 or end<start:
+            invalid(index,start,end,"invalid_interval")
+        if start>duration or (start==duration and end>duration):
+            invalid(index,start,end,"outside_media")
+        if start<previous_start-.08:
+            invalid(index,start,end,"backwards_start")
+        previous_start=start
+        if end>duration:
+            # Only use the portion of a real interval inside the source.
+            end=duration
+            clipped+=1
         probs=[]
         for token in segment.get("tokens",[]):
             t=token.get("text","").strip()
             p=token.get("p")
             if t and not t.startswith("[_") and type(p) in (float,int) and math.isfinite(p) and 0<=p<=1:
                 probs.append(p)
-        # Missing confidence is deliberately marked uncertain, not fabricated.
-        probability=min(probs) if probs else 0.
-        # A word-split segment may still contain multiple words. Preserve the
-        # actual interval as one timed unit instead of inventing sub-word edges.
-        words.append({"word":text,"start":start,"end":end,"probability":probability})
-        last=end
+        unit={"word":text,"start":start,"end":end,"probability":min(probs) if probs else 0.}
+        # Word splitting can emit punctuation or words with zero-length
+        # offsets, and adjacent intervals can overlap. Keep their text in
+        # an observed timed group, not a fake individual word interval.
+        while words and (unit["start"]<words[-1]["end"] or
+                         unit["start"]==unit["end"] or
+                         words[-1]["start"]==words[-1]["end"]):
+            if unit["end"]<words[-1]["start"]:
+                invalid(index,start,end,"disjoint_backwards_interval")
+            unit=combine(words.pop(),unit)
+            grouped+=1
+        words.append(unit)
     if not words:
         raise ValueError("no_spoken_words")
+    if any(w["end"]<=w["start"] for w in words):
+        invalid(len(data["transcription"])-1,words[0]["start"],words[-1]["end"],"no_positive_interval")
+    if grouped or clipped:
+        LOG.warning("director whisper.cpp timing normalized grouped=%s clipped=%s units=%s duration=%s",
+                    grouped,clipped,len(words),duration)
     return words
 
 
