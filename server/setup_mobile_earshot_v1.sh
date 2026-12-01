@@ -53,7 +53,46 @@ except Exception as exc:
 TORCHCHECK
 fi
 "$PY" -m pip install "earshot[listen] @ git+https://github.com/Leonxlnx/earshot.git@$PIN"
-"$PY" -m pip check
+# pip check examines every inherited distribution, including unrelated
+# application packages. Validate the entire active Earshot dependency graph
+# (including the listen extra) instead, without changing the bootstrap env.
+"$PY" - <<'DEPCHECK'
+from importlib.metadata import distribution, PackageNotFoundError
+from pip._vendor.packaging.requirements import Requirement
+from pip._vendor.packaging.utils import canonicalize_name
+from pip._vendor.packaging.markers import default_environment
+
+pending = [("earshot", frozenset({"listen"}))]
+seen = set()
+errors = set()
+while pending:
+    name, extras = pending.pop()
+    key = (canonicalize_name(name), extras)
+    if key in seen:
+        continue
+    seen.add(key)
+    try:
+        dist = distribution(name)
+    except PackageNotFoundError:
+        errors.add(f"Missing dependency: {name}")
+        continue
+    for raw in dist.requires or []:
+        req = Requirement(raw)
+        contexts = extras | {""}
+        if req.marker and not any(req.marker.evaluate({**default_environment(), "extra": extra}) for extra in contexts):
+            continue
+        try:
+            dep = distribution(req.name)
+        except PackageNotFoundError:
+            errors.add(f"{name} requires {req}, not installed")
+            continue
+        if req.specifier and not req.specifier.contains(dep.version, prereleases=True):
+            errors.add(f"{name} requires {req}, installed {dep.version}")
+        pending.append((req.name, frozenset(req.extras)))
+if errors:
+    raise SystemExit("Earshot dependency check failed:\n" + "\n".join(sorted(errors)))
+print(f"Earshot listening dependency graph verified ({len({name for name, _ in seen})} distributions).")
+DEPCHECK
 ffmpeg -v error -y -f lavfi -i 'sine=frequency=440:sample_rate=48000' -t 0.6 "$DIR/smoke.wav"
 "$PY" - "$DIR" <<'PYTEST'
 import json,sys
