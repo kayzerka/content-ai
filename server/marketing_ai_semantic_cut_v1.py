@@ -439,6 +439,31 @@ def cut_file(source,destination,ranges,duration,audio_ranges=None):
     return mapping
 
 
+def source_waveform(path,duration):
+    """Actual source peaks at 20 ms resolution, never synthetic waveforms."""
+    import array
+    import sys
+    from marketing_video_renderer_v1 import binary
+    rate=16000
+    stride=320
+    def compute():
+        raw=subprocess.check_output([binary("ffmpeg"),"-nostdin","-v","error","-i",str(path),
+            "-map","0:a:0","-vn","-af","aresample=16000:async=1:first_pts=0,apad",
+            "-t",f"{duration:.9f}","-ac","1","-ar",str(rate),"-f","s16le","-"],timeout=max(90,int(duration*2)))
+        pcm=array.array("h")
+        pcm.frombytes(raw)
+        if sys.byteorder!="little":
+            pcm.byteswap()
+        return [round(max(abs(v) for v in pcm[i:i+stride])/32768,4) for i in range(0,len(pcm),stride)]
+    def validate(peaks):
+        if not isinstance(peaks,list) or not peaks or abs(len(peaks)-math.ceil(duration*50))>2 or any(
+            type(p) not in (int,float) or not math.isfinite(p) or not 0<=p<=1 for p in peaks):
+            raise ValueError("director_invalid_waveform")
+        return peaks
+    peaks,_=cached_analysis(path,"director_source_waveform",{"version":1,"duration":duration,"rate":rate,"stride":stride},compute,validate)
+    return {"duration":duration,"step":stride/rate,"peaks":peaks}
+
+
 def register(router,auth,connect):
     from marketing_campaign_core_v1 import read
     from marketing_campaign_content_v1 import get
@@ -479,6 +504,19 @@ def register(router,auth,connect):
             raise HTTPException(422,message if message.startswith("director_") and len(message)<220 else "director_processing_failed") from None
         finally:
             LOCK.release()
+
+    @router.get("/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/source-waveform/{asset_id}",dependencies=[Depends(auth)])
+    def waveform(cid:str,tid:str,asset_id:str,revision:int):
+        body=Source(revision=revision,asset_id=asset_id)
+        db=connect()
+        try:
+            _,_,path=checked(db,cid,tid,body)
+        finally:
+            db.close()
+        try:
+            return dict(source_waveform(path,inspect_source(path)),asset_id=asset_id,revision=revision)
+        except (ValueError,OSError,subprocess.SubprocessError) as exc:
+            raise HTTPException(422,"director_waveform_failed") from exc
 
     @router.get("/marketing/v1/campaigns/{cid}/content/{tid}/ai-director/project",dependencies=[Depends(auth)])
     def get_project(cid:str,tid:str,revision:int,version:int|None=None):
