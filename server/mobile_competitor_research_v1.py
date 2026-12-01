@@ -153,6 +153,10 @@ def analyze_rows(root,group,username,rows,progress=None,research_client=None):
             if not old and len(list(refs.glob("*.json")))>=30:
                 raise ValueError("Reference library limit reached")
             v=old.get("vision") or {}
+            if v.get("provider")=="chatgpt_manual" and v.get("design_version")==DESIGN_VERSION and old.get("research_status")=="analyzed":
+                row.update(reference_id=key,analysis_status="analyzed",observations=old.get("research_observations",[]),vision_status=v.get("status"))
+                if progress:progress("reference_curated_cached",username=username,file=filename)
+                continue
             cache=root/"research"/"vision-checkpoints"/(key+".json")
             checkpoint=json.loads(cache.read_text()) if cache.is_file() else {}
             words=[]

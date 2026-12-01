@@ -39,7 +39,11 @@ def design_context(rows,style):
     eligible=[r for r in rows if r.get("id") in explicit] if explicit else [
         r for r in rows if r.get("group","common") in ("common",sid)]
     eligible=[r for r in eligible if usable_design(r.get("vision") or {})]
-    eligible.sort(key=lambda r:(r.get("group")!=sid,-int((r.get("vision") or {}).get("design_version",0)),r.get("id","")))
+    # Curated profiles retain their style applicability; explicit selection overrides it.
+    if not explicit:
+        eligible=[r for r in eligible if not r.get("review_styles") or sid in r["review_styles"] or not sid]
+    eligible.sort(key=lambda r:(r.get("group")!=sid,(r.get("vision") or {}).get("provider")!="chatgpt_manual",
+          -int((r.get("vision") or {}).get("design_version",0)),r.get("id","")))
     # Preserve the selected style and mix research categories with manual design examples.
     if not explicit:
         groups=[ [r for r in eligible if r.get("group")==sid and sid!="common"],
@@ -63,8 +67,9 @@ def design_context(rows,style):
           "scene_seconds":row.get("median_scene_seconds"),"words_per_minute":row.get("words_per_minute"),
           "speech_fraction":row.get("speech_fraction"),"lufs":row.get("lufs"),
           "sampled_windows":v.get("sampled_windows",0),
+          **({"role":row["review_role"],"guidance":row.get("review_guidance","")} if row.get("review_role") else {}),
           "techniques":[{"technique":e["technique"],"time":e.get("time"),"evidence":str(e.get("evidence",""))[:300],
-                         "position":e["position"],"appearance":e["appearance"],"typography":e["typography"],"motion":e["motion"]} for e in events]})
+                         "position":e["position"],"appearance":e["appearance"],"typography":e["typography"],"motion":e["motion"],"asset_requirement":e.get("asset_requirement","unspecified")} for e in events]})
     return result
 
 def research_context(rows):
