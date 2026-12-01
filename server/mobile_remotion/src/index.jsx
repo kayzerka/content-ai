@@ -61,7 +61,7 @@ function Reels(props){
  const behind=!!trackEvent&&(props.tracking?.placement==='behind'||tech==='text_behind_person');
  const foreground=behind&&tracked?.foreground;
  const trackBox=box?[(box[0]-.5)*zoom+.5,(box[1]-.5)*zoom+.5,box[2]*zoom,box[3]*zoom]:null;
- const graphic=trackEvent||((tech==='hand_attached_graphic'||tech==='text_behind_person'||(props.tracking&&manualLabel))?null:event);
+ const graphic=trackEvent||((tech==='hand_attached_graphic'||tech==='text_behind_person')?null:event);
  return <AbsoluteFill style={{background:'#101018',overflow:'hidden',fontFamily:'Arial, sans-serif'}}>
  <AbsoluteFill style={{filter:blur?'blur('+blur+'px)':undefined,transform:'translateX('+pan+'px) scale('+(transitionScale+(pan?Math.abs(pan)/500:0))+')'}}>
  {tech==='split_screen'?<AbsoluteFill style={{background:look.accent_background}}><div style={{position:'absolute',top:0,width:'100%',height:'56%',overflow:'hidden'}}><Source zoom={zoom}/></div></AbsoluteFill>:
