@@ -52,6 +52,26 @@ def ranked(profile,top=2):
         rows.append(dict(row,public_interactions=l+c))
     return sorted(rows,key=lambda x:(x["public_interactions"],x["timestamp"]),reverse=True)[:top]
 
+def select_authors(results,limit):
+    """Select the largest discoverable accounts with usable video evidence per category.
+    Audience size is a popularity proxy, not a measure of conversion or quality.
+    Never silently spend on an account whose follower count is missing.
+    """
+    groups={}
+    for row in results:
+        profile=row.get("profile") or {}
+        followers=profile.get("followers")
+        if type(followers) is not int or followers<0 or not row.get("selected"):
+            continue
+        groups.setdefault(row["group"],[]).append(row)
+    winners=[]
+    for group,rows in groups.items():
+        rows.sort(key=lambda r:(-r["profile"]["followers"],
+              -r["selected"][0]["public_interactions"],r["username"].casefold()))
+        winners.extend(rows[:limit])
+    return winners
+
+
 def save_json(path,value):
     from mobile_earshot_v1 import write_json
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -177,13 +197,15 @@ def main():
     p.add_argument("--group",choices=["sales","niche","all"],default="all")
     p.add_argument("--username",action="append",default=[],help="Override candidate handles")
     p.add_argument("--limit",type=int,choices=range(1,51),default=25,metavar="1..50")
-    p.add_argument("--top",type=int,choices=range(1,4),default=2)
+    p.add_argument("--top",type=int,choices=range(1,4),default=2,help="Maximum videos per selected account")
+    p.add_argument("--authors-per-group",type=int,choices=range(1,3),default=2,
+                   help="Select one or two largest eligible accounts in each category before paid analysis")
     p.add_argument("--direct",action="store_true",help="Explicitly use existing Mac Meta credentials instead of Render")
     p.add_argument("--download",action="store_true",help="Download selected videos locally only if you have permission")
-    p.add_argument("--analyze",action="store_true",help="Analyze selected local videos using Whisper, Vision and local Qwen; do not run concurrent editor jobs")
+    p.add_argument("--analyze",action="store_true",help="Analyze selected reference videos with the chosen provider; do not run concurrent editor jobs")
     p.add_argument("--provider",choices=["local","deepseek"],default="local",
                    help="Explicitly allow sending public reference frames and transcript to DeepSeek")
-    p.add_argument("--budget-usd",type=float,default=1.0,help="Estimated DeepSeek spend limit per run")
+    p.add_argument("--budget-usd",type=float,default=0.25,help="Estimated DeepSeek spend limit per run")
     args=p.parse_args()
     if args.analyze and not args.download:p.error("--analyze requires --download")
     from marketing_business_discovery_v1 import discover
@@ -209,40 +231,65 @@ def main():
         save_json(root/"research"/"progress.json",state)
         print("PROGRESS:",json.dumps(state,ensure_ascii=False),flush=True)
     def report():
-        save_json(folder/"discovery.json",{"ranking":"likes + comments within returned sample and account","results":results})
+        save_json(folder/"discovery.json",{"ranking":"authors by follower count, tie by best sampled video interactions; videos by likes + comments within returned account sample",
+            "authors_per_group":args.authors_per_group,"videos_per_author":args.top,
+            "results":results})
     progress("start")
+    # Phase one uses Meta metadata only. No downloads or paid AI until shortlist is complete.
     for group,names in groups.items():
         for username in dict.fromkeys(n.lstrip("@") for n in names):
-            print("DISCOVERY:",group,username,flush=True)
-            result={"group":group,"username":username,"selected":[]}
+            result={"group":group,"username":username,"selected":[],"selection_status":"not_selected"}
             results.append(result)
             try:
-                progress("discovery",username=username)
+                progress("discovery",username=username,group=group)
                 profile=fetch(username,args.limit)
-                selected=ranked(profile,args.top)
-                result.update(profile=profile,selected=selected);report()
-                if args.download:
-                    progress("download",username=username)
-                    selected=download_rows(root,group,username,selected)
-                    result["selected"]=selected;report()
-                if args.analyze:
-                    def update(stage,**fields):
-                        report()
-                        progress(stage,**fields)
-                    analyze_rows(root,group,username,selected,progress=update,research_client=research_client)
-                print("OK:",len(profile["media"]),"media;",len(selected),"selected",flush=True)
+                result.update(profile=profile,selected=ranked(profile,args.top))
             except Exception as exc:
                 result["error"]=str(exc)[:240]
+                result["selection_status"]="discovery_error"
                 print("ERROR:",result["error"],flush=True)
             report()
-            if research_client is not None and research_client.blocked:
-                progress("budget_or_api_stop",username=username)
-                raise SystemExit(2)
-            progress("blog_done",username=username,completed_blogs=len(results))
-    progress("done",completed_blogs=len(results))
+    winners=select_authors(results,args.authors_per_group)
+    for result in results:
+        if result.get("selection_status")=="discovery_error":continue
+        if result in winners:
+            result["selection_status"]="shortlisted"
+        else:
+            result["selection_status"]="not_selected"
+            result["candidate_videos"]=len(result["selected"])
+            result["selected"]=[]
+    report()
+    progress("shortlist",authors=[{"group":r["group"],"username":r["username"],
+             "followers":r["profile"]["followers"],"videos":len(r["selected"])} for r in winners],
+             total_authors=len(winners),total_videos=sum(len(r["selected"]) for r in winners))
+    for index,result in enumerate(winners,1):
+        group,username=result["group"],result["username"]
+        selected=result["selected"]
+        try:
+            if args.download:
+                progress("download",username=username,group=group,author=index,total_authors=len(winners))
+                selected=download_rows(root,group,username,selected)
+                result["selected"]=selected;report()
+            if args.analyze:
+                def update(stage,**fields):
+                    report()
+                    progress(stage,group=group,author=index,total_authors=len(winners),**fields)
+                analyze_rows(root,group,username,selected,progress=update,research_client=research_client)
+            result["selection_status"]="processed" if args.download else "shortlisted"
+            print("OK:",username,len(selected),"selected",flush=True)
+        except Exception as exc:
+            result["error"]=str(exc)[:240]
+            result["selection_status"]="processing_error"
+            print("ERROR:",result["error"],flush=True)
+        report()
+        if research_client is not None and research_client.blocked:
+            progress("budget_or_api_stop",username=username)
+            raise SystemExit(2)
+        progress("blog_done",username=username,completed_blogs=index,total_authors=len(winners))
+    progress("done",completed_blogs=len(winners),total_authors=len(winners))
     print("REPORT:",folder/"discovery.json",flush=True)
     print("NEXT: Analyze the reference folder in AI Video; metadata is not proof of sales.")
-    if not any("profile" in r for r in results):raise SystemExit(1)
+    if not winners:raise SystemExit(1)
 
 if __name__=="__main__":
     main()
