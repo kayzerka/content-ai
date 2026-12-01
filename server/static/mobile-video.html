@@ -33,6 +33,13 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 #trackBox{position:absolute;border:2px solid #a78bfa;background:#a78bfa20;pointer-events:none}
 #techniqueControls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
 #techniqueControls label{margin:4px 0;font-size:13px;overflow-wrap:anywhere}
+#passages .passage{border:1px solid var(--line);border-radius:12px;padding:12px;margin:12px 0}
+#passages .passage textarea{min-height:110px;touch-action:auto;user-select:text;-webkit-user-select:text}
+#passages .fragment-order{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:end}
+#passages .fragment-order button{min-height:48px;margin:0}
+#passages .fragment-order select{grid-column:1/-1}
+#passages .fragment-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#planStatus{white-space:pre-wrap}
 </style>
 </head>
 <body>
@@ -111,7 +118,13 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <button id="showStoryboard" type="button">Показати план ефектів</button><div id="storyList"></div></details>
 <details id="rememberPanel" hidden><summary>Запам’ятати правку для наступних відео</summary><textarea id="rememberRule" rows="2" maxlength="400" placeholder="Наприклад: не винось CTA на початок, якщо він потребує контексту"></textarea><button id="saveRule" type="button">Додати до постійних правил</button><p id="rememberStatus" role="status" class="hint"></p></details>
 <div id="resultInfo" class="hint"></div>
-<details id="planPanel" hidden><summary>Фрагменти та розпізнаний текст</summary><div id="passages"></div><button id="applyCut">Оновити нарізку</button></details>
+<details id="planPanel" hidden open>
+<summary>Редагування фрагментів і тексту</summary>
+<p class="hint">Виправляй текст безпосередньо у фрагментах. Стрілками або вибором позиції змінюй порядок відео й звуку. Після правок застосуй монтаж.</p>
+<div id="planStatus" class="hint" role="status" aria-live="polite"></div>
+<div id="passages"></div>
+<button id="applyCut" type="button" class="primary">Застосувати правки до монтажу</button>
+</details>
 <details id="subtitlePanel" hidden><summary>Виправити субтитри</summary><div id="cues" class="cueList"></div></details>
 </section>
 <section>
@@ -155,6 +168,6 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <div id="qaReport" class="hint" hidden></div><a id="creditsLink" class="button" href="/api/mobile/credits" hidden>Авторство звуків</a>
 </section>
 </main>
-<script src="/mobile-video.js?v=20261201-reference-links-9"></script>
+<script src="/mobile-video.js?v=20261201-fragment-edit-10"></script>
 </body>
 </html>
