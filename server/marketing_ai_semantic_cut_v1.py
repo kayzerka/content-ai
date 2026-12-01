@@ -86,10 +86,18 @@ class SaveProject(Source):
     passages: list[SavedPassage] = Field(min_length=1,max_length=MAX_CLIPS)
 
 
+class AudioRange(Range):
+    position_frame: int = Field(ge=0, le=MAX_PROJECT_SECONDS * FPS)
+    gain_db: float = Field(default=0, ge=-24, le=12)
+    fade_in_ms: int = Field(default=12, ge=0, le=1000)
+    fade_out_ms: int = Field(default=12, ge=0, le=1000)
+
+
 class CutRequest(Source):
     asr_mode: ASRMode = "legacy"
     ranges: list[Range] = Field(min_length=1, max_length=MAX_CLIPS)
     plan_version: int | None = Field(default=None,ge=1)
+    audio_ranges: list[AudioRange] | None = Field(default=None, max_length=MAX_CLIPS)
 
 
 def inspect_source(path):
@@ -298,14 +306,52 @@ def validate_ranges(ranges,duration):
     return frames
 
 
-def cut_file(source,destination,ranges,duration):
-    """Render bounded sequential clips; concatenate video and continuous PCM.
-    Never buffer many minutes of decoded frames in a reordered split graph.
+SAMPLES_PER_FRAME = 1470
+
+
+def default_audio_ranges(ranges):
+    cursor=0
+    result=[]
+    for r in ranges:
+        result.append(AudioRange(start_frame=r.start_frame,end_frame=r.end_frame,position_frame=cursor))
+        cursor+=r.end_frame-r.start_frame
+    return result
+
+
+def validate_audio_ranges(ranges,duration,frames):
+    limit=math.floor(duration*FPS+1e-6)
+    last=0
+    for r in sorted(ranges,key=lambda r:r.position_frame):
+        count=r.end_frame-r.start_frame
+        if not (0<=r.start_frame<r.end_frame<=limit and last<=r.position_frame and r.position_frame+count<=frames):
+            raise ValueError("director_audio_overlap_or_out_of_bounds")
+        last=r.position_frame+count
+    return sorted(ranges,key=lambda r:r.position_frame)
+
+
+def audio_filter(r):
+    samples=(r.end_frame-r.start_frame)*SAMPLES_PER_FRAME
+    fi=min(samples//2,round(r.fade_in_ms*44.1))
+    fo=min(samples//2,round(r.fade_out_ms*44.1))
+    filters=["aresample=44100:async=1:first_pts=0","apad",f"atrim=end_sample={samples}"]
+    if r.gain_db:
+        filters.append(f"volume={r.gain_db}dB")
+    if fi:
+        filters.append(f"afade=t=in:ss=0:ns={fi}")
+    if fo:
+        filters.append(f"afade=t=out:ss={samples-fo}:ns={fo}")
+    return ",".join(filters)
+
+
+def cut_file(source,destination,ranges,duration,audio_ranges=None):
+    """Render source-linked video edits and a separate PCM audio timeline.
+    Both tracks use the same 30fps clock; audio is concatenated only here.
     """
     import shutil
     import wave
     from marketing_video_renderer_v1 import binary
     frames=validate_ranges(ranges,duration)
+    audio_ranges=validate_audio_ranges(default_audio_ranges(ranges) if audio_ranges is None else audio_ranges,duration,frames)
     mapping=[]
     cursor=0
     with TemporaryDirectory(prefix="director_segments_",dir=destination.parent) as tmp:
@@ -314,34 +360,50 @@ def cut_file(source,destination,ranges,duration):
             raise ValueError("director_insufficient_disk_space")
         manifest=[]
         pcm=root/"voice.wav"
+        for i,r in enumerate(ranges):
+            count=r.end_frame-r.start_frame
+            start=r.start_frame/FPS
+            seconds=count/FPS
+            video=root/f"segment_{i:03d}.mp4"
+            subprocess.run([binary("ffmpeg"),"-nostdin","-v","error","-y",
+                "-ss",f"{start:.9f}","-i",str(source),
+                "-map","0:v:0","-an","-vf",
+                "setpts=PTS-STARTPTS,fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=0.1",
+                "-frames:v",str(count),"-c:v","libx264","-preset","veryfast","-crf","20",
+                "-maxrate","4M","-bufsize","8M","-pix_fmt","yuv420p",
+                "-video_track_timescale","90000",str(video)],
+                capture_output=True,check=True,timeout=max(90,int(seconds*15)))
+            probe=json.loads(subprocess.check_output([binary("ffprobe"),"-v","error",
+                "-select_streams","v:0","-show_entries","stream=nb_frames","-of","json",str(video)],
+                timeout=30))
+            if int(probe["streams"][0]["nb_frames"])!=count:
+                raise ValueError("director_segment_video_frames_mismatch")
+            manifest.extend([f"file '{video.name}'",f"duration {seconds:.9f}"])
+            mapping.append({"source_start_frame":r.start_frame,"source_end_frame":r.end_frame,
+                "output_start_frame":cursor,"output_end_frame":cursor+count})
+            cursor+=count
         with wave.open(str(pcm),"wb") as combined:
             combined.setnchannels(1)
             combined.setsampwidth(2)
             combined.setframerate(44100)
-            for i,r in enumerate(ranges):
+            cursor=0
+            def silence(frames):
+                samples=frames*SAMPLES_PER_FRAME
+                while samples:
+                    count=min(samples,44100)
+                    combined.writeframesraw(bytes(count*2))
+                    samples-=count
+            for i,r in enumerate(audio_ranges):
                 count=r.end_frame-r.start_frame
-                start=r.start_frame/FPS
-                seconds=count/FPS
-                video=root/f"segment_{i:03d}.mp4"
-                audio=root/f"segment_{i:03d}.wav"
+                silence(r.position_frame-cursor)
+                audio=root/f"audio_{i:03d}.wav"
                 subprocess.run([binary("ffmpeg"),"-nostdin","-v","error","-y",
-                    "-ss",f"{start:.9f}","-i",str(source),
-                    "-map","0:v:0","-an","-vf",
-                    "setpts=PTS-STARTPTS,fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=0.1",
-                    "-frames:v",str(count),"-c:v","libx264","-preset","veryfast","-crf","20",
-                    "-maxrate","4M","-bufsize","8M","-pix_fmt","yuv420p",
-                    "-video_track_timescale","90000",str(video),
-                    "-map","0:a:0","-vn","-af",
-                    f"aresample=44100:async=1:first_pts=0,apad,atrim=end_sample={count*1470}",
-                    "-t",f"{seconds:.9f}","-ac","1","-ar","44100","-c:a","pcm_s16le",str(audio)],
-                    capture_output=True,check=True,timeout=max(90,int(seconds*15)))
-                probe=json.loads(subprocess.check_output([binary("ffprobe"),"-v","error",
-                    "-select_streams","v:0","-show_entries","stream=nb_frames","-of","json",str(video)],
-                    timeout=30))
-                if int(probe["streams"][0]["nb_frames"])!=count:
-                    raise ValueError("director_segment_video_frames_mismatch")
+                    "-ss",f"{r.start_frame/FPS:.9f}","-i",str(source),
+                    "-map","0:a:0","-vn","-af",audio_filter(r),
+                    "-t",f"{count/FPS:.9f}","-ac","1","-ar","44100","-c:a","pcm_s16le",str(audio)],
+                    capture_output=True,check=True,timeout=max(90,int(count/FPS*15)))
                 with wave.open(str(audio),"rb") as wav:
-                    if wav.getnframes()!=count*1470 or wav.getnchannels()!=1 or wav.getframerate()!=44100:
+                    if wav.getnframes()!=count*SAMPLES_PER_FRAME or wav.getnchannels()!=1 or wav.getframerate()!=44100:
                         raise ValueError("director_segment_audio_samples_mismatch")
                     while True:
                         block=wav.readframes(44100)
@@ -349,10 +411,8 @@ def cut_file(source,destination,ranges,duration):
                             break
                         combined.writeframesraw(block)
                 audio.unlink()
-                manifest.extend([f"file '{video.name}'",f"duration {seconds:.9f}"])
-                mapping.append({"source_start_frame":r.start_frame,"source_end_frame":r.end_frame,
-                    "output_start_frame":cursor,"output_end_frame":cursor+count})
-                cursor+=count
+                cursor=r.position_frame+count
+            silence(frames-cursor)
         concat=root/"concat.txt"
         concat.write_text("\n".join(manifest)+"\n")
         subprocess.run([binary("ffmpeg"),"-nostdin","-v","error","-y","-f","concat","-safe","1",
@@ -417,7 +477,16 @@ def register(router,auth,connect):
             result=project.read_plan(db,cid,tid,revision,version)
             # Do not send all cue manifests on every editor load.
             cuts=project.list_cuts(db,cid,tid,revision)
-            result["cuts"]=[dict({k:x[k] for k in ("asset_id","source_asset_id","plan_version","duration","time_map")},scene_presets=scene_presets(x["time_map"])) for x in cuts]
+            result["cuts"]=[]
+            for x in cuts:
+                item={k:x[k] for k in ("asset_id","source_asset_id","plan_version","duration","time_map")}
+                item.update(scene_presets=scene_presets(x["time_map"]),audio_ranges=x.get("audio_ranges"),
+                            source_duration=x.get("source_duration"),asr_mode=x.get("asr_mode","legacy"))
+                if item["source_duration"] is None and x["plan_version"]:
+                    old=project.read_plan(db,cid,tid,revision,x["plan_version"])["plan"]
+                    item["source_duration"]=old["source_duration"]
+                    item["asr_mode"]=old.get("asr_mode","legacy")
+                result["cuts"].append(item)
             db.commit()
             return result
         finally:
@@ -504,7 +573,11 @@ def register(router,auth,connect):
             with TemporaryDirectory(prefix="director_cut_") as tmp:
                 target=Path(tmp)/"cut.mp4"
                 report("cut")
-                mapping=cut_file(path,target,body.ranges,inspect_source(path))
+                source_duration=inspect_source(path)
+                audio_ranges=default_audio_ranges(body.ranges) if body.audio_ranges is None else body.audio_ranges
+                mapping=cut_file(path,target,body.ranges,source_duration,audio_ranges)
+                edit_data={"source_duration":source_duration,"asr_mode":body.asr_mode,
+                           "audio_ranges":[r.model_dump() for r in audio_ranges]}
                 # Re-transcribe the actual concatenated audio, not the old source.
                 result=analyze_file(target,body.asr_mode)
                 if target.stat().st_size>100_000_000:
@@ -519,10 +592,10 @@ def register(router,auth,connect):
                                         target.read_bytes(),c,t,private_only=True)
                     with db:
                         project.save_cut(db,cid,tid,body.revision,asset["asset_id"],body.asset_id,
-                                         body.plan_version or 0,{"duration":result["duration"],"time_map":mapping,"cues":cues})
+                                         body.plan_version or 0,{"duration":result["duration"],"time_map":mapping,"cues":cues,**edit_data})
                 finally:
                     db.close()
                 return dict(result,**asset,source_asset_id=body.asset_id,time_map=mapping,
-                            plan_version=body.plan_version or 0,cues=cues,scene_presets=scene_presets(mapping))
+                            plan_version=body.plan_version or 0,cues=cues,scene_presets=scene_presets(mapping),**edit_data)
         with track(cid,tid,body.revision,operation_id):
             return run_checked(cid,tid,body,work)
