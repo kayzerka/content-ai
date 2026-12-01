@@ -29,7 +29,7 @@ function Graphic({event,look,frame,box,behind=false}){
  const tech=event.technique||'kinetic_text',text=event.text||'';
  const isHook=event.kind==='hook', isCTA=event.kind==='cta';
  const isCard=['ui_card','progress_check','cta_pill','split_screen','collage','background_blur'].includes(tech)||isCTA;
- const y=box?clamp((box[1]>.12?box[1]-.06:box[1]+box[3]+.06),.08,.90):behind?.43:tech==='split_screen'?.68:tech==='background_blur'?.73:isCTA?.66:.30;
+ const y=box?clamp((box[1]>.12?box[1]-.06:box[1]+box[3]+.06),.08,.90):behind ? .43 : tech==='split_screen' ? .68 : tech==='background_blur' ? .73 : isCTA ? .66 : .30;
  const x=box?clamp(box[0]+box[2]/2,.22,.78):.5;
  const style={position:'absolute',left:x*100+'%',top:y*100+'%',transform:'translate(-50%,-50%) scale('+(.68+.32*pop)+')',maxWidth:'86%',width:'max-content',textAlign:'center',opacity,fontFamily:family(look.accent_font_family),fontSize:fit(text,look.accent_size*2*(isHook?1.12:1)),fontWeight:800,lineHeight:1.12,color:look.accent_color,WebkitTextStroke:'1px '+look.accent_outline_color,textShadow:'0 4px 14px #0008',padding:isCard?'24px 32px':'6px 12px',borderRadius:isCTA?48:20,background:isCard?rgba(look.accent_background,look.accent_opacity):'transparent',boxShadow:isCard?'0 12px 30px #0006':undefined};
  return <div style={style}>
@@ -57,11 +57,11 @@ function Reels(props){
  const reframe=['split_screen','background_blur','collage'].includes(tech);
  const tracked=props.tracking?.frames?.[frame],box=tracked?.box;
  const manualLabel=props.tracking?.label;
- const trackEvent=!reframe&&box&&(manualLabel||event)?{...(event||{kind:'accent',start_frame:0,end_frame:props.frames}),text:manualLabel||event.text,technique:'ui_card'}:null;
- const behind=props.tracking?.placement==='behind'||tech==='text_behind_person';
+ const trackEvent=!reframe&&box&&(manualLabel||event)&&event?.kind!=='hook'&&event?.kind!=='cta'?{...(event||{kind:'accent',start_frame:0,end_frame:props.frames}),text:manualLabel||event.text,technique:'ui_card'}:null;
+ const behind=!!trackEvent&&(props.tracking?.placement==='behind'||tech==='text_behind_person');
  const foreground=behind&&tracked?.foreground;
  const trackBox=box?[(box[0]-.5)*zoom+.5,(box[1]-.5)*zoom+.5,box[2]*zoom,box[3]*zoom]:null;
- const graphic=trackEvent||event;
+ const graphic=trackEvent||((tech==='hand_attached_graphic'||tech==='text_behind_person'||(props.tracking&&manualLabel))?null:event);
  return <AbsoluteFill style={{background:'#101018',overflow:'hidden',fontFamily:'Arial, sans-serif'}}>
  <AbsoluteFill style={{filter:blur?'blur('+blur+'px)':undefined,transform:'translateX('+pan+'px) scale('+(transitionScale+(pan?Math.abs(pan)/500:0))+')'}}>
  {tech==='split_screen'?<AbsoluteFill style={{background:look.accent_background}}><div style={{position:'absolute',top:0,width:'100%',height:'56%',overflow:'hidden'}}><Source zoom={zoom}/></div></AbsoluteFill>:
