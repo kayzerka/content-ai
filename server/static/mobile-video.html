@@ -110,6 +110,8 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <label>Прозорість фону бренду</label><input id="brandOpacity" type="range" min="0" max="1" step=".01" value=".85">
 <label>Зум у місцях склейки</label><select id="zoom"><option value="none">Без зуму</option><option value="subtle" selected>Плавний · 4%</option><option value="dynamic">Динамічний · 8%</option></select>
 <label class="check"><input id="master" type="checkbox">Фінальне зведення −14 LUFS</label>
+<label class="check"><input id="wordHighlight" type="checkbox">Підсвічування вимовлених слів</label>
+<label for="rhythmSeconds">Ритм зуму, с (0 — лише склейки)</label><input id="rhythmSeconds" type="number" min="0" max="10" step=".1" value="0">
 <label class="check"><input id="graphics" type="checkbox">Акцентні слова, хук і графічні картки</label>
 <div class="grid"><div><label for="accentColor">Колір акцентів</label><input id="accentColor" type="color" value="#ffffff"></div><div><label for="accentSize">Розмір</label><input id="accentSize" type="range" min="20" max="65" value="38"></div></div>
 <label for="accentInterval">Інтервал акцентів, с</label><input id="accentInterval" type="number" min="2" max="4" step=".1" value="2.5">
@@ -123,7 +125,7 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <label for="soundUrl">Посилання на джерело</label><input id="soundUrl" type="url" maxlength="1000">
 <input id="soundFile" type="file" accept="audio/*,.wav,.mp3,.m4a" hidden><button id="addSound" type="button">＋ Додати запис до бібліотеки</button>
 <p id="soundStatus" class="hint" role="status"></p><div id="soundList"></div>
-<p class="hint">Перевір ліцензію на сторінці оригіналу, завантаж звук і додай його сюди. Перший запис кожної категорії використовується автоматично. Без запису ефект пропускається.</p>
+<p class="hint">Перевір ліцензію на сторінці оригіналу, завантаж звук і додай його сюди. Записи автоматично підбираються за категорією та тривалістю. Без запису ефект пропускається.</p>
 </details>
 </details>
 <button id="export" class="primary" disabled>Експорт MP4 · 1080 × 1920</button>
@@ -131,6 +133,6 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <div id="qaReport" class="hint" hidden></div><a id="creditsLink" class="button" href="/api/mobile/credits" hidden>Авторство звуків</a>
 </section>
 </main>
-<script src="/mobile-video.js?v=20261201-editorial-4"></script>
+<script src="/mobile-video.js?v=20261201-editorial-5"></script>
 </body>
 </html>
