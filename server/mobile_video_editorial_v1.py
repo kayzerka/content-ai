@@ -89,6 +89,50 @@ def storyboard(words,cues,mapping,duration,interval=2.5):
     return sorted(events,key=lambda e:e["start_frame"])
 
 
+def rhythm_scenes(mapping,style,rhythm):
+    from marketing_director_storyboard_v1 import scenes_for_map
+    if rhythm<=0 or style=="none":return scenes_for_map(mapping,style)
+    step=max(30,round(rhythm*FPS))
+    intervals=[]
+    for r in mapping:
+        start,end=r["output_start_frame"],r["output_end_frame"]
+        for a in range(start,end,step):
+            intervals.append({"output_start_frame":a,"output_end_frame":min(end,a+step)})
+    return scenes_for_map(intervals,style)
+
+
+def draw_word_caption(image,cues,words,elapsed,style):
+    from marketing_ai_video_v1 import draw_caption
+    cue=next((c for c in cues if c.start<=elapsed<c.end),None)
+    if cue is None or not style.enabled:return image
+    units=[w for w in words if cue.start<=w["start"]+1e-6 and w["end"]<=cue.end+1e-6]
+    if " ".join(w["text"] for w in units)!=cue.text:
+        # A manual edit without observed matching timestamps stays a normal cue.
+        return draw_caption(image,cues,elapsed,style)
+    from PIL import Image,ImageDraw,ImageColor
+    from marketing_studio_cards_v1 import font
+    w,h=image.size;scale=w/540
+    text=cue.text.upper() if style.uppercase else cue.text
+    layer=Image.new("RGBA",image.size);d=ImageDraw.Draw(layer)
+    size=style.size;face=font(round(size*scale),style.font_family=="serif")
+    while size>11 and d.textlength(text,font=face)>w*.84:
+        size-=1;face=font(round(size*scale),style.font_family=="serif")
+    if d.textlength(text,font=face)>w*.84:
+        face=font(max(1,round(size*scale*w*.84/d.textlength(text,font=face))),style.font_family=="serif")
+    tw=d.textlength(text,font=face);x=w/2-tw/2;y=h*style.position
+    half=(size*.5+7)*scale
+    if style.opacity:
+        d.rounded_rectangle((x-12*scale,y-half,x+tw+12*scale,y+half),radius=round(8*scale),
+                            fill=(*ImageColor.getrgb(style.background),round(style.opacity*255)))
+    for unit in units:
+        word=unit["text"].upper() if style.uppercase else unit["text"]
+        alpha=255 if elapsed>=unit["start"] else 115
+        d.text((x,y),word,font=face,anchor="lm",fill=(*ImageColor.getrgb(style.color),alpha),
+               stroke_width=round(style.outline*scale),stroke_fill=style.background)
+        x+=d.textlength(word+" ",font=face)
+    return Image.alpha_composite(image.convert("RGBA"),layer).convert("RGB")
+
+
 def draw_event(image,event,elapsed,look):
     if not event or event["kind"]=="cut":
         return image
@@ -103,6 +147,8 @@ def draw_event(image,event,elapsed,look):
     d=ImageDraw.Draw(layer)
     while size>14 and d.textlength(event["text"],font=face)>w*.78:
         size-=1;face=font(size,look.captions.font_family=="serif")
+    if d.textlength(event["text"],font=face)>w*.78:
+        face=font(max(1,round(size*w*.78/d.textlength(event["text"],font=face))),look.captions.font_family=="serif")
     tw=d.textlength(event["text"],font=face)
     x,y=w/2,h*.33
     if event["kind"] in ("card","hook"):
@@ -138,7 +184,9 @@ def sound_tracks(events,sounds,root,duration):
         choices=by_kind.get(k,[])
         if not choices:
             missing.add(k);continue
-        s=choices[0]
+        # Prefer concise recordings for each event, deterministic tie-break.
+        target=.45 if k in ("pop","ding") else .8
+        s=min(choices,key=lambda item:(abs(item["duration"]-target),item["id"]))
         anchor=e["start_frame"]/FPS
         offset=anchor-(s["peak_time"] if k=="whoosh" else 0)
         start=max(0,-offset);offset=max(0,offset)
