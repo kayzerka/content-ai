@@ -223,7 +223,7 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
     from marketing_video_renderer_v1 import render_animated
     from marketing_director_storyboard_v1 import scenes_for_map, zoom_at, zoom_background, master_audio, verify_export
     from mobile_video_editorial_v1 import storyboard,draw_event,sound_tracks,rhythm_scenes,draw_word_caption
-    from mobile_video_vision_v1 import FrameTracker,zoom_box,draw_tracking_label
+    from mobile_video_vision_v1 import FrameTracker,zoom_box,draw_tracking_label,draw_behind_object
     validate_captions(body.captions,state["duration"])
     duration = min(15,state["duration"]) if preview else state["duration"]
     look = body.look
@@ -252,7 +252,12 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
             picture=draw_event(picture,event,elapsed,look)
         if tracker and not (look.graphics and event and event.get("technique") in ("split_screen","background_blur")):
             label=body.tracking.label or (event["text"] if event and event["kind"]!="cut" else "")
-            picture=draw_tracking_label(picture,zoom_box(box,scale),label,look)
+            if body.tracking.placement=="behind" and box is not None and label.strip():
+                picture,masked=draw_behind_object(picture,zoom_box(box,scale),label,look)
+                if masked:tracker.masked+=1
+                else:tracker.mask_failed+=1
+            else:
+                picture=draw_tracking_label(picture,zoom_box(box,scale),label,look)
         if look.word_highlight:
             picture=draw_word_caption(picture,body.captions,state.get("words",[]),elapsed,look.captions)
         else:
