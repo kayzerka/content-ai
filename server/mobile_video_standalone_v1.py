@@ -433,6 +433,9 @@ def create_app(owner, public_host, storage=None):
     method_path=root/"method.json"
     styles_path=root/"styles.json"
     refs_dir=root/"references";refs_dir.mkdir(exist_ok=True)
+    inbox=root/"reference-inbox";inbox.mkdir(exist_ok=True)
+    for group in ["common",*[p["id"] for p in default_styles()]]:
+        (inbox/group).mkdir(exist_ok=True)
     link_job_path=root/"reference-link-job.json"
     link_active=threading.Event()
     sounds_dir=root/"sounds";sounds_dir.mkdir(exist_ok=True)
@@ -704,6 +707,57 @@ def create_app(owner, public_host, storage=None):
         threading.Thread(target=run,daemon=True,name="mobile-reference-links").start()
         return data
 
+    @app.get("/api/mobile/reference-folder")
+    def reference_folder():
+        with prompts_lock:
+            groups=["common",*[p["id"] for p in read_styles()]]
+        return {"path":str(inbox),"groups":groups}
+
+    @app.post("/api/mobile/reference-folder")
+    def import_reference_folder():
+        from mobile_reference_library_v1 import inbox_files,file_identity,DESIGN_VERSION
+        from mobile_video_editorial_v1 import reference_metrics
+        if not lock.acquire(False):raise HTTPException(409,"Інший монтаж або аналіз уже виконується.")
+        link_active.set()
+        try:
+            with prompts_lock:
+                groups=["common",*[p["id"] for p in read_styles()]]
+            candidates=inbox_files(inbox,groups)
+            if not candidates:raise HTTPException(422,"Папка reference-inbox порожня. Додайте MP4 або MOV на Mac.")
+            if len(candidates)>30:raise HTTPException(422,"До 30 відео в папці референсів.")
+            data={"id":uuid4().hex,"stage":"running","items":[{"url":p.name,"name":p.name,"group":g,"status":"queued"} for g,p in candidates]}
+            atomic_json(link_job_path,data)
+        except BaseException:
+            link_active.clear();lock.release();raise
+        def run():
+            try:
+                for item,(group,path) in zip(data["items"],candidates):
+                    try:
+                        item["status"]="analyzing";atomic_json(link_job_path,data)
+                        key=file_identity(path,group)
+                        target=refs_dir/(key+".json")
+                        entry=json.loads(target.read_text(encoding="utf-8")) if target.is_file() else None
+                        v=(entry or {}).get("vision") or {}
+                        if not entry or v.get("status")!="analyzed" or v.get("design_version")!=DESIGN_VERSION:
+                            if not entry and len(reference_rows())>=30:raise ValueError("Ліміт 30 референсів.")
+                            metrics=reference_metrics(path,"turbo")
+                            if key!=file_identity(path,group):raise ValueError("Файл змінено під час аналізу.")
+                            entry=dict(id=key,name=path.name[:120],group=group,local_reference=True,**metrics)
+                            atomic_json(target,entry)
+                        item.update(status="done",reference_id=key,vision_status=(entry.get("vision") or {}).get("status","unavailable"))
+                    except Exception as exc:
+                        LOG.exception("reference folder analysis failed")
+                        item.update(status="error",error=str(exc)[:400])
+                    atomic_json(link_job_path,data)
+                data["stage"]="complete"
+            except Exception:
+                LOG.exception("reference folder batch failed");data["stage"]="interrupted"
+            finally:
+                try:atomic_json(link_job_path,data)
+                finally:link_active.clear();lock.release()
+        threading.Thread(target=run,daemon=True,name="mobile-reference-folder").start()
+        return data
+
     @app.get("/api/mobile/references")
     def references():
         return reference_rows()
@@ -907,7 +961,9 @@ def create_app(owner, public_host, storage=None):
             if body.style_id and style is None:
                 raise HTTPException(422,"Стиль монтажу не знайдено.")
         def work(working):
-            working.update(method_snapshot=method.model_dump(),style_snapshot=style)
+            from mobile_reference_library_v1 import design_context
+            working.update(method_snapshot=method.model_dump(),style_snapshot=style,
+                           reference_design=design_context(reference_rows(),style))
             analyze_project(folder,working,body)
             if automatic is not None:
                 working.update(look=automatic.look.model_dump(),director_scene_notes=automatic.scene_notes)

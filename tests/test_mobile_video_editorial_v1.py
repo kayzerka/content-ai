@@ -120,3 +120,21 @@ def test_real_mp4_preview_and_export_with_graphics(tmp_path,monkeypatch):
     assert state["qa"]["engine"]=="remotion"
     assert state["qa"]["graphic_events"]>=1
     assert state["storyboard"][0]["kind"]=="hook"
+
+def test_folder_reference_evidence_is_style_specific_and_read_only(tmp_path):
+    from mobile_reference_library_v1 import inbox_files,file_identity,design_context
+    root=tmp_path/"reference-inbox"
+    assert inbox_files(root,["common","fast-social"])==[]
+    path=root/"fast-social"/"example.mp4"
+    path.write_bytes(b"reference video")
+    (root/"common"/"note.txt").write_text("not a video")
+    assert inbox_files(root,["common","fast-social"])==[("fast-social",path)]
+    key=file_identity(path,"fast-social")
+    rows=[{"id":key,"group":"fast-social","vision":{"status":"analyzed","design_version":2,
+           "events":[{"technique":"ui_card","time":1,"evidence":"Layered comparison with animated divider"}]}}]
+    assert not design_context(rows,{"id":"premium-minimal"})
+    assert design_context(rows,{"id":"fast-social"})[0]["techniques"][0]["evidence"].startswith("Layered")
+    assert path.read_bytes()==b"reference video"
+    from mobile_scene_director_v1 import context
+    body=mobile.Export(look=mobile.Look(graphics=True),captions=[])
+    assert context({"reference_design":design_context(rows,{"id":"fast-social"})},body)["reference_design"][0]["reference_id"]==key

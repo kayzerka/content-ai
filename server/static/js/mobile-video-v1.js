@@ -156,7 +156,7 @@ function controls(){
  $("export").disabled=busy||stale||!state.cut||dirtyPlan||!validTracking()||((look().graphics||look().sound_effects)&&(!state.director_preview_key||$("renderedPreview").hidden));
  $("trackingMode").disabled=busy;$("selectTrack").disabled=busy||!state.cut;$("trackLabel").disabled=busy;
  $("renderPreview").disabled=busy||stale||!state.cut||dirtyPlan||!validTracking();$("showStoryboard").disabled=busy||stale||!state.cut||dirtyPlan;
- for(const id of ["addRefs","saveRefStyle","addSound","findSounds","importRefUrls"])$(id).disabled=busy;
+ for(const id of ["addRefs","saveRefStyle","addSound","findSounds","importRefUrls","scanReferenceFolder"])$(id).disabled=busy;
  // Reference imports block server work, not local draft editing.
  const editLocked=active||localBusy||running(state.stage);
  for(const n of document.querySelectorAll("#passages input,#passages textarea,#passages select,#passages button,#cues input")){
@@ -345,6 +345,7 @@ function renderSounds(){
  for(const s of sounds){const row=el("div");row.className="passage";const audio=el("audio");audio.controls=true;audio.preload="none";audio.src="/sound/"+s.id+".wav";audio.style.width="100%";row.append(el("p",s.kind+" · "+s.name+" · "+s.license),audio);host.append(row);}
 }
 async function loadLibraries(){
+ try{const p=await request("reference-folder");$("referenceFolderPath").textContent="Mac: "+p.path+" · common або папка вибраного стилю";}catch(e){$("referenceFolderPath").textContent=e.message;}
  try{const [r,s]=await Promise.all([request("references"),request("sounds")]);refs=r;sounds=s;renderRefs();renderSounds();}
  catch(e){styleMessage("Бібліотеки: "+e.message);}
 }
@@ -362,7 +363,7 @@ function paintLinkJob(job){
  const labels={queued:"У черзі",analyzing:"Отримання відео та AI-аналіз",done:"Готово",error:"Помилка"};
  host.append(el("p",linkRunning?"Аналіз на Mac триває…":job.stage==="interrupted"?"Аналіз перервано. Повтори імпорт незавершених посилань.":"Аналіз посилань завершено."));
  for(const item of job.items||[]){
-  host.append(el("p",(labels[item.status]||item.status)+" · "+(item.name||item.url)+(item.error?" — "+item.error:"")));
+  host.append(el("p",(labels[item.status]||item.status)+" · "+(item.name||item.url)+(item.error?" — "+item.error:item.vision_status&&item.vision_status!=="analyzed"?" — Vision: "+item.vision_status:"")));
  }
  controls();
 }
@@ -379,6 +380,13 @@ async function refreshLinkJob(){
  }catch(e){if(linkRunning)$("refLinkStatus").textContent="Зв’язок із Mac перервано. Стан буде відновлено після підключення.";}
  finally{linkPolling=false;}
 }
+$("scanReferenceFolder").onclick=async()=>{
+ if(linkSubmitting||linkRunning||active||localBusy||running(state.stage))return;
+ linkSubmitting=true;controls();
+ try{paintLinkJob(await request("reference-folder",{}));}
+ catch(e){$("refLinkStatus").textContent=e.message;}
+ finally{linkSubmitting=false;controls();void refreshLinkJob();}
+};
 $("importRefUrls").onclick=async()=>{
  if(linkSubmitting||linkRunning||active||localBusy||running(state.stage))return;
  const urls=value("refUrls").split(/\s+/).filter(Boolean);
