@@ -15,6 +15,8 @@ LOCK=threading.Lock()
 
 def report(stage, **fields):
     key=ACTIVE.get()
+    if stage in ("mobile_phase","whisper_percent","cut_video_progress","cut_audio_progress","render_frames") and (key is None or key[0]!="mobile"):
+        return
     previous=None
     if key is not None:
         with LOCK:
@@ -38,20 +40,20 @@ def report(stage, **fields):
                             fraction=fields.get("percent",0)/100
                         else:
                             fraction=fields.get("done",fields.get("batch",0))/max(1,fields.get("total",fields.get("batches",1)))
-                        if stage!=row.get("rate_stage"):
-                            row.update(rate_stage=stage,rate_started=now,rate_fraction=fraction,rate_seconds=None)
-                        elif fraction>row.get("rate_fraction",0):
-                            elapsed=now-row["rate_started"]
-                            delta=fraction-row["rate_fraction"]
-                            if elapsed>=1 and delta>0:
-                                row["rate_seconds"]=max(0,elapsed/delta*(1-fraction))
-                        row["phase_fraction"]=max(0,min(1,fraction))
-                    else:
-                        row.update(rate_stage=None,rate_started=None,rate_seconds=None)
+                        fraction=max(0,min(1,fraction))
+                        elapsed=now-row.get("phase_started",row["started"])
+                        row["phase_fraction"]=fraction
+                        row["rate_seconds"]=round(elapsed*(1-fraction)/fraction,1) if fraction>=.05 and elapsed>=1 else None
+                    elif stage in ("whisper_cache","select_passages"):
+                        row.update(phase_fraction=1.0,rate_seconds=0.0)
+                    elif stage=="provider_failed":
+                        row.update(phase_fraction=0.0,rate_seconds=None,phase_started=now)
                 else:
                     row.update(stage=stage, details=fields, stage_started=now)
     if previous:
         LOG.info("director stage_finished=%s seconds=%s",*previous)
+    if stage in ("whisper_percent","cut_video_progress","cut_audio_progress","render_frames") and (key is None or key[0]!="mobile"):
+        return
     LOG.info("director stage=%s %s",stage," ".join(f"{k}={v}" for k,v in fields.items()))
 
 
