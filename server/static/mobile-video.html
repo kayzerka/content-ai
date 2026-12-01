@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="AI Video">
+<meta name="theme-color" content="#101827">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon.png">
+<title>AI Video</title>
+<style>
+*{box-sizing:border-box} [hidden]{display:none!important}
+:root{color-scheme:dark;--bg:#101827;--card:#1b2638;--line:#36445a;--text:#f2f5fb;--muted:#aab8cb;--accent:#8b5cf6}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+header{padding:calc(10px + env(safe-area-inset-top)) 16px 10px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);font-size:20px;font-weight:750}
+header img{width:36px;border-radius:10px} header small{font-size:12px;color:var(--muted);font-weight:500;margin-left:auto}
+main{max-width:680px;margin:auto;padding:14px max(14px,env(safe-area-inset-right)) calc(30px + env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))}
+section,details{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin:12px 0;min-width:0}
+h2{font-size:18px;margin:0 0 10px} p{margin:6px 0} label{display:block;color:var(--muted);font-size:14px;margin:10px 0 4px} textarea,input,select,button,a.button{font:inherit}
+textarea,input:not([type=checkbox]):not([type=range]):not([type=color]),select{background:#101827;color:var(--text);border:1px solid var(--line);border-radius:9px;padding:10px;width:100%;min-height:44px;font-size:16px}
+textarea{resize:vertical;min-height:80px} input[type=range]{width:100%;accent-color:var(--accent)} input[type=color]{height:44px;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+button,a.button{display:block;min-height:46px;width:100%;border:1px solid var(--line);border-radius:11px;background:#29384f;color:var(--text);padding:10px;text-align:center;text-decoration:none;font-weight:650;cursor:pointer;margin:8px 0}
+button.primary,a.primary{background:#7547d8;border-color:#956df4;color:#fff} button:disabled{opacity:.5;cursor:default}
+small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:pointer;min-height:30px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.check{display:flex;align-items:center;gap:9px;font-size:15px;color:var(--text)} input[type=checkbox]{width:20px;height:20px;accent-color:var(--accent)}
+#status{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);font-size:14px;margin:8px 0} #status.error{color:#fca5a5} progress{width:100%;accent-color:var(--accent)}
+#preview{width:min(100%,360px);margin:auto;position:relative;aspect-ratio:9/16;background:#060a12;border-radius:12px;overflow:hidden}
+#video{width:100%;height:100%;object-fit:cover} #caption,#brandPreview{position:absolute;left:50%;transform:translate(-50%,-50%);max-width:84%;width:max-content;text-align:center;white-space:nowrap;pointer-events:none;border-radius:5px;padding:4px 7px;line-height:1.2}
+#previewTip{font-size:12px;text-align:center;color:var(--muted)} .passage,.cue{padding:10px 0;border-top:1px solid var(--line);margin:8px 0}.passage textarea,.cue input{margin:6px 0}.range{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.actions{display:flex;gap:8px}.actions button{flex:1;font-size:14px}.passage small{display:block}.proof{white-space:pre-wrap}.cueList{max-height:52vh;overflow:auto}
+</style>
+</head>
+<body>
+<header><img src="/icon.png" alt="">AI Video <small>Приватний монтаж</small></header>
+<main data-mobile-video="1">
+<section>
+<h2>1. Відео</h2>
+<input id="file" type="file" accept="video/*,.mov,.mp4" hidden>
+<button id="upload" class="primary">＋ Завантажити відео</button>
+<p id="sourceInfo" class="hint">Вибери відео з галереї iPhone.</p>
+<progress id="progress" hidden></progress>
+</section>
+<section>
+<h2>2. Завдання для AI Director</h2>
+<textarea id="goal" rows="4" maxlength="1200" placeholder="Наприклад: зроби Reels на 45 секунд, залиш найсильніші фрази, прибери паузи…"></textarea>
+<label for="target">Бажана тривалість, секунд</label><input id="target" type="number" min="5" max="180" value="45">
+<details><summary>Додаткові параметри AI</summary>
+<label for="model">Модель аналізу</label><select id="model"><option value="local">Qwen — локально</option><option value="deepseek">DeepSeek API</option><option value="hybrid">Qwen → DeepSeek</option></select>
+<label for="asr">Whisper</label><select id="asr"><option value="turbo">Turbo — точний</option><option value="small">Small — швидкий</option><option value="legacy">Legacy</option></select>
+<label class="check"><input id="tighten" type="checkbox" checked>Прибрати довгі паузи</label>
+<label class="check"><input id="strongest" type="checkbox">Найсильнішу фразу першою</label>
+</details>
+<button id="analyze" class="primary" disabled>✦ AI Director — аналіз і монтаж</button>
+<p id="status" role="status" aria-live="polite"></p>
+</section>
+<section id="previewSection" hidden>
+<h2>3. Результат</h2>
+<div id="preview"><video id="video" playsinline controls preload="metadata"></video><div id="brandPreview" hidden></div><div id="caption" hidden></div></div>
+<p id="previewTip">Прев’ю титрів і брендингу. Зум застосовується під час експорту.</p>
+<div id="resultInfo" class="hint"></div>
+<details id="planPanel" hidden><summary>Фрагменти та розпізнаний текст</summary><div id="passages"></div><button id="applyCut">Оновити нарізку</button></details>
+<details id="subtitlePanel" hidden><summary>Виправити субтитри</summary><div id="cues" class="cueList"></div></details>
+</section>
+<section>
+<h2>4. Титри та брендинг</h2>
+<label class="check"><input id="enabled" type="checkbox" checked>Показувати субтитри</label>
+<div class="grid"><div><label>Колір тексту</label><input id="color" type="color" value="#ffffff"></div><div><label>Колір підкладки</label><input id="background" type="color" value="#000000"></div></div>
+<label>Розмір титрів</label><input id="size" type="range" min="14" max="50" value="24">
+<label>Позиція титрів</label><input id="position" type="range" min=".12" max=".86" step=".01" value=".76">
+<label>Прозорість підкладки</label><input id="opacity" type="range" min="0" max="1" step=".01" value=".765">
+<div class="grid"><div><label>Шрифт</label><select id="font"><option value="sans">Без засічок</option><option value="serif">Із засічками</option></select></div><div><label>Контур</label><input id="outline" type="number" min="0" max="4" value="0"></div></div>
+<label class="check"><input id="uppercase" type="checkbox">Великі літери</label>
+<label>Бренд / підпис (необов’язково)</label><input id="brand" maxlength="80" placeholder="Назва бренду або ім’я">
+<div class="grid"><div><label>Колір бренду</label><input id="brandColor" type="color" value="#ffffff"></div><div><label>Фон бренду</label><input id="brandBg" type="color" value="#681f39"></div></div>
+<details><summary>Оформлення та звук</summary>
+<label>Розмір бренду</label><input id="brandSize" type="range" min="14" max="50" value="22">
+<label>Позиція бренду</label><input id="brandPos" type="range" min=".04" max=".30" step=".01" value=".10">
+<label>Прозорість фону бренду</label><input id="brandOpacity" type="range" min="0" max="1" step=".01" value=".85">
+<label>Зум у місцях склейки</label><select id="zoom"><option value="none">Без зуму</option><option value="subtle" selected>Плавний · 4%</option><option value="dynamic">Динамічний · 8%</option></select>
+<label class="check"><input id="master" type="checkbox">Фінальне зведення −14 LUFS</label>
+</details>
+<button id="export" class="primary" disabled>Експорт MP4 · 1080 × 1920</button>
+<a id="download" class="button primary" hidden>↓ Завантажити готове відео</a>
+</section>
+</main>
+<script src="/mobile-video.js?v=20261201-1"></script>
+</body>
+</html>
