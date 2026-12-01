@@ -62,6 +62,14 @@ body.advanced-mode .advanced-only:not([hidden]){display:revert!important}
 #mainActions{display:grid;gap:4px}
 #storyPanel summary{font-size:14px}
 #previewTip{margin:10px 0}
+#presetStatus:empty,#resultInfo:empty,#status:empty,#directorTotalEta:empty{display:none}
+body:not(.advanced-mode) main{padding-top:6px}
+body:not(.advanced-mode) section{margin:8px 0;padding:12px}
+body:not(.advanced-mode) #directorProgress{margin:8px 0;padding:10px}
+body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max-width:100%;margin:8px auto;max-height:48vh!important}
+#storyList,#passages{max-height:55vh;overflow-y:auto;overscroll-behavior:contain}
+#directorSettings>details{margin:8px 0}
+#advancedToggle:focus-within{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
 </style>
 </head>
 <body>
@@ -76,12 +84,63 @@ body.advanced-mode .advanced-only:not([hidden]){display:revert!important}
 </section>
 <section>
 <h2>2. AI-монтаж</h2>
-<p id="autoProfile" class="hint">AI сам створює сцени за змістом запису.</p>
+<p id="autoProfile" class="hint advanced-only">AI сам створює сцени за змістом запису.</p>
 <div class="grid"><div><label for="styleSelect">Стиль монтажу</label><select id="styleSelect"><option value="">Мої налаштування</option></select></div><div><label for="quickTopic">Тема / мета</label><select id="quickTopic"></select></div></div>
-<label for="quickPalette">Кольори графіки</label><select id="quickPalette"></select>
 <p id="presetStatus" class="hint" role="status"></p>
+<button id="analyze" class="primary" disabled>✦ Змонтувати відео</button>
+<p id="status" role="status" aria-live="polite"></p>
+<div id="directorProgress" hidden>
+  <div class="progress-heading"><strong id="directorPhase">Підготовка…</strong><span id="directorPercent">—</span></div>
+  <progress id="directorBar" max="100" aria-label="Прогрес етапів AI Director"></progress>
+  <p id="directorStep" class="hint"></p>
+  <progress id="directorPhaseBar" max="100" aria-label="Прогрес поточного етапу" hidden></progress>
+  <div class="progress-times"><div><small>Минуло</small><strong id="directorElapsed">—</strong></div><div><small>До кінця етапу</small><strong id="directorEta">—</strong></div></div>
+  <p id="directorTotalEta" class="hint"></p>
+  <p id="directorDetail" class="hint advanced-only"></p>
+  <div id="directorStages" class="progress-stages advanced-only"></div>
+  <p id="directorConnection" class="hint" hidden>Зв’язок із Mac перервано. Останній отриманий прогрес збережено.</p>
+</div>
+</section>
+<section id="previewSection">
+<h2>3. Результат</h2>
+<button id="renderPreview" type="button" class="primary" disabled>▶ Тестове відео</button>
+<video id="renderedPreview" controls playsinline preload="metadata" style="width:100%;max-height:60vh;border-radius:12px" hidden></video>
+<button id="export" class="primary" disabled>Готове відео · MP4</button>
+<a id="download" class="button primary" hidden>↓ Завантажити готове відео</a>
+<div id="rawPreviewPanel" class="advanced-only" hidden>
+<h3 class="look-heading">Ручне прев’ю вихідного монтажу</h3>
+<div id="preview"><video id="video" playsinline controls preload="metadata"></video><div id="brandPreview" hidden></div><div id="caption" hidden></div><div id="trackPicker" hidden><div id="trackBox" hidden></div></div></div>
+<details class="advanced-only" id="trackingPanel" hidden><summary>Трекінг об’єкта / обличчя</summary>
+<label for="trackingMode">Режим</label><select id="trackingMode"><option value="none">Вимкнено</option><option value="face">Автоматично: обличчя</option><option value="object">Вибрати об’єкт вручну</option></select>
+<button id="selectTrack" type="button" hidden>Виділити об’єкт на поточному кадрі</button>
+<div id="trackPlacementRow" hidden><label for="trackPlacement">Розташування графіки</label><select id="trackPlacement"><option value="adjacent">Поруч із об’єктом</option><option value="behind">За об’єктом (експериментальна маска)</option></select></div>
+<label for="trackLabel">Текст, що рухається разом із ціллю</label><input id="trackLabel" maxlength="80" placeholder="Порожньо — використовувати акцентні слова">
+<p id="trackingStatus" class="hint" role="status"></p>
+<p class="hint">Для ручного трекінгу зупини відео, виділи рамкою руку або предмет. Трек завершується на склейці або при втраті об’єкта; підсумок дивись у тестовому рендері.</p></details>
+<p id="previewTip">Швидке прев’ю субтитрів та необов’язкового підпису. Для повної перевірки ефектів і звуку — тестовий рендер.</p>
+</div>
+<details class="advanced-only" id="storyPanel" hidden><summary>Розкадровка · графіка і звук</summary>
+<div class="advanced-only"><label>Правки до режисури та індивідуальних сцен<textarea id="sceneNotes" rows="3" maxlength="2000" placeholder="Наприклад, зроби візуальне порівняння, замість звичайного слова — графічну сцену"></textarea></label><p class="hint">Розкадровка будується автоматично. За бажанням уточни режисуру або перебудуй план.</p><button id="showStoryboard" type="button">Побудувати AI-розкадровку + звук</button></div><div id="storyList"></div></details>
+<details class="advanced-only" id="rememberPanel" hidden><summary>Запам’ятати правку для наступних відео</summary><textarea id="rememberRule" rows="2" maxlength="400" placeholder="Наприклад: не винось CTA на початок, якщо він потребує контексту"></textarea><button id="saveRule" type="button">Додати до постійних правил</button><p id="rememberStatus" role="status" class="hint"></p></details>
+<div id="resultInfo" class="hint" role="status"></div>
+<details class="advanced-only" id="planPanel" hidden>
+<summary>Редагування фрагментів і тексту</summary>
+<p class="hint">Виправляй текст безпосередньо у фрагментах. Стрілками або вибором позиції змінюй порядок відео й звуку. Непотрібні фрагменти видаляй кнопкою. Залиши хоча б один фрагмент. Після правок застосуй монтаж.</p>
+<div id="planStatus" class="hint" role="status" aria-live="polite"></div>
+<div id="passages"></div>
+<button id="undoDelete" type="button" hidden>↶ Повернути видалений фрагмент</button>
+<button id="applyCut" type="button" class="primary">Застосувати правки до монтажу</button>
+</details>
+<details class="advanced-only" id="subtitlePanel" hidden><summary>Виправити субтитри</summary><div id="cues" class="cueList"></div></details>
+
+<details class="advanced-only" id="qualityPanel" hidden><summary>Технічний звіт і авторство звуків</summary><div id="qaReport" class="hint" hidden></div><a id="creditsLink" class="button" href="/api/mobile/credits" hidden>Авторство звуків</a></details>
+
+</section>
+<section class="advanced-only" id="directorSettings">
+<h2>Налаштування AI</h2>
+<label for="quickPalette">Кольори графіки</label><select id="quickPalette"></select>
 <p id="styleDescription" class="hint"></p>
-<div class="advanced-only">
+
 <button id="reloadPresets" type="button">Оновити бібліотеку стилів і промптів</button>
 <details><summary>Стилі та постійні правила</summary>
 <label for="styleGuidance">Правила відбору для стилю</label><textarea id="styleGuidance" rows="3" maxlength="800" placeholder="Наприклад: зберігай послідовність аргументів"></textarea>
@@ -126,50 +185,6 @@ body.advanced-mode .advanced-only:not([hidden]){display:revert!important}
 <label class="check"><input id="tighten" type="checkbox" checked>Прибрати довгі паузи</label>
 <label class="check"><input id="strongest" type="checkbox">Найсильнішу фразу першою</label>
 </details>
-</div>
-<button id="analyze" class="primary" disabled>✦ Змонтувати відео</button>
-<p id="status" role="status" aria-live="polite"></p>
-<div id="directorProgress" hidden>
-  <div class="progress-heading"><strong id="directorPhase">Підготовка…</strong><span id="directorPercent">—</span></div>
-  <progress id="directorBar" max="100" aria-label="Прогрес етапів AI Director"></progress>
-  <p id="directorStep" class="hint"></p>
-  <progress id="directorPhaseBar" max="100" aria-label="Прогрес поточного етапу" hidden></progress>
-  <div class="progress-times"><div><small>Минуло</small><strong id="directorElapsed">—</strong></div><div><small>До кінця етапу</small><strong id="directorEta">—</strong></div></div>
-  <p id="directorTotalEta" class="hint"></p>
-  <p id="directorDetail" class="hint"></p>
-  <div id="directorStages" class="progress-stages"></div>
-  <p id="directorConnection" class="hint" hidden>Зв’язок із Mac перервано. Останній отриманий прогрес збережено.</p>
-</div>
-</section>
-<section id="previewSection" hidden>
-<h2>3. Результат</h2>
-<div id="preview"><video id="video" playsinline controls preload="metadata"></video><div id="brandPreview" hidden></div><div id="caption" hidden></div><div id="trackPicker" hidden><div id="trackBox" hidden></div></div></div>
-<details class="advanced-only" id="trackingPanel" hidden><summary>Трекінг об’єкта / обличчя</summary>
-<label for="trackingMode">Режим</label><select id="trackingMode"><option value="none">Вимкнено</option><option value="face">Автоматично: обличчя</option><option value="object">Вибрати об’єкт вручну</option></select>
-<button id="selectTrack" type="button" hidden>Виділити об’єкт на поточному кадрі</button>
-<div id="trackPlacementRow" hidden><label for="trackPlacement">Розташування графіки</label><select id="trackPlacement"><option value="adjacent">Поруч із об’єктом</option><option value="behind">За об’єктом (експериментальна маска)</option></select></div>
-<label for="trackLabel">Текст, що рухається разом із ціллю</label><input id="trackLabel" maxlength="80" placeholder="Порожньо — використовувати акцентні слова">
-<p id="trackingStatus" class="hint" role="status"></p>
-<p class="hint">Для ручного трекінгу зупини відео, виділи рамкою руку або предмет. Трек завершується на склейці або при втраті об’єкта; підсумок дивись у тестовому рендері.</p></details>
-<p id="previewTip">Швидке прев’ю субтитрів та необов’язкового підпису. Для повної перевірки ефектів і звуку — тестовий рендер.</p>
-<button id="renderPreview" type="button" class="primary" disabled>▶ Тестове відео</button>
-<video id="renderedPreview" controls playsinline preload="metadata" style="width:100%;max-height:60vh;border-radius:12px" hidden></video>
-<details id="storyPanel" hidden><summary>Розкадровка · графіка і звук</summary>
-<div class="advanced-only"><label>Правки до режисури та індивідуальних сцен<textarea id="sceneNotes" rows="3" maxlength="2000" placeholder="Наприклад, зроби візуальне порівняння, замість звичайного слова — графічну сцену"></textarea></label><p class="hint">Розкадровка будується автоматично. За бажанням уточни режисуру або перебудуй план.</p><button id="showStoryboard" type="button">Побудувати AI-розкадровку + звук</button></div><div id="storyList"></div></details>
-<details class="advanced-only" id="rememberPanel" hidden><summary>Запам’ятати правку для наступних відео</summary><textarea id="rememberRule" rows="2" maxlength="400" placeholder="Наприклад: не винось CTA на початок, якщо він потребує контексту"></textarea><button id="saveRule" type="button">Додати до постійних правил</button><p id="rememberStatus" role="status" class="hint"></p></details>
-<div id="resultInfo" class="hint"></div>
-<details class="advanced-only" id="planPanel" hidden>
-<summary>Редагування фрагментів і тексту</summary>
-<p class="hint">Виправляй текст безпосередньо у фрагментах. Стрілками або вибором позиції змінюй порядок відео й звуку. Непотрібні фрагменти видаляй кнопкою. Залиши хоча б один фрагмент. Після правок застосуй монтаж.</p>
-<div id="planStatus" class="hint" role="status" aria-live="polite"></div>
-<div id="passages"></div>
-<button id="undoDelete" type="button" hidden>↶ Повернути видалений фрагмент</button>
-<button id="applyCut" type="button" class="primary">Застосувати правки до монтажу</button>
-</details>
-<details class="advanced-only" id="subtitlePanel" hidden><summary>Виправити субтитри</summary><div id="cues" class="cueList"></div></details>
-<button id="export" class="primary" disabled>Готове відео · MP4</button>
-<a id="download" class="button primary" hidden>↓ Завантажити готове відео</a>
-<div id="qaReport" class="hint" hidden></div><a id="creditsLink" class="button" href="/api/mobile/credits" hidden>Авторство звуків</a>
 
 </section>
 <section class="advanced-only">
@@ -193,7 +208,7 @@ body.advanced-mode .advanced-only:not([hidden]){display:revert!important}
 <label for="brandOpacity">Непрозорість підкладки підпису</label><input id="brandOpacity" type="range" min="0" max="1" step=".01" value=".85">
 </div>
 </details>
-<details open><summary>Графіка, монтаж та звук</summary>
+<details><summary>Графіка, монтаж та звук</summary>
 <label>Зум у місцях склейки</label><select id="zoom"><option value="none">Без зуму</option><option value="subtle" selected>Плавний · 4%</option><option value="dynamic">Динамічний · 8%</option></select>
 <label class="check"><input id="master" type="checkbox">Фінальне зведення −14 LUFS</label>
 <label class="check"><input id="wordHighlight" type="checkbox">Підсвічування вимовлених слів</label>
@@ -224,6 +239,6 @@ body.advanced-mode .advanced-only:not([hidden]){display:revert!important}
 </section>
 </main>
 <script id="builtinPresets" type="application/json">__MOBILE_BUILTIN_PRESETS__</script>
-<script src="/mobile-video.js?v=20261201-remotion-15"></script>
+<script src="/mobile-video.js?v=20261201-compact-16"></script>
 </body>
 </html>
