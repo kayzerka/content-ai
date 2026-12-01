@@ -46,6 +46,7 @@ class Settings(BaseModel):
 
 # Prompt library is independent of the current upload and browser storage.
 DEFAULT_PROMPTS = (
+    {"id":"gladkova-reels","name":"Reels за методикою Наталії Гладкової","text":"Змонтуй нове відео для Reels. Вибери сильний самодостатній хук для перших 3 секунд, збережи логіку розповіді, конкретні аргументи та висновок. Прибери невдалі дублі, повтори, зайві відступи й довгі паузи. Орієнтуйся на щільне природне мовлення без штучного прискорення. Збережи наявний у записі заклик до дії для фінальних 4–6 секунд, якщо він доречний. Виділи важливі іменники та цифри для графічних акцентів. Не вигадуй реплік, цифр чи обіцянок. Використовуй вибраний стиль монтажу та власний брендинг."},
     {"id":"reels","name":"Динамічний Reels","text":"Вибери найсильніші самодостатні фрагменти для Reels. Почни з чіпкої репліки, прибери повтори, зайві відступи та довгі паузи. Збережи логіку і природне мовлення."},
     {"id":"expert","name":"Експертне відео","text":"Залиши чітке пояснення основної думки, важливі аргументи та практичні висновки. Прибери повтори й слова-паразити. Збережи контекст і послідовність пояснення."},
     {"id":"sales","name":"Продаж / презентація послуги","text":"Вибери репліки, які розкривають потребу клієнта, цінність послуги, конкретну користь та наявний у відео заклик до дії. Прибери повтори. Не додавай вигаданих обіцянок."},
@@ -100,8 +101,16 @@ class StyleInput(BaseModel):
 
 
 def default_styles():
-    # Adaptations of the guide, not measured reference profiles.
+    # Adaptations of the guide, not newly measured reference profiles.
     return [
+        dict(id="gladkova-reels-v1", guide="AI-монтажер для Reels, с. 7–8",
+            description="Готова адаптація STYLE.md: ритм 1–3 с, хук 0–3 с, титри по словах, акценти, картки, переходи, звук −14 LUFS.",
+            **StyleInput(name="Наталія Гладкова · STYLE.md (Reels)",
+                guidance="Відбирай щільні, самодостатні репліки; орієнтир темпу 165–180 слів/хв і близько 93% мовлення, але не прискорюй голос штучно. Сильний хук на початку, конкретні ключові іменники та цифри, логічна аргументація. Зберігай наявний CTA наприкінці, не вигадуй його. Кольори, шрифти і тон тільки власного бренду.",
+                look=Look(captions=CaptionStyle(enabled=True,uppercase=False),zoom="dynamic",master=True,
+                          graphics=True,sound_effects=True,word_highlight=True,rhythm_seconds=2.0,
+                          accent_interval=2.0,techniques=["kinetic_text","ui_card","split_screen","zoom_blur","background_blur","progress_check","cta_pill"]),
+                tighten=True,strongest_first=True).model_dump()),
         dict(id="reels-dynamic", **StyleInput(name="Динамічний Reels",
             guidance="Віддай перевагу сильному початку, конкретним тезам і коротким самодостатнім реплікам.",
             look=Look(zoom="dynamic",master=True,graphics=True,sound_effects=True,word_highlight=True,rhythm_seconds=2.5), strongest_first=True).model_dump()),
@@ -438,7 +447,12 @@ def create_app(owner, public_host, storage=None):
     @app.get("/")
     @app.get("/editor")
     def page():
-        return FileResponse(HERE/"static"/"mobile-video.html")
+        # Always provide built-in presets with the first HTML response. Custom
+        # libraries load independently, so a failed API call cannot empty them.
+        preset_json=json.dumps({"prompts":DEFAULT_PROMPTS,"styles":default_styles()},ensure_ascii=False).replace("<","\\u003c")
+        html=(HERE/"static"/"mobile-video.html").read_text(encoding="utf-8")
+        html=html.replace("__MOBILE_BUILTIN_PRESETS__",preset_json)
+        return Response(html,media_type="text/html")
 
     @app.get("/mobile-video.js")
     def js():
