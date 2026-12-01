@@ -117,6 +117,26 @@ def test_real_independent_audio_trim_fades_and_silence(tmp_path):
     assert source.read_bytes()==before
 
 
+
+def test_original_source_waveform_peaks_and_cache(tmp_path,monkeypatch):
+    from marketing_ai_semantic_cut_v1 import source_waveform
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg unavailable")
+    monkeypatch.setenv("AI_DIRECTOR_CACHE_DIR",str(tmp_path/"cache"))
+    source=tmp_path/"waveform.wav"
+    subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","sine=frequency=440:sample_rate=16000:duration=1",
+                    "-f","lavfi","-i","anullsrc=r=16000:cl=mono:d=1",
+                    "-filter_complex","[0:a][1:a]concat=n=2:v=0:a=1[a]","-map","[a]",
+                    "-c:a","pcm_s16le",str(source)],check=True)
+    before=source.read_bytes()
+    result=source_waveform(source,2)
+    assert result["step"]==.02
+    assert len(result["peaks"])==100
+    assert min(result["peaks"][5:45])>.08
+    assert max(result["peaks"][55:95])<.001
+    assert source_waveform(source,2)==result
+    assert source.read_bytes()==before
+
 def test_director_browser_edit_geometry():
     if not shutil.which("node"):
         pytest.skip("node unavailable")
