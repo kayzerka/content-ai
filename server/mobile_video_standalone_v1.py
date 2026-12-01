@@ -217,7 +217,8 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
     tracks=[{"path":source,"start":0,"length":duration,"fade_in":0,"fade_out":0,"volume":1}]
     credits=[];missing=[]
     if look.sound_effects:
-        extra,credits,missing=sound_tracks(events,sounds,sound_root,duration)
+        audible_events=events if look.graphics else [e for e in events if e["kind"]=="cut"]
+        extra,credits,missing=sound_tracks(audible_events,sounds,sound_root,duration)
         tracks.extend(extra)
     def frame(elapsed, background):
         with Image.open(background) as im:
@@ -255,9 +256,13 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
         qa=verify_export(output,duration)
         if not preview:
             from marketing_director_storyboard_v1 import measurement
-            levels=measurement(output,duration)
-            qa.update(lufs=levels["input_i"],peak_dbtp=levels["input_tp"],missing_sounds=missing,
-                      audio_target_met=abs(levels["input_i"]+14)<=1 and levels["input_tp"]<=-1)
+            try:
+                levels=measurement(output,duration)
+                qa.update(lufs=levels["input_i"],peak_dbtp=levels["input_tp"],
+                          audio_target_met=abs(levels["input_i"]+14)<=1 and levels["input_tp"]<=-1)
+            except Exception:
+                qa.update(lufs=None,peak_dbtp=None,audio_target_met=False,audio_warning="Гучність не вдалося виміряти")
+            qa["missing_sounds"]=missing
     except Exception:
         output.unlink(missing_ok=True)
         raise
@@ -482,6 +487,31 @@ def create_app(owner, public_host, storage=None):
             atomic_json(styles_path,[*custom,entry])
             return entry
 
+    @app.get("/api/mobile/openverse")
+    def openverse(kind:Literal["hit","pop","ding","whoosh"]):
+        import requests
+        queries={"hit":"recorded impact hit","pop":"bubble pop click","ding":"notification bell ding","whoosh":"air whoosh"}
+        try:
+            response=requests.get("https://api.openverse.org/v1/audio/",
+                params={"q":queries[kind],"license":"cc0,by","category":"sound_effect","page_size":10},
+                timeout=(5,20),allow_redirects=False)
+            response.raise_for_status()
+            results=[]
+            for row in response.json()["results"]:
+                license=row.get("license")
+                url=row.get("foreign_landing_url") or row.get("url") or ""
+                if license not in ("cc0","by") or not url.startswith("https://"):
+                    continue
+                author=row.get("creator") or ""
+                if license=="by" and not author:continue
+                results.append({"name":(row.get("title") or kind)[:120],"author":author[:200],
+                                "license":"CC BY" if license=="by" else "CC0",
+                                "url":url[:1000],"license_url":row.get("license_url") or ""})
+                if len(results)>=5:break
+            return results
+        except (requests.RequestException,ValueError,KeyError,TypeError) as exc:
+            raise HTTPException(502,"Openverse недоступний: "+str(exc)[:200]) from exc
+
     @app.get("/api/mobile/sounds")
     def list_sounds():
         return read_sounds()
@@ -507,9 +537,15 @@ def create_app(owner, public_host, storage=None):
             entry=dict(id=key,kind=kind,name=name,license=license,author=author,url=url,**metrics)
             atomic_json(sound_index,[*sounds,entry])
             return entry
-        except BaseException:
+        except HTTPException:
             target.unlink(missing_ok=True)
             raise
+        except asyncio.CancelledError:
+            target.unlink(missing_ok=True)
+            raise
+        except Exception as exc:
+            target.unlink(missing_ok=True)
+            raise HTTPException(422,str(exc)[:400]) from exc
         finally:
             path.unlink(missing_ok=True)
             lock.release()
