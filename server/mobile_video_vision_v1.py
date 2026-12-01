@@ -97,13 +97,25 @@ def validate_events(value,times):
     return events
 
 
-def analyze_reference(path,duration):
+def analyze_reference(path,duration,*,checkpoint=None,progress=None):
+    """Checkpoint only complete, validated windows; same sampling and model quality."""
     status=vision_status()
     if not status["available"]:
         return {"status":"unavailable","events":[],"sampled_windows":0}
+    total=min(12,max(1,math.ceil(duration/2)))
+    checkpoint=checkpoint or {}
     events=[];count=0
-    for times,jpeg in contact_sheets(path,duration):
+    if checkpoint.get("design_version")==2 and checkpoint.get("total")==total and checkpoint.get("duration")==duration:
+        saved=checkpoint.get("sampled_windows",0)
+        if type(saved) is int and 0<=saved<=total and isinstance(checkpoint.get("events"),list):
+            count=saved;events=list(checkpoint["events"])
+    if progress:progress("vision_resume",completed=count,total=total)
+    for i,(times,jpeg) in enumerate(contact_sheets(path,duration)):
+        if i<count:continue
+        if progress:progress("vision_window",completed=count,total=total,window=i+1,times=times)
         events.extend(classify_sheet(jpeg,times));count+=1
+        if progress:progress("vision_window_done",completed=count,total=total,
+            checkpoint={"design_version":2,"total":total,"duration":duration,"sampled_windows":count,"events":events})
     return {"status":"analyzed","events":events,"sampled_windows":count,"design_version":2}
 
 

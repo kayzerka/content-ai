@@ -15,10 +15,11 @@ FPS=30
 KINDS=("hit","pop","ding","whoosh")
 
 
-def reference_metrics(path, asr_mode="turbo"):
+def reference_metrics(path, asr_mode="turbo", *, progress=None, checkpoint=None, transcript_out=None):
     from marketing_ai_semantic_cut_v1 import inspect_source
     from marketing_ai_video_v1 import analyze_file
     from marketing_director_storyboard_v1 import measurement
+    if progress:progress("measure_video")
     duration=inspect_source(path)
     if duration>180:
         raise ValueError("reference_limit_180_seconds")
@@ -30,20 +31,23 @@ def reference_metrics(path, asr_mode="turbo"):
     result={"duration":duration,"detected_changes":len(cuts),"median_scene_seconds":round(median(intervals),3),
             "words_per_minute":None,"speech_fraction":None,"lufs":None,"peak_dbtp":None}
     try:
+        if progress:progress("whisper")
         raw=analyze_file(path,asr_mode)
         words=raw["words"]
+        if transcript_out is not None:transcript_out.extend(words)
         result["words_per_minute"]=round(sum(len(w["text"].split()) for w in words)*60/duration,1)
         result["speech_fraction"]=round(min(1,sum(w["end"]-w["start"] for w in words)/duration),3)
     except Exception as exc:
         result["speech_warning"]=str(exc)[:200]
     try:
+        if progress:progress("measure_audio")
         levels=measurement(path,duration)
         result.update(lufs=levels["input_i"],peak_dbtp=levels["input_tp"])
     except Exception as exc:
         result["audio_warning"]=str(exc)[:200]
     from mobile_video_vision_v1 import analyze_reference
     try:
-        result["vision"]=analyze_reference(path,duration)
+        result["vision"]=analyze_reference(path,duration,checkpoint=checkpoint,progress=progress) if progress or checkpoint else analyze_reference(path,duration)
     except Exception as exc:
         result["vision"]={"status":"error","events":[],"sampled_windows":0,"error":str(exc)[:200]}
     return result

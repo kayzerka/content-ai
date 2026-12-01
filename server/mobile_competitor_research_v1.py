@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 from datetime import datetime,timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -103,7 +104,7 @@ def checked_observations(raw,transcript):
         result.append({"category":c,"evidence":e,"principle":p.strip()})
     return result
 
-def analyze_rows(root,group,username,rows):
+def analyze_rows(root,group,username,rows,progress=None):
     from mobile_reference_library_v1 import file_identity,DESIGN_VERSION
     from mobile_video_editorial_v1 import reference_metrics
     from marketing_ai_video_v1 import analyze_file
@@ -122,14 +123,30 @@ def analyze_rows(root,group,username,rows):
             if not old and len(list(refs.glob("*.json")))>=30:
                 raise ValueError("Reference library limit reached")
             v=old.get("vision") or {}
-            metrics=old if v.get("status")=="analyzed" and v.get("design_version")==DESIGN_VERSION else reference_metrics(path,"turbo")
+            cache=root/"research"/"vision-checkpoints"/(key+".json")
+            checkpoint=json.loads(cache.read_text()) if cache.is_file() else {}
+            words=[]
+            def step(stage,**fields):
+                saved=fields.pop("checkpoint",None)
+                if saved is not None:save_json(cache,saved)
+                if progress:progress(stage,username=username,file=filename,**fields)
+            step("reference_start")
+            metrics=old if v.get("status")=="analyzed" and v.get("design_version")==DESIGN_VERSION else reference_metrics(path,"turbo",progress=step,checkpoint=checkpoint,transcript_out=words)
             entry=dict(metrics,id=key,name=filename,group="common",local_reference=True,source_url=row["permalink"])
             entry["research_source"]={"group":group,"username":username,"public_interactions":row["public_interactions"]}
             # Save genuine visual metrics even if language analysis subsequently fails.
             save_json(target,entry)
-            asr=analyze_file(path,"turbo")
-            transcript=" ".join(str(w["text"]) for w in asr["words"]).strip()
+            if (entry.get("vision") or {}).get("status")=="analyzed":cache.unlink(missing_ok=True)
+            if old.get("research_status")=="analyzed" and entry.get("research_status")=="analyzed":
+                row.update(reference_id=key,analysis_status="analyzed",observations=old.get("research_observations",[]),vision_status=(entry.get("vision") or {}).get("status"))
+                step("reference_cached")
+                continue
+            if not words:
+                step("whisper")
+                words=analyze_file(path,"turbo")["words"]
+            transcript=" ".join(str(w["text"]) for w in words).strip()
             if not transcript:raise ValueError("No speech to analyze")
+            step("qwen_content")
             raw=ask_json("local",ANALYSIS_SYSTEM,{"transcript":transcript,"caption":row.get("caption","")},tokens=1800)
             observations=checked_observations(raw,transcript)
             entry["research_observations"]=observations
@@ -137,9 +154,11 @@ def analyze_rows(root,group,username,rows):
             save_json(target,entry)
             row.update(reference_id=key,analysis_status="analyzed",observations=observations,
                        vision_status=(entry.get("vision") or {}).get("status"))
+            step("reference_done",vision_status=row["vision_status"])
             print("ANALYZED:",filename,"observations:",len(observations),"vision:",row["vision_status"],flush=True)
         except Exception as exc:
             row.update(analysis_status="error",analysis_error=str(exc)[:240])
+            if progress:progress("reference_error",username=username,file=filename,error=row["analysis_error"])
             print("ANALYSIS ERROR:",filename,row["analysis_error"],flush=True)
     return rows
 
@@ -167,21 +186,41 @@ def main():
     folder=root/"research"/stamp;folder.mkdir(parents=True,exist_ok=True)
     groups={"custom":args.username} if args.username else {k:v for k,v in SEEDS.items() if args.group in ("all",k)}
     results=[]
+    started=time.monotonic()
+    def progress(stage,**fields):
+        state={"stage":stage,"pid":os.getpid(),"elapsed_seconds":round(time.monotonic()-started),
+               "updated_at":datetime.now(timezone.utc).isoformat(),"report":str(folder/"discovery.json"),**fields}
+        save_json(root/"research"/"progress.json",state)
+        print("PROGRESS:",json.dumps(state,ensure_ascii=False),flush=True)
+    def report():
+        save_json(folder/"discovery.json",{"ranking":"likes + comments within returned sample and account","results":results})
+    progress("start")
     for group,names in groups.items():
         for username in dict.fromkeys(n.lstrip("@") for n in names):
             print("DISCOVERY:",group,username,flush=True)
+            result={"group":group,"username":username,"selected":[]}
+            results.append(result)
             try:
+                progress("discovery",username=username)
                 profile=fetch(username,args.limit)
                 selected=ranked(profile,args.top)
-                if args.download:selected=download_rows(root,group,username,selected)
-                if args.analyze:selected=analyze_rows(root,group,username,selected)
-                result={"group":group,"profile":profile,"selected":selected}
+                result.update(profile=profile,selected=selected);report()
+                if args.download:
+                    progress("download",username=username)
+                    selected=download_rows(root,group,username,selected)
+                    result["selected"]=selected;report()
+                if args.analyze:
+                    def update(stage,**fields):
+                        report()
+                        progress(stage,**fields)
+                    analyze_rows(root,group,username,selected,progress=update)
                 print("OK:",len(profile["media"]),"media;",len(selected),"selected",flush=True)
             except Exception as exc:
-                result={"group":group,"username":username,"error":str(exc)[:240]}
+                result["error"]=str(exc)[:240]
                 print("ERROR:",result["error"],flush=True)
-            results.append(result)
-            save_json(folder/"discovery.json",{"ranking":"likes + comments within returned sample and account","results":results})
+            report()
+            progress("blog_done",username=username,completed_blogs=len(results))
+    progress("done",completed_blogs=len(results))
     print("REPORT:",folder/"discovery.json",flush=True)
     print("NEXT: Analyze the reference folder in AI Video; metadata is not proof of sales.")
     if not any("profile" in r for r in results):raise SystemExit(1)
