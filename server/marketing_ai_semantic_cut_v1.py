@@ -432,6 +432,7 @@ def cut_file(source,destination,ranges,duration,audio_ranges=None,*,allow_source
             raise ValueError("director_insufficient_disk_space")
         manifest=[]
         pcm=root/"voice.wav"
+        report("mobile_phase",phase="cut_video")
         for i,r in enumerate(ranges):
             count=r.end_frame-r.start_frame
             start=r.start_frame/FPS
@@ -454,6 +455,8 @@ def cut_file(source,destination,ranges,duration,audio_ranges=None,*,allow_source
             mapping.append({"source_start_frame":r.start_frame,"source_end_frame":r.end_frame,
                 "output_start_frame":cursor,"output_end_frame":cursor+count})
             cursor+=count
+            report("cut_video_progress",done=cursor,total=frames)
+        report("mobile_phase",phase="cut_audio")
         # Independently placed clips can overlap. Sum in signed 32-bit PCM,
         # then saturate once at the final output; gaps remain digital silence.
         import array
@@ -483,6 +486,8 @@ def cut_file(source,destination,ranges,duration,audio_ranges=None,*,allow_source
                         mix[j]+=sample
                     offset+=len(samples)
             audio.unlink()
+            report("cut_audio_progress",done=i+1,total=len(audio_ranges))
+        report("mobile_phase",phase="assemble")
         with wave.open(str(pcm),"wb") as combined:
             combined.setnchannels(1)
             combined.setsampwidth(2)
