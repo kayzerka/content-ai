@@ -159,6 +159,7 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 </section>
 <section>
 <h2>4. Оформлення відео</h2>
+<p id="renderEngineStatus" class="hint" role="status">Перевірка Remotion 4…</p><button id="checkRenderEngine" type="button">Перевірити рендерер</button>
 <h3 class="look-heading">Субтитри</h3>
 <label class="check"><input id="enabled" type="checkbox" checked>Показувати субтитри</label>
 <div class="grid"><div><label>Колір тексту</label><input id="color" type="color" value="#ffffff"></div><div><label>Колір підкладки</label><input id="background" type="color" value="#000000"></div></div>
@@ -183,7 +184,7 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <label class="check"><input id="wordHighlight" type="checkbox">Підсвічування вимовлених слів</label>
 <label for="rhythmSeconds">Ритм зуму, с (0 — лише склейки)</label><input id="rhythmSeconds" type="number" min="0" max="10" step=".1" value="0">
 <label class="check"><input id="graphics" type="checkbox">Акцентні слова, хук і графічні картки</label>
-<details><summary>Графічні прийоми стилю</summary><div id="techniqueControls"></div><p class="hint">Підтримувані прийоми можна змінювати вручну. Розпізнані, але ще не підтримувані прийоми показуються в аналізі референса.</p></details>
+<details><summary>Графічні прийоми стилю</summary><div id="techniqueControls"></div><p class="hint">Прийоми Remotion. Для тексту за об’єктом потрібен ручний трекінг; графіка на руці потребує виділення руки. Без надійної маски ефект за об’єктом пропускається.</p></details>
 <h3 class="look-heading">Оформлення графічних акцентів</h3>
 <p class="hint">Ці параметри діють на хук, картки, акцентні слова й прив’язаний до об’єкта текст. Колір вихідного відео не змінюється.</p>
 <div class="grid"><div><label for="accentColor">Колір тексту графіки</label><input id="accentColor" type="color" value="#ffffff"></div><div><label for="accentBg">Колір карток і графічних панелей</label><input id="accentBg" type="color" value="#681f39"></div><div><label for="accentOutlineColor">Колір контуру графіки</label><input id="accentOutlineColor" type="color" value="#000000"></div><div><label for="accentFont">Шрифт графіки</label><select id="accentFont"><option value="sans">Без засічок</option><option value="serif">Із засічками</option></select></div></div>
@@ -211,6 +212,6 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 </section>
 </main>
 <script id="builtinPresets" type="application/json">__MOBILE_BUILTIN_PRESETS__</script>
-<script src="/mobile-video.js?v=20261201-graphic-style-14"></script>
+<script src="/mobile-video.js?v=20261201-remotion-15"></script>
 </body>
 </html>
