@@ -38,6 +38,7 @@ class Settings(BaseModel):
     asr_mode: Literal["legacy", "small", "turbo"] = "turbo"
     tighten: bool = True
     strongest_first: bool = False
+    style_id: str = Field(default="", max_length=80)
 
 
 # Prompt library is independent of the current upload and browser storage.
@@ -66,6 +67,47 @@ class Look(BaseModel):
     brand_size: int = Field(default=22, ge=14, le=50)
     zoom: Literal["none", "subtle", "dynamic"] = "subtle"
     master: bool = False
+
+
+class Method(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
+    rules: str = Field(default="Зберігай зміст і природне мовлення. Відбирай самодостатні репліки, прибирай явні повтори та невдалі дублі. Не вигадуй сказаного.", min_length=3, max_length=1200)
+    word_pause: float = Field(default=.16, ge=.10, le=1)
+    sentence_pause: float = Field(default=.35, ge=.16, le=2)
+
+
+class StyleInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1,max_length=80)
+    guidance: str = Field(default="",max_length=800)
+    look: Look = Field(default_factory=Look)
+    tighten: bool = True
+    strongest_first: bool = False
+
+
+def default_styles():
+    # Adaptations of the guide, not measured reference profiles.
+    return [
+        dict(id="reels-dynamic", **StyleInput(name="Динамічний Reels",
+            guidance="Віддай перевагу сильному початку, конкретним тезам і коротким самодостатнім реплікам.",
+            look=Look(zoom="dynamic",master=True), strongest_first=True).model_dump()),
+        dict(id="expert-natural", **StyleInput(name="Спокійний експертний",
+            guidance="Збережи послідовність аргументації та зміст пояснення.",
+            look=Look(zoom="subtle",master=True), strongest_first=False).model_dump()),
+    ]
+
+
+def plan_with_rules(body,duration,method,style,visual,ranker=None):
+    from marketing_ai_semantic_cut_v1 import make_semantic_plan, rank_batch
+    ranker=ranker or rank_batch
+    def rank(provider,goal,batch):
+        combined="Постійні правила відбору: "+method.rules
+        if style and style["guidance"]:
+            combined+="\nСтиль відбору: "+style["guidance"]
+        combined+="\nЗавдання цього ролика: "+goal
+        return ranker(provider,combined,batch)
+    return make_semantic_plan(body,duration,ranker=rank,visual_samples=visual,
+                              pause_targets=(method.word_pause,method.sentence_pause))
 
 
 class Edit(BaseModel):
@@ -116,10 +158,11 @@ def analyze_project(folder, state, settings):
     source = folder / "source.mp4"
     raw = analyze_file(source, settings.asr_mode)
     duration = raw["duration"]
-    body = PlanRequest(revision=0, asset_id=folder.name, words=raw["words"], **settings.model_dump(exclude={"asr_mode"}))
+    body = PlanRequest(revision=0, asset_id=folder.name, words=raw["words"], **settings.model_dump(exclude={"asr_mode","style_id"}))
     visual, _ = cached_analysis(source, "visual", {"version":1,"duration":duration,"width":96,"height":54,"interval":2},
                                 lambda: sample_frames(source,duration), validate_visual)
-    plan = make_semantic_plan(body, duration, visual_samples=visual)
+    method=Method.model_validate(state.get("method_snapshot",{}))
+    plan = plan_with_rules(body,duration,method,state.get("style_snapshot"),visual)
     passages = [dict(p, keep=True, original_text=p["text"], text_ranges=p["ranges"]) for p in plan["passages"]]
     state.update(settings=settings.model_dump(), provider=plan["provider"], passages=passages,
                  source_duration=duration)
@@ -204,6 +247,8 @@ def create_app(owner, public_host, storage=None):
     root.mkdir(parents=True,exist_ok=True)
     current=root/"current.json"
     prompts_path=root/"prompts.json"
+    method_path=root/"method.json"
+    styles_path=root/"styles.json"
     prompts_lock=threading.Lock()
     lock=threading.Lock()
     app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
@@ -306,6 +351,41 @@ def create_app(owner, public_host, storage=None):
             atomic_json(prompts_path,[*custom,entry])
             return entry
 
+    def read_method():
+        return Method.model_validate_json(method_path.read_text(encoding="utf-8")) if method_path.exists() else Method()
+
+    def read_styles():
+        return default_styles()+(json.loads(styles_path.read_text(encoding="utf-8")) if styles_path.exists() else [])
+
+    @app.get("/api/mobile/method")
+    def get_method():
+        with prompts_lock:
+            return read_method()
+
+    @app.post("/api/mobile/method")
+    def save_method(body:Method):
+        with prompts_lock:
+            atomic_json(method_path,body.model_dump())
+            return body
+
+    @app.get("/api/mobile/styles")
+    def list_styles():
+        with prompts_lock:
+            return read_styles()
+
+    @app.post("/api/mobile/styles")
+    def save_style(body:StyleInput):
+        with prompts_lock:
+            styles=read_styles()
+            if any(p["name"].casefold()==body.name.casefold() for p in styles):
+                raise HTTPException(409,"Стиль з такою назвою вже існує. Введіть іншу назву.")
+            custom=[p for p in styles if re.fullmatch(ID,p["id"])]
+            if len(custom)>=100:
+                raise HTTPException(422,"Досягнуто ліміт 100 власних стилів.")
+            entry=dict(id=uuid4().hex,**body.model_dump())
+            atomic_json(styles_path,[*custom,entry])
+            return entry
+
     @app.get("/api/mobile/state")
     def state():
         folder,data=load()
@@ -357,7 +437,15 @@ def create_app(owner, public_host, storage=None):
         folder,data=load()
         if folder is None or not (folder/"source.mp4").is_file() or "source_duration" not in data:
             raise HTTPException(422,"Спочатку завантажте відео")
-        return job("analyze",folder,data,lambda working:analyze_project(folder,working,body))
+        with prompts_lock:
+            method=read_method()
+            style=next((p for p in read_styles() if p["id"]==body.style_id),None)
+            if body.style_id and style is None:
+                raise HTTPException(422,"Стиль монтажу не знайдено.")
+        def work(working):
+            working.update(method_snapshot=method.model_dump(),style_snapshot=style)
+            analyze_project(folder,working,body)
+        return job("analyze",folder,data,work)
 
     @app.post("/api/mobile/cut")
     def cut(body:Edit):
