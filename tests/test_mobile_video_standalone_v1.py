@@ -117,3 +117,49 @@ def test_prompt_library_persists_without_video_project(tmp_path):
             assert 'id="promptSelect"' in html
             assert 'id="promptSave"' in html
     asyncio.run(run())
+
+
+def test_method_and_style_library_are_independent_of_uploads(tmp_path):
+    async def run():
+        app=mobile.create_app(OWNER,HOST,tmp_path)
+        transport=httpx.ASGITransport(app=app,client=("127.0.0.1",50000))
+        async with httpx.AsyncClient(transport=transport,base_url="https://"+HOST) as client:
+            defaults=(await client.get("/api/mobile/method",headers=AUTH)).json()
+            assert defaults["word_pause"]==.16 and defaults["sentence_pause"]==.35
+            method={"rules":"Не виривай слова з контексту.","word_pause":.20,"sentence_pause":.40}
+            assert (await client.post("/api/mobile/method",headers=AUTH,json=method)).status_code==403
+            assert (await client.post("/api/mobile/method",headers=WRITE,json=method)).json()==method
+            body={"name":"Мій бренд","guidance":"Зберігай порядок реплік.","look":{"brand":"My brand","zoom":"dynamic","master":True,"captions":{"color":"#fefefe"}},"strongest_first":True}
+            saved=await client.post("/api/mobile/styles",headers=WRITE,json=body)
+            assert saved.status_code==200
+            style=saved.json()
+            assert style["look"]["zoom"]=="dynamic" and style["look"]["master"]
+            assert style["look"]["captions"]["color"]=="#fefefe"
+            assert (await client.post("/api/mobile/styles",headers=WRITE,json=body)).status_code==409
+            assert (await client.get("/api/mobile/state",headers=AUTH)).json()["stage"]=="empty"
+        again=mobile.create_app(OWNER,HOST,tmp_path)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=again,client=("127.0.0.1",50000)),base_url="https://"+HOST) as client:
+            assert (await client.get("/api/mobile/method",headers=AUTH)).json()==method
+            assert style in (await client.get("/api/mobile/styles",headers=AUTH)).json()
+    asyncio.run(run())
+
+
+def test_method_and_style_change_real_ranking_and_cut_geometry():
+    import json
+    from marketing_ai_semantic_cut_v1 import PlanRequest, passage_ranges
+    body=PlanRequest(asset_id="a"*32,revision=0,goal="Моє завдання",target_seconds=10,
+                     words=[{"text":"Перша","start":.1,"end":1.6},
+                            {"text":"репліка","start":2.1,"end":4.3}])
+    seen=[]
+    def ranker(provider,goal,batch):
+        seen.append(goal)
+        return json.dumps({"scores":[{"id":r["id"],"score":9} for r in batch]})
+    method=mobile.Method(rules="Мої постійні правила",word_pause=.16,sentence_pause=.35)
+    style={"guidance":"Мій стиль відбору"}
+    plan=mobile.plan_with_rules(body,5,method,style,[],ranker)
+    assert all(x in seen[0] for x in ("Мої постійні правила","Мій стиль відбору","Моє завдання"))
+    assert len(plan["passages"][0]["ranges"])==2
+    from marketing_ai_semantic_cut_v1 import candidates
+    candidate=candidates(body.words,5)[0]
+    assert len(passage_ranges(candidate,True))==1  # desktop legacy threshold remains intact
+    assert len(passage_ranges(candidate,True,pause_targets=(.16,.35)))==2
