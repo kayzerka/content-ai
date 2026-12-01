@@ -1,0 +1,153 @@
+"""Local Remotion render bridge. The editor never silently falls back to PIL.
+All input paths are supplied by the private server; React receives only inert JSON.
+"""
+import json
+import math
+import os
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from marketing_director_progress_v1 import report
+from marketing_video_renderer_v1 import binary,audio_track_filter
+
+ROOT=Path(__file__).resolve().parent/"mobile_remotion"
+READY=ROOT/".remotion"/"verified.json"
+
+
+def status():
+    node=shutil.which("node")
+    deps=all((ROOT/"node_modules"/p/"package.json").is_file() for p in ("remotion","@remotion/bundler","@remotion/renderer","react"))
+    return {"engine":"remotion","node":bool(node),"installed":bool(node and deps),
+            "verified":bool(node and deps and READY.is_file())}
+
+
+def foreground_layer(image,box):
+    """Produce a genuine foreground image with alpha, or reject ambiguous masks."""
+    from mobile_video_vision_v1 import cv_module
+    from PIL import Image
+    import numpy as np
+    cv=cv_module()
+    w,h=image.size;x,y,bw,bh=box
+    a=max(1,round(x*w));b=max(1,round(y*h))
+    right=min(w-1,round((x+bw)*w));bottom=min(h-1,round((y+bh)*h))
+    if right-a<8 or bottom-b<8:return None
+    mask=np.zeros((h,w),np.uint8)
+    try:
+        cv.grabCut(cv.cvtColor(np.asarray(image),cv.COLOR_RGB2BGR),mask,
+                   (a,b,right-a,bottom-b),np.zeros((1,65),np.float64),np.zeros((1,65),np.float64),2,cv.GC_INIT_WITH_RECT)
+    except cv.error:return None
+    fg=(mask==cv.GC_FGD)|(mask==cv.GC_PR_FGD)
+    fraction=float(fg.sum())/((right-a)*(bottom-b))
+    if not .12<=fraction<=.97:return None
+    result=image.convert("RGBA")
+    result.putalpha(Image.fromarray(fg.astype(np.uint8)*255))
+    return result
+
+
+def tracked_frames(source,public,frames,config,mapping,events):
+    from PIL import Image
+    from mobile_video_vision_v1 import FrameTracker
+    if config.mode=="none":return None,None
+    if config.mode=="object" and config.start_frame>=frames:
+        raise ValueError("Об'єкт вибрано за межами цього прев'ю. Виберіть кадр у перших 15 с або експортуйте повний ролик.")
+    tracker=FrameTracker(config,mapping)
+    # Match the crop in the phone preview and React's cover composition.
+    w,h=360,640;size=w*h*3
+    root=public/"foreground"
+    root.mkdir(exist_ok=True)
+    data={}
+    cmd=[binary("ffmpeg"),"-nostdin","-v","error","-i",str(source),"-map","0:v:0","-an",
+         "-vf","fps=30,scale=360:640:force_original_aspect_ratio=increase,crop=360:640,setsar=1",
+         "-frames:v",str(frames),"-f","rawvideo","-pix_fmt","rgb24","pipe:1"]
+    with tempfile.TemporaryFile() as err:
+        proc=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=err)
+        try:
+            for i in range(frames):
+                raw=proc.stdout.read(size)
+                if len(raw)!=size:raise RuntimeError("Не вдалося прочитати кадри для трекінгу.")
+                picture=Image.frombytes("RGB",(w,h),raw)
+                box=tracker.update(picture,i)
+                if box is None:continue
+                entry={"box":box}
+                event=next((e for e in events if e["start_frame"]<=i<e["end_frame"] and e["kind"]!="cut"),None)
+                needs_mask=config.placement=="behind" or (event and event.get("technique")=="text_behind_person")
+                if needs_mask:
+                    fg=foreground_layer(picture,box)
+                    if fg is None:tracker.mask_failed+=1
+                    else:
+                        name=f"foreground/{i:06d}.png";fg.save(public/name);entry["foreground"]=name;tracker.masked+=1
+                data[str(i)]=entry
+            if proc.wait(timeout=30):raise RuntimeError("FFmpeg tracking decode failed")
+        finally:
+            if proc.poll() is None:proc.kill();proc.wait()
+            proc.stdout.close()
+    return {"mode":config.mode,"placement":config.placement,"label":config.label,"frames":data},tracker.report()
+
+
+def mux_audio(video,output,tracks,duration):
+    args=[binary("ffmpeg"),"-nostdin","-v","error","-i",str(video)]
+    filters=[]
+    for i,track in enumerate(tracks,1):
+        args+=["-ss",str(track["start"]),"-i",str(track["path"])]
+        filters.append(audio_track_filter(i,track))
+    if not tracks:raise ValueError("no_audio_tracks")
+    filters.append("".join(f"[a{i}]" for i in range(1,len(tracks)+1))+f"amix=inputs={len(tracks)}:duration=longest:normalize=0,alimiter=limit=0.95:level=0:latency=1[a]")
+    args+=["-filter_complex",";".join(filters),"-map","0:v:0","-map","[a]","-t",str(duration),"-c:v","copy","-c:a","aac","-b:a","192k","-movflags","+faststart",str(output)]
+    subprocess.run(args,capture_output=True,check=True,timeout=max(120,int(duration*8)))
+
+
+def render_node(job,public,output):
+    if not status()["installed"]:
+        raise RuntimeError("Remotion не встановлено. Виконайте bash server/setup_mobile_remotion_v1.sh на Mac.")
+    cmd=[shutil.which("node"),str(ROOT/"render.mjs"),str(job),str(public),str(output)]
+    log=job.parent/"remotion.log"
+    started=time.monotonic()
+    report("mobile_phase",phase="prepare_frames")
+    with log.open("wb") as writer,log.open("rb") as reader:
+        proc=subprocess.Popen(cmd,cwd=ROOT,stdout=writer,stderr=subprocess.STDOUT,start_new_session=True)
+        carry=b""
+        try:
+            while True:
+                code=proc.poll()
+                buf=carry+reader.read()
+                lines=buf.split(b"\n")
+                carry=lines.pop()
+                for line in lines:
+                    try:e=json.loads(line)
+                    except (ValueError,TypeError):continue
+                    kind=e.get("mobile_remotion") if isinstance(e,dict) else None
+                    if kind=="render":report("mobile_phase",phase="render_graphics")
+                    elif kind=="frames":report("render_frames",done=e["done"],total=e["total"])
+                    elif kind=="encode":report("mobile_phase",phase="encode")
+                if code is not None:
+                    if code or not output.is_file():
+                        tail=log.read_text(encoding="utf-8",errors="replace")[-1400:]
+                        raise RuntimeError("Remotion render failed: "+tail)
+                    return
+                if time.monotonic()-started>7200:raise RuntimeError("Remotion render timeout")
+                time.sleep(.5)
+        finally:
+            if proc.poll() is None:
+                try:os.killpg(proc.pid,signal.SIGKILL)
+                except ProcessLookupError:pass
+                proc.wait()
+
+
+def render(source,output,duration,look,cues,words,events,scenes,config,mapping,tracks,*,preview=False):
+    frames=max(1,round(duration*30))
+    report("mobile_phase",phase="prepare_frames")
+    with tempfile.TemporaryDirectory(prefix="remotion-",dir=output.parent) as temp:
+        root=Path(temp);public=root/"public";public.mkdir()
+        shutil.copyfile(source,public/"source.mp4")
+        tracking,qa=tracked_frames(source,public,frames,config,mapping,events)
+        data={"frames":frames,"preview":preview,"look":look.model_dump(),
+              "cues":[c.model_dump() for c in cues],"words":words,"events":events,"scenes":scenes,"tracking":tracking}
+        job=root/"cues.json";job.write_text(json.dumps(data,ensure_ascii=False),encoding="utf-8")
+        visual=root/"visual.mp4"
+        render_node(job,public,visual)
+        report("mobile_phase",phase="encode")
+        mux_audio(visual,output,tracks,frames/30)
+    return qa
