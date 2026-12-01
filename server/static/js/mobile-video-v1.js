@@ -31,13 +31,13 @@ function lastGoal(){try{return localStorage.getItem("mobile-video-last-goal");}c
 function readDraft(){try{return JSON.parse(localStorage.getItem("mobile-video-draft:"+state.id)||"null");}catch{return null;}}
 function invalidate(){ $("download").hidden=true;$("renderedPreview").hidden=true;$("qaReport").hidden=true;$("creditsLink").hidden=true;$("storyList").replaceChildren(); }
 function controls(){
- const busy=active||localBusy||running(state.stage);
+ const busy=active||localBusy||linkRunning||linkSubmitting||running(state.stage);
  $("upload").disabled=busy;$("analyze").disabled=busy||!state.source_duration;
  $("applyCut").disabled=busy||!draftPassages.length||!dirtyPlan;
  $("export").disabled=busy||!state.cut||dirtyPlan||!validTracking();
  $("trackingMode").disabled=busy;$("selectTrack").disabled=busy||!state.cut;$("trackLabel").disabled=busy;
  $("renderPreview").disabled=busy||!state.cut||dirtyPlan||!validTracking();$("showStoryboard").disabled=busy||!state.cut||dirtyPlan;
- for(const id of ["addRefs","saveRefStyle","addSound","findSounds"])$(id).disabled=busy;
+ for(const id of ["addRefs","saveRefStyle","addSound","findSounds","importRefUrls"])$(id).disabled=busy;
  for(const n of document.querySelectorAll("#passages input,#passages textarea,#passages button,#cues input"))n.disabled=busy;
  $("progress").hidden=!busy;
  if(running(state.stage))$("progress").removeAttribute("value");
@@ -173,13 +173,14 @@ $("saveMethod").onclick=async()=>{
  catch(e){styleMessage(e.message);}
  finally{methodSaving=false;$("saveMethod").disabled=false;}
 };
-let refs=[],sounds=[],selectedRefs=new Set();
+let refs=[],sounds=[],selectedRefs=new Set(),linkRunning=false,linkPolling=false,linkSubmitting=false,linkJobKey="",linkSeenDone=new Set();
 function renderRefs(){
  const host=$("refList");host.replaceChildren();
  for(const r of refs){
   const l=el("label");l.className="check";const box=el("input");box.type="checkbox";box.checked=selectedRefs.has(r.id);
   box.onchange=()=>{if(box.checked&&selectedRefs.size>=6){box.checked=false;styleMessage("Вибери до 6 референсів.");return;}if(box.checked)selectedRefs.add(r.id);else selectedRefs.delete(r.id);};
   const text=el("span",r.name+" · зміна кадру ≈ "+r.median_scene_seconds+" с"+(r.words_per_minute===null?"":" · "+r.words_per_minute+" слів/хв")+(r.lufs===null?"":" · "+r.lufs+" LUFS"));l.append(box,text);host.append(l);
+  if(r.source_url){const a=el("a","Відкрити оригінал");a.href=r.source_url;a.target="_blank";a.rel="noopener noreferrer";a.style.color="#c4b5fd";host.append(a);}
   const vision=r.vision;
   if(vision?.status==="analyzed"){
    const detail=el("details"),kinds=[...new Set(vision.events.map(e=>e.technique))];
@@ -204,6 +205,42 @@ async function uploadMedia(path,file){
  if(!r.ok)throw Error(typeof data.detail==="string"?data.detail:JSON.stringify(data.detail||data));
  return data;
 }
+function paintLinkJob(job){
+ const host=$("refLinkStatus");host.replaceChildren();
+ linkRunning=job.stage==="running";
+ if(!job.id){controls();return;}
+ if(linkJobKey!==job.id){linkJobKey=job.id;linkSeenDone=new Set();}
+ const labels={queued:"У черзі",analyzing:"Отримання відео та AI-аналіз",done:"Готово",error:"Помилка"};
+ host.append(el("p",linkRunning?"Аналіз на Mac триває…":job.stage==="interrupted"?"Аналіз перервано. Повтори імпорт незавершених посилань.":"Аналіз посилань завершено."));
+ for(const item of job.items||[]){
+  host.append(el("p",(labels[item.status]||item.status)+" · "+(item.name||item.url)+(item.error?" — "+item.error:"")));
+ }
+ controls();
+}
+async function refreshLinkJob(){
+ if(linkPolling||linkSubmitting)return;linkPolling=true;
+ try{
+  const job=await request("reference-links");paintLinkJob(job);
+  const completed=(job.items||[]).filter(i=>i.status==="done"&&!linkSeenDone.has(i.reference_id));
+  if(completed.length){
+   refs=await request("references");
+   for(const i of completed){linkSeenDone.add(i.reference_id);if(selectedRefs.size<6)selectedRefs.add(i.reference_id);}
+   renderRefs();
+  }
+ }catch(e){if(linkRunning)$("refLinkStatus").textContent="Зв’язок із Mac перервано. Стан буде відновлено після підключення.";}
+ finally{linkPolling=false;}
+}
+$("importRefUrls").onclick=async()=>{
+ if(linkSubmitting||linkRunning||active||localBusy||running(state.stage))return;
+ const urls=value("refUrls").split(/\s+/).filter(Boolean);
+ if(!urls.length||urls.length>6){$("refLinkStatus").textContent="Встав від 1 до 6 посилань, кожне з нового рядка.";return;}
+ linkSubmitting=true;controls();
+ try{
+  const job=await request("reference-links",{urls,asr_mode:value("asr")});
+  paintLinkJob(job);
+ }catch(e){$("refLinkStatus").textContent=e.message;}
+ finally{linkSubmitting=false;controls();void refreshLinkJob();}
+};
 $("addRefs").onclick=()=>$("refFiles").click();
 $("refFiles").onchange=async()=>{
  const files=[...$("refFiles").files].slice(0,6);$("refFiles").value="";if(!files.length||active||localBusy||running(state.stage))return;
@@ -362,8 +399,8 @@ for(const id of settingIds)$(id).addEventListener("input",store);
 for(const id of lookIds)$(id).addEventListener("input",()=>{store();invalidate();paintOverlay();});
 for(const event of ["timeupdate","seeked","loadeddata"])$("video").addEventListener(event,paintOverlay);
 window.addEventListener("resize",paintOverlay);
-document.addEventListener("visibilitychange",()=>{if(!document.hidden)void refresh();});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden){void refresh();void refreshLinkJob();}});
 window.addEventListener("online",()=>{void refresh();void loadPrompts();void loadStyles();});
 restoreSettings({goal:"Вибери найсильніші фрагменти, прибери повтори та довгі паузи."});
-if(lastGoal()!==null)set("goal",lastGoal());selectedStyle=rememberedStyle()?.id||"";void loadStyles();void loadPrompts();void loadLibraries();void checkVision();void refresh();setInterval(()=>{if(!active&&!localBusy)void refresh();},2500);
+if(lastGoal()!==null)set("goal",lastGoal());selectedStyle=rememberedStyle()?.id||"";void loadStyles();void loadPrompts();void loadLibraries();void checkVision();void refreshLinkJob();setInterval(()=>void refreshLinkJob(),3000);void refresh();setInterval(()=>{if(!active&&!localBusy)void refresh();},2500);
 })();
