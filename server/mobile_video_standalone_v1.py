@@ -73,6 +73,8 @@ class Look(BaseModel):
     accent_size: int = Field(default=38,ge=20,le=65)
     accent_interval: float = Field(default=2.5,ge=2,le=4)
     sound_effects: bool = False
+    word_highlight: bool = False
+    rhythm_seconds: float = Field(default=0,ge=0,le=10)
 
 
 class Method(BaseModel):
@@ -96,7 +98,7 @@ def default_styles():
     return [
         dict(id="reels-dynamic", **StyleInput(name="Динамічний Reels",
             guidance="Віддай перевагу сильному початку, конкретним тезам і коротким самодостатнім реплікам.",
-            look=Look(zoom="dynamic",master=True,graphics=True,sound_effects=True), strongest_first=True).model_dump()),
+            look=Look(zoom="dynamic",master=True,graphics=True,sound_effects=True,word_highlight=True,rhythm_seconds=2.5), strongest_first=True).model_dump()),
         dict(id="expert-natural", **StyleInput(name="Спокійний експертний",
             guidance="Збережи послідовність аргументації та зміст пояснення.",
             look=Look(zoom="subtle",master=True), strongest_first=False).model_dump()),
@@ -110,6 +112,9 @@ def plan_with_rules(body,duration,method,style,visual,ranker=None):
         combined="Постійні правила відбору: "+method.rules
         if style and style["guidance"]:
             combined+="\nСтиль відбору: "+style["guidance"]
+        if style and style.get("measurements"):
+            m=style["measurements"]
+            combined+="\nВиміряний ритм референсів: "+str(m.get("scene_seconds"))+" с між візуальними змінами; темп мови "+str(m.get("words_per_minute"))+" слів/хв. Не прискорюй голос штучно."
         combined+="\nЗавдання цього ролика: "+goal
         return ranker(provider,combined,batch)
     return make_semantic_plan(body,duration,ranker=rank,visual_samples=visual,
@@ -206,13 +211,13 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
     from marketing_ai_video_v1 import draw_caption
     from marketing_video_renderer_v1 import render_animated
     from marketing_director_storyboard_v1 import scenes_for_map, zoom_at, zoom_background, master_audio, verify_export
-    from mobile_video_editorial_v1 import storyboard,draw_event,sound_tracks
+    from mobile_video_editorial_v1 import storyboard,draw_event,sound_tracks,rhythm_scenes,draw_word_caption
     validate_captions(body.captions,state["duration"])
     duration = min(15,state["duration"]) if preview else state["duration"]
     look = body.look
     source = folder / state["cut"]
     output = folder / (("preview-" if preview else "export-") + uuid4().hex + ".mp4")
-    scenes = scenes_for_map(state["time_map"], look.zoom)
+    scenes = rhythm_scenes(state["time_map"],look.zoom,look.rhythm_seconds)
     events=storyboard(state.get("words",[]),body.captions,state["time_map"],duration,look.accent_interval) if look.graphics or look.sound_effects else []
     tracks=[{"path":source,"start":0,"length":duration,"fade_in":0,"fade_out":0,"volume":1}]
     credits=[];missing=[]
@@ -223,7 +228,10 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
     def frame(elapsed, background):
         with Image.open(background) as im:
             picture = zoom_background(im.convert("RGB"), zoom_at(scenes, elapsed))
-        picture = draw_caption(picture, body.captions, elapsed, look.captions)
+        if look.word_highlight:
+            picture=draw_word_caption(picture,body.captions,state.get("words",[]),elapsed,look.captions)
+        else:
+            picture=draw_caption(picture,body.captions,elapsed,look.captions)
         if look.graphics:
             event=next((e for e in events if e["start_frame"]<=elapsed*30<e["end_frame"] and e["kind"]!="cut"),None)
             picture=draw_event(picture,event,elapsed,look)
@@ -481,7 +489,7 @@ def create_app(owner, public_host, storage=None):
                 raise HTTPException(409,"Стиль з такою назвою вже існує.")
             custom=[p for p in styles if re.fullmatch(ID,p["id"])]
             if len(custom)>=100:raise HTTPException(422,"Ліміт 100 стилів.")
-            look=body.look.model_copy(update={"graphics":True,"accent_interval":max(2,min(4,summary["scene_seconds"])),
+            look=body.look.model_copy(update={"graphics":True,"word_highlight":True,"rhythm_seconds":max(1,min(10,summary["scene_seconds"])),"accent_interval":max(2,min(4,summary["scene_seconds"])),
                                              "zoom":"dynamic" if summary["scene_seconds"]<=3 else "subtle","master":True})
             entry=dict(id=uuid4().hex,**body.model_dump(exclude={"reference_ids","look"}),look=look.model_dump(),measurements=summary,reference_ids=body.reference_ids)
             atomic_json(styles_path,[*custom,entry])
@@ -511,6 +519,13 @@ def create_app(owner, public_host, storage=None):
             return results
         except (requests.RequestException,ValueError,KeyError,TypeError) as exc:
             raise HTTPException(502,"Openverse недоступний: "+str(exc)[:200]) from exc
+
+    @app.get("/sound/{sound_id}.wav")
+    def sound_preview(sound_id:str):
+        if not re.fullmatch(ID,sound_id):raise HTTPException(404)
+        path=sounds_dir/(sound_id+".wav")
+        if not path.is_file():raise HTTPException(404)
+        return FileResponse(path,media_type="audio/wav")
 
     @app.get("/api/mobile/sounds")
     def list_sounds():
