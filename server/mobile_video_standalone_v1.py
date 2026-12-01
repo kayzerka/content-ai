@@ -144,6 +144,35 @@ class ReferenceStyle(StyleInput):
 class Edit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     passages: list[SavedPassage] = Field(min_length=1, max_length=80)
+    expected_cut: str | None = Field(default=None, pattern=r"^cut-[a-f0-9]{32}\.mp4$")
+
+
+def edited_passages(body, state):
+    """Preserve immutable source correction anchors and the user-selected ordering."""
+    if body.expected_cut is not None and body.expected_cut != state.get("cut"):
+        raise HTTPException(409,"Монтаж змінився. Оновіть сторінку перед застосуванням правок.")
+    original={p["id"]:p for p in state["passages"]}
+    result=[]
+    seen=set()
+    for model in body.passages:
+        p=model.model_dump()
+        key=p["id"]
+        if key in seen or key not in original:
+            raise HTTPException(422,"Некоректний ідентифікатор фрагмента.")
+        seen.add(key)
+        prev=original[key]
+        p["text"]=" ".join(p["text"].split())
+        if not p["text"]:
+            raise HTTPException(422,"Текст фрагмента не може бути порожнім.")
+        p["original_text"]=prev.get("original_text") or prev["text"]
+        p["text_ranges"]=prev.get("text_ranges") or prev["ranges"]
+        result.append(p)
+    try:
+        ranges=[Range.model_validate(r) for p in result if p["keep"] for r in p["ranges"]]
+        validate_ranges(ranges,state["source_duration"],allow_source_overlap=True)
+    except ValueError as exc:
+        raise HTTPException(422,"Перевірте межі та загальну тривалість фрагментів: "+str(exc)) from exc
+    return result
 
 
 class Export(BaseModel):
@@ -767,7 +796,7 @@ def create_app(owner, public_host, storage=None):
         folder,data=load()
         if not data or not data.get("passages"):
             raise HTTPException(422,"Спочатку виконайте AI Director")
-        passages=[p.model_dump() for p in body.passages]
+        passages=edited_passages(body,data)
         return job("cut",folder,data,lambda working:make_cut(folder,working,passages))
 
     @app.post("/api/mobile/proofread")
