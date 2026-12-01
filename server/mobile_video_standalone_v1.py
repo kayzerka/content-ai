@@ -387,11 +387,11 @@ def create_app(owner, public_host, storage=None):
     def save(folder,state):
         atomic_json(folder/"state.json",state)
 
-    def job(name, folder, state, work):
+    def job(name, folder, state, work, *, master=False):
         if not lock.acquire(False):
             raise HTTPException(409,"Монтаж уже виконується.")
         operation_id=uuid4().hex
-        working=dict(state,stage=name,error=None,progress_id=operation_id)
+        working=dict(state,stage=name,error=None,progress_id=operation_id,last_operation=name,operation_master=master)
         try:
             save(folder,working)
         except Exception:
@@ -411,7 +411,7 @@ def create_app(owner, public_host, storage=None):
                 LOG.exception("mobile video %s failed",name)
                 # Retain the last completed project state, not partial changes.
                 working.clear()
-                working.update(state,stage="error",error=str(exc)[:800],progress_id=operation_id)
+                working.update(state,stage="error",error=str(exc)[:800],progress_id=operation_id,last_operation=name,operation_master=master)
             finally:
                 try:
                     save(folder,working)
@@ -840,8 +840,8 @@ def create_app(owner, public_host, storage=None):
             raise HTTPException(422,"Спочатку виконайте монтаж")
         # Existing callers without SFX retain the old renderer contract.
         if body.look.sound_effects:
-            return job("export",folder,data,lambda working:export_project(folder,working,body,sounds=read_sounds(),sound_root=sounds_dir))
-        return job("export",folder,data,lambda working:export_project(folder,working,body))
+            return job("export",folder,data,lambda working:export_project(folder,working,body,sounds=read_sounds(),sound_root=sounds_dir),master=body.look.master)
+        return job("export",folder,data,lambda working:export_project(folder,working,body),master=body.look.master)
 
     @app.post("/api/mobile/preview")
     def preview(body:Export):
