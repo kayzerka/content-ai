@@ -131,6 +131,12 @@ class RuleInput(BaseModel):
     rule:str=Field(min_length=3,max_length=400)
 
 
+class ReferenceLinks(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    urls:list[str]=Field(min_length=1,max_length=6)
+    asr_mode:Literal["legacy","small","turbo"]="turbo"
+
+
 class ReferenceStyle(StyleInput):
     reference_ids: list[str] = Field(min_length=1,max_length=6)
 
@@ -323,6 +329,8 @@ def create_app(owner, public_host, storage=None):
     method_path=root/"method.json"
     styles_path=root/"styles.json"
     refs_dir=root/"references";refs_dir.mkdir(exist_ok=True)
+    link_job_path=root/"reference-link-job.json"
+    link_active=threading.Event()
     sounds_dir=root/"sounds";sounds_dir.mkdir(exist_ok=True)
     sound_index=sounds_dir/"index.json"
     prompts_lock=threading.Lock()
@@ -512,6 +520,59 @@ def create_app(owner, public_host, storage=None):
         try:cv_module();result["tracking_available"]=True
         except (ImportError,RuntimeError):result["tracking_available"]=False
         return result
+
+    @app.get("/api/mobile/reference-links")
+    def reference_link_status():
+        if not link_job_path.exists():return {"stage":"idle","items":[]}
+        data=json.loads(link_job_path.read_text(encoding="utf-8"))
+        if data["stage"]=="running" and not link_active.is_set():
+            data["stage"]="interrupted"
+        return data
+
+    @app.post("/api/mobile/reference-links")
+    def import_reference_links(body:ReferenceLinks):
+        from mobile_reference_links_v1 import normalize_url,analyze_link
+        try:urls=list(dict.fromkeys(normalize_url(u) for u in body.urls))
+        except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+        if not lock.acquire(False):raise HTTPException(409,"Інший монтаж або аналіз уже виконується.")
+        link_active.set()
+        try:
+            previous={r.get("source_url"):r for r in reference_rows() if r.get("source_url")}
+            if len(reference_rows())+sum(u not in previous for u in urls)>30:
+                raise HTTPException(422,"Ліміт 30 референсів.")
+            data={"id":uuid4().hex,"stage":"running","items":[{"url":u,"status":"queued"} for u in urls]}
+            atomic_json(link_job_path,data)
+        except BaseException:
+            link_active.clear();lock.release();raise
+
+        def run():
+            try:
+                for item in data["items"]:
+                    url=item["url"];old=previous.get(url)
+                    try:
+                        item["status"]="analyzing";atomic_json(link_job_path,data)
+                        if old and (old.get("vision") or {}).get("status")=="analyzed":
+                            entry=old
+                        else:
+                            title,metrics=analyze_link(url,refs_dir,body.asr_mode)
+                            key=old["id"] if old else uuid4().hex
+                            entry=dict(id=key,name=title,source_url=url,**metrics)
+                            atomic_json(refs_dir/(key+".json"),entry)
+                        item.update(status="done",reference_id=entry["id"],name=entry["name"])
+                    except Exception as exc:
+                        LOG.exception("reference link analysis failed")
+                        item.update(status="error",error=str(exc)[:400])
+                    atomic_json(link_job_path,data)
+                data["stage"]="complete"
+            except Exception:
+                LOG.exception("reference link batch failed")
+                data["stage"]="interrupted"
+            finally:
+                try:atomic_json(link_job_path,data)
+                finally:link_active.clear();lock.release()
+
+        threading.Thread(target=run,daemon=True,name="mobile-reference-links").start()
+        return data
 
     @app.get("/api/mobile/references")
     def references():
