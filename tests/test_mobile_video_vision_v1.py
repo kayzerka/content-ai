@@ -28,8 +28,8 @@ def test_recognizer_validates_technique_and_observed_time():
     result=vision.reference_techniques([{"vision":{"status":"analyzed","events":events}},
                                         {"vision":{"status":"unavailable","events":[]}}])
     assert result["analyzed_references"]==1
-    assert result["renderable"]==["ui_card"]
-    assert result["unsupported"]==["text_behind_person"]
+    assert set(result["renderable"])=={"ui_card","text_behind_person"}
+    assert result["unsupported"]==[]
 
 
 def test_vision_uses_image_payload_and_local_endpoint(monkeypatch):
