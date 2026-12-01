@@ -65,9 +65,9 @@ $("trackingMode").onchange=()=>{
 $("trackLabel").oninput=trackingChanged;$("trackPlacement").onchange=trackingChanged;
 $("selectTrack").onclick=()=>{
  const v=$("video");if(v.readyState<2||!state.cut)return;
- v.pause();trackingStart=Math.min(Math.max(0,Math.ceil(v.currentTime*30-1e-6)),Math.max(0,Math.ceil(state.duration*30)-1));
+ v.pause();trackingBox=null;trackingStart=Math.min(Math.max(0,Math.ceil(v.currentTime*30-1e-6)),Math.max(0,Math.ceil(state.duration*30)-1));
  $("trackPicker").hidden=false;$("trackBox").hidden=true;
- $("trackingStatus").textContent="Проведи пальцем по діагоналі навколо об’єкта.";
+ $("trackingStatus").textContent="Проведи пальцем по діагоналі навколо об’єкта.";trackingChanged();
 };
 const surface=$("trackPicker");
 function coords(e){const r=surface.getBoundingClientRect();return [Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))];}
@@ -78,7 +78,7 @@ surface.onpointermove=e=>{if(drag?.id===e.pointerId)showBox(rectangle(drag.start
 surface.onpointerup=e=>{
  if(drag?.id!==e.pointerId)return;const b=rectangle(drag.start,coords(e));drag=null;
  if(b[2]<.025||b[3]<.025){$("trackingStatus").textContent="Рамка замала. Виділи об’єкт ще раз.";return;}
- trackingBox=b;surface.hidden=true;$("trackingStatus").textContent="Об’єкт вибрано · "+(trackingStart/30).toFixed(2)+" с. Перевір тестовим рендером.";trackingChanged();
+ trackingBox=b;surface.hidden=true;$("trackingStatus").textContent="Об’єкт вибрано · "+(trackingStart/30).toFixed(2)+" с. "+(trackingStart>=450?"Після 15 с: перевір у фінальному експорті.":"Перевір тестовим рендером.");trackingChanged();
 };
 surface.onpointercancel=()=>{drag=null;};
 let prompts=[],promptSaving=false,promptLoading=false;
