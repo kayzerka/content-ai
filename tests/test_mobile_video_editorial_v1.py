@@ -97,7 +97,11 @@ def test_real_mp4_preview_and_export_with_graphics(tmp_path):
                        captions=[CaptionCue(start=.1,end=.9,text="Тест відео")])
     mobile.export_project(tmp_path,state,body,preview=True)
     assert (tmp_path/state["preview"]).is_file()
+    assert state["preview_qa"]["engine"]=="remotion"
+    assert (state["preview_qa"]["width"],state["preview_qa"]["height"])==(540,960)
     mobile.export_project(tmp_path,state,body)
     assert (tmp_path/state["exported"]).is_file()
     assert state["qa"]["validated"] and state["qa"]["frames"]==36
+    assert state["qa"]["engine"]=="remotion"
+    assert state["qa"]["graphic_events"]>=1
     assert state["storyboard"][0]["kind"]=="hook"
