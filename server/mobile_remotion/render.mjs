@@ -1,6 +1,7 @@
 import {bundle} from '@remotion/bundler';
 import {selectComposition,renderMedia} from '@remotion/renderer';
 import {readFile,mkdir} from 'node:fs/promises';
+import {existsSync} from 'node:fs';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {makeEntry} from './validate-generated.mjs';
@@ -9,7 +10,11 @@ const [jobPath,publicDir,out]=process.argv.slice(2);
 if(!jobPath||!publicDir||!out)throw Error('Usage: render.mjs job.json public output.mp4');
 const inputProps=JSON.parse(await readFile(jobPath,'utf8'));
 const send=(event,fields={})=>console.log(JSON.stringify({mobile_remotion:event,...fields}));
-const browserExecutable=process.env.MOBILE_REMOTION_BROWSER||undefined;
+// Prefer the locally installed Chrome on macOS, where automatic browser
+// downloads may fail behind a custom CA. Explicit configuration wins.
+const macChrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const browserExecutable=process.env.MOBILE_REMOTION_BROWSER||
+  (process.platform==='darwin'&&existsSync(macChrome)?macChrome:undefined);
 const options={browserExecutable,timeoutInMilliseconds:90000,offthreadVideoThreads:2,logLevel:'warn'};
 const generated=await makeEntry(inputProps);
 try{

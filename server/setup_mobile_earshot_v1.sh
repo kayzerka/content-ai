@@ -10,14 +10,47 @@ mkdir -p "$DIR"
 rm -f "$DIR/verified.json"
 command -v ffmpeg >/dev/null
 command -v ffprobe >/dev/null
-"$BOOT" -m venv "$DIR/venv"
+# A bootstrap venv may itself inherit torch from its base interpreter (e.g.
+# conda on Intel macOS). Its own purelib alone does not include that torch.
+# Reuse both the base site and the bootstrap venv site, but install only into
+# the new Earshot environment.
+REUSE="${MOBILE_EARSHOT_REUSE_BOOTSTRAP_SITE:-0}"
+export PYTHONNOUSERSITE=1
+if [ "$REUSE" = "1" ]; then
+  "$BOOT" -m venv --system-site-packages "$DIR/venv"
+else
+  "$BOOT" -m venv "$DIR/venv"
+fi
 PY="$DIR/venv/bin/python"
-# Optional: reuse a verified compatible custom Intel torch wheel from an
-# existing environment without installing or upgrading anything in that environment.
-if [ "${MOBILE_EARSHOT_REUSE_BOOTSTRAP_SITE:-0}" = "1" ]; then
+SITE="$("$PY" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+rm -f "$SITE/earshot-bootstrap.pth"
+if [ "$REUSE" = "1" ]; then
   BASE_SITE="$("$BOOT" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
-  SITE="$("$PY" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
-  printf '%s\n' "$BASE_SITE" > "$SITE/earshot-bootstrap.pth"
+  if [ "$BASE_SITE" != "$SITE" ]; then
+    printf '%s\n' "$BASE_SITE" > "$SITE/earshot-bootstrap.pth"
+  fi
+  # Prove both importability and pip-visible metadata before asking pip to
+  # resolve the listen extra. Intel macOS has no official recent torch wheels.
+  "$PY" - <<'TORCHCHECK'
+import sys
+import importlib.metadata as md
+from pip._vendor.packaging.version import Version
+try:
+    import torch
+    installed = md.version("torch")
+    actual = torch.__version__
+    if Version(installed) < Version("2.6") or Version(actual) < Version("2.6"):
+        raise RuntimeError(f"Earshot requires torch>=2.6; imported={actual}, metadata={installed}")
+    if Version(installed).base_version != Version(actual).base_version:
+        raise RuntimeError(f"Torch import/metadata mismatch: {actual} vs {installed}")
+    x = torch.tensor([2., 3.], device="cpu")
+    if float((x*x).sum()) != 13.:
+        raise RuntimeError("CPU tensor smoke test failed")
+    print(f"Earshot inherited torch {actual} ({torch.__file__})")
+    print(f"Distribution metadata: {installed}; base interpreter: {sys.base_prefix}")
+except Exception as exc:
+    raise SystemExit(f"Cannot reuse bootstrap torch: {exc}. Use the original conda interpreter as MOBILE_EARSHOT_BOOTSTRAP; do not downgrade torch.")
+TORCHCHECK
 fi
 "$PY" -m pip install "earshot[listen] @ git+https://github.com/Leonxlnx/earshot.git@$PIN"
 "$PY" -m pip check
