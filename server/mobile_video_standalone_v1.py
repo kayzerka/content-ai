@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import hmac
 import io
+import math
 import json
 import logging
 import os
@@ -57,6 +58,9 @@ class PromptInput(BaseModel):
     text: str = Field(min_length=3, max_length=1200)
 
 
+from mobile_video_vision_v1 import Tracking, TECHNIQUES, SUPPORTED
+
+
 class Look(BaseModel):
     model_config = ConfigDict(extra="forbid")
     captions: CaptionStyle = Field(default_factory=CaptionStyle)
@@ -75,6 +79,7 @@ class Look(BaseModel):
     sound_effects: bool = False
     word_highlight: bool = False
     rhythm_seconds: float = Field(default=0,ge=0,le=10)
+    techniques: list[Literal["kinetic_text","ui_card","split_screen","zoom_blur","background_blur","progress_check","cta_pill"]] = Field(default_factory=list,max_length=7)
 
 
 class Method(BaseModel):
@@ -137,6 +142,7 @@ class Edit(BaseModel):
 
 class Export(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    tracking: Tracking = Field(default_factory=Tracking)
     look: Look
     captions: list[CaptionCue] = Field(max_length=2000)
 
@@ -207,7 +213,7 @@ def make_cut(folder, state, passages):
         raise
     state.update(passages=passages, cut=target.name, duration=result["duration"], captions=result["captions"],
                  correction_report=result["correction_report"], time_map=mapping, words=result["words"],
-                 exported=None,preview=None,qa=None,credits=[])
+                 exported=None,preview=None,qa=None,credits=[],tracking=None,preview_tracking=None)
 
 
 def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=False):
@@ -217,13 +223,17 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
     from marketing_video_renderer_v1 import render_animated
     from marketing_director_storyboard_v1 import scenes_for_map, zoom_at, zoom_background, master_audio, verify_export
     from mobile_video_editorial_v1 import storyboard,draw_event,sound_tracks,rhythm_scenes,draw_word_caption
+    from mobile_video_vision_v1 import FrameTracker,zoom_box,draw_tracking_label
     validate_captions(body.captions,state["duration"])
     duration = min(15,state["duration"]) if preview else state["duration"]
     look = body.look
     source = folder / state["cut"]
     output = folder / (("preview-" if preview else "export-") + uuid4().hex + ".mp4")
     scenes = rhythm_scenes(state["time_map"],look.zoom,look.rhythm_seconds)
-    events=storyboard(state.get("words",[]),body.captions,state["time_map"],duration,look.accent_interval) if look.graphics or look.sound_effects else []
+    events=storyboard(state.get("words",[]),body.captions,state["time_map"],duration,look.accent_interval,look.techniques) if look.graphics or look.sound_effects else []
+    tracker=FrameTracker(body.tracking,state["time_map"]) if body.tracking.mode!="none" else None
+    if tracker and body.tracking.mode=="object" and body.tracking.start_frame>=math.ceil(duration*30):
+        raise ValueError("tracking_start_outside_preview" if preview else "tracking_start_outside_video")
     tracks=[{"path":source,"start":0,"length":duration,"fade_in":0,"fade_out":0,"volume":1}]
     credits=[];missing=[]
     if look.sound_effects:
@@ -232,14 +242,21 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
         tracks.extend(extra)
     def frame(elapsed, background):
         with Image.open(background) as im:
-            picture = zoom_background(im.convert("RGB"), zoom_at(scenes, elapsed))
+            original=im.convert("RGB")
+        index=round(elapsed*30)
+        box=tracker.update(original,index) if tracker else None
+        scale=zoom_at(scenes,elapsed)
+        picture=zoom_background(original,scale)
+        event=next((e for e in events if e["start_frame"]<=elapsed*30<e["end_frame"]),None)
+        if look.graphics:
+            picture=draw_event(picture,event,elapsed,look)
+        if tracker and not (look.graphics and event and event.get("technique") in ("split_screen","background_blur")):
+            label=body.tracking.label or (event["text"] if event and event["kind"]!="cut" else "")
+            picture=draw_tracking_label(picture,zoom_box(box,scale),label,look)
         if look.word_highlight:
             picture=draw_word_caption(picture,body.captions,state.get("words",[]),elapsed,look.captions)
         else:
             picture=draw_caption(picture,body.captions,elapsed,look.captions)
-        if look.graphics:
-            event=next((e for e in events if e["start_frame"]<=elapsed*30<e["end_frame"] and e["kind"]!="cut"),None)
-            picture=draw_event(picture,event,elapsed,look)
         if look.brand.strip():
             w,h = picture.size
             overlay = Image.new("RGBA", picture.size)
@@ -267,6 +284,7 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
             output.unlink()
             output=mastered
         qa=verify_export(output,duration)
+        if tracker:qa["tracking"]=tracker.report()
         if not preview:
             from marketing_director_storyboard_v1 import measurement
             try:
@@ -280,9 +298,9 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
         output.unlink(missing_ok=True)
         raise
     if preview:
-        state.update(preview=output.name,preview_missing_sounds=missing)
+        state.update(preview=output.name,preview_missing_sounds=missing,preview_tracking=qa.get("tracking"))
     else:
-        state.update(exported=output.name,look=look.model_dump(),captions=[c.model_dump() for c in body.captions],qa=qa,credits=credits,storyboard=events)
+        state.update(exported=output.name,look=look.model_dump(),captions=[c.model_dump() for c in body.captions],qa=qa,credits=credits,storyboard=events,tracking=body.tracking.model_dump())
         (folder/(output.stem+"-credits.txt")).write_text("\n".join(f"{s['name']} — {s['author']} — {s['license']} — {s['url']}" for s in credits),encoding="utf-8")
 
 
@@ -480,6 +498,14 @@ def create_app(owner, public_host, storage=None):
                 stream.write(chunk)
         if not size:raise HTTPException(422,"Порожній файл.")
 
+    @app.get("/api/mobile/vision/status")
+    def vision_status():
+        from mobile_video_vision_v1 import vision_status,cv_module
+        result=vision_status()
+        try:cv_module();result["tracking_available"]=True
+        except (ImportError,RuntimeError):result["tracking_available"]=False
+        return result
+
     @app.get("/api/mobile/references")
     def references():
         return reference_rows()
@@ -523,6 +549,8 @@ def create_app(owner, public_host, storage=None):
             if len(custom)>=100:raise HTTPException(422,"Ліміт 100 стилів.")
             look=body.look.model_copy(update={"graphics":True,"word_highlight":True,"rhythm_seconds":max(1,min(10,summary["scene_seconds"])),"accent_interval":max(2,min(4,summary["scene_seconds"])),
                                              "zoom":"dynamic" if summary["scene_seconds"]<=3 else "subtle","master":True})
+            if summary["vision"]["analyzed_references"]:
+                look=look.model_copy(update={"techniques":summary["vision"]["renderable"]})
             entry=dict(id=uuid4().hex,**body.model_dump(exclude={"reference_ids","look"}),look=look.model_dump(),measurements=summary,reference_ids=body.reference_ids)
             atomic_json(styles_path,[*custom,entry])
             return entry
@@ -603,7 +631,7 @@ def create_app(owner, public_host, storage=None):
         folder,data=load()
         if not data or not data.get("cut"):raise HTTPException(422,"Спочатку виконайте монтаж.")
         validate_captions(body.captions,data["duration"])
-        return storyboard(data.get("words",[]),body.captions,data["time_map"],data["duration"],body.look.accent_interval)
+        return storyboard(data.get("words",[]),body.captions,data["time_map"],data["duration"],body.look.accent_interval,body.look.techniques)
 
     @app.get("/api/mobile/state")
     def state():
