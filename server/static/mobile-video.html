@@ -38,6 +38,7 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 #passages .fragment-order{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:end}
 #passages .fragment-order button{min-height:48px;margin:0}
 #passages .fragment-order select{grid-column:1/-1}
+#passages .fragment-delete{color:#fca5a5;border-color:#804447;min-height:44px}
 #passages .fragment-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
 #planStatus{white-space:pre-wrap}
 #directorProgress{background:#101827;border:1px solid var(--line);border-radius:12px;padding:12px;margin:12px 0}
@@ -147,9 +148,10 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <div id="resultInfo" class="hint"></div>
 <details id="planPanel" hidden open>
 <summary>Редагування фрагментів і тексту</summary>
-<p class="hint">Виправляй текст безпосередньо у фрагментах. Стрілками або вибором позиції змінюй порядок відео й звуку. Після правок застосуй монтаж.</p>
+<p class="hint">Виправляй текст безпосередньо у фрагментах. Стрілками або вибором позиції змінюй порядок відео й звуку. Непотрібні фрагменти видаляй кнопкою. Залиши хоча б один фрагмент. Після правок застосуй монтаж.</p>
 <div id="planStatus" class="hint" role="status" aria-live="polite"></div>
 <div id="passages"></div>
+<button id="undoDelete" type="button" hidden>↶ Повернути видалений фрагмент</button>
 <button id="applyCut" type="button" class="primary">Застосувати правки до монтажу</button>
 </details>
 <details id="subtitlePanel" hidden><summary>Виправити субтитри</summary><div id="cues" class="cueList"></div></details>
@@ -196,6 +198,6 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 </section>
 </main>
 <script id="builtinPresets" type="application/json">__MOBILE_BUILTIN_PRESETS__</script>
-<script src="/mobile-video.js?v=20261201-presets-12"></script>
+<script src="/mobile-video.js?v=20261201-fragment-delete-13"></script>
 </body>
 </html>
