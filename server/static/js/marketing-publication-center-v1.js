@@ -2453,8 +2453,9 @@ async function renderTab(){syncCampaignActions();
      let directorPixelScale=null,directorScaleAsset=null;
      function liveDirectorEdit(){return directorLiveDraft&&videoBackgroundAsset?.asset_id===directorLiveDraft.asset_id?directorLiveDraft:null;}
      function timelineSeconds(){const d=liveDirectorEdit();return d?directorVideoFrames(d.video)/30:Number(duration.value);}
+     function directorTimingChanged(){const d=liveDirectorEdit();if(!d)return false;const cut=directorCuts.get(d.asset_id);if(!cut)return true;const base=baseDirectorEdit(cut),geometry=a=>a.map(r=>[r.start_frame,r.end_frame,r.position_frame,!!r.muted]);return JSON.stringify(base.video)!==JSON.stringify(d.video)||JSON.stringify(geometry(base.audio))!==JSON.stringify(geometry(d.audio));}
      function sizeDirectorTimeline(cut,d){
-       if(!cut||!d){directorPixelScale=null;directorScaleAsset=null;trackContent.style.width="100%";return;}
+       if(!cut||!d){trackContent.style.width="100%";return;}
        if(directorScaleAsset!==cut.source_asset_id||!directorPixelScale){directorScaleAsset=cut.source_asset_id;directorPixelScale=Math.max(1,(trackViewport.clientWidth||760)-16)/Math.max(1,Math.round(cut.duration*30));}
        trackContent.style.width=Math.max(100,16+directorPixelScale*directorVideoFrames(d.video))+"px";
      }
@@ -2546,6 +2547,17 @@ async function renderTab(){syncCampaignActions();
        }
        paintTransport();
      }
+     function directorPartitionSelection(cut,d,i,sel,mute){
+       const r=d.audio[i];if(!r||!sel||sel.i!==i)return d;
+       const a=Math.max(r.position_frame,sel.start),b=Math.min(r.position_frame+r.end_frame-r.start_frame,sel.end);
+       if(b<=a)return d;
+       const parts=[],start=r.start_frame+a-r.position_frame,end=r.start_frame+b-r.position_frame;
+       if(start>r.start_frame)parts.push({...r,end_frame:start,fade_out_ms:12});
+       parts.push({...r,start_frame:start,end_frame:end,position_frame:a,fade_in_ms:start===r.start_frame?r.fade_in_ms:12,fade_out_ms:end===r.end_frame?r.fade_out_ms:12,muted:mute||!!r.muted});
+       if(end<r.end_frame)parts.push({...r,start_frame:end,position_frame:b,fade_in_ms:12});
+       const next={...d,linked:parts.length===1?d.linked:false,audio:d.audio.flatMap((x,j)=>j===i?parts:[x])};
+       return directorValidEdit(next,directorEditLimit(cut))?next:d;
+     }
      function openDirectorMenu(e,cut,d,track,i,frame){
        e.preventDefault();e.stopPropagation();if(busy||!mediaEditable)return;
        closeDirectorMenu();directorSelected={track,i};paintDirectorClips();
@@ -2567,13 +2579,9 @@ async function renderTab(){syncCampaignActions();
            const sel=directorSelection?.i===i?directorSelection:null;
            if(sel&&sel.end>sel.start){
              const a=Math.max(r.position_frame,sel.start),b=Math.min(r.position_frame+r.end_frame-r.start_frame,sel.end);
-             if(b>a)add("Вирізати виділення (тиша)",()=>{
-               const parts=[],start=r.start_frame+a-r.position_frame,end=r.start_frame+b-r.position_frame;
-               if(start>r.start_frame)parts.push({...r,end_frame:start,fade_out_ms:12});
-               parts.push({...r,start_frame:start,end_frame:end,position_frame:a,muted:true});
-               if(end<r.end_frame)parts.push({...r,start_frame:end,position_frame:b,fade_in_ms:12});
-               const next={...d,linked:false,audio:d.audio.flatMap((x,j)=>j===i?parts:[x])};
-               if(directorValidEdit(next,limit))commitDirectorEdit(cut,next);else status("Не вдалося створити ділянку");
+             if(b>a)for(const [name,mute] of [["Створити кліп із виділення",false],["Вирізати виділення (тиша)",true]])add(name,()=>{
+               const next=directorPartitionSelection(cut,d,i,sel,mute);
+               if(next!==d){directorSelection=null;directorSelected=null;commitDirectorEdit(cut,next);}else status("Не вдалося створити ділянку");
              });
            }
            const interval=sel?{start:sel.start/30,end:sel.end/30}:{start:r.position_frame/30,end:(r.position_frame+r.end_frame-r.start_frame)/30};
@@ -2624,7 +2632,7 @@ async function renderTab(){syncCampaignActions();
            if(busy||!mediaEditable||e.button!==0)return;
            if(track==="audio"&&(e.metaKey||e.ctrlKey)&&["left","right"].includes(edge))edge=edge==="left"?"fade-in":"fade-out";
            e.preventDefault();e.stopPropagation();
-           directorSelected={track,i};
+           directorSelected={track,i};timeline.focus({preventScroll:true});
            const width=lane.getBoundingClientRect().width;if(width<=0)return;
            stopTimelinePreview();
            directorDrag={track,i,edge,x:e.clientX,scale,width,base:d,cut,pointer:e.pointerId};
@@ -2650,7 +2658,7 @@ async function renderTab(){syncCampaignActions();
            if(directorTool==="scissors"){e.preventDefault();const next=directorSplitEdit(d,track,i,hitFrame(e),directorEditLimit(cut));if(next!==d)commitDirectorEdit(cut,next);return;}
            if(directorTool==="glue"){e.preventDefault();const next=directorGlueEdit(d,track,i,directorEditLimit(cut));if(next!==d)commitDirectorEdit(cut,next);else status("Склеїти можна суміжні ділянки одного джерела без різних налаштувань");return;}
            if(track==="audio"&&(e.shiftKey||directorTool==="range")){begin(e,"range");if(directorDrag)directorDrag.anchor=r.position_frame+hitFrame(e)-r.start_frame;return;}
-           if(track==="audio"&&!d.linked)begin(e,"move");else{directorSelected={track,i};paintDirectorClips();}
+           if(track==="audio"&&!d.linked)begin(e,"move");else{directorSelected={track,i};timeline.focus({preventScroll:true});paintDirectorClips();}
          };
          if(track==="audio"&&directorSelection?.i===i){
            const sel=directorSelection,mark=node("span","");mark.style.cssText="position:absolute;top:24px;bottom:0;background:#a78bfa77;pointer-events:none;left:"+((sel.start-pos)/len*100)+"%;width:"+((sel.end-sel.start)/len*100)+"%";clip.append(mark);
@@ -3817,7 +3825,7 @@ async function renderTab(){syncCampaignActions();
        if(!reel&&!story){paintTransport();return;}
        const ctx=live.getContext("2d"),w=540,h=960;
        const colors=brand?.configured?[brand.kit.background,brand.kit.accent,brand.kit.foreground]:({burgundy:["#2B1029","#742544","#F5CFAB"],navy:["#14263e","#536b92","#f5e2c4"],ivory:["#eee5d4","#742544","#39222a"]}[palette.value]||["#401326","#C9A66B","#FFF5E6"]);
-       const gradient=ctx.createLinearGradient(0,0,w,h);gradient.addColorStop(0,gradientInputs[0].value);gradient.addColorStop(.5,gradientInputs[1].value);gradient.addColorStop(1,gradientInputs[2].value);ctx.fillStyle=gradient;ctx.fillRect(0,0,w,h);const picture=directorPicture(time,playing);drawBackground(ctx,w,h,picture,liveDirectorEdit()?1:directorZoom(time));
+       const gradient=ctx.createLinearGradient(0,0,w,h);gradient.addColorStop(0,gradientInputs[0].value);gradient.addColorStop(.5,gradientInputs[1].value);gradient.addColorStop(1,gradientInputs[2].value);ctx.fillStyle=gradient;ctx.fillRect(0,0,w,h);const picture=directorPicture(time,playing);drawBackground(ctx,w,h,picture,directorTimingChanged()?1:directorZoom(time));
        hits=[];
        const previewWarnings=[];
        layers.forEach((l,index)=>{
@@ -3860,10 +3868,10 @@ async function renderTab(){syncCampaignActions();
            });
          }ctx.restore();
        });
-       if(captionStyle.enabled&&sourceCaptionReady()&&!layout&&!liveDirectorEdit()){
+       if(captionStyle.enabled&&sourceCaptionReady()&&!layout&&!directorTimingChanged()){
          const cue=sourceCaption.captions.find(c=>c.start<=time&&time<c.end);
          if(cue)paintSourceCaption(ctx,w,h,cue.text,captionStyle);
-       }else if(captionStyle.enabled&&sourceCaption?.captions?.length&&liveDirectorEdit()){previewWarnings.push("Субтитри буде оновлено після застосування меж кліпів.");}else if(captionStyle.enabled&&sourceCaption?.captions?.length&&!sourceCaptionReady()){previewWarnings.push("Субтитри: джерело або параметри голосу змінено. Відновіть оригінальну доріжку або приберіть субтитри.");}
+       }else if(captionStyle.enabled&&sourceCaption?.captions?.length&&directorTimingChanged()){previewWarnings.push("Субтитри буде оновлено після застосування меж кліпів.");}else if(captionStyle.enabled&&sourceCaption?.captions?.length&&!sourceCaptionReady()){previewWarnings.push("Субтитри: джерело або параметри голосу змінено. Відновіть оригінальну доріжку або приберіть субтитри.");}
        const warning=previewWarnings.length?(layout?"Макет: показано весь текст. ":"Прев’ю: слова без точних міток можуть з’явитися разом із наступним словом або наприкінці фрази. ")+"Потрібна ручна прив’язка — "+previewWarnings.join(" · "):(layout?"Макет тексту · Play або клік по шкалі покаже анімацію.":"");
        if(textPreviewStatus.textContent!==warning)textPreviewStatus.textContent=warning;
        textPreviewStatus.style.color=previewWarnings.length?"#f5b942":"#cbd5e1";
@@ -3972,6 +3980,10 @@ async function renderTab(){syncCampaignActions();
        rail.onclick=e=>{timeline.focus({preventScroll:true});seekTimelineAt(timelineClickTime(e.clientX,rail.getBoundingClientRect(),timelineSeconds()));};
      }
      timeline.addEventListener("keydown",e=>{
+       if(!busy&&mediaEditable&&["Delete","Backspace"].includes(e.key)&&!e.target?.closest?.("input,textarea,select,[contenteditable]")&&directorRows.audio&&directorSelected?.track==="audio"){
+         const cut=directorCuts.get(videoBackgroundAsset?.asset_id),d=directorDraft,i=directorSelected.i,r=d?.audio[i];
+         if(cut&&d?.asset_id===cut.asset_id&&r){e.preventDefault();e.stopPropagation();const next=directorSelection?.i===i&&directorSelection.end>directorSelection.start?directorPartitionSelection(cut,d,i,directorSelection,true):{...d,audio:d.audio.map((a,j)=>j===i?{...a,muted:true}:a)};directorSelection=null;directorSelected=null;commitDirectorEdit(cut,next);return;}
+       }
        if(!playbackSpaceAllowed(e)||busy)return;
        e.preventDefault();e.stopPropagation();
        if(e.repeat)return;
