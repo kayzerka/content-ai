@@ -3575,7 +3575,7 @@ async function renderTab(){syncCampaignActions();
      }
      function paintTransport(){
        videoLabel.textContent=(reel||story?"Відео · ":"Аудіо · ")+Number(duration.value).toFixed(1)+" с";seek.max=String(Number(duration.value)||8);seek.value=String(projectCursor);for(const c of audioControls)c.drawLane(projectCursor);clock.textContent=projectCursor.toFixed(2)+" с";playhead.style.left=(100*projectCursor/Math.max(1,Number(duration.value)))+"%";
-       const scale=directorDraft?.asset_id===videoBackgroundAsset?.asset_id?directorVideoFrames(directorDraft.video)/30:Number(duration.value);
+       const scale=directorDraft&&videoBackgroundAsset&&directorDraft.asset_id===videoBackgroundAsset.asset_id?directorVideoFrames(directorDraft.video)/30:Number(duration.value);
        for(const head of [directorVideoHead,directorAudioHead])if(head)head.style.left=(100*projectCursor/Math.max(.1,scale))+"%";
        playhead.style.display=directorVideoHead?"none":"block";
      }
