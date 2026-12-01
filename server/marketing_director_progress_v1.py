@@ -24,7 +24,32 @@ def report(stage, **fields):
                 previous=(row["stage"],round(now-row["stage_started"],2))
                 if stage=="deepseek_request" and row["stage"]=="rank_batch":
                     fields={**row["details"],**fields}
-                row.update(stage=stage, details=fields, stage_started=now)
+                if key[0]=="mobile":
+                    if stage=="mobile_phase":
+                        row.update(phase=fields["phase"],phase_started=now,phase_fraction=0.0,rate_started=None,rate_seconds=None)
+                    # Preserve elapsed time for repeated counter updates.
+                    if stage==row["stage"]:
+                        previous=None
+                    else:
+                        row["stage_started"]=now
+                    row.update(stage=stage,details=fields)
+                    if stage in ("whisper_percent","rank_batch_done","cut_video_progress","cut_audio_progress","render_frames"):
+                        if stage=="whisper_percent":
+                            fraction=fields.get("percent",0)/100
+                        else:
+                            fraction=fields.get("done",fields.get("batch",0))/max(1,fields.get("total",fields.get("batches",1)))
+                        if stage!=row.get("rate_stage"):
+                            row.update(rate_stage=stage,rate_started=now,rate_fraction=fraction,rate_seconds=None)
+                        elif fraction>row.get("rate_fraction",0):
+                            elapsed=now-row["rate_started"]
+                            delta=fraction-row["rate_fraction"]
+                            if elapsed>=1 and delta>0:
+                                row["rate_seconds"]=max(0,elapsed/delta*(1-fraction))
+                        row["phase_fraction"]=max(0,min(1,fraction))
+                    else:
+                        row.update(rate_stage=None,rate_started=None,rate_seconds=None)
+                else:
+                    row.update(stage=stage, details=fields, stage_started=now)
     if previous:
         LOG.info("director stage_finished=%s seconds=%s",*previous)
     LOG.info("director stage=%s %s",stage," ".join(f"{k}={v}" for k,v in fields.items()))
@@ -65,4 +90,6 @@ def status(cid,tid,revision,operation_id):
             return {"stage":"pending"}
         now=time.monotonic()
         return {"stage":row["stage"],"elapsed_seconds":round(now-row["started"],1),
-                "stage_seconds":round(now-row["stage_started"],1),"details":dict(row["details"])}
+                "stage_seconds":round(now-row["stage_started"],1),"details":dict(row["details"]),
+                **({"phase":row.get("phase"),"phase_seconds":round(now-row.get("phase_started",row["started"]),1),
+                    "phase_fraction":row.get("phase_fraction",0),"stage_eta_seconds":row.get("rate_seconds")} if cid=="mobile" else {})}
