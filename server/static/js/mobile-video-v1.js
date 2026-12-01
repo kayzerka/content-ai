@@ -10,12 +10,12 @@ const value=id=>$(id).value,num=id=>Number(value(id)),checked=id=>$(id).checked;
 const media=(name,download=false)=>"/media/"+state.id+"/"+name+(download?"?download=true":"");
 const settingIds=["goal","target","model","asr","tighten","strongest"];
 let selectedStyle="",styles=[],styleLoading=false,styleSaving=false,methodSaving=false;
-const lookIds=["enabled","color","background","size","position","opacity","font","outline","uppercase","brand","brandColor","brandBg","brandSize","brandPos","brandOpacity","zoom","master","graphics","accentColor","accentSize","accentInterval","soundEffects"];
+const lookIds=["enabled","color","background","size","position","opacity","font","outline","uppercase","brand","brandColor","brandBg","brandSize","brandPos","brandOpacity","zoom","master","graphics","accentColor","accentSize","accentInterval","soundEffects","wordHighlight","rhythmSeconds"];
 function settings(){return {goal:value("goal").trim(),target_seconds:num("target"),mode:value("model"),asr_mode:value("asr"),tighten:checked("tighten"),strongest_first:checked("strongest"),style_id:selectedStyle};}
-function look(){return {captions:{enabled:checked("enabled"),color:value("color"),background:value("background"),size:num("size"),position:num("position"),opacity:num("opacity"),font_family:value("font"),outline:num("outline"),uppercase:checked("uppercase")},brand:value("brand"),brand_color:value("brandColor"),brand_background:value("brandBg"),brand_size:num("brandSize"),brand_position:num("brandPos"),brand_opacity:num("brandOpacity"),zoom:value("zoom"),master:checked("master"),graphics:checked("graphics"),accent_color:value("accentColor"),accent_size:num("accentSize"),accent_interval:num("accentInterval"),sound_effects:checked("soundEffects")};}
+function look(){return {captions:{enabled:checked("enabled"),color:value("color"),background:value("background"),size:num("size"),position:num("position"),opacity:num("opacity"),font_family:value("font"),outline:num("outline"),uppercase:checked("uppercase")},brand:value("brand"),brand_color:value("brandColor"),brand_background:value("brandBg"),brand_size:num("brandSize"),brand_position:num("brandPos"),brand_opacity:num("brandOpacity"),zoom:value("zoom"),master:checked("master"),graphics:checked("graphics"),accent_color:value("accentColor"),accent_size:num("accentSize"),accent_interval:num("accentInterval"),sound_effects:checked("soundEffects"),word_highlight:checked("wordHighlight"),rhythm_seconds:num("rhythmSeconds")};}
 function set(id,v){if(v===undefined)return;const n=$(id);if(n.type==="checkbox")n.checked=!!v;else n.value=v;}
 function restoreSettings(s){for(const [id,k] of [["goal","goal"],["target","target_seconds"],["model","mode"],["asr","asr_mode"],["tighten","tighten"],["strongest","strongest_first"]])set(id,s?.[k]);}
-function restoreLook(v){for(const k of ["enabled","color","background","size","position","opacity","outline","uppercase"])set(k,v?.captions?.[k]);set("font",v?.captions?.font_family);for(const [id,k] of [["brand","brand"],["brandColor","brand_color"],["brandBg","brand_background"],["brandSize","brand_size"],["brandPos","brand_position"],["brandOpacity","brand_opacity"],["zoom","zoom"],["master","master"],["graphics","graphics"],["accentColor","accent_color"],["accentSize","accent_size"],["accentInterval","accent_interval"],["soundEffects","sound_effects"]])set(id,v?.[k]);}
+function restoreLook(v){for(const k of ["enabled","color","background","size","position","opacity","outline","uppercase"])set(k,v?.captions?.[k]);set("font",v?.captions?.font_family);for(const [id,k] of [["brand","brand"],["brandColor","brand_color"],["brandBg","brand_background"],["brandSize","brand_size"],["brandPos","brand_position"],["brandOpacity","brand_opacity"],["zoom","zoom"],["master","master"],["graphics","graphics"],["accentColor","accent_color"],["accentSize","accent_size"],["accentInterval","accent_interval"],["soundEffects","sound_effects"],["wordHighlight","word_highlight"],["rhythmSeconds","rhythm_seconds"]])set(id,v?.[k]);}
 function store(){try{localStorage.setItem("mobile-video-last-style",JSON.stringify({id:selectedStyle,tighten:checked("tighten"),strongest_first:checked("strongest")}));localStorage.setItem("mobile-video-last-goal",value("goal"));localStorage.setItem("mobile-video-look",JSON.stringify(look()));if(state.id)localStorage.setItem("mobile-video-draft:"+state.id,JSON.stringify({settings:settings(),look:look(),cut:state.cut||null,passages:draftPassages,cues:draftCues,dirtyPlan}));}catch{}}
 function savedLook(){try{return JSON.parse(localStorage.getItem("mobile-video-look")||"null");}catch{return null;}}
 function lastGoal(){try{return localStorage.getItem("mobile-video-last-goal");}catch{return null;}}
@@ -125,7 +125,7 @@ function renderRefs(){
 }
 function renderSounds(){
  const host=$("soundList");host.replaceChildren();
- for(const s of sounds)host.append(el("p",s.kind+" · "+s.name+" · "+s.license));
+ for(const s of sounds){const row=el("div");row.className="passage";const audio=el("audio");audio.controls=true;audio.preload="none";audio.src="/sound/"+s.id+".wav";audio.style.width="100%";row.append(el("p",s.kind+" · "+s.name+" · "+s.license),audio);host.append(row);}
 }
 async function loadLibraries(){
  try{const [r,s]=await Promise.all([request("references"),request("sounds")]);refs=r;sounds=s;renderRefs();renderSounds();}
@@ -204,6 +204,7 @@ function paintOverlay(){
    const max=$("preview").clientWidth*.84;let px=size*scale;while(n.scrollWidth>max&&px>8){px-=.5;n.style.fontSize=px+"px";}
  }
  if(!cap.hidden)paint(cap,c.uppercase?cue.text.toUpperCase():cue.text,c.color,c.background,c.opacity,c.position,c.size,c.font_family==="serif"?"Georgia,serif":"Arial,sans-serif",c.outline);
+ if(!cap.hidden&&l.word_highlight){const units=(state.words||[]).filter(w=>cue.start<=w.start+1e-6&&w.end<=cue.end+1e-6);if(units.map(w=>w.text).join(" ")===cue.text){cap.replaceChildren();units.forEach((unit,i)=>{if(i)cap.append(document.createTextNode(" "));const span=el("span",c.uppercase?unit.text.toUpperCase():unit.text);span.style.opacity=v.currentTime>=unit.start?"1":".45";cap.append(span);});}}
  const brand=$("brandPreview");brand.hidden=!l.brand.trim();
  if(!brand.hidden)paint(brand,l.brand,l.brand_color,l.brand_background,l.brand_opacity,l.brand_position,l.brand_size,"Arial,sans-serif",0);
 }
@@ -264,6 +265,8 @@ function adopt(s){
    else if(!s.exported||newCut)$("download").hidden=true;
  }
  $("storyPanel").hidden=!s.cut;
+ if(!s.preview)$("renderedPreview").hidden=true;
+ if(!s.exported){$("qaReport").hidden=true;$("creditsLink").hidden=true;}
  if(s.preview&&s.preview!==previous.preview){$("renderedPreview").src=media(s.preview);$("renderedPreview").hidden=false;if(s.preview_missing_sounds?.length)styleMessage("У тесті пропущено звуки: "+s.preview_missing_sounds.join(", "));}
  if(s.exported&&s.exported!==previous.exported){renderQA(s.qa);$("creditsLink").hidden=!s.credits?.length;}
  seen=s.id||"empty";
