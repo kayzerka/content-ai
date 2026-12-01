@@ -401,7 +401,12 @@ def create_app(owner, public_host, storage=None):
             try:
                 with track("mobile",folder.name,0,operation_id):
                     work(working)
-                working.update(stage="ready",error=None)
+                measured=director_progress_status("mobile",folder.name,0,operation_id)
+                history=dict(state.get("progress_history") or {})
+                history[name]={"phase_durations":measured.get("phase_durations",{}),
+                               "elapsed_seconds":measured.get("elapsed_seconds")}
+                working.update(stage="ready",error=None,progress_history=history,
+                               last_progress=measured)
             except Exception as exc:
                 LOG.exception("mobile video %s failed",name)
                 # Retain the last completed project state, not partial changes.
@@ -749,7 +754,10 @@ def create_app(owner, public_host, storage=None):
         if data["stage"] in ("normalize","analyze","cut","export","preview") and not lock.locked():
             data=dict(data,stage="error",error="Попередню операцію перервано перезапуском. Повторіть її.")
         if data.get("progress_id"):
-            data["progress"]=director_progress_status("mobile",folder.name,0,data["progress_id"])
+            progress=director_progress_status("mobile",folder.name,0,data["progress_id"])
+            if data["stage"]=="ready" and progress["stage"]=="pending":
+                progress=data.get("last_progress") or progress
+            data["progress"]=progress
         return data
 
     @app.post("/api/mobile/upload")
