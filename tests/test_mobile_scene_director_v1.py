@@ -1,0 +1,41 @@
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+import pytest
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"server"))
+import mobile_scene_director_v1 as d
+
+def test_anchor_is_recalculated_from_cut_words_and_not_model_seconds():
+    words=[{"text":"Точний","start":.11},{"text":"тригер","start":.6}]
+    batch=d.windows_for(words,3,2)
+    raw={"events":[{"window_id":0,"word_index":0,"end_word_index":1,"kind":"hook",
+        "technique":"kinetic_text","concept":"specific animated comparison","sound":None,
+        "sound_query":None,"transition":"hard_cut"}]}
+    event=d.checked_events(raw,batch,words,["kinetic_text"],["hard_cut"],90)[0]
+    assert event["start_frame"]==4 and event["text"]=="Точний тригер"
+    raw["events"][0]["word_index"]=1
+    with pytest.raises(ValueError):d.checked_events(raw,batch,words,["kinetic_text"],["hard_cut"],90)
+
+def fixture():
+    class Dump:
+        def model_dump(self):return {}
+    look=SimpleNamespace(accent_color="#ffffff",accent_background="#111111",accent_font_family="sans",accent_size=38,accent_opacity=.8,model_dump=lambda:{})
+    return SimpleNamespace(look=look,tracking=Dump(),scene_notes="")
+
+def test_preview_and_final_reuse_actual_source(tmp_path):
+    state={"provider":"local","settings":{}}
+    event={"kind":"hook","scene_id":"scene-0000","text":"Тест","start_frame":0,"end_frame":90}
+    plan={"events":[event]};body=fixture();calls=[]
+    def ask(*a,**k):
+        calls.append(1)
+        return {"jsx":"<div style={{color:accent}}>{text}</div>"}
+    first=d.compile_scenes(tmp_path,plan,state,body,allow_generate=True,ask=ask,validator=lambda x:None)
+    second=d.compile_scenes(tmp_path,plan,state,body,allow_generate=False,ask=ask,validator=lambda x:None)
+    assert first==second and len(calls)==1
+    assert (tmp_path/"scenes"/"scene-0000.jsx").read_text()==first[0]["jsx"]
+
+def test_no_fallback_to_preset_when_llm_does_not_write_code(tmp_path):
+    plan={"events":[{"kind":"hook","scene_id":"scene-0000","text":"Тест"}]}
+    with pytest.raises(ValueError,match="React-сцену"):
+        d.compile_scenes(tmp_path,plan,{"provider":"local"},fixture(),allow_generate=True,
+            ask=lambda *a,**k:{"template":"ui_card"},validator=lambda x:None)
