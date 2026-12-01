@@ -341,3 +341,62 @@ def test_legacy_style_palette_migrates_without_enabling_signature(tmp_path):
             assert restored["brand_enabled"] is False
     asyncio.run(run())
     assert json.loads(path.read_text())==old
+
+def test_automatic_mobile_director_defaults_and_pipeline(tmp_path,monkeypatch):
+    import mobile_scene_director_v1 as scenes
+    calls=[]
+    def normalize(original,target):
+        target.write_bytes(b"source")
+        return 12.
+    def analyze(folder,state,settings):
+        calls.append("cut")
+        assert settings.style_id==mobile.AUTO_STYLE_ID
+        assert settings.goal==mobile.DEFAULT_PROMPTS[0]["text"]
+        assert settings.strongest_first and settings.tighten
+        state.update(cut="cut.mp4",duration=5.,settings=settings.model_dump(),
+                     passages=[],captions=[],words=[],time_map=[],provider="local")
+    def prepare(folder,state,body,**kwargs):
+        calls.append("storyboard")
+        assert body.look.graphics and body.look.sound_effects and body.look.master
+        assert body.look.word_highlight and not body.look.brand_enabled
+        return scenes.plan_key(state,body),{"events":[{"kind":"hook"}]}
+    def render(folder,state,body,preview=False,**kwargs):
+        calls.append("preview" if preview else "export")
+        assert state["director_plan_key"]==scenes.plan_key(state,body)
+        if preview:
+            state.update(preview="preview.mp4",director_preview_key=state["director_plan_key"])
+        else:
+            state.update(exported="export.mp4")
+    monkeypatch.setattr(mobile,"normalize_source",normalize)
+    monkeypatch.setattr(mobile,"analyze_project",analyze)
+    monkeypatch.setattr(scenes,"prepare_storyboard",prepare)
+    monkeypatch.setattr(mobile,"export_project",render)
+    async def run():
+        app=mobile.create_app(OWNER,HOST,tmp_path)
+        transport=httpx.ASGITransport(app=app,client=("127.0.0.1",50000))
+        async with httpx.AsyncClient(transport=transport,base_url="https://"+HOST) as c:
+            async def ready():
+                for _ in range(100):
+                    data=(await c.get("/api/mobile/state",headers=AUTH)).json()
+                    if data["stage"]=="ready":return data
+                    assert data["stage"]!="error",data
+                    await asyncio.sleep(.02)
+                pytest.fail("job did not complete")
+            assert (await c.post("/api/mobile/upload",headers=WRITE,content=b"video")).status_code==200
+            await ready()
+            assert (await c.post("/api/mobile/auto-analyze",headers=WRITE,json={})).status_code==200
+            cut=await ready()
+            assert calls==["cut","storyboard"] and cut["director_plan_key"]
+            body={"look":cut["look"],"captions":cut["captions"]}
+            assert (await c.post("/api/mobile/export",headers=WRITE,json=body)).status_code==422
+            assert (await c.post("/api/mobile/auto-preview",headers=WRITE,json=body)).status_code==200
+            await ready()
+            assert calls==["cut","storyboard","preview"]
+            changed=dict(body,scene_notes="Уточнення сцени")
+            assert (await c.post("/api/mobile/auto-preview",headers=WRITE,json=changed)).status_code==200
+            await ready()
+            assert calls[-2:]==["storyboard","preview"]
+            assert (await c.post("/api/mobile/export",headers=WRITE,json=changed)).status_code==200
+            await ready()
+            assert calls[-1]=="export"
+    asyncio.run(run())

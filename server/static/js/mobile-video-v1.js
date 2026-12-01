@@ -27,6 +27,25 @@ function presetStatus(key,error){
  if(error)presetErrors[key]=error;else delete presetErrors[key];
  $("presetStatus").textContent=Object.values(presetErrors).join(" · ");
 }
+const AUTO_STYLE="gladkova-reels-v1";
+function defaultGoal(){return builtinPresets.prompts.find(p=>p.id==="gladkova-reels")?.text||"Змонтуй Reels: сильний хук, логічні аргументи, графіка і звук; прибери повтори, збережи справжній CTA.";}
+function applyAutoDefaults(){
+ const p=builtinPresets.styles.find(p=>p.id===AUTO_STYLE);
+ const saved=savedLook();
+ selectedStyle=AUTO_STYLE;
+ restoreSettings({goal:defaultGoal(),target_seconds:45,mode:"local",asr_mode:"turbo",tighten:true,strongest_first:true});
+ if(p){
+  const next=structuredClone(p.look);
+  // Preserve user-selected colors and typography, never implicitly enable a signature.
+  if(saved){
+   for(const k of ["accent_color","accent_background","accent_opacity","accent_font_family","accent_outline_color"])if(saved[k]!==undefined)next[k]=saved[k];
+   for(const k of ["color","background","font_family"])if(saved.captions?.[k]!==undefined)next.captions[k]=saved.captions[k];
+  }
+  restoreLook(next);
+ }
+ set("sceneNotes","");
+}
+$("advancedMode").onchange=()=>document.body.classList.toggle("advanced-mode",checked("advancedMode"));
 let selectedStyle="",styles=[...builtinPresets.styles],styleLoading=false,styleSaving=false,methodSaving=false;
 const lookIds=["enabled","color","background","size","position","opacity","font","outline","uppercase","brandEnabled","brand","brandColor","brandBg","brandSize","brandPos","brandOpacity","zoom","master","graphics","accentColor","accentBg","accentOpacity","accentFont","accentOutlineColor","accentSize","accentInterval","soundEffects","wordHighlight","rhythmSeconds"];
 function settings(){return {goal:value("goal").trim(),target_seconds:num("target"),mode:value("model"),asr_mode:value("asr"),tighten:checked("tighten"),strongest_first:checked("strongest"),style_id:selectedStyle};}
@@ -38,7 +57,7 @@ function store(){try{localStorage.setItem("mobile-video-last-style",JSON.stringi
 function savedLook(){try{return JSON.parse(localStorage.getItem("mobile-video-look")||"null");}catch{return null;}}
 function lastGoal(){try{return localStorage.getItem("mobile-video-last-goal");}catch{return null;}}
 function readDraft(){try{return JSON.parse(localStorage.getItem("mobile-video-draft:"+state.id)||"null");}catch{return null;}}
-function invalidate(){ $("download").hidden=true;$("renderedPreview").hidden=true;$("qaReport").hidden=true;$("creditsLink").hidden=true;$("storyList").replaceChildren(); }
+function invalidate(){ $("export").hidden=false;$("download").hidden=true;$("renderedPreview").hidden=true;$("qaReport").hidden=true;$("creditsLink").hidden=true;$("storyList").replaceChildren();controls(); }
 const phaseNames={source_asr:"Whisper · розпізнавання мовлення",visual:"Аналіз кадрів",rank:"AI Director · відбір реплік",cut_video:"Нарізка відео",cut_audio:"Монтаж звуку",assemble:"Збірка відео та звуку",cut_asr:"Whisper · синхронізація субтитрів",corrections:"Застосування виправлень",scene_plan:"Мовна модель · індивідуальна розкадровка",scene_code:"Мовна модель · написання React-сцен",earshot_select:"Earshot · відбір записів",earshot_review:"Earshot · перевірка міксу",prepare_frames:"Підготовка кадрів",render_graphics:"Remotion · рендеринг сцен",encode:"Кодування MP4",master:"Фінальне зведення звуку",quality:"Контроль якості"};
 const pipelines={analyze:["source_asr","visual","rank","cut_video","cut_audio","assemble","cut_asr","corrections"],cut:["cut_video","cut_audio","assemble","cut_asr","corrections"],storyboard:["scene_plan","earshot_select"],preview:["scene_code","prepare_frames","render_graphics","encode","quality"],export:["scene_code","prepare_frames","render_graphics","encode","master","quality","earshot_review"]};
 let progressDisconnected=false;
@@ -49,7 +68,8 @@ function timeLabel(seconds){
 }
 function progressEstimate(s){
  const p=s.progress||{},operation=running(s.stage)?s.stage:s.last_operation;
- const phases=(pipelines[operation]||[]).filter(k=>k!=="master"||s.operation_master||p.phase==="master"||p.phase_durations?.master!==undefined);
+ const sequence=s.auto_director&&operation==="analyze"?[...pipelines.analyze,...pipelines.storyboard]:s.auto_director&&operation==="preview"?[...pipelines.storyboard,...pipelines.preview]:pipelines[operation]||[];
+ const phases=sequence.filter(k=>k!=="master"||s.operation_master||p.phase==="master"||p.phase_durations?.master!==undefined);
  const completed=s.stage==="ready"&&p.stage==="done";
  const failed=s.stage==="error";
  const index=phases.indexOf(p.phase);
@@ -102,7 +122,7 @@ function controls(){
  const busy=active||localBusy||linkRunning||linkSubmitting||running(state.stage);
  $("upload").disabled=busy;$("analyze").disabled=busy||!state.source_duration;
  $("applyCut").disabled=busy||!draftPassages.length||!dirtyPlan;
- $("export").disabled=busy||!state.cut||dirtyPlan||!validTracking();
+ $("export").disabled=busy||!state.cut||dirtyPlan||!validTracking()||((look().graphics||look().sound_effects)&&(!state.director_preview_key||$("renderedPreview").hidden));
  $("trackingMode").disabled=busy;$("selectTrack").disabled=busy||!state.cut;$("trackLabel").disabled=busy;
  $("renderPreview").disabled=busy||!state.cut||dirtyPlan||!validTracking();$("showStoryboard").disabled=busy||!state.cut||dirtyPlan;
  for(const id of ["addRefs","saveRefStyle","addSound","findSounds","importRefUrls"])$(id).disabled=busy;
@@ -513,14 +533,20 @@ function adopt(s){
  const previous=state,first=s.id!==previous.id,newCut=s.cut!==previous.cut,transition=s.stage!==previous.stage;
  state=s;
  if(first||!seen){
-   const d=readDraft(),rememberedGoal=lastGoal(),remembered=rememberedStyle();restoreSettings(d?.settings||s.settings);if(!d&&rememberedGoal!==null)set("goal",rememberedGoal);restoreLook(d?.look||savedLook()||s.look);set("sceneNotes",d?.scene_notes??s.director_scene_notes??"");
-   const chosen=d?.settings?.style_id ?? (s.cut?s.settings?.style_id:remembered?.id) ?? "";
-   selectedStyle=chosen;if(!d&&!s.cut&&remembered){set("tighten",remembered.tighten);set("strongest",remembered.strongest_first);}renderStyles();
+   const d=readDraft();
+   if(!d&&!s.cut){applyAutoDefaults();}
+   else{
+     restoreSettings(d?.settings||s.settings);
+     restoreLook(d?.look||s.look||savedLook());
+     set("sceneNotes",d?.scene_notes??s.director_scene_notes??"");
+     selectedStyle=d?.settings?.style_id??s.settings?.style_id??AUTO_STYLE;
+   }
+   renderStyles();
    if(d&&d.cut===(s.cut||null)){draftPassages=d.passages||s.passages||[];draftCues=d.cues||s.captions||[];removedPassages=d.removedPassages||[];dirtyPlan=!!d.dirtyPlan;}
    else{draftPassages=structuredClone(s.passages||[]);draftCues=structuredClone(s.captions||[]);removedPassages=[];dirtyPlan=false;}
-   restoreTracking(d&&d.cut===(s.cut||null)?d.tracking||s.tracking:s.tracking);renderPlan();renderCues();if(draftPassages.length)$("planPanel").open=true;
+   restoreTracking(d&&d.cut===(s.cut||null)?d.tracking||s.tracking:s.tracking);renderPlan();renderCues();if(draftPassages.length)$("planPanel").open=checked("advancedMode");
  }else if(newCut){
-   draftPassages=structuredClone(s.passages||[]);draftCues=structuredClone(s.captions||[]);removedPassages=[];dirtyPlan=false;planMessage="";restoreTracking(null);renderPlan();renderCues();$("planPanel").open=true;store();
+   draftPassages=structuredClone(s.passages||[]);draftCues=structuredClone(s.captions||[]);removedPassages=[];dirtyPlan=false;planMessage="";restoreTracking(null);renderPlan();renderCues();$("planPanel").open=checked("advancedMode");store();
  }
  if(first||transition||newCut||s.exported!==previous.exported){
    $("sourceInfo").textContent=s.source_duration?"Відео завантажено · "+s.source_duration.toFixed(1)+" с":"Вибери відео з галереї iPhone.";
@@ -528,8 +554,8 @@ function adopt(s){
    const name=s.cut||"source.mp4",key=s.id+":"+name;
    if(s.source_duration&&key!==videoKey){videoKey=key;$("video").src=media(name);}
    $("resultInfo").textContent=s.cut?"Монтаж · "+s.duration.toFixed(1)+" с"+(s.correction_report?.skipped?.length?" · окремі виправлення потребують перевірки субтитрів":""):"Оригінальне відео";
-   if(s.exported&&s.exported!==previous.exported){$("download").href=media(s.exported,true);$("download").hidden=false;}
-   else if(!s.exported||newCut)$("download").hidden=true;
+   if(s.exported&&s.exported!==previous.exported){$("download").href=media(s.exported,true);$("download").hidden=false;$("export").hidden=true;}
+   else if(!s.exported||newCut){$("download").hidden=true;$("export").hidden=false;}
  }
  if(s.director_storyboard&&(first||s.director_plan_key!==previous.director_plan_key||(transition&&s.stage==="ready"&&s.last_operation==="storyboard")))renderStoryboard(s.director_storyboard);
  $("trackingPanel").hidden=!s.cut;$("storyPanel").hidden=!s.cut;$("rememberPanel").hidden=!s.cut;
@@ -538,7 +564,7 @@ function adopt(s){
  if(s.preview&&s.preview!==previous.preview){$("renderedPreview").src=media(s.preview);$("renderedPreview").hidden=false;if(s.preview_tracking)$("trackingStatus").textContent="Тест: "+s.preview_tracking.tracked_frames+" кадрів відстежено, "+s.preview_tracking.missing_frames+" без цілі.";if(s.preview_missing_sounds?.length)styleMessage("У тесті пропущено звуки: "+s.preview_missing_sounds.join(", "));}
  if(s.exported&&s.exported!==previous.exported){renderQA(s.qa);$("creditsLink").hidden=!s.credits?.length;}
  seen=s.id||"empty";
- if(running(s.stage))status(labels[s.stage]);else if(first||transition||newCut||s.error!==previous.error||s.exported!==previous.exported||$("status").textContent.startsWith("Немає зв’язку")){if(s.error)status(s.error,true);else if(s.stage==="ready")status(s.exported?"Готовий MP4 збережено.":s.cut?"Монтаж готовий. Перевір титри та натисни експорт.":"Відео готове до аналізу.");else status("");}
+ if(running(s.stage))status(labels[s.stage]);else if(first||transition||newCut||s.error!==previous.error||s.exported!==previous.exported||$("status").textContent.startsWith("Немає зв’язку")){if(s.error)status(s.error,true);else if(s.stage==="ready")status(s.exported?"Готовий MP4 збережено.":s.cut?(s.director_warning?"Монтаж готовий, розкадровка не завершена: "+s.director_warning+" · Тестове відео повторить її побудову.":"Монтаж готовий. Переглянь розкадровку та створи тестове відео."):"Відео готове до аналізу.");else status("");}
  controls();paintOverlay();paintDirectorProgress(s);
 }
 async function refresh(){if(polling)return;polling=true;try{const next=await request("state");progressDisconnected=false;adopt(next);}catch(e){progressDisconnected=true;paintDirectorProgress(state);status("Немає зв’язку з Mac. "+e.message,true);}finally{polling=false;}}
@@ -554,19 +580,18 @@ $("file").onchange=()=>{
  req.onerror=()=>{active=false;status("Завантаження перервано. Перевір зв’язок і повтори.",true);controls();};
  req.send(file);
 };
-$("analyze").onclick=()=>{if(settings().goal.length<3){status("Впиши завдання для AI Director.",true);return;}void operation("analyze",settings());};
+$("analyze").onclick=()=>{if(settings().goal.length<3)set("goal",defaultGoal());void operation("auto-analyze",{settings:settings(),look:look(),scene_notes:value("sceneNotes")});};
 $("applyCut").onclick=applyPlan;
 $("undoDelete").onclick=undoDelete;
 $("export").onclick=()=>void operation("export",directorBody());
-$("renderPreview").onclick=()=>void operation("preview",directorBody());
+$("renderPreview").onclick=()=>void operation("auto-preview",directorBody());
 for(const id of settingIds)$(id).addEventListener("input",store);
 for(const id of lookIds)$(id).addEventListener("input",()=>{store();invalidate();paintOverlay();});
 for(const event of ["timeupdate","seeked","loadeddata"])$("video").addEventListener(event,paintOverlay);
 window.addEventListener("resize",paintOverlay);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden){void refresh();void refreshLinkJob();}});
 window.addEventListener("online",()=>{void refresh();void loadPrompts();void loadStyles();});
-restoreSettings({goal:"Вибери найсильніші фрагменти, прибери повтори та довгі паузи."});
-if(lastGoal()!==null)set("goal",lastGoal());selectedStyle=rememberedStyle()?.id||"";renderStyles();renderPrompts();
+applyAutoDefaults();renderStyles();renderPrompts();
 $("reloadPresets").onclick=()=>{void loadStyles();void loadPrompts();};
 void loadStyles();void loadPrompts();void loadLibraries();void checkVision();void checkRenderEngine();void refreshLinkJob();setInterval(()=>void refreshLinkJob(),3000);void refresh();setInterval(()=>{if(!active&&!localBusy)void refresh();},2500);
 })();

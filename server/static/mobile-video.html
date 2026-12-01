@@ -55,10 +55,17 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 .progress-stages{font-size:13px;color:var(--muted);display:grid;gap:5px}
 .progress-stages .current{color:var(--text);font-weight:700}
 .progress-stages .done{color:#86efac}
+.advanced-only{display:none!important}
+body.advanced-mode .advanced-only:not([hidden]){display:revert!important}
+#advancedToggle{margin:0 0 0 auto;font-size:12px;min-height:44px;display:flex;align-items:center;gap:6px;color:var(--muted)}
+#advancedToggle input{width:18px;height:18px}
+#mainActions{display:grid;gap:4px}
+#storyPanel summary{font-size:14px}
+#previewTip{margin:10px 0}
 </style>
 </head>
 <body>
-<header><img src="/icon.png" alt="">AI Video <small>Приватний монтаж</small></header>
+<header><img src="/icon.png" alt="">AI Video <label id="advancedToggle"><input id="advancedMode" type="checkbox"> Налаштування</label></header>
 <main data-mobile-video="1">
 <section>
 <h2>1. Відео</h2>
@@ -68,7 +75,9 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <progress id="progress" hidden></progress>
 </section>
 <section>
-<h2>2. Завдання для AI Director</h2>
+<h2>2. AI-монтаж</h2>
+<p id="autoProfile" class="hint">Повний Reels-монтаж: AI сам відбирає репліки, планує графіку та звук.</p>
+<div class="advanced-only">
 <label for="styleSelect">Готові та власні стилі монтажу</label>
 <select id="styleSelect"><option value="">Мої поточні налаштування</option></select>
 <p id="presetStatus" class="hint" role="status"></p>
@@ -116,7 +125,8 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <label class="check"><input id="tighten" type="checkbox" checked>Прибрати довгі паузи</label>
 <label class="check"><input id="strongest" type="checkbox">Найсильнішу фразу першою</label>
 </details>
-<button id="analyze" class="primary" disabled>✦ AI Director — аналіз і монтаж</button>
+</div>
+<button id="analyze" class="primary" disabled>✦ Змонтувати відео</button>
 <p id="status" role="status" aria-live="polite"></p>
 <div id="directorProgress" hidden>
   <div class="progress-heading"><strong id="directorPhase">Підготовка…</strong><span id="directorPercent">—</span></div>
@@ -133,7 +143,7 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <section id="previewSection" hidden>
 <h2>3. Результат</h2>
 <div id="preview"><video id="video" playsinline controls preload="metadata"></video><div id="brandPreview" hidden></div><div id="caption" hidden></div><div id="trackPicker" hidden><div id="trackBox" hidden></div></div></div>
-<details id="trackingPanel" hidden><summary>Трекінг об’єкта / обличчя</summary>
+<details class="advanced-only" id="trackingPanel" hidden><summary>Трекінг об’єкта / обличчя</summary>
 <label for="trackingMode">Режим</label><select id="trackingMode"><option value="none">Вимкнено</option><option value="face">Автоматично: обличчя</option><option value="object">Вибрати об’єкт вручну</option></select>
 <button id="selectTrack" type="button" hidden>Виділити об’єкт на поточному кадрі</button>
 <div id="trackPlacementRow" hidden><label for="trackPlacement">Розташування графіки</label><select id="trackPlacement"><option value="adjacent">Поруч із об’єктом</option><option value="behind">За об’єктом (експериментальна маска)</option></select></div>
@@ -141,13 +151,13 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <p id="trackingStatus" class="hint" role="status"></p>
 <p class="hint">Для ручного трекінгу зупини відео, виділи рамкою руку або предмет. Трек завершується на склейці або при втраті об’єкта; підсумок дивись у тестовому рендері.</p></details>
 <p id="previewTip">Швидке прев’ю субтитрів та необов’язкового підпису. Для повної перевірки ефектів і звуку — тестовий рендер.</p>
-<button id="renderPreview" type="button" disabled>▶ Тестове відео до 15 с</button>
+<button id="renderPreview" type="button" class="primary" disabled>▶ Тестове відео</button>
 <video id="renderedPreview" controls playsinline preload="metadata" style="width:100%;max-height:60vh;border-radius:12px" hidden></video>
 <details id="storyPanel" hidden><summary>Розкадровка · графіка і звук</summary>
-<label>Правки до режисури та індивідуальних сцен<textarea id="sceneNotes" rows="3" maxlength="2000" placeholder="Наприклад, зроби візуальне порівняння, замість звичайного слова — графічну сцену"></textarea></label><p class="hint">Спочатку побудуй розкадровку. Перевір її, потім натисни тестове відео: AI напише окремий React-код сцен. Після змін побудуй план знову.</p><button id="showStoryboard" type="button">Побудувати AI-розкадровку + звук</button><div id="storyList"></div></details>
-<details id="rememberPanel" hidden><summary>Запам’ятати правку для наступних відео</summary><textarea id="rememberRule" rows="2" maxlength="400" placeholder="Наприклад: не винось CTA на початок, якщо він потребує контексту"></textarea><button id="saveRule" type="button">Додати до постійних правил</button><p id="rememberStatus" role="status" class="hint"></p></details>
+<div class="advanced-only"><label>Правки до режисури та індивідуальних сцен<textarea id="sceneNotes" rows="3" maxlength="2000" placeholder="Наприклад, зроби візуальне порівняння, замість звичайного слова — графічну сцену"></textarea></label><p class="hint">Розкадровка будується автоматично. За бажанням уточни режисуру або перебудуй план.</p><button id="showStoryboard" type="button">Побудувати AI-розкадровку + звук</button></div><div id="storyList"></div></details>
+<details class="advanced-only" id="rememberPanel" hidden><summary>Запам’ятати правку для наступних відео</summary><textarea id="rememberRule" rows="2" maxlength="400" placeholder="Наприклад: не винось CTA на початок, якщо він потребує контексту"></textarea><button id="saveRule" type="button">Додати до постійних правил</button><p id="rememberStatus" role="status" class="hint"></p></details>
 <div id="resultInfo" class="hint"></div>
-<details id="planPanel" hidden open>
+<details class="advanced-only" id="planPanel" hidden>
 <summary>Редагування фрагментів і тексту</summary>
 <p class="hint">Виправляй текст безпосередньо у фрагментах. Стрілками або вибором позиції змінюй порядок відео й звуку. Непотрібні фрагменти видаляй кнопкою. Залиши хоча б один фрагмент. Після правок застосуй монтаж.</p>
 <div id="planStatus" class="hint" role="status" aria-live="polite"></div>
@@ -155,10 +165,14 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <button id="undoDelete" type="button" hidden>↶ Повернути видалений фрагмент</button>
 <button id="applyCut" type="button" class="primary">Застосувати правки до монтажу</button>
 </details>
-<details id="subtitlePanel" hidden><summary>Виправити субтитри</summary><div id="cues" class="cueList"></div></details>
+<details class="advanced-only" id="subtitlePanel" hidden><summary>Виправити субтитри</summary><div id="cues" class="cueList"></div></details>
+<button id="export" class="primary" disabled>Готове відео · MP4</button>
+<a id="download" class="button primary" hidden>↓ Завантажити готове відео</a>
+<div id="qaReport" class="hint" hidden></div><a id="creditsLink" class="button" href="/api/mobile/credits" hidden>Авторство звуків</a>
+
 </section>
-<section>
-<h2>4. Оформлення відео</h2>
+<section class="advanced-only">
+<h2>Розширене оформлення</h2>
 <p id="renderEngineStatus" class="hint" role="status">Перевірка Remotion 4…</p><button id="checkRenderEngine" type="button">Перевірити рендерер</button>
 <h3 class="look-heading">Субтитри</h3>
 <label class="check"><input id="enabled" type="checkbox" checked>Показувати субтитри</label>
@@ -203,12 +217,9 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <label for="soundUrl">Посилання на джерело</label><input id="soundUrl" type="url" maxlength="1000">
 <input id="soundFile" type="file" accept="audio/*,.wav,.mp3,.m4a" hidden><button id="addSound" type="button">＋ Додати запис до бібліотеки</button>
 <p id="soundStatus" class="hint" role="status"></p><div id="soundList"></div>
-<p class="hint">Перевір ліцензію на сторінці оригіналу, завантаж звук і додай його сюди. Записи автоматично підбираються за категорією та тривалістю. Без запису ефект пропускається.</p>
+<p class="hint">Перевір ліцензію на сторінці оригіналу, завантаж звук і додай його сюди. Earshot оцінює відповідність звуку сцені та реалістичність запису. Якщо немає придатного звуку, ефект пропускається з поясненням.</p>
 </details>
 </details>
-<button id="export" class="primary" disabled>Експорт MP4 · 1080 × 1920</button>
-<a id="download" class="button primary" hidden>↓ Завантажити готове відео</a>
-<div id="qaReport" class="hint" hidden></div><a id="creditsLink" class="button" href="/api/mobile/credits" hidden>Авторство звуків</a>
 </section>
 </main>
 <script id="builtinPresets" type="application/json">__MOBILE_BUILTIN_PRESETS__</script>

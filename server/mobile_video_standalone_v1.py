@@ -199,6 +199,21 @@ class Export(BaseModel):
     scene_notes: str = Field(default="",max_length=2000)
 
 
+AUTO_STYLE_ID = "gladkova-reels-v1"
+
+def auto_settings():
+    return Settings(goal=DEFAULT_PROMPTS[0]["text"],style_id=AUTO_STYLE_ID,
+                    strongest_first=True,tighten=True,asr_mode="turbo")
+
+def auto_look():
+    return Look.model_validate(next(p["look"] for p in default_styles() if p["id"]==AUTO_STYLE_ID))
+
+class AutoAnalyze(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    settings: Settings = Field(default_factory=auto_settings)
+    look: Look = Field(default_factory=auto_look)
+    scene_notes: str = Field(default="",max_length=2000)
+
 class Proofread(BaseModel):
     text: str = Field(min_length=1, max_length=6000)
     provider: Literal["local", "deepseek"] = "local"
@@ -768,18 +783,21 @@ def create_app(owner, public_host, storage=None):
             path.unlink(missing_ok=True)
             lock.release()
 
+    def build_storyboard(folder,working,body):
+        from mobile_scene_director_v1 import prepare_storyboard
+        validate_captions(body.captions,working["duration"])
+        key,plan=prepare_storyboard(folder,working,body,sounds=read_sounds(),sound_root=sounds_dir)
+        if working.get("director_plan_key")!=key:
+            working.update(director_preview_key=None,preview=None,preview_qa=None,exported=None,qa=None)
+        working.update(director_plan_key=key,director_storyboard=plan["events"],
+                       director_scene_notes=body.scene_notes)
+
     @app.post("/api/mobile/storyboard")
     def get_storyboard(body:Export):
-        from mobile_scene_director_v1 import prepare_storyboard
         folder,data=load()
         if not data or not data.get("cut"):raise HTTPException(422,"Спочатку виконайте монтаж.")
         validate_captions(body.captions,data["duration"])
-        def work(working):
-            key,plan=prepare_storyboard(folder,working,body,sounds=read_sounds(),sound_root=sounds_dir)
-            if working.get("director_plan_key")!=key:
-                working.update(director_preview_key=None,preview=None,preview_qa=None,exported=None,qa=None)
-            working.update(director_plan_key=key,director_storyboard=plan["events"],director_scene_notes=body.scene_notes)
-        return job("storyboard",folder,data,work)
+        return job("storyboard",folder,data,lambda working:build_storyboard(folder,working,body))
 
     @app.get("/api/mobile/state")
     def state():
@@ -839,8 +857,7 @@ def create_app(owner, public_host, storage=None):
         threading.Thread(target=run,daemon=True).start()
         return {"stage":"normalize","id":folder.name}
 
-    @app.post("/api/mobile/analyze")
-    def analyze(body:Settings):
+    def start_analysis(body:Settings, automatic:AutoAnalyze=None):
         folder,data=load()
         if folder is None or not (folder/"source.mp4").is_file() or "source_duration" not in data:
             raise HTTPException(422,"Спочатку завантажте відео")
@@ -852,7 +869,26 @@ def create_app(owner, public_host, storage=None):
         def work(working):
             working.update(method_snapshot=method.model_dump(),style_snapshot=style)
             analyze_project(folder,working,body)
-        return job("analyze",folder,data,work)
+            if automatic is not None:
+                working.update(look=automatic.look.model_dump(),director_scene_notes=automatic.scene_notes)
+                if automatic.look.graphics or automatic.look.sound_effects:
+                    render_body=Export(look=automatic.look,captions=working["captions"],scene_notes=automatic.scene_notes)
+                    # Preserve the completed cut if planning fails. Preview can retry
+                    # the same plan without repeating Whisper or the semantic cut.
+                    try:
+                        build_storyboard(folder,working,render_body)
+                    except Exception as exc:
+                        LOG.exception("automatic storyboard failed after cut")
+                        working.update(director_warning=str(exc)[:800])
+        return job("analyze",folder,dict(data,auto_director=automatic is not None,director_warning=None),work)
+
+    @app.post("/api/mobile/analyze")
+    def analyze(body:Settings):
+        return start_analysis(body)
+
+    @app.post("/api/mobile/auto-analyze")
+    def auto_analyze(body:AutoAnalyze):
+        return start_analysis(body.settings,body)
 
     @app.post("/api/mobile/cut")
     def cut(body:Edit):
@@ -898,6 +934,20 @@ def create_app(owner, public_host, storage=None):
             if data.get("director_plan_key")!=plan_key(data,body):
                 raise HTTPException(422,"Спочатку побудуйте і перевірте розкадровку для цих налаштувань.")
         return job("preview",folder,data,lambda working:export_project(folder,working,body,sounds=read_sounds(),sound_root=sounds_dir,preview=True))
+
+    @app.post("/api/mobile/auto-preview")
+    def auto_preview(body:Export):
+        folder,data=load()
+        if not data or not data.get("cut"):
+            raise HTTPException(422,"Спочатку виконайте монтаж.")
+        validate_captions(body.captions,data["duration"])
+        def work(working):
+            from mobile_scene_director_v1 import plan_key
+            if (body.look.graphics or body.look.sound_effects) and working.get("director_plan_key")!=plan_key(working,body):
+                build_storyboard(folder,working,body)
+            working["director_warning"]=None
+            export_project(folder,working,body,sounds=read_sounds(),sound_root=sounds_dir,preview=True)
+        return job("preview",folder,dict(data,auto_director=True),work)
 
     @app.get("/api/mobile/credits")
     def credits():
