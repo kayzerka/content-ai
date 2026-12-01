@@ -39,8 +39,8 @@ function savedLook(){try{return JSON.parse(localStorage.getItem("mobile-video-lo
 function lastGoal(){try{return localStorage.getItem("mobile-video-last-goal");}catch{return null;}}
 function readDraft(){try{return JSON.parse(localStorage.getItem("mobile-video-draft:"+state.id)||"null");}catch{return null;}}
 function invalidate(){ $("download").hidden=true;$("renderedPreview").hidden=true;$("qaReport").hidden=true;$("creditsLink").hidden=true;$("storyList").replaceChildren(); }
-const phaseNames={source_asr:"Whisper · розпізнавання мовлення",visual:"Аналіз кадрів",rank:"AI Director · відбір реплік",cut_video:"Нарізка відео",cut_audio:"Монтаж звуку",assemble:"Збірка відео та звуку",cut_asr:"Whisper · синхронізація субтитрів",corrections:"Застосування виправлень",prepare_frames:"Підготовка кадрів",render_graphics:"Remotion · рендеринг сцен",encode:"Кодування MP4",master:"Фінальне зведення звуку",quality:"Контроль якості"};
-const pipelines={analyze:["source_asr","visual","rank","cut_video","cut_audio","assemble","cut_asr","corrections"],cut:["cut_video","cut_audio","assemble","cut_asr","corrections"],preview:["prepare_frames","render_graphics","encode","quality"],export:["prepare_frames","render_graphics","encode","master","quality"]};
+const phaseNames={source_asr:"Whisper · розпізнавання мовлення",visual:"Аналіз кадрів",rank:"AI Director · відбір реплік",cut_video:"Нарізка відео",cut_audio:"Монтаж звуку",assemble:"Збірка відео та звуку",cut_asr:"Whisper · синхронізація субтитрів",corrections:"Застосування виправлень",earshot_select:"Earshot · відбір записів",earshot_review:"Earshot · перевірка міксу",prepare_frames:"Підготовка кадрів",render_graphics:"Remotion · рендеринг сцен",encode:"Кодування MP4",master:"Фінальне зведення звуку",quality:"Контроль якості"};
+const pipelines={analyze:["source_asr","visual","rank","cut_video","cut_audio","assemble","cut_asr","corrections"],cut:["cut_video","cut_audio","assemble","cut_asr","corrections"],preview:["earshot_select","prepare_frames","render_graphics","encode","quality"],export:["earshot_select","prepare_frames","render_graphics","encode","master","quality","earshot_review"]};
 let progressDisconnected=false;
 function timeLabel(seconds){
  if(!Number.isFinite(seconds)||seconds<0)return "—";
@@ -127,7 +127,7 @@ async function request(path,body){
  return data;
 }
 async function checkRenderEngine(){
- try{const r=await request("render-engine");$("renderEngineStatus").textContent=r.verified?"Remotion 4 · встановлено, тестовий рендер пройдено":r.installed?"Remotion 4 · пакети встановлено, тест рендера ще не підтверджено":"Remotion 4 · не встановлено на Mac";}
+ try{const r=await request("render-engine");$("renderEngineStatus").textContent=r.verified?"Remotion 4 · встановлено, тестовий рендер пройдено":r.installed?"Remotion 4 · пакети встановлено, тест рендера ще не підтверджено":"Remotion 4 · не встановлено на Mac";if(r.earshot)$("renderEngineStatus").textContent+=" · Earshot: "+(r.earshot.verified?"моделі перевірено":"не перевірено");}
  catch(e){$("renderEngineStatus").textContent="Не вдалося перевірити рендерер: "+e.message;}
 }
 $("checkRenderEngine").onclick=()=>void checkRenderEngine();

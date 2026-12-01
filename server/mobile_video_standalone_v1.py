@@ -306,10 +306,12 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
     scenes = rhythm_scenes(state["time_map"],look.zoom,look.rhythm_seconds)
     events=remotion_storyboard(state.get("words",[]),body.captions,state["time_map"],duration,look.accent_interval,look.techniques,tracking=body.tracking,semantic=state.get("editorial_choices")) if look.graphics or look.sound_effects else []
     tracks=[{"path":source,"start":0,"length":duration,"fade_in":0,"fade_out":0,"volume":1}]
-    credits=[];missing=[]
+    credits=[];missing=[];sound_audit=[]
     if look.sound_effects:
         audible_events=events if look.graphics else [e for e in events if e["kind"]=="cut"]
-        extra,credits,missing=sound_tracks(audible_events,sounds,sound_root,duration)
+        from mobile_earshot_v1 import design_soundtrack
+        report("mobile_phase",phase="earshot_select")
+        extra,credits,missing,sound_audit=design_soundtrack(audible_events,sounds,sound_root,duration,folder)
         tracks.extend(extra)
     try:
         tracking_qa=render(source,output,duration,look,body.captions,state.get("words",[]),events,scenes,
@@ -335,6 +337,11 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
             except Exception:
                 qa.update(lufs=None,peak_dbtp=None,audio_target_met=False,audio_warning="Гучність не вдалося виміряти")
             qa["missing_sounds"]=missing
+            if look.sound_effects:
+                from mobile_earshot_v1 import review_mix
+                report("mobile_phase",phase="earshot_review")
+                qa["earshot"]=review_mix(output,audible_events,folder)
+                qa["earshot_selection"]=sound_audit
     except Exception:
         output.unlink(missing_ok=True)
         raise
@@ -564,7 +571,8 @@ def create_app(owner, public_host, storage=None):
     @app.get("/api/mobile/render-engine")
     def render_engine():
         from mobile_remotion_v1 import status
-        return status()
+        from mobile_earshot_v1 import status as earshot_status
+        return {**status(),"earshot":earshot_status()}
 
     @app.get("/api/mobile/vision/status")
     def vision_status():
