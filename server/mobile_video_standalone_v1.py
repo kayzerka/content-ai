@@ -248,10 +248,12 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
         scale=zoom_at(scenes,elapsed)
         picture=zoom_background(original,scale)
         event=next((e for e in events if e["start_frame"]<=elapsed*30<e["end_frame"]),None)
-        if look.graphics:
+        reframe=bool(look.graphics and event and event.get("technique") in ("split_screen","background_blur"))
+        tracked_event=bool(tracker and event and event["kind"]!="cut" and not body.tracking.label and not reframe)
+        if look.graphics and not tracked_event:
             picture=draw_event(picture,event,elapsed,look)
-        if tracker and not (look.graphics and event and event.get("technique") in ("split_screen","background_blur")):
-            label=body.tracking.label or (event["text"] if event and event["kind"]!="cut" else "")
+        if tracker and not reframe:
+            label=body.tracking.label or (event["text"] if look.graphics and event and event["kind"]!="cut" else "")
             if body.tracking.placement=="behind" and box is not None and label.strip():
                 picture,masked=draw_behind_object(picture,zoom_box(box,scale),label,look)
                 if masked:tracker.masked+=1
