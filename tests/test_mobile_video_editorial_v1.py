@@ -130,8 +130,10 @@ def test_folder_reference_evidence_is_style_specific_and_read_only(tmp_path):
     (root/"common"/"note.txt").write_text("not a video")
     assert inbox_files(root,["common","fast-social"])==[("fast-social",path)]
     key=file_identity(path,"fast-social")
-    rows=[{"id":key,"group":"fast-social","vision":{"status":"analyzed","design_version":2,
-           "events":[{"technique":"ui_card","time":1,"evidence":"Layered comparison with animated divider"}]}}]
+    rows=[{"id":key,"group":"fast-social","vision":{"status":"analyzed","design_version":3,
+           "events":[{"technique":"ui_card","time":1,"evidence":"Layered comparison with animated divider",
+                      "position":"center","appearance":"Layered comparison with two offset panels",
+                      "typography":"unknown","motion":"divider moves between samples"}]}}]
     assert not design_context(rows,{"id":"premium-minimal"})
     assert design_context(rows,{"id":"fast-social"})[0]["techniques"][0]["evidence"].startswith("Layered")
     assert path.read_bytes()==b"reference video"

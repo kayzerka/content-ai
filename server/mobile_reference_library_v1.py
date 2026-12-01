@@ -4,7 +4,7 @@ from pathlib import Path
 
 VIDEO_SUFFIXES={".mp4",".mov",".m4v",".webm",".mkv"}
 MAX_BYTES=500_000_000
-DESIGN_VERSION=2
+from mobile_video_vision_v1 import DESIGN_VERSION
 
 def inbox_files(root,groups):
     root=Path(root)
@@ -32,13 +32,13 @@ def file_identity(path,group):
     return digest.hexdigest()[:32]
 
 def design_context(rows,style):
-    from mobile_video_vision_v1 import TECHNIQUES
+    from mobile_video_vision_v1 import usable_design,valid_design_event
     style=style or {}
     explicit=set(style.get("reference_ids") or [])
     sid=style.get("id")
     eligible=[r for r in rows if r.get("id") in explicit] if explicit else [
         r for r in rows if r.get("group","common") in ("common",sid)]
-    eligible=[r for r in eligible if (r.get("vision") or {}).get("status")=="analyzed"]
+    eligible=[r for r in eligible if usable_design(r.get("vision") or {})]
     eligible.sort(key=lambda r:(r.get("group")!=sid,-int((r.get("vision") or {}).get("design_version",0)),r.get("id","")))
     # Preserve the selected style and mix research categories with manual design examples.
     if not explicit:
@@ -56,14 +56,15 @@ def design_context(rows,style):
     result=[]
     for row in eligible[:6]:
         v=row["vision"]
-        events=[e for e in v.get("events",[]) if e.get("technique") in TECHNIQUES]
+        events=[e for e in v.get("events",[]) if valid_design_event(e)]
         if len(events)>4:
             events=[events[round(i*(len(events)-1)/3)] for i in range(4)]
         result.append({"reference_id":row["id"],"group":row.get("group","common"),
           "scene_seconds":row.get("median_scene_seconds"),"words_per_minute":row.get("words_per_minute"),
           "speech_fraction":row.get("speech_fraction"),"lufs":row.get("lufs"),
           "sampled_windows":v.get("sampled_windows",0),
-          "techniques":[{"technique":e["technique"],"time":e.get("time"),"evidence":str(e.get("evidence",""))[:300]} for e in events]})
+          "techniques":[{"technique":e["technique"],"time":e.get("time"),"evidence":str(e.get("evidence",""))[:300],
+                         "position":e["position"],"appearance":e["appearance"],"typography":e["typography"],"motion":e["motion"]} for e in events]})
     return result
 
 def research_context(rows):

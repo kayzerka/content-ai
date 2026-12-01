@@ -14,22 +14,33 @@ from marketing_ai_video_v1 import CaptionCue
 
 
 def test_recognizer_validates_technique_and_observed_time():
+    base={"position":"center","appearance":"Wide light box over the darker background","typography":"unknown","motion":"static"}
     events=vision.validate_events({"events":[
-        {"technique":"ui_card","frame":1,"evidence":"visible card"},
-        {"technique":"ui_card","frame":1,"evidence":"duplicate"},
-        {"technique":"text_behind_person","frame":2,"evidence":"foreground occlusion"},
-        {"technique":"made_up","frame":0,"evidence":"invalid"},
-        {"technique":"split_screen","frame":7,"evidence":"invalid"},
-        {"technique":"kinetic_text","frame":True,"evidence":"invalid"},
-        {"technique":"collage","frame":0,"evidence":""},
+        dict(base,technique="ui_card",frame=1),
+        dict(base,technique="ui_card",frame=1),
+        dict(base,technique="text_behind_person",frame=2),
     ]},[.1,.7,1.3])
     assert [e["time"] for e in events]==[.7,1.3]
     assert [e["technique"] for e in events]==["ui_card","text_behind_person"]
-    result=vision.reference_techniques([{"vision":{"status":"analyzed","events":events}},
+    result=vision.reference_techniques([{"vision":{"status":"analyzed","design_version":vision.DESIGN_VERSION,"events":events}},
                                         {"vision":{"status":"unavailable","events":[]}}])
     assert result["analyzed_references"]==1
     assert set(result["renderable"])=={"ui_card","text_behind_person"}
     assert result["unsupported"]==[]
+    with pytest.raises(ValueError):
+        vision.validate_events({"events":[dict(base,technique="kinetic_text",frame=True)]},[0,1,2])
+
+
+def test_echo_and_unsupported_motion_are_not_accepted():
+    base={"position":"center","appearance":"visible rectangular overlay","typography":"unknown","motion":"static"}
+    with pytest.raises(ValueError,match="lacks_specific_evidence"):
+        vision.validate_events({"events":[dict(base,technique="ui_card",frame=1)]},[0,1,2])
+    with pytest.raises(ValueError):
+        vision.validate_events({"events":[dict(base,technique="zoom_blur",frame=1,appearance="Wide box layered behind a narrow column")]},[0,1,2])
+    assert vision.validate_events({"events":[]},[0,1,2])==[]
+    old={"status":"analyzed","design_version":2,"events":[{"technique":"ui_card","time":1,"evidence":"visible rectangular overlay"}]}
+    assert not vision.usable_design(old)
+    assert vision.reference_techniques([{"vision":old}])["analyzed_references"]==0
 
 
 def test_vision_uses_image_payload_and_local_endpoint(monkeypatch):
@@ -38,7 +49,7 @@ def test_vision_uses_image_payload_and_local_endpoint(monkeypatch):
     class Response:
         def raise_for_status(self):pass
         def json(self):
-            return {"choices":[{"message":{"content":'{"events":[{"technique":"split_screen","frame":0,"evidence":"two panels"}]}'}}]}
+            return {"choices":[{"message":{"content":'{"events":[{"technique":"split_screen","frame":0,"position":"full_frame","appearance":"Two equally wide vertical panels separated by a narrow line","typography":"unknown","motion":"static"}]}'}}]}
     def post(session,url,**kwargs):
         seen.update(url=url,**kwargs)
         assert session.trust_env is False
@@ -51,6 +62,7 @@ def test_vision_uses_image_payload_and_local_endpoint(monkeypatch):
     image=seen["json"]["messages"][0]["content"][1]["image_url"]["url"]
     assert base64.b64decode(image.split(",",1)[1])==b"jpeg"
     assert seen["allow_redirects"] is False
+    assert "visible rectangular overlay" not in seen["json"]["messages"][0]["content"][0]["text"]
     monkeypatch.setenv("AI_DIRECTOR_VISION_URL","https://external.example/v1/chat/completions")
     with pytest.raises(ValueError):vision.endpoint()
 
