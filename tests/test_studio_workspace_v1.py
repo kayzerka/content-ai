@@ -52,7 +52,9 @@ def test_director_primary_action_is_analysis_not_navigation():
     assert "await applyAnalyzedCaptions(false)" in workflow
     assert 'shownAsset.palette==="uploaded"' in workflow
     assert "не перезаписує її" in workflow
-    assert "Повторний аналіз замінить поточні субтитри" in workflow
+    assert "await backupSemanticDraft()" in workflow
+    assert "window.confirm(" not in workflow
+    assert 'sourceCaptionKey+":before-analysis"' in source
 
 
 def test_studio_sections_keep_one_director_and_shared_editor():
