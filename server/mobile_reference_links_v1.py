@@ -64,12 +64,13 @@ def download_reference(url,directory):
     if shutil.disk_usage(directory).free<MAX_BYTES*2+128_000_000:
         raise RuntimeError("Недостатньо місця на Mac.")
     cmd=[sys.executable,"-m","yt_dlp","--ignore-config","--no-plugin-dirs",
-         "--no-playlist","--max-downloads","1","--no-warnings","--no-progress",
+         "--no-playlist","--playlist-items","1","--no-warnings","--no-progress",
          "--socket-timeout","20","--retries","1","--fragment-retries","1",
-         "--use-extractors","youtube.*,Instagram.*,TikTok.*,Facebook.*,FBWatch",
+         "--use-extractors","(?i)youtube.*,(?i)instagram.*,(?i)tiktok.*,(?i)facebook.*,(?i)fbwatch",
+         "--js-runtimes","node","--xff","never",
          "--match-filters","duration <= 180 & !is_live",
          "--max-filesize","500M","--ffmpeg-location",binary("ffmpeg"),
-         "-f","bv*[height<=720]+ba/b[height<=720]/b",
+         "-f","bv*[height<=720]+ba/b[height<=720]",
          "--merge-output-format","mp4","--no-write-thumbnail",
          "-o",str(directory/"reference.%(ext)s"),
          "--print","after_move:%(title)j","--",url]
