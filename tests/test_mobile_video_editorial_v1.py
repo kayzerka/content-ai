@@ -84,7 +84,7 @@ def test_sound_selection_has_real_file_credits_and_peak_alignment(tmp_path):
     assert tracks[0]["path"].is_file()
 
 
-def test_real_mp4_preview_and_export_with_graphics(tmp_path):
+def test_real_mp4_preview_and_export_with_graphics(tmp_path,monkeypatch):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("ffmpeg and ffprobe required")
     source=tmp_path/"cut.mp4"
@@ -95,7 +95,22 @@ def test_real_mp4_preview_and_export_with_graphics(tmp_path):
            "time_map":[{"output_start_frame":0,"output_end_frame":36}]}
     body=mobile.Export(look=mobile.Look(graphics=True,word_highlight=True,brand="Brand"),
                        captions=[CaptionCue(start=.1,end=.9,text="Тест відео")])
+    from mobile_scene_director_v1 import prepare_storyboard
+    import mobile_scene_director_v1 as director
+    state["provider"]="local"
+    def mock_llm(provider,system,payload,**kwargs):
+        if "windows" in payload:
+            return {"events":[{"window_id":w["window_id"],"word_index":w["words"][0]["id"],
+                "end_word_index":w["words"][-1]["id"],"kind":"hook" if w["is_hook"] else "accent",
+                "technique":"kinetic_text","concept":"A distinctive two-layer geometric reveal",
+                "sound":None,"sound_query":None,"transition":"hard_cut"} for w in payload["windows"]]}
+        return {"jsx":"<div style={{position:'absolute',left:100,top:200,color:accent,fontSize:size,opacity:enter}}><svg width={200} height={100}><rect width={200*progress} height={80} fill={accent}/></svg><span>{text}</span></div>"}
+    monkeypatch.setattr(director,"ask_json",mock_llm)
+    key,plan=prepare_storyboard(tmp_path,state,body)
+    state["director_plan_key"]=key
     mobile.export_project(tmp_path,state,body,preview=True)
+    assert state["preview_qa"]["generated_scenes"]==1
+    assert (tmp_path/"director"/key/"scenes"/"scene-0000.jsx").is_file()
     assert (tmp_path/state["preview"]).is_file()
     assert state["preview_qa"]["engine"]=="remotion"
     assert (state["preview_qa"]["width"],state["preview_qa"]["height"])==(540,960)

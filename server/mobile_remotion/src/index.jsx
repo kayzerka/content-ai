@@ -1,4 +1,5 @@
 import React from 'react';
+import {generatedScenes} from './generated.jsx';
 import {AbsoluteFill, Composition, registerRoot, useCurrentFrame, useVideoConfig, OffthreadVideo, Img, staticFile, spring, interpolate} from 'remotion';
 
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
@@ -22,22 +23,27 @@ function Caption({look,cues,words,frame}){
  {exact?units.map((w,i)=><React.Fragment key={i}>{i?' ':''}<span style={{opacity:t>=w.start?1:.45}}>{c.uppercase?w.text.toUpperCase():w.text}</span></React.Fragment>):label}
  </div>;
 }
-function Graphic({event,look,frame,box,behind=false}){
- const rel=frame-event.start_frame,len=event.end_frame-event.start_frame;
+function GeneratedGraphic({event,look,frame,box,behind=false}){
+ const Scene=generatedScenes[event.scene_id];
+ if(!Scene)throw Error('Missing model-generated React scene: '+event.scene_id);
+ const rel=frame-event.start_frame,len=Math.max(1,event.end_frame-event.start_frame);
+ const progress=clamp(rel/len,0,1),enter=clamp((rel+1)/8,0,1),exit=clamp((len-rel)/6,0,1);
  const pop=spring({frame:rel,fps:30,config:{damping:13,stiffness:220,mass:.65},durationInFrames:10});
- const opacity=clamp(Math.min((rel+1)/3,(len-rel)/4),0,1);
- const tech=event.technique||'kinetic_text',text=event.text||'';
- const isHook=event.kind==='hook', isCTA=event.kind==='cta';
- const isCard=['ui_card','progress_check','cta_pill','split_screen','collage','background_blur'].includes(tech)||isCTA;
- const y=box?clamp((box[1]>.12?box[1]-.06:box[1]+box[3]+.06),.08,.90):behind ? .43 : tech==='split_screen' ? .68 : tech==='background_blur' ? .73 : isCTA ? .66 : .30;
- const x=box?clamp(box[0]+box[2]/2,.22,.78):.5;
- const style={position:'absolute',left:x*100+'%',top:y*100+'%',transform:'translate(-50%,-50%) scale('+(.68+.32*pop)+')',maxWidth:'86%',width:'max-content',textAlign:'center',opacity,fontFamily:family(look.accent_font_family),fontSize:fit(text,look.accent_size*2*(isHook?1.12:1)),fontWeight:800,lineHeight:1.12,color:look.accent_color,WebkitTextStroke:'1px '+look.accent_outline_color,textShadow:'0 4px 14px #0008',padding:isCard?'24px 32px':'6px 12px',borderRadius:isCTA?48:20,background:isCard?rgba(look.accent_background,look.accent_opacity):'transparent',boxShadow:isCard?'0 12px 30px #0006':undefined};
- return <div style={style}>
- {tech==='progress_check'&&<div style={{fontSize:38,marginBottom:14,opacity:pop}}>✓</div>}
- {tech==='ui_card'&&<div style={{height:6,width:Math.max(4,pop*100)+'%',background:look.accent_color,borderRadius:6,marginBottom:18}}/>}
- {tech==='kinetic_text'?text.split(' ').map((word,i)=><span key={i} style={{display:'inline-block',marginRight:12,transform:'translateY('+Math.max(0,20-(rel-i)*5)+'px)',opacity:clamp((rel-i+1)/3,0,1)}}>{word}</span>):text}
- {tech==='progress_check'&&<div style={{marginTop:18,height:10,background:'#ffffff33',borderRadius:10,overflow:'hidden'}}><div style={{height:'100%',background:look.accent_color,width:clamp(pop*100,0,100)+'%'}}/></div>}
- </div>;
+ const text=event.text||'',parts=text.split(/\s+/),words={};
+ for(let i=0;i<8;i++)words['word'+(i+1)]=parts[i]||'';
+ const trackX=box?clamp((box[0]+box[2]/2)*1080,110,970):540;
+ const trackY=box?clamp((box[1]>.12?box[1]-.06:box[1]+box[3]+.06)*1920,120,1640):(behind?825:570);
+ return <AbsoluteFill style={{pointerEvents:'none',opacity:exit}}>
+  <Scene {...words} text={text} frame={rel} progress={progress} enter={enter} exit={exit} pop={pop}
+   duration={len} trackX={trackX} trackY={trackY}/>
+ </AbsoluteFill>;
+}
+function ManualTrackedLabel({text,look,box}){
+ if(!text||!box)return null;
+ return <div style={{position:'absolute',left:clamp(box[0]+box[2]/2,.15,.85)*100+'%',
+ top:clamp(box[1]-.06,.06,.85)*100+'%',transform:'translate(-50%,-50%)',maxWidth:'80%',
+ background:look.accent_background,color:look.accent_color,padding:12,borderRadius:12,
+ fontFamily:family(look.accent_font_family),fontSize:look.accent_size*2}}>{text}</div>;
 }
 function Signature({look}){
  if(!look.brand_enabled||!look.brand?.trim())return null;
@@ -57,7 +63,7 @@ function Reels(props){
  const reframe=['split_screen','background_blur','collage'].includes(tech);
  const tracked=props.tracking?.frames?.[frame],box=tracked?.box;
  const manualLabel=props.tracking?.label;
- const trackEvent=!reframe&&box&&(manualLabel||event)&&event?.kind!=='hook'&&event?.kind!=='cta'?{...(event||{kind:'accent',start_frame:0,end_frame:props.frames}),text:manualLabel||event.text,technique:'ui_card'}:null;
+ const trackEvent=!reframe&&box&&event&&event.kind!=='hook'&&event.kind!=='cta'&&(manualLabel||tech==='hand_attached_graphic'||tech==='text_behind_person')?{...event,text:manualLabel||event.text}:null;
  const behind=!!trackEvent&&(props.tracking?.placement==='behind'||tech==='text_behind_person');
  const foreground=behind&&tracked?.foreground;
  const trackBox=box?[(box[0]-.5)*zoom+.5,(box[1]-.5)*zoom+.5,box[2]*zoom,box[3]*zoom]:null;
@@ -69,8 +75,9 @@ function Reels(props){
  tech==='collage'?<><Source zoom={1.12} style={{filter:'blur(30px)',opacity:.6}}/>{[0,1].map(i=><div key={i} style={{position:'absolute',left:i?'48%':'5%',top:i?'27%':'7%',width:'46%',height:'51%',borderRadius:22,overflow:'hidden',border:'4px solid '+look.accent_color,transform:'rotate('+(i?4:-4)+'deg)'}}><Source zoom={i?1.17:1}/></div>)}</>:
  <Source zoom={zoom}/>}
  </AbsoluteFill>
- {graphic&&(!behind||foreground)&&<Graphic event={graphic} look={look} frame={frame} box={behind?null:trackEvent?trackBox:null} behind={behind}/>}
+ {graphic&&(!behind||foreground)&&<GeneratedGraphic event={graphic} look={look} frame={frame} box={behind?null:trackEvent?trackBox:null} behind={behind}/>}
  {graphic&&foreground&&<AbsoluteFill style={{transform:'scale('+zoom+')'}}><Img src={staticFile(tracked.foreground)} style={{width:'100%',height:'100%',objectFit:'cover'}}/></AbsoluteFill>}
+ {!event&&manualLabel&&trackBox&&<ManualTrackedLabel text={manualLabel} look={look} box={trackBox}/>}
  <Caption look={look} cues={props.cues} words={props.words} frame={frame}/>
  <Signature look={look}/>
  </AbsoluteFill>;

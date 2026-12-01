@@ -144,7 +144,7 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <button id="renderPreview" type="button" disabled>▶ Тестове відео до 15 с</button>
 <video id="renderedPreview" controls playsinline preload="metadata" style="width:100%;max-height:60vh;border-radius:12px" hidden></video>
 <details id="storyPanel" hidden><summary>Розкадровка · графіка і звук</summary>
-<button id="showStoryboard" type="button">Показати план ефектів</button><div id="storyList"></div></details>
+<label>Правки до режисури та індивідуальних сцен<textarea id="sceneNotes" rows="3" maxlength="2000" placeholder="Наприклад, зроби візуальне порівняння, замість звичайного слова — графічну сцену"></textarea></label><p class="hint">Спочатку побудуй розкадровку. Перевір її, потім натисни тестове відео: AI напише окремий React-код сцен. Після змін побудуй план знову.</p><button id="showStoryboard" type="button">Побудувати AI-розкадровку + звук</button><div id="storyList"></div></details>
 <details id="rememberPanel" hidden><summary>Запам’ятати правку для наступних відео</summary><textarea id="rememberRule" rows="2" maxlength="400" placeholder="Наприклад: не винось CTA на початок, якщо він потребує контексту"></textarea><button id="saveRule" type="button">Додати до постійних правил</button><p id="rememberStatus" role="status" class="hint"></p></details>
 <div id="resultInfo" class="hint"></div>
 <details id="planPanel" hidden open>

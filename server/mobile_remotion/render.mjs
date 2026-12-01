@@ -3,6 +3,7 @@ import {selectComposition,renderMedia} from '@remotion/renderer';
 import {readFile,mkdir} from 'node:fs/promises';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {makeEntry} from './validate-generated.mjs';
 const root=dirname(fileURLToPath(import.meta.url));
 const [jobPath,publicDir,out]=process.argv.slice(2);
 if(!jobPath||!publicDir||!out)throw Error('Usage: render.mjs job.json public output.mp4');
@@ -10,8 +11,10 @@ const inputProps=JSON.parse(await readFile(jobPath,'utf8'));
 const send=(event,fields={})=>console.log(JSON.stringify({mobile_remotion:event,...fields}));
 const browserExecutable=process.env.MOBILE_REMOTION_BROWSER||undefined;
 const options={browserExecutable,timeoutInMilliseconds:90000,offthreadVideoThreads:2,logLevel:'warn'};
+const generated=await makeEntry(inputProps);
+try{
 send('bundle');
-const serveUrl=await bundle({entryPoint:resolve(root,'src/index.jsx'),publicDir:resolve(publicDir),outDir:resolve(dirname(jobPath),'bundle')});
+const serveUrl=await bundle({entryPoint:generated.entryPoint,publicDir:resolve(publicDir),outDir:resolve(dirname(jobPath),'bundle')});
 send('select');
 const composition=await selectComposition({serveUrl,id:'MobileReels',inputProps,...options});
 let previous=-1,encoding=false;
@@ -23,3 +26,4 @@ await renderMedia({serveUrl,composition,inputProps,codec:'h264',outputLocation:r
     if(p.renderedFrames>=composition.durationInFrames&&!encoding){encoding=true;send('encode');}
   }});
 send('done');
+}finally{await generated.cleanup();}

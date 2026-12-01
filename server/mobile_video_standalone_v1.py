@@ -196,6 +196,7 @@ class Export(BaseModel):
     tracking: Tracking = Field(default_factory=Tracking)
     look: Look
     captions: list[CaptionCue] = Field(max_length=2000)
+    scene_notes: str = Field(default="",max_length=2000)
 
 
 class Proofread(BaseModel):
@@ -270,7 +271,7 @@ def make_cut(folder, state, passages):
         raise
     state.update(passages=passages, cut=target.name, duration=result["duration"], captions=result["captions"],
                  correction_report=result["correction_report"], time_map=mapping, words=result["words"],
-                 exported=None,preview=None,qa=None,credits=[],tracking=None,preview_tracking=None,preview_qa=None,editorial_choices=None)
+                 exported=None,preview=None,qa=None,credits=[],tracking=None,preview_tracking=None,preview_qa=None,editorial_choices=None,director_plan_key=None,director_preview_key=None,director_storyboard=None)
 
 
 def draw_optional_signature(picture,look):
@@ -296,7 +297,7 @@ def draw_optional_signature(picture,look):
 
 def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=False):
     from marketing_director_storyboard_v1 import master_audio, verify_export
-    from mobile_video_editorial_v1 import remotion_storyboard,sound_tracks,rhythm_scenes
+    from mobile_video_editorial_v1 import rhythm_scenes
     from mobile_remotion_v1 import render
     validate_captions(body.captions,state["duration"])
     duration = min(15,state["duration"]) if preview else state["duration"]
@@ -304,15 +305,23 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
     source = folder / state["cut"]
     output = folder / (("preview-" if preview else "export-") + uuid4().hex + ".mp4")
     scenes = rhythm_scenes(state["time_map"],look.zoom,look.rhythm_seconds)
-    events=remotion_storyboard(state.get("words",[]),body.captions,state["time_map"],duration,look.accent_interval,look.techniques,tracking=body.tracking,semantic=state.get("editorial_choices")) if look.graphics or look.sound_effects else []
+    from mobile_scene_director_v1 import load_plan,compile_scenes,sound_for_render,plan_quality
+    events=[];key=None
     tracks=[{"path":source,"start":0,"length":duration,"fade_in":0,"fade_out":0,"volume":1}]
-    credits=[];missing=[];sound_audit=[]
-    if look.sound_effects:
-        audible_events=events if look.graphics else [e for e in events if e["kind"]=="cut"]
-        from mobile_earshot_v1 import design_soundtrack
-        report("mobile_phase",phase="earshot_select")
-        extra,credits,missing,sound_audit=design_soundtrack(audible_events,sounds,sound_root,duration,folder)
-        tracks.extend(extra)
+    credits=[];missing=[];sound_audit=[];audible_events=[]
+    if look.graphics or look.sound_effects:
+        key,plan_dir,plan=load_plan(folder,state,body)
+        if not preview and state.get("director_preview_key")!=key:
+            raise ValueError("Спочатку погодьте розкадровку і перегляньте тестове відео з цими налаштуваннями.")
+        full_events=plan["events"]
+        if look.graphics:
+            report("mobile_phase",phase="scene_code")
+            full_events=compile_scenes(plan_dir,plan,state,body,allow_generate=preview)
+        events=[e for e in full_events if e["start_frame"]<round(duration*30)]
+        if look.sound_effects:
+            audible_events=[e for e in events if e.get("sound") and (look.graphics or e["kind"]=="cut")]
+            extra,credits,missing,sound_audit=sound_for_render(plan_dir,duration)
+            tracks.extend(extra)
     try:
         tracking_qa=render(source,output,duration,look,body.captions,state.get("words",[]),events,scenes,
                            body.tracking,state["time_map"],tracks,preview=preview)
@@ -325,6 +334,11 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
         report("mobile_phase",phase="quality")
         qa=verify_export(output,duration,width=540 if preview else 1080,height=960 if preview else 1920)
         qa["engine"]="remotion"
+        qa["scene_engine"]="llm_react_jsx" if look.graphics else "none"
+        qa["generated_scenes"]=sum(bool(e.get("jsx")) for e in events)
+        if key:
+            qa["director_plan_key"]=key
+            qa["storyboard_quality"]=plan_quality(full_events,state["duration"])
         qa["graphic_events"]=sum(e["kind"]!="cut" for e in events) if look.graphics else 0
         qa["transition_events"]=sum(e["kind"]=="cut" for e in events) if look.graphics else 0
         if tracking_qa:qa["tracking"]=tracking_qa
@@ -346,9 +360,9 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
         output.unlink(missing_ok=True)
         raise
     if preview:
-        state.update(preview=output.name,preview_missing_sounds=missing,preview_tracking=qa.get("tracking"),preview_qa=qa)
+        state.update(preview=output.name,preview_missing_sounds=missing,preview_tracking=qa.get("tracking"),preview_qa=qa,director_preview_key=key)
     else:
-        state.update(exported=output.name,look=look.model_dump(),captions=[c.model_dump() for c in body.captions],qa=qa,credits=credits,storyboard=events,tracking=body.tracking.model_dump())
+        state.update(exported=output.name,look=look.model_dump(),captions=[c.model_dump() for c in body.captions],qa=qa,credits=credits,storyboard=[{k:v for k,v in e.items() if k!="jsx"} for e in events],tracking=body.tracking.model_dump())
         (folder/(output.stem+"-credits.txt")).write_text("\n".join(f"{s['name']} — {s['author']} — {s['license']} — {s['url']}" for s in credits),encoding="utf-8")
 
 
@@ -756,23 +770,28 @@ def create_app(owner, public_host, storage=None):
 
     @app.post("/api/mobile/storyboard")
     def get_storyboard(body:Export):
-        from mobile_video_editorial_v1 import remotion_storyboard
+        from mobile_scene_director_v1 import prepare_storyboard
         folder,data=load()
         if not data or not data.get("cut"):raise HTTPException(422,"Спочатку виконайте монтаж.")
         validate_captions(body.captions,data["duration"])
-        return remotion_storyboard(data.get("words",[]),body.captions,data["time_map"],data["duration"],body.look.accent_interval,body.look.techniques,tracking=body.tracking,semantic=data.get("editorial_choices"))
+        def work(working):
+            key,plan=prepare_storyboard(folder,working,body,sounds=read_sounds(),sound_root=sounds_dir)
+            if working.get("director_plan_key")!=key:
+                working.update(director_preview_key=None,preview=None,preview_qa=None,exported=None,qa=None)
+            working.update(director_plan_key=key,director_storyboard=plan["events"],director_scene_notes=body.scene_notes)
+        return job("storyboard",folder,data,work)
 
     @app.get("/api/mobile/state")
     def state():
         folder,data=load()
         if data is None:
             return {"stage":"empty"}
-        if data["stage"] in ("normalize","analyze","cut","export","preview") and lock.acquire(False):
+        if data["stage"] in ("normalize","analyze","cut","storyboard","export","preview") and lock.acquire(False):
             try:
                 # A worker may have saved its final state after our first read.
                 # Re-read while holding the same lock used by every worker.
                 folder,data=load()
-                if data["stage"] in ("normalize","analyze","cut","export","preview"):
+                if data["stage"] in ("normalize","analyze","cut","storyboard","export","preview"):
                     data=dict(data,stage="error",error="Попередню операцію перервано перезапуском. Повторіть її.")
             finally:
                 lock.release()
@@ -861,7 +880,11 @@ def create_app(owner, public_host, storage=None):
         folder,data=load()
         if not data or not data.get("cut"):
             raise HTTPException(422,"Спочатку виконайте монтаж")
-        # Existing callers without SFX retain the old renderer contract.
+        if body.look.graphics or body.look.sound_effects:
+            from mobile_scene_director_v1 import plan_key
+            if data.get("director_preview_key")!=plan_key(data,body):
+                raise HTTPException(422,"Спочатку погодьте розкадровку і перегляньте тестове відео.")
+        # Existing callers without SFX retain the renderer contract.
         if body.look.sound_effects:
             return job("export",folder,data,lambda working:export_project(folder,working,body,sounds=read_sounds(),sound_root=sounds_dir),master=body.look.master)
         return job("export",folder,data,lambda working:export_project(folder,working,body),master=body.look.master)
@@ -870,6 +893,10 @@ def create_app(owner, public_host, storage=None):
     def preview(body:Export):
         folder,data=load()
         if not data or not data.get("cut"):raise HTTPException(422,"Спочатку виконайте монтаж.")
+        if body.look.graphics or body.look.sound_effects:
+            from mobile_scene_director_v1 import plan_key
+            if data.get("director_plan_key")!=plan_key(data,body):
+                raise HTTPException(422,"Спочатку побудуйте і перевірте розкадровку для цих налаштувань.")
         return job("preview",folder,data,lambda working:export_project(folder,working,body,sounds=read_sounds(),sound_root=sounds_dir,preview=True))
 
     @app.get("/api/mobile/credits")

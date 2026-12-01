@@ -14,6 +14,8 @@ mkdir -p "$DIR/.remotion"
 rm -f "$DIR/.remotion/verified.json"
 npm --prefix "$DIR" install --no-audit --no-fund
 node --check "$DIR/render.mjs"
+node --check "$DIR/validate-generated.mjs"
+node --test "$DIR/validate-generated.test.mjs"
 # Execute the actual renderer on synthetic video + sound; never mark ready
 # based only on package installation or a mocked test.
 cd "$ROOT"
@@ -22,6 +24,6 @@ cd "$ROOT"
 import json
 from pathlib import Path
 p=Path("server/mobile_remotion/.remotion/verified.json")
-p.write_text(json.dumps({"engine":"remotion","version":"4.0.400","preview":"540x960","final":"1080x1920","fps":30,"verified_by":"real_mp4_preview_and_export"}))
+p.write_text(json.dumps({"engine":"remotion","version":"4.0.400","preview":"540x960","final":"1080x1920","fps":30,"verified_by":"real_mp4_preview_and_export","scene_engine":"llm_react_jsx"}))
 print("Remotion 4.0.400: real preview and final render verified.")
 PYTEST

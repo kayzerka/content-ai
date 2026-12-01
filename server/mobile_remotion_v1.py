@@ -19,9 +19,11 @@ READY=ROOT/".remotion"/"verified.json"
 
 def status():
     node=shutil.which("node")
-    deps=all((ROOT/"node_modules"/p/"package.json").is_file() for p in ("remotion","@remotion/bundler","@remotion/renderer","react"))
+    deps=all((ROOT/"node_modules"/p/"package.json").is_file() for p in ("remotion","@remotion/bundler","@remotion/renderer","react","@babel/parser"))
+    try: verified=json.loads(READY.read_text()).get("scene_engine")=="llm_react_jsx"
+    except (OSError,ValueError):verified=False
     return {"engine":"remotion","node":bool(node),"installed":bool(node and deps),
-            "verified":bool(node and deps and READY.is_file())}
+            "verified":bool(node and deps and verified),"scene_engine":"llm_react_jsx"}
 
 
 def foreground_layer(image,box):
