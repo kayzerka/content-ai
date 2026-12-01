@@ -16,11 +16,11 @@ KINDS=("hit","pop","ding","whoosh")
 
 
 def reference_metrics(path, asr_mode="turbo", *, progress=None, checkpoint=None, transcript_out=None,research_client=None):
-    from marketing_ai_semantic_cut_v1 import inspect_source
+    from mobile_reference_links_v1 import inspect_reference
     from marketing_ai_video_v1 import analyze_file
     from marketing_director_storyboard_v1 import measurement
     if progress:progress("measure_video")
-    duration=inspect_source(path)
+    duration,has_audio=inspect_reference(path)
     if duration>180:
         raise ValueError("reference_limit_180_seconds")
     proc=subprocess.run([binary("ffmpeg"),"-nostdin","-hide_banner","-v","info","-i",str(path),
@@ -29,8 +29,9 @@ def reference_metrics(path, asr_mode="turbo", *, progress=None, checkpoint=None,
     cuts=sorted(set(float(x) for x in re.findall(r"pts_time:([0-9.]+)",proc.stderr.decode(errors="replace")) if 0<float(x)<duration))
     intervals=[b-a for a,b in zip([0]+cuts,cuts+[duration])]
     result={"duration":duration,"detected_changes":len(cuts),"median_scene_seconds":round(median(intervals),3),
-            "words_per_minute":None,"speech_fraction":None,"lufs":None,"peak_dbtp":None}
+            "words_per_minute":None,"speech_fraction":None,"lufs":None,"peak_dbtp":None,"has_audio":has_audio}
     try:
+        if not has_audio:raise ValueError("reference_has_no_audio")
         if progress:progress("whisper")
         raw=analyze_file(path,asr_mode)
         words=raw["words"]
@@ -40,6 +41,7 @@ def reference_metrics(path, asr_mode="turbo", *, progress=None, checkpoint=None,
     except Exception as exc:
         result["speech_warning"]=str(exc)[:200]
     try:
+        if not has_audio:raise ValueError("reference_has_no_audio")
         if progress:progress("measure_audio")
         levels=measurement(path,duration)
         result.update(lufs=levels["input_i"],peak_dbtp=levels["input_tp"])

@@ -1,5 +1,6 @@
 """Download individual public reference videos for local analysis, without accounts."""
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -51,6 +52,19 @@ def normalize_url(value):
     raise ValueError("Підтримуються окремі Reels, TikTok, YouTube Shorts/відео та Facebook-ролики, не профілі чи плейлисти.")
 
 
+def inspect_reference(path):
+    """References can be silent; the actual talking-head editor still requires audio."""
+    from marketing_video_renderer_v1 import binary
+    result=subprocess.run([binary("ffprobe"),"-v","error","-show_format","-show_streams","-of","json",str(path)],
+                          capture_output=True,check=True,timeout=30)
+    info=json.loads(result.stdout)
+    streams=info.get("streams",[])
+    if not any(s.get("codec_type")=="video" for s in streams):raise ValueError("reference_missing_video")
+    duration=float(info["format"]["duration"])
+    if not math.isfinite(duration) or not .1<=duration<=MAX_SECONDS:raise ValueError("reference_duration_invalid")
+    return duration,any(s.get("codec_type")=="audio" for s in streams)
+
+
 def download_reference(url,directory):
     """Use a bounded subprocess and a private scratch directory.
     Platform access restrictions are surfaced, not bypassed.
@@ -85,8 +99,7 @@ def download_reference(url,directory):
         raise RuntimeError("Не вдалося отримати відео: "+detail[:240])
     path=files[0]
     if not 0<path.stat().st_size<=MAX_BYTES:raise RuntimeError("Відео перевищує допустимий розмір.")
-    from marketing_ai_semantic_cut_v1 import inspect_source
-    if inspect_source(path)>MAX_SECONDS:raise RuntimeError("Референс довший за 180 секунд.")
+    inspect_reference(path)
     try:title=json.loads(result.stdout.strip().splitlines()[-1])
     except (ValueError,IndexError):title=""
     return path,(title[:120] if isinstance(title,str) and title.strip() else url[:120])

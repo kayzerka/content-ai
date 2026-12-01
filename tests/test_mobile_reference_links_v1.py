@@ -41,7 +41,7 @@ def test_link_batch_results_survive_restart_and_support_style(tmp_path,monkeypat
         if "BAD" in url:raise RuntimeError("Unavailable")
         return "Example",dict(duration=12,detected_changes=4,median_scene_seconds=2.4,
             words_per_minute=170,speech_fraction=.9,lufs=-14.0,peak_dbtp=-1.2,
-            vision={"status":"analyzed","events":[{"technique":"ui_card","time":1,"evidence":"card"}],"sampled_windows":3})
+            vision={"status":"analyzed","design_version":4,"events":[{"technique":"ui_card","time":1,"evidence":"card","position":"center","appearance":"Wide light box over the darker background","typography":"unknown","motion":"static"}],"sampled_windows":3})
     monkeypatch.setattr(links,"analyze_link",analyze)
     async def run():
         app=mobile.create_app(OWNER,HOST,tmp_path)
