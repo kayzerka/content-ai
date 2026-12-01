@@ -2510,8 +2510,8 @@ async function renderTab(){syncCampaignActions();
        const d=directorDraft,frames=directorVideoFrames(d.video),dirty=dirtyDirectorEdit(cut,d);
        directorEditPanel.style.display="block";
        directorEditPanel.append(node("strong","AI Director · відео та оригінальні аудіокліпи"),node("p","Краї — trim із джерела. Зв’язані кліпи: ripple-монтаж. Вимкніть зв’язок для незалежного звуку. Для подовження незалежного аудіо потрібне вільне місце на доріжці."));
-       const link=node("input","");link.type="checkbox";link.checked=d.linked;link.disabled=!mediaEditable||busy;
-       link.onchange=()=>{if(link.checked&&!directorLinked(d.video,d.audio)){status("Для зв’язування межі й позиції аудіо мають збігатися з відео.");link.checked=false;return;}storeDirectorEdit(cut,{...d,linked:link.checked});paintDirectorClips();};
+       const link=node("input","");link.type="checkbox";link.checked=d.linked;link.disabled=!mediaEditable;
+       link.onchange=()=>{if(busy){link.checked=d.linked;return;}if(link.checked&&!directorLinked(d.video,d.audio)){status("Для зв’язування межі й позиції аудіо мають збігатися з відео.");link.checked=false;return;}storeDirectorEdit(cut,{...d,linked:link.checked});paintDirectorClips();};
        const linkLabel=node("label"," Зв’язати відео і звук");linkLabel.prepend(link);directorEditPanel.append(linkLabel);
        directorEditPanel.append(node("small","Відео · "+(frames/30).toFixed(2)+" с"));
        directorClipRow(directorEditPanel,cut,d,"video",frames);
@@ -2525,8 +2525,8 @@ async function renderTab(){syncCampaignActions();
            controls.append(node("small",(sel.track==="video"?"V":"A")+(sel.i+1)+" · джерело "+(r.start_frame/30).toFixed(3)+"–"+(r.end_frame/30).toFixed(3)+" с"));
            if(sel.track==="audio"){
              for(const [key,name,min,max,step] of [["gain_db","dB",-24,12,.5],["fade_in_ms","Fade In, мс",0,1000,1],["fade_out_ms","Fade Out, мс",0,1000,1]]){
-               const input=node("input","");input.type="number";input.min=String(min);input.max=String(max);input.step=String(step);input.value=String(r[key]);input.style.width="75px";input.disabled=!mediaEditable||busy;
-               input.onchange=()=>{if(!input.checkValidity()||input.value===""){input.value=String(r[key]);return;}const next={...d,audio:d.audio.map((a,j)=>j===sel.i?{...a,[key]:Number(input.value)}:a)};storeDirectorEdit(cut,next);paintDirectorClips();};
+               const input=node("input","");input.type="number";input.min=String(min);input.max=String(max);input.step=String(step);input.value=String(r[key]);input.style.width="75px";input.disabled=!mediaEditable;
+               input.onchange=()=>{if(busy){input.value=String(r[key]);return;}if(!input.checkValidity()||input.value===""){input.value=String(r[key]);return;}const next={...d,audio:d.audio.map((a,j)=>j===sel.i?{...a,[key]:Number(input.value)}:a)};storeDirectorEdit(cut,next);paintDirectorClips();};
                controls.append(node("label",name),input);
              }
            }
@@ -3738,8 +3738,8 @@ async function renderTab(){syncCampaignActions();
    const renderMedia=async(kind)=>{
      if(kind!==outputMode)throw Error("Спочатку виберіть відповідний режим генерації.");
      if(kind==="video"){
-       if(hasPendingDirectorEdit())await applyDirectorTimeline();
        await ensureVideoReady();
+       if(hasPendingDirectorEdit())await applyDirectorTimeline();
        if(!videoBackgroundCatalogReady||videoBackgroundAsset&&!videoBackgroundReady)throw Error(videoBackgroundError||"Дочекайтеся завантаження фону відео.");
        if(layers.some(l=>cleanPromoText(l.text)!==l.text.trim()))throw Error("Приберіть службові мітки з текстових шарів та оновіть озвучення перед рендерингом.");
      }
@@ -4038,9 +4038,10 @@ async function renderTab(){syncCampaignActions();
        applyDirectorTimeline=async()=>{
          const cut=directorCuts.get(videoBackgroundAsset?.asset_id),d=directorDraft;
          if(!cut||d?.asset_id!==cut.asset_id||!hasPendingDirectorEdit())return;
+         await ensureVideoReady();
+         if(Math.abs(Number(duration.value)-cut.duration)>=.12)throw Error("Поверніть тривалість проєкту до тривалості монтажу перед застосуванням кліпів.");
          const c=audioControls[0],old=c?.file.files[0],p=c?trackParams(c):null;
          if(!old||!voiceManual||old.name!=="source-"+cut.asset_id+".wav"||Math.abs(p.start)>.005||Math.abs(p.offset)>.005||Math.abs(p.rate-1)>.0001||Math.abs(p.length-cut.duration)>.03)throw Error("Голосова доріжка змінена окремо. Монтаж не перезаписано.");
-         await ensureVideoReady();
          stopTimelinePreview();
          status("Застосування меж відео та аудіо з оригіналу…");
          const active=await api(endpoint+"/ai-director/extract-source-audio","POST",{revision:t.revision,asset_id:cut.asset_id});
@@ -4059,6 +4060,17 @@ async function renderTab(){syncCampaignActions();
          saveSourceCaptions();showCaptions();redraw();paintDirectorClips();
          try{localStorage.removeItem(directorEditKey(cut.asset_id));}catch{}
          status("Монтаж застосовано · "+result.duration.toFixed(2)+" с. Текстові шари та музику перевірте перед експортом.");
+         if(!videoBackgroundReady){
+           const v=videoBackgroundSource;
+           await new Promise((resolve,reject)=>{
+             if(videoBackgroundReady){resolve();return;}
+             if(!v||videoBackgroundError){reject(Error(videoBackgroundError||"Новий відеоряд недоступний"));return;}
+             let timer;const cleanup=()=>{clearTimeout(timer);v.removeEventListener("loadeddata",ready);v.removeEventListener("error",failed);};
+             const ready=()=>{cleanup();if(videoBackgroundSource===v&&videoBackgroundReady)resolve();else reject(Error("Відеоряд змінився"));};
+             const failed=()=>{cleanup();reject(Error("Зміни збережено, але нове відео ще не завантажено. Повторіть експорт."));};
+             timer=setTimeout(failed,15000);v.addEventListener("loadeddata",ready,{once:true});v.addEventListener("error",failed,{once:true});
+           });
+         }
        };
        async function importExistingSource(){
          await ensureVideoReady();requireEmptyVoice();
