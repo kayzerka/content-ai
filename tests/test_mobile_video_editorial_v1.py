@@ -1,0 +1,103 @@
+import asyncio
+import sys
+import shutil
+import subprocess
+import wave
+from array import array
+from pathlib import Path
+
+import httpx
+import pytest
+
+SERVER=Path(__file__).resolve().parents[1]/"server"
+sys.path.insert(0,str(SERVER))
+import mobile_video_standalone_v1 as mobile
+import mobile_video_editorial_v1 as editorial
+from marketing_ai_video_v1 import CaptionCue
+
+OWNER="editor@example.test"
+HOST="mac-pro.tailtest.ts.net"
+AUTH={"Tailscale-User-Login":OWNER}
+WRITE={**AUTH,"X-Mobile-Editor":"1","Origin":"https://"+HOST}
+
+
+def test_reference_profile_and_feedback_survive_restart(tmp_path,monkeypatch):
+    def measure(path,mode):
+        assert path.read_bytes()==b"reference"
+        return dict(duration=30,detected_changes=10,median_scene_seconds=2.4,
+                    words_per_minute=170,speech_fraction=.93,lufs=-14.2,peak_dbtp=-1.3)
+    monkeypatch.setattr(editorial,"reference_metrics",measure)
+    async def run():
+        app=mobile.create_app(OWNER,HOST,tmp_path)
+        tr=httpx.ASGITransport(app=app,client=("127.0.0.1",50000))
+        async with httpx.AsyncClient(transport=tr,base_url="https://"+HOST) as c:
+            assert (await c.get("/api/mobile/references")).status_code==403
+            r=await c.post("/api/mobile/references?name=example",headers=WRITE,content=b"reference")
+            assert r.status_code==200,r.text
+            ref=r.json()
+            body={"name":"Measured style","reference_ids":[ref["id"]],"look":{"brand":"My brand","brand_background":"#681f39"}}
+            r=await c.post("/api/mobile/reference-style",headers=WRITE,json=body)
+            assert r.status_code==200,r.text
+            style=r.json()
+            assert style["measurements"]["words_per_minute"]==170
+            assert style["look"]["brand_background"]=="#681f39"
+            assert style["look"]["rhythm_seconds"]==2.4
+            assert style["look"]["word_highlight"] is True
+            r=await c.post("/api/mobile/styles/"+style["id"],headers=WRITE,json={"name":"Measured style","look":{"brand":"Updated"}})
+            assert r.status_code==200,r.text
+            assert r.json()["reference_ids"]==[ref["id"]]
+            assert (await c.post("/api/mobile/method/remember",headers=WRITE,json={"rule":"Keep the context"})).status_code==200
+        again=mobile.create_app(OWNER,HOST,tmp_path)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=again,client=("127.0.0.1",50000)),base_url="https://"+HOST) as c:
+            assert "Keep the context" in (await c.get("/api/mobile/method",headers=AUTH)).json()["rules"]
+            styles=(await c.get("/api/mobile/styles",headers=AUTH)).json()
+            assert next(p for p in styles if p["id"]==style["id"])["look"]["brand"]=="Updated"
+    asyncio.run(run())
+
+
+def test_storyboard_uses_observed_words_and_rhythm():
+    words=[{"text":"Початок","start":.1,"end":.5},
+           {"text":"123","start":3.4,"end":3.8},
+           {"text":"результат","start":6.2,"end":6.7}]
+    cues=[CaptionCue(**w) for w in words]
+    mapping=[{"output_start_frame":0,"output_end_frame":240}]
+    events=editorial.storyboard(words,cues,mapping,8,2.5)
+    assert [e["kind"] for e in events]==["hook","card","accent"]
+    assert events[1]["start_frame"]==102
+    assert all(0<=e["start_frame"]<e["end_frame"]<=240 for e in events)
+    scenes=editorial.rhythm_scenes(mapping,"dynamic",2.0)
+    assert len(scenes)==4 and scenes[-1]["end_frame"]==240
+    assert all(a["end_frame"]==b["start_frame"] for a,b in zip(scenes,scenes[1:]))
+    edited=[CaptionCue(start=.1,end=.5,text="Початок"),CaptionCue(start=3.4,end=3.8,text="інше")]
+    assert not any(e["text"]=="123" for e in editorial.storyboard(words,edited,mapping,8))
+
+
+def test_sound_selection_has_real_file_credits_and_peak_alignment(tmp_path):
+    key="a"*32
+    (tmp_path/(key+".wav")).write_bytes(b"recording")
+    s={"id":key,"kind":"whoosh","name":"Real recording","license":"CC BY","author":"Artist",
+       "url":"https://example.test/recording","duration":.8,"peak_time":.3,"peak":.7}
+    events=[{"sound":"whoosh","start_frame":60},{"sound":"pop","start_frame":120}]
+    tracks,credits,missing=editorial.sound_tracks(events,[s],tmp_path,5)
+    assert len(tracks)==1 and credits==[s] and missing==["pop"]
+    assert tracks[0]["offset"]==pytest.approx(1.7)
+    assert tracks[0]["path"].is_file()
+
+
+def test_real_mp4_preview_and_export_with_graphics(tmp_path):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg and ffprobe required")
+    source=tmp_path/"cut.mp4"
+    subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=s=160x240:r=30",
+                    "-f","lavfi","-i","sine=frequency=440:sample_rate=48000","-t","1.2",
+                    "-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac",str(source)],check=True)
+    state={"cut":source.name,"duration":1.2,"words":[{"text":"Тест","start":.1,"end":.5},{"text":"відео","start":.5,"end":.9}],
+           "time_map":[{"output_start_frame":0,"output_end_frame":36}]}
+    body=mobile.Export(look=mobile.Look(graphics=True,word_highlight=True,brand="Brand"),
+                       captions=[CaptionCue(start=.1,end=.9,text="Тест відео")])
+    mobile.export_project(tmp_path,state,body,preview=True)
+    assert (tmp_path/state["preview"]).is_file()
+    mobile.export_project(tmp_path,state,body)
+    assert (tmp_path/state["exported"]).is_file()
+    assert state["qa"]["validated"] and state["qa"]["frames"]==36
+    assert state["storyboard"][0]["kind"]=="hook"
