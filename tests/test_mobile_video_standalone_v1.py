@@ -205,3 +205,33 @@ def test_mobile_fragment_reorder_and_text_correction_reach_new_cut(tmp_path, mon
     with pytest.raises(HTTPException) as duplicate:
         mobile.edited_passages(mobile.Edit(passages=[first,first]),state)
     assert duplicate.value.status_code==422
+
+
+def test_state_rechecks_after_worker_completion_between_read_and_lock(tmp_path, monkeypatch):
+    import json
+    key="a"*32
+    folder=tmp_path/key
+    folder.mkdir()
+    (tmp_path/"current.json").write_text(json.dumps({"id":key}))
+    state_path=folder/"state.json"
+    ready={"id":key,"stage":"ready","source_duration":12.0}
+    state_path.write_text(json.dumps(ready))
+    app=mobile.create_app(OWNER,HOST,tmp_path)
+    original=Path.read_text
+    reads=[]
+    def stale_once(path,*args,**kwargs):
+        if path==state_path:
+            reads.append(path)
+            if len(reads)==1:
+                return json.dumps({"id":key,"stage":"normalize"})
+        return original(path,*args,**kwargs)
+    monkeypatch.setattr(Path,"read_text",stale_once)
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app,client=("127.0.0.1",50000)),base_url="https://"+HOST) as client:
+            response=await client.get("/api/mobile/state",headers=AUTH)
+            assert response.json()==ready
+            assert len(reads)==2
+            state_path.write_text(json.dumps({"id":key,"stage":"normalize"}))
+            interrupted=await client.get("/api/mobile/state",headers=AUTH)
+            assert interrupted.json()["stage"]=="error"
+    asyncio.run(run())
