@@ -105,6 +105,82 @@ def storyboard(words,cues,mapping,duration,interval=2.5,techniques=()):
     return sorted(events,key=lambda e:e["start_frame"])
 
 
+def remotion_storyboard(words,cues,mapping,duration,interval=2.5,techniques=(),*,tracking=None,semantic=None):
+    """Frame-anchored plan for Remotion. Every displayed claim is from the
+    corrected transcript. Transitions and graphical events have separate layers.
+    """
+    import re
+    from mobile_video_vision_v1 import SUPPORTED
+    allowed=set(techniques or ("kinetic_text","ui_card","zoom_blur","progress_check"))&set(SUPPORTED)
+    if not tracking or tracking.mode=="none":
+        allowed-= {"hand_attached_graphic","text_behind_person"}
+    if not tracking or tracking.mode!="object":
+        allowed.discard("text_behind_person")
+    frames=max(1,round(duration*FPS))
+    events=[]
+    def add(kind,text,start,end,technique,sound):
+        a=max(0,math.ceil(start*FPS-1e-6));b=min(frames,max(a+1,math.ceil(end*FPS-1e-6)))
+        if a<b:events.append(dict(kind=kind,text=text[:80],start_frame=a,end_frame=b,technique=technique,sound=sound))
+    if cues:
+        first=cues[0]
+        if first.start<3:
+            hook=" ".join(c.text for c in cues if c.start<min(3,first.start+2.5))
+            hook=" ".join(hook.split()[:7])
+            add("hook",hook.upper(),first.start,min(3,first.start+2.5),"kinetic_text","hit")
+        cta=None
+        cta_re=re.compile(r"\b(?:напиш\w*|пиш\w*|коментар\w*|коммент\w*|підпис\w*|подпис\w*|збереж\w*|записуй\w*|переходь\w*|comment|follow|subscribe)\b",re.I)
+        for i,cue in enumerate(cues):
+            if duration-6<=cue.start<duration and cta_re.search(cue.text):
+                phrase=" ".join(c.text for c in cues[i:] if c.start<duration)
+                cta=(cue.start," ".join(phrase.split()[:10]))
+                break
+        stop=cta[0] if cta else duration
+        valid=[]
+        for i,w in enumerate(words):
+            token=w["text"].strip(".,!?…:;«»")
+            if token and any(c.start<=w["start"]+1e-6 and w["end"]<=c.end+1e-6 and
+                        token.casefold() in c.text.casefold() for c in cues):
+                valid.append((i,w,token))
+        # AI decisions are optional and validated against actual word IDs. A
+        # deterministic fallback has explicit content-based choices, not cycling.
+        preferred={e["word_index"]:e["technique"] for e in (semantic or {}).get("selections",[]) if e.get("technique") in allowed}
+        cursor=max(3,first.start+2.5)
+        step=max(2,min(4,interval))
+        while cursor<stop:
+            window=[(i,w,t) for i,w,t in valid if cursor<=w["start"]<min(stop,cursor+step)
+                    and (len(t)>=5 or any(ch.isdigit() for ch in t))]
+            if not window:
+                cursor+=step;continue
+            i,w,token=max(window,key=lambda r:(r[0] in preferred,any(ch.isdigit() for ch in r[2]),len(r[2])))
+            number=any(ch.isdigit() for ch in token)
+            # Do not silently schedule an occlusion without a suitable target.
+            kind=preferred.get(i)
+            if not kind or kind in ("whip_pan","zoom_blur","cta_pill"):
+                options=(("ui_card","progress_check","kinetic_text") if number else
+                    ("progress_check","ui_card","kinetic_text") if re.search(r"результат|успіх|готов|перевір|правиль",token,re.I) else
+                    ("split_screen","background_blur","collage","kinetic_text") if re.search(r"приклад|показ|варіант|порівня|спосіб",token,re.I) else
+                    ("kinetic_text","ui_card","background_blur"))
+                kind=next((k for k in options if k in allowed),None)
+            if kind:
+                add("card" if number else "accent",token.upper(),w["start"],min(stop,w["start"]+1.25),kind,"ding" if number else "pop")
+            cursor=w["start"]+step
+        if cta:
+            add("cta",cta[1].upper(),cta[0],duration,"cta_pill","hit")
+    transitions=[k for k in ("zoom_blur","whip_pan") if k in allowed]
+    last_transition=-999
+    for i,r in enumerate(mapping[1:]):
+        a=r["output_start_frame"]
+        if a>=frames or a-last_transition<30:continue
+        # Visual transition is allowed near a graphic; audio accents remain spaced.
+        sound="whoosh" if all(not e["sound"] or abs(e["start_frame"]-a)>=2*FPS for e in events) else None
+        if transitions:
+            events.append(dict(kind="cut",text="",start_frame=a,end_frame=min(frames,a+8),technique=transitions[i%len(transitions)],sound=sound))
+        elif sound:
+            events.append(dict(kind="cut",text="",start_frame=a,end_frame=min(frames,a+1),technique="hard_cut",sound=sound))
+        last_transition=a
+    return sorted(events,key=lambda e:(e["start_frame"],e["kind"]=="cut"))
+
+
 def rhythm_scenes(mapping,style,rhythm):
     from marketing_director_storyboard_v1 import scenes_for_map
     if rhythm<=0 or style=="none":return scenes_for_map(mapping,style)
@@ -223,6 +299,7 @@ def sound_tracks(events,sounds,root,duration):
     by_kind={k:[s for s in sounds if s["kind"]==k and (root/(s["id"]+".wav")).is_file()] for k in KINDS}
     for e in events:
         k=e["sound"]
+        if not k:continue
         choices=by_kind.get(k,[])
         if not choices:
             missing.add(k);continue
