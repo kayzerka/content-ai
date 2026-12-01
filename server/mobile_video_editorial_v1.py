@@ -15,7 +15,7 @@ FPS=30
 KINDS=("hit","pop","ding","whoosh")
 
 
-def reference_metrics(path, asr_mode="turbo", *, progress=None, checkpoint=None, transcript_out=None):
+def reference_metrics(path, asr_mode="turbo", *, progress=None, checkpoint=None, transcript_out=None,research_client=None):
     from marketing_ai_semantic_cut_v1 import inspect_source
     from marketing_ai_video_v1 import analyze_file
     from marketing_director_storyboard_v1 import measurement
@@ -47,8 +47,12 @@ def reference_metrics(path, asr_mode="turbo", *, progress=None, checkpoint=None,
         result["audio_warning"]=str(exc)[:200]
     from mobile_video_vision_v1 import analyze_reference
     try:
-        result["vision"]=analyze_reference(path,duration,checkpoint=checkpoint,progress=progress) if progress or checkpoint else analyze_reference(path,duration)
+        if research_client is not None:
+            result["vision"]=analyze_reference(path,duration,checkpoint=checkpoint,progress=progress,research_client=research_client)
+        else:
+            result["vision"]=analyze_reference(path,duration,checkpoint=checkpoint,progress=progress) if progress or checkpoint else analyze_reference(path,duration)
     except Exception as exc:
+        if research_client is not None and research_client.blocked:raise
         result["vision"]={"status":"error","events":[],"sampled_windows":0,"error":str(exc)[:200]}
     return result
 

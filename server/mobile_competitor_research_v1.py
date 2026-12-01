@@ -104,7 +104,7 @@ def checked_observations(raw,transcript):
         result.append({"category":c,"evidence":e,"principle":p.strip()})
     return result
 
-def analyze_rows(root,group,username,rows,progress=None):
+def analyze_rows(root,group,username,rows,progress=None,research_client=None):
     from mobile_reference_library_v1 import file_identity,DESIGN_VERSION
     from mobile_video_editorial_v1 import reference_metrics
     from marketing_ai_video_v1 import analyze_file
@@ -131,13 +131,15 @@ def analyze_rows(root,group,username,rows,progress=None):
                 if saved is not None:save_json(cache,saved)
                 if progress:progress(stage,username=username,file=filename,**fields)
             step("reference_start")
-            metrics=old if v.get("status")=="analyzed" and v.get("design_version")==DESIGN_VERSION else reference_metrics(path,"turbo",progress=step,checkpoint=checkpoint,transcript_out=words)
+            provider="deepseek-flash" if research_client is not None else "local"
+            same_vision=v.get("status")=="analyzed" and v.get("design_version")==DESIGN_VERSION and v.get("provider","local")==provider
+            metrics=old if same_vision else reference_metrics(path,"turbo",progress=step,checkpoint=checkpoint,transcript_out=words,research_client=research_client)
             entry=dict(metrics,id=key,name=filename,group="common",local_reference=True,source_url=row["permalink"])
             entry["research_source"]={"group":group,"username":username,"public_interactions":row["public_interactions"]}
             # Save genuine visual metrics even if language analysis subsequently fails.
             save_json(target,entry)
             if (entry.get("vision") or {}).get("status")=="analyzed":cache.unlink(missing_ok=True)
-            if old.get("research_status")=="analyzed" and entry.get("research_status")=="analyzed":
+            if same_vision and old.get("research_status")=="analyzed" and old.get("research_provider","local")==provider:
                 row.update(reference_id=key,analysis_status="analyzed",observations=old.get("research_observations",[]),vision_status=(entry.get("vision") or {}).get("status"))
                 step("reference_cached")
                 continue
@@ -146,11 +148,16 @@ def analyze_rows(root,group,username,rows,progress=None):
                 words=analyze_file(path,"turbo")["words"]
             transcript=" ".join(str(w["text"]) for w in words).strip()
             if not transcript:raise ValueError("No speech to analyze")
-            step("qwen_content")
-            raw=ask_json("local",ANALYSIS_SYSTEM,{"transcript":transcript,"caption":row.get("caption","")},tokens=1800)
-            observations=checked_observations(raw,transcript)
+            step("deepseek_content" if research_client is not None else "qwen_content")
+            payload={"transcript":transcript,"caption":row.get("caption","")}
+            if research_client is not None:
+                observations=research_client.content(ANALYSIS_SYSTEM,payload,lambda raw:checked_observations(raw,transcript))
+            else:
+                raw=ask_json("local",ANALYSIS_SYSTEM,payload,tokens=1800)
+                observations=checked_observations(raw,transcript)
             entry["research_observations"]=observations
             entry["research_status"]="analyzed"
+            entry["research_provider"]=provider
             save_json(target,entry)
             row.update(reference_id=key,analysis_status="analyzed",observations=observations,
                        vision_status=(entry.get("vision") or {}).get("status"))
@@ -160,6 +167,7 @@ def analyze_rows(root,group,username,rows,progress=None):
             row.update(analysis_status="error",analysis_error=str(exc)[:240])
             if progress:progress("reference_error",username=username,file=filename,error=row["analysis_error"])
             print("ANALYSIS ERROR:",filename,row["analysis_error"],flush=True)
+            if research_client is not None and research_client.blocked:raise
     return rows
 
 def main():
@@ -173,6 +181,9 @@ def main():
     p.add_argument("--direct",action="store_true",help="Explicitly use existing Mac Meta credentials instead of Render")
     p.add_argument("--download",action="store_true",help="Download selected videos locally only if you have permission")
     p.add_argument("--analyze",action="store_true",help="Analyze selected local videos using Whisper, Vision and local Qwen; do not run concurrent editor jobs")
+    p.add_argument("--provider",choices=["local","deepseek"],default="local",
+                   help="Explicitly allow sending public reference frames and transcript to DeepSeek")
+    p.add_argument("--budget-usd",type=float,default=1.0,help="Estimated DeepSeek spend limit per run")
     args=p.parse_args()
     if args.analyze and not args.download:p.error("--analyze requires --download")
     from marketing_business_discovery_v1 import discover
@@ -185,11 +196,16 @@ def main():
     stamp=datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     folder=root/"research"/stamp;folder.mkdir(parents=True,exist_ok=True)
     groups={"custom":args.username} if args.username else {k:v for k,v in SEEDS.items() if args.group in ("all",k)}
+    research_client=None
+    if args.analyze and args.provider=="deepseek":
+        from mobile_deepseek_research_v1 import DeepSeekResearch
+        research_client=DeepSeekResearch(root,folder/"usage.json",args.budget_usd)
     results=[]
     started=time.monotonic()
     def progress(stage,**fields):
         state={"stage":stage,"pid":os.getpid(),"elapsed_seconds":round(time.monotonic()-started),
                "updated_at":datetime.now(timezone.utc).isoformat(),"report":str(folder/"discovery.json"),**fields}
+        if research_client is not None:state["usage"]=research_client.stats()
         save_json(root/"research"/"progress.json",state)
         print("PROGRESS:",json.dumps(state,ensure_ascii=False),flush=True)
     def report():
@@ -213,12 +229,15 @@ def main():
                     def update(stage,**fields):
                         report()
                         progress(stage,**fields)
-                    analyze_rows(root,group,username,selected,progress=update)
+                    analyze_rows(root,group,username,selected,progress=update,research_client=research_client)
                 print("OK:",len(profile["media"]),"media;",len(selected),"selected",flush=True)
             except Exception as exc:
                 result["error"]=str(exc)[:240]
                 print("ERROR:",result["error"],flush=True)
             report()
+            if research_client is not None and research_client.blocked:
+                progress("budget_or_api_stop",username=username)
+                raise SystemExit(2)
             progress("blog_done",username=username,completed_blogs=len(results))
     progress("done",completed_blogs=len(results))
     print("REPORT:",folder/"discovery.json",flush=True)
