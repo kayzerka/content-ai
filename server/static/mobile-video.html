@@ -29,6 +29,10 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 #video{width:100%;height:100%;object-fit:cover} #caption,#brandPreview{position:absolute;left:50%;transform:translate(-50%,-50%);max-width:84%;width:max-content;text-align:center;white-space:nowrap;pointer-events:none;border-radius:5px;padding:4px 7px;line-height:1.2}
 #previewTip{font-size:12px;text-align:center;color:var(--muted)} .passage,.cue{padding:10px 0;border-top:1px solid var(--line);margin:8px 0}.passage textarea,.cue input{margin:6px 0}.range{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .actions{display:flex;gap:8px}.actions button{flex:1;font-size:14px}.passage small{display:block}.proof{white-space:pre-wrap}.cueList{max-height:52vh;overflow:auto}
+#trackPicker{position:absolute;inset:0;touch-action:none;z-index:5;cursor:crosshair;background:transparent}
+#trackBox{position:absolute;border:2px solid #a78bfa;background:#a78bfa20;pointer-events:none}
+#techniqueControls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+#techniqueControls label{margin:4px 0;font-size:13px;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -52,6 +56,8 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <button id="updateStyle" type="button" hidden>Оновити вибраний власний стиль</button>
 <details><summary>Навчити стиль за відеореференсами</summary>
 <p class="hint">Додай до 6 прикладів для стилю. Вимірюємо зміни кадру, ритм мови та гучність. Кольори й шрифти — з твого брендингу.</p>
+<p id="visionStatus" class="hint" role="status">Перевірка локальної vision-моделі…</p>
+<button id="checkVision" type="button">Перевірити vision і трекінг</button>
 <input id="refFiles" type="file" accept="video/*,.mov,.mp4" multiple hidden>
 <button id="addRefs" type="button">＋ Аналіз відеореференсів</button>
 <div id="refList"></div>
@@ -84,7 +90,13 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 </section>
 <section id="previewSection" hidden>
 <h2>3. Результат</h2>
-<div id="preview"><video id="video" playsinline controls preload="metadata"></video><div id="brandPreview" hidden></div><div id="caption" hidden></div></div>
+<div id="preview"><video id="video" playsinline controls preload="metadata"></video><div id="brandPreview" hidden></div><div id="caption" hidden></div><div id="trackPicker" hidden><div id="trackBox" hidden></div></div></div>
+<details id="trackingPanel" hidden><summary>Трекінг об’єкта / обличчя</summary>
+<label for="trackingMode">Режим</label><select id="trackingMode"><option value="none">Вимкнено</option><option value="face">Автоматично: обличчя</option><option value="object">Вибрати об’єкт вручну</option></select>
+<button id="selectTrack" type="button" hidden>Виділити об’єкт на поточному кадрі</button>
+<label for="trackLabel">Текст, що рухається разом із ціллю</label><input id="trackLabel" maxlength="80" placeholder="Порожньо — використовувати акцентні слова">
+<p id="trackingStatus" class="hint" role="status"></p>
+<p class="hint">Для ручного трекінгу зупини відео, виділи рамкою руку або предмет. Трек завершується на склейці або при втраті об’єкта; підсумок дивись у тестовому рендері.</p></details>
 <p id="previewTip">Швидке прев’ю титрів і брендингу. Для повної перевірки ефектів і звуку — тестовий рендер.</p>
 <button id="renderPreview" type="button" disabled>▶ Тестове відео до 15 с</button>
 <video id="renderedPreview" controls playsinline preload="metadata" style="width:100%;max-height:60vh;border-radius:12px" hidden></video>
@@ -115,6 +127,7 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <label class="check"><input id="wordHighlight" type="checkbox">Підсвічування вимовлених слів</label>
 <label for="rhythmSeconds">Ритм зуму, с (0 — лише склейки)</label><input id="rhythmSeconds" type="number" min="0" max="10" step=".1" value="0">
 <label class="check"><input id="graphics" type="checkbox">Акцентні слова, хук і графічні картки</label>
+<details><summary>Графічні прийоми стилю</summary><div id="techniqueControls"></div><p class="hint">Підтримувані прийоми можна змінювати вручну. Розпізнані, але ще не підтримувані прийоми показуються в аналізі референса.</p></details>
 <div class="grid"><div><label for="accentColor">Колір акцентів</label><input id="accentColor" type="color" value="#ffffff"></div><div><label for="accentSize">Розмір</label><input id="accentSize" type="range" min="20" max="65" value="38"></div></div>
 <label for="accentInterval">Інтервал акцентів, с</label><input id="accentInterval" type="number" min="2" max="4" step=".1" value="2.5">
 <label class="check"><input id="soundEffects" type="checkbox">Звукові ефекти з бібліотеки</label>
@@ -135,6 +148,6 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <div id="qaReport" class="hint" hidden></div><a id="creditsLink" class="button" href="/api/mobile/credits" hidden>Авторство звуків</a>
 </section>
 </main>
-<script src="/mobile-video.js?v=20261201-editorial-6"></script>
+<script src="/mobile-video.js?v=20261201-vision-7"></script>
 </body>
 </html>
