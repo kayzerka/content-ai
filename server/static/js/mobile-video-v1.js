@@ -9,13 +9,14 @@ const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.
 const value=id=>$(id).value,num=id=>Number(value(id)),checked=id=>$(id).checked;
 const media=(name,download=false)=>"/media/"+state.id+"/"+name+(download?"?download=true":"");
 const settingIds=["goal","target","model","asr","tighten","strongest"];
+let selectedStyle="",styles=[],styleLoading=false,styleSaving=false,methodSaving=false;
 const lookIds=["enabled","color","background","size","position","opacity","font","outline","uppercase","brand","brandColor","brandBg","brandSize","brandPos","brandOpacity","zoom","master"];
-function settings(){return {goal:value("goal").trim(),target_seconds:num("target"),mode:value("model"),asr_mode:value("asr"),tighten:checked("tighten"),strongest_first:checked("strongest")};}
+function settings(){return {goal:value("goal").trim(),target_seconds:num("target"),mode:value("model"),asr_mode:value("asr"),tighten:checked("tighten"),strongest_first:checked("strongest"),style_id:selectedStyle};}
 function look(){return {captions:{enabled:checked("enabled"),color:value("color"),background:value("background"),size:num("size"),position:num("position"),opacity:num("opacity"),font_family:value("font"),outline:num("outline"),uppercase:checked("uppercase")},brand:value("brand"),brand_color:value("brandColor"),brand_background:value("brandBg"),brand_size:num("brandSize"),brand_position:num("brandPos"),brand_opacity:num("brandOpacity"),zoom:value("zoom"),master:checked("master")};}
 function set(id,v){if(v===undefined)return;const n=$(id);if(n.type==="checkbox")n.checked=!!v;else n.value=v;}
 function restoreSettings(s){for(const [id,k] of [["goal","goal"],["target","target_seconds"],["model","mode"],["asr","asr_mode"],["tighten","tighten"],["strongest","strongest_first"]])set(id,s?.[k]);}
 function restoreLook(v){for(const k of ["enabled","color","background","size","position","opacity","outline","uppercase"])set(k,v?.captions?.[k]);set("font",v?.captions?.font_family);for(const [id,k] of [["brand","brand"],["brandColor","brand_color"],["brandBg","brand_background"],["brandSize","brand_size"],["brandPos","brand_position"],["brandOpacity","brand_opacity"],["zoom","zoom"],["master","master"]])set(id,v?.[k]);}
-function store(){try{localStorage.setItem("mobile-video-last-goal",value("goal"));localStorage.setItem("mobile-video-look",JSON.stringify(look()));if(state.id)localStorage.setItem("mobile-video-draft:"+state.id,JSON.stringify({settings:settings(),look:look(),cut:state.cut||null,passages:draftPassages,cues:draftCues,dirtyPlan}));}catch{}}
+function store(){try{localStorage.setItem("mobile-video-last-style",JSON.stringify({id:selectedStyle,tighten:checked("tighten"),strongest_first:checked("strongest")}));localStorage.setItem("mobile-video-last-goal",value("goal"));localStorage.setItem("mobile-video-look",JSON.stringify(look()));if(state.id)localStorage.setItem("mobile-video-draft:"+state.id,JSON.stringify({settings:settings(),look:look(),cut:state.cut||null,passages:draftPassages,cues:draftCues,dirtyPlan}));}catch{}}
 function savedLook(){try{return JSON.parse(localStorage.getItem("mobile-video-look")||"null");}catch{return null;}}
 function lastGoal(){try{return localStorage.getItem("mobile-video-last-goal");}catch{return null;}}
 function readDraft(){try{return JSON.parse(localStorage.getItem("mobile-video-draft:"+state.id)||"null");}catch{return null;}}
@@ -69,6 +70,48 @@ $("promptSave").onclick=async()=>{
  catch(e){promptMessage(e.message);}
  finally{promptSaving=false;$("promptSave").disabled=false;}
 };
+function styleMessage(message){$("styleStatus").textContent=message;}
+function rememberedStyle(){try{return JSON.parse(localStorage.getItem("mobile-video-last-style")||"null");}catch{return null;}}
+function renderStyles(){
+ const picker=$("styleSelect");picker.replaceChildren();
+ const empty=el("option","Мої поточні налаштування");empty.value="";picker.append(empty);
+ for(const p of styles){const option=el("option",p.name);option.value=p.id;picker.append(option);}
+ picker.value=styles.some(p=>p.id===selectedStyle)?selectedStyle:"";
+ picker.disabled=styleLoading;
+ const profile=styles.find(p=>p.id===selectedStyle);
+ if(profile)$("styleGuidance").value=profile.guidance;
+}
+async function loadStyles(){
+ if(styleLoading)return;styleLoading=true;
+ try{
+   const [items,method]=await Promise.all([request("styles"),request("method")]);
+   styles=items;set("methodRules",method.rules);set("wordPause",method.word_pause);set("sentencePause",method.sentence_pause);
+ }catch(e){styleMessage("Не вдалося завантажити стилі: "+e.message);}
+ finally{styleLoading=false;renderStyles();}
+}
+$("styleSelect").onchange=()=>{
+ selectedStyle=value("styleSelect");
+ const p=styles.find(p=>p.id===selectedStyle);
+ $("styleGuidance").value=p?.guidance||"";
+ if(p){restoreLook(p.look);set("tighten",p.tighten);set("strongest",p.strongest_first);}
+ store();invalidate();paintOverlay();styleMessage(p?"Застосовано: "+p.name:"Власні поточні налаштування.");
+};
+$("saveStyle").onclick=async()=>{
+ if(styleSaving)return;
+ const name=value("styleName").trim();if(!name){styleMessage("Введіть назву стилю.");return;}
+ styleSaving=true;$("saveStyle").disabled=true;
+ try{
+   const p=await request("styles",{name,guidance:value("styleGuidance").trim(),look:look(),tighten:checked("tighten"),strongest_first:checked("strongest")});
+   styles.push(p);selectedStyle=p.id;renderStyles();$("styleName").value="";store();styleMessage("Стиль збережено: "+p.name);
+ }catch(e){styleMessage(e.message);}
+ finally{styleSaving=false;$("saveStyle").disabled=false;}
+};
+$("saveMethod").onclick=async()=>{
+ if(methodSaving)return;methodSaving=true;$("saveMethod").disabled=true;
+ try{await request("method",{rules:value("methodRules").trim(),word_pause:num("wordPause"),sentence_pause:num("sentencePause")});styleMessage("Постійні правила збережено. Діють при наступному аналізі.");}
+ catch(e){styleMessage(e.message);}
+ finally{methodSaving=false;$("saveMethod").disabled=false;}
+};
 function paintOverlay(){
  const v=$("video"),l=look(),c=l.captions,scale=$("preview").clientWidth/540;
  const cue=draftCues.find(x=>x.start<=v.currentTime&&v.currentTime<x.end);
@@ -119,7 +162,9 @@ function adopt(s){
  const previous=state,first=s.id!==previous.id,newCut=s.cut!==previous.cut,transition=s.stage!==previous.stage;
  state=s;
  if(first||!seen){
-   const d=readDraft(),rememberedGoal=lastGoal();restoreSettings(d?.settings||s.settings);if(!d&&rememberedGoal!==null)set("goal",rememberedGoal);restoreLook(d?.look||savedLook()||s.look);
+   const d=readDraft(),rememberedGoal=lastGoal(),remembered=rememberedStyle();restoreSettings(d?.settings||s.settings);if(!d&&rememberedGoal!==null)set("goal",rememberedGoal);restoreLook(d?.look||savedLook()||s.look);
+   const chosen=d?.settings?.style_id ?? (s.cut?s.settings?.style_id:remembered?.id) ?? "";
+   selectedStyle=chosen;if(!d&&!s.cut&&remembered){set("tighten",remembered.tighten);set("strongest",remembered.strongest_first);}renderStyles();
    if(d&&d.cut===(s.cut||null)){draftPassages=d.passages||s.passages||[];draftCues=d.cues||s.captions||[];dirtyPlan=!!d.dirtyPlan;}
    else{draftPassages=structuredClone(s.passages||[]);draftCues=structuredClone(s.captions||[]);dirtyPlan=false;}
    renderPlan();renderCues();
@@ -160,7 +205,7 @@ for(const id of lookIds)$(id).addEventListener("input",()=>{store();invalidate()
 for(const event of ["timeupdate","seeked","loadeddata"])$("video").addEventListener(event,paintOverlay);
 window.addEventListener("resize",paintOverlay);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)void refresh();});
-window.addEventListener("online",()=>{void refresh();void loadPrompts();});
+window.addEventListener("online",()=>{void refresh();void loadPrompts();void loadStyles();});
 restoreSettings({goal:"Вибери найсильніші фрагменти, прибери повтори та довгі паузи."});
-if(lastGoal()!==null)set("goal",lastGoal());void loadPrompts();void refresh();setInterval(()=>{if(!active&&!localBusy)void refresh();},2500);
+if(lastGoal()!==null)set("goal",lastGoal());selectedStyle=rememberedStyle()?.id||"";void loadStyles();void loadPrompts();void refresh();setInterval(()=>{if(!active&&!localBusy)void refresh();},2500);
 })();
