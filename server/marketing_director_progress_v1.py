@@ -27,8 +27,14 @@ def report(stage, **fields):
                 if stage=="deepseek_request" and row["stage"]=="rank_batch":
                     fields={**row["details"],**fields}
                 if key[0]=="mobile":
-                    if stage=="mobile_phase":
-                        row.update(phase=fields["phase"],phase_started=now,phase_fraction=0.0,rate_started=None,rate_seconds=None)
+                    if stage=="mobile_phase" and fields["phase"]!=row.get("phase"):
+                        if row.get("phase"):
+                            row.setdefault("phase_durations",{})[row["phase"]]=round(now-row["phase_started"],2)
+                        row.update(phase=fields["phase"],phase_started=now,phase_fraction=None,rate_seconds=None)
+                    if stage in ("done","failed"):
+                        if row.get("phase"):
+                            row.setdefault("phase_durations",{})[row["phase"]]=round(now-row["phase_started"],2)
+                        row["finished"]=now
                     # Preserve elapsed time for repeated counter updates.
                     if stage==row["stage"]:
                         previous=None
@@ -47,7 +53,7 @@ def report(stage, **fields):
                     elif stage in ("whisper_cache","select_passages"):
                         row.update(phase_fraction=1.0,rate_seconds=0.0)
                     elif stage=="provider_failed":
-                        row.update(phase_fraction=0.0,rate_seconds=None,phase_started=now)
+                        row.update(phase_fraction=None,rate_seconds=None,phase_started=now)
                 else:
                     row.update(stage=stage, details=fields, stage_started=now)
     if previous:
@@ -90,8 +96,9 @@ def status(cid,tid,revision,operation_id):
         row=STATES.get((cid,tid,revision,operation_id))
         if not row:
             return {"stage":"pending"}
-        now=time.monotonic()
+        now=row.get("finished",time.monotonic())
         return {"stage":row["stage"],"elapsed_seconds":round(now-row["started"],1),
                 "stage_seconds":round(now-row["stage_started"],1),"details":dict(row["details"]),
                 **({"phase":row.get("phase"),"phase_seconds":round(now-row.get("phase_started",row["started"]),1),
-                    "phase_fraction":row.get("phase_fraction",0),"stage_eta_seconds":row.get("rate_seconds")} if cid=="mobile" else {})}
+                    "phase_fraction":row.get("phase_fraction"),"stage_eta_seconds":row.get("rate_seconds"),
+                    "phase_durations":dict(row.get("phase_durations",{}))} if cid=="mobile" else {})}
