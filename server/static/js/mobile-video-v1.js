@@ -15,7 +15,8 @@ function look(){return {captions:{enabled:checked("enabled"),color:value("color"
 function set(id,v){if(v===undefined)return;const n=$(id);if(n.type==="checkbox")n.checked=!!v;else n.value=v;}
 function restoreSettings(s){for(const [id,k] of [["goal","goal"],["target","target_seconds"],["model","mode"],["asr","asr_mode"],["tighten","tighten"],["strongest","strongest_first"]])set(id,s?.[k]);}
 function restoreLook(v){for(const k of ["enabled","color","background","size","position","opacity","outline","uppercase"])set(k,v?.captions?.[k]);set("font",v?.captions?.font_family);for(const [id,k] of [["brand","brand"],["brandColor","brand_color"],["brandBg","brand_background"],["brandSize","brand_size"],["brandPos","brand_position"],["brandOpacity","brand_opacity"],["zoom","zoom"],["master","master"]])set(id,v?.[k]);}
-function store(){if(!state.id)return;try{localStorage.setItem("mobile-video-draft:"+state.id,JSON.stringify({settings:settings(),look:look(),cut:state.cut||null,passages:draftPassages,cues:draftCues,dirtyPlan}));}catch{}}
+function store(){try{localStorage.setItem("mobile-video-look",JSON.stringify(look()));if(state.id)localStorage.setItem("mobile-video-draft:"+state.id,JSON.stringify({settings:settings(),look:look(),cut:state.cut||null,passages:draftPassages,cues:draftCues,dirtyPlan}));}catch{}}
+function savedLook(){try{return JSON.parse(localStorage.getItem("mobile-video-look")||"null");}catch{return null;}}
 function readDraft(){try{return JSON.parse(localStorage.getItem("mobile-video-draft:"+state.id)||"null");}catch{return null;}}
 function invalidate(){ $("download").hidden=true; }
 function controls(){
@@ -85,7 +86,7 @@ function adopt(s){
  const previous=state,first=s.id!==previous.id,newCut=s.cut!==previous.cut,transition=s.stage!==previous.stage;
  state=s;
  if(first||!seen){
-   const d=readDraft();restoreSettings(d?.settings||s.settings);restoreLook(d?.look||s.look);
+   const d=readDraft();restoreSettings(d?.settings||s.settings);restoreLook(d?.look||savedLook()||s.look);
    if(d&&d.cut===(s.cut||null)){draftPassages=d.passages||s.passages||[];draftCues=d.cues||s.captions||[];dirtyPlan=!!d.dirtyPlan;}
    else{draftPassages=structuredClone(s.passages||[]);draftCues=structuredClone(s.captions||[]);dirtyPlan=false;}
    renderPlan();renderCues();
@@ -102,7 +103,7 @@ function adopt(s){
    else if(!s.exported||newCut)$("download").hidden=true;
  }
  seen=s.id||"empty";
- if(running(s.stage))status(labels[s.stage]);else if(s.error)status(s.error,true);else if(s.stage==="ready")status(s.exported?"Готовий MP4 збережено.":s.cut?"Монтаж готовий. Перевір титри та натисни експорт.":"Відео готове до аналізу.");else status("");
+ if(running(s.stage))status(labels[s.stage]);else if(first||transition||newCut||s.error!==previous.error||s.exported!==previous.exported||$("status").textContent.startsWith("Немає зв’язку")){if(s.error)status(s.error,true);else if(s.stage==="ready")status(s.exported?"Готовий MP4 збережено.":s.cut?"Монтаж готовий. Перевір титри та натисни експорт.":"Відео готове до аналізу.");else status("");}
  controls();paintOverlay();
 }
 async function refresh(){if(polling)return;polling=true;try{adopt(await request("state"));}catch(e){status("Немає зв’язку з Mac. "+e.message,true);}finally{polling=false;}}
