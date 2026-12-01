@@ -2540,6 +2540,7 @@ async function renderTab(){syncCampaignActions();
          storeDirectorEdit(cut,drag.next||drag.base);paintDirectorClips();
        };
        lane.onpointercancel=()=>{directorDrag=null;paintDirectorClips();};
+       lane.onclick=e=>{if(e.target!==lane||busy)return;const rect=lane.getBoundingClientRect();seekTimelineAt(timelineClickTime(e.clientX,rect,scale/30));};
        parent.append(lane);
      }
      paintDirectorClips=()=>{
@@ -2591,7 +2592,10 @@ async function renderTab(){syncCampaignActions();
        apply.onclick=()=>void action(async()=>{await applyDirectorTimeline();});
        const reset=node("button","Скасувати незастосовані зміни");reset.type="button";reset.dataset.mpWordTake=dirty&&mediaEditable?"ready":"pending";reset.disabled=!dirty||busy||!mediaEditable;
        reset.onclick=()=>{if(busy)return;storeDirectorEdit(cut,baseDirectorEdit(cut));paintDirectorClips();};
-       directorEditPanel.append(note,apply,reset);
+       const listen=node("button","▶ Голос з курсора");listen.type="button";listen.dataset.mpWordTake=dirty?"pending":"ready";listen.disabled=dirty||busy;
+       listen.title=dirty?"Спочатку застосуйте зміни кліпів":"Відтворити тільки голосову доріжку";
+       listen.onclick=()=>{if(busy||dirty)return;const c=audioControls[0],end=Number(duration.value);if(c&&projectCursor<end)void playTimelinePreview(c.preview,projectCursor,note,end);};
+       directorEditPanel.append(note,apply,reset,listen);
      };
      hasPendingDirectorEdit=()=>{
        const cut=directorCuts.get(videoBackgroundAsset?.asset_id);
