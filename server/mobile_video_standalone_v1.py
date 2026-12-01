@@ -79,7 +79,7 @@ def atomic_json(path, value):
 
 
 def normalize_source(original, target):
-    """Phone MOV/HEVC/HDR sources become browser-compatible H.264 + AAC."""
+    """Phone MOV/HEVC sources become browser-compatible H.264 + AAC."""
     from marketing_video_renderer_v1 import binary
     from marketing_ai_semantic_cut_v1 import inspect_source
     duration = inspect_source(original)
@@ -283,10 +283,10 @@ def create_app(owner, public_host, storage=None):
         if not lock.acquire(False):
             raise HTTPException(409,"Дочекайтеся завершення монтажу.")
         folder=root/uuid4().hex
-        folder.mkdir(mode=0o700)
         original=folder/"original.video"
         size=0
         try:
+            folder.mkdir(mode=0o700)
             with original.open("wb") as stream:
                 async for chunk in request.stream():
                     if shutil.disk_usage(folder).free < len(chunk)+128_000_000:
@@ -298,7 +298,7 @@ def create_app(owner, public_host, storage=None):
             data={"id":folder.name,"stage":"normalize","error":None,"settings":Settings().model_dump(),"look":Look().model_dump()}
             save(folder,data)
             atomic_json(current,{"id":folder.name})
-        except Exception:
+        except BaseException:
             shutil.rmtree(folder,ignore_errors=True)
             lock.release()
             raise
