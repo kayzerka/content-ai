@@ -152,6 +152,7 @@ function controls(){
  const stale=needsAnalysis();
  for(const id of ["styleSelect","quickTopic","quickPalette"])$(id).disabled=busy;
  $("upload").disabled=busy;$("analyze").disabled=busy||!state.source_duration;
+ $("refreshPage").disabled=active||localBusy||linkSubmitting;
  $("applyCut").disabled=busy||!draftPassages.length||!dirtyPlan;
  $("export").disabled=busy||stale||!state.cut||dirtyPlan||!validTracking()||((look().graphics||look().sound_effects)&&(!state.director_preview_key||$("renderedPreview").hidden));
  $("trackingMode").disabled=busy;$("selectTrack").disabled=busy||!state.cut;$("trackLabel").disabled=busy;
@@ -609,6 +610,11 @@ function adopt(s){
 }
 async function refresh(){if(polling)return;polling=true;try{const next=await request("state");progressDisconnected=false;adopt(next);}catch(e){progressDisconnected=true;paintDirectorProgress(state);status("Немає зв’язку з Mac. "+e.message,true);}finally{polling=false;}}
 async function operation(path,body){if(active||localBusy||linkRunning||linkSubmitting||running(state.stage))return;active=true;controls();store();try{await request(path,body);await refresh();}catch(e){status(e.message,true);if(path==="cut")planMessage=e.message;}finally{active=false;controls();}}
+$("refreshPage").onclick=()=>{
+ if(active||localBusy||linkSubmitting)return;
+ if(seen&&state.id)store();
+ window.location.reload();
+};
 $("upload").onclick=()=>$("file").click();
 $("file").onchange=()=>{
  const file=$("file").files[0];$("file").value="";if(!file)return;

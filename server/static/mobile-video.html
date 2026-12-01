@@ -59,6 +59,8 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 body.advanced-mode .advanced-only:not([hidden]){display:revert!important}
 #advancedToggle{margin:0 0 0 auto;font-size:12px;min-height:44px;display:flex;align-items:center;gap:6px;color:var(--muted)}
 #advancedToggle input{width:18px;height:18px}
+#refreshPage{flex:0 0 44px;width:44px;height:44px;min-height:44px;margin:0;padding:0;display:grid;place-items:center;font-size:25px;line-height:1;border-radius:10px}
+@media(max-width:370px){header{gap:7px;padding-left:10px;padding-right:10px;font-size:18px}header img{width:30px}#advancedToggle{font-size:11px}}
 #mainActions{display:grid;gap:4px}
 #storyPanel summary{font-size:14px}
 #previewTip{margin:10px 0}
@@ -73,7 +75,7 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 </style>
 </head>
 <body>
-<header><img src="/icon.png" alt="">AI Video <label id="advancedToggle"><input id="advancedMode" type="checkbox"> Налаштування</label></header>
+<header><img src="/icon.png" alt="">AI Video <label id="advancedToggle"><input id="advancedMode" type="checkbox"> Налаштування</label><button id="refreshPage" type="button" aria-label="Оновити сторінку" title="Оновити сторінку">↻</button></header>
 <main data-mobile-video="1">
 <section>
 <h2>1. Відео</h2>
@@ -239,6 +241,6 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 </section>
 </main>
 <script id="builtinPresets" type="application/json">__MOBILE_BUILTIN_PRESETS__</script>
-<script src="/mobile-video.js?v=20261201-compact-16"></script>
+<script src="/mobile-video.js?v=20261201-refresh-17"></script>
 </body>
 </html>
