@@ -168,7 +168,7 @@ def design_soundtrack(events,sounds,root,duration,folder,*,runner=run_worker,fet
 
 def review_mix(output,events,folder,*,runner=run_worker):
     cue_file=folder/(output.stem+"-sound-cues.json")
-    write_json(cue_file,{f"{e['sound']}_{i}":e["start_frame"]/30 for i,e in enumerate(events) if e.get("sound")})
+    write_json(cue_file,{"fps":30,"events":[{"id":f"{e['sound']}_{i}","kind":e["sound"],"frame":e["start_frame"]} for i,e in enumerate(events) if e.get("sound")]})
     data=runner({"operation":"timeline","path":str(output),"cues":str(cue_file)})
     path=folder/(output.stem+"-earshot.json")
     write_json(path,data)

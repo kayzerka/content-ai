@@ -33,7 +33,7 @@ function GeneratedGraphic({event,look,frame,box,behind=false}){
  for(let i=0;i<8;i++)words['word'+(i+1)]=parts[i]||'';
  const trackX=box?clamp((box[0]+box[2]/2)*1080,110,970):540;
  const trackY=box?clamp((box[1]>.12?box[1]-.06:box[1]+box[3]+.06)*1920,120,1640):(behind?825:570);
- return <AbsoluteFill style={{pointerEvents:'none',opacity:exit}}>
+ return <AbsoluteFill style={{pointerEvents:'none',opacity:exit,height:1685,overflow:'hidden'}}>
   <Scene {...words} text={text} frame={rel} progress={progress} enter={enter} exit={exit} pop={pop}
    duration={len} trackX={trackX} trackY={trackY}/>
  </AbsoluteFill>;

@@ -16,7 +16,7 @@ def listen(job):
             result[key] = ranked
         return result
     if job["operation"] == "timeline":
-        return api.timeline(job["path"], cues=job["cues"], detail="normal")
+        return api.timeline(job["path"], cues=job["cues"], detail="high")
     if job["operation"] == "smoke":
         import torch
         x = torch.tensor([2.,3.], device="cpu")

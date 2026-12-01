@@ -1,6 +1,7 @@
 // Actual model-authored JSX, constrained to side-effect-free declarative graphics.
 import {parseExpression} from '@babel/parser';
-import {readFile,mkdir,mkdtemp,writeFile,copyFile,rm} from 'node:fs/promises';
+import {mkdir,mkdtemp,writeFile,copyFile,rm} from 'node:fs/promises';
+import {readFileSync} from 'node:fs';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 const ROOT=dirname(fileURLToPath(import.meta.url));
@@ -108,6 +109,6 @@ export async function makeEntry(inputProps){
  }catch(e){await rm(work,{recursive:true,force:true});throw e;}
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- try{const input=JSON.parse(await readFile(0,'utf8'));validate(input.jsx);console.log('valid JSX');}
+ try{const input=JSON.parse(readFileSync(0,'utf8'));validate(input.jsx);console.log('valid JSX');}
  catch(e){console.error(e.message);process.exitCode=1;}
 }
