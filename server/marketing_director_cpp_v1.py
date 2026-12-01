@@ -59,6 +59,7 @@ def parse_json(data,duration):
     grouped=0
     clipped=0
     previous_start=0.
+    has_positive=False
 
     def invalid(index,start,end,reason):
         LOG.warning("director whisper.cpp invalid timing segment=%s start=%s end=%s duration=%s reason=%s",
@@ -90,6 +91,7 @@ def parse_json(data,duration):
             # Only use the portion of a real interval inside the source.
             end=duration
             clipped+=1
+        has_positive=has_positive or end>start
         probs=[]
         for token in segment.get("tokens",[]):
             t=token.get("text","").strip()
@@ -110,7 +112,7 @@ def parse_json(data,duration):
         words.append(unit)
     if not words:
         raise ValueError("no_spoken_words")
-    if any(w["end"]<=w["start"] for w in words):
+    if not has_positive or any(w["end"]<=w["start"] for w in words):
         invalid(len(data["transcription"])-1,words[0]["start"],words[-1]["end"],"no_positive_interval")
     if grouped or clipped:
         LOG.warning("director whisper.cpp timing normalized grouped=%s clipped=%s units=%s duration=%s",
