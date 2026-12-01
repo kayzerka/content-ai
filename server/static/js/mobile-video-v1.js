@@ -9,7 +9,7 @@ const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.
 const value=id=>$(id).value,num=id=>Number(value(id)),checked=id=>$(id).checked;
 const media=(name,download=false)=>"/media/"+state.id+"/"+name+(download?"?download=true":"");
 const techniqueNames={kinetic_text:"Кінетичний текст",ui_card:"UI-картка",split_screen:"Split screen",zoom_blur:"Перехід із розмиттям",background_blur:"Розмитий фон + відеовставка",progress_check:"Галочка / прогрес",cta_pill:"Пілюля",whip_pan:"Whip-pan",text_behind_person:"Текст за людиною",collage:"Колаж",hand_attached_graphic:"Графіка на руці"};
-const renderable=["kinetic_text","ui_card","split_screen","zoom_blur","background_blur","progress_check","cta_pill"];
+const renderable=["kinetic_text","ui_card","split_screen","zoom_blur","background_blur","progress_check","cta_pill","whip_pan","collage","text_behind_person","hand_attached_graphic"];
 const techniqueInputs=new Map();
 for(const k of renderable){const l=el("label");l.className="check";const box=el("input");box.type="checkbox";l.append(box,el("span",techniqueNames[k]));$("techniqueControls").append(l);techniqueInputs.set(k,box);box.onchange=()=>{store();invalidate();};}
 let trackingBox=null,trackingStart=0,trackingAvailable=null,drag=null;
@@ -39,7 +39,7 @@ function savedLook(){try{return JSON.parse(localStorage.getItem("mobile-video-lo
 function lastGoal(){try{return localStorage.getItem("mobile-video-last-goal");}catch{return null;}}
 function readDraft(){try{return JSON.parse(localStorage.getItem("mobile-video-draft:"+state.id)||"null");}catch{return null;}}
 function invalidate(){ $("download").hidden=true;$("renderedPreview").hidden=true;$("qaReport").hidden=true;$("creditsLink").hidden=true;$("storyList").replaceChildren(); }
-const phaseNames={source_asr:"Whisper · розпізнавання мовлення",visual:"Аналіз кадрів",rank:"AI Director · відбір реплік",cut_video:"Нарізка відео",cut_audio:"Монтаж звуку",assemble:"Збірка відео та звуку",cut_asr:"Whisper · синхронізація субтитрів",corrections:"Застосування виправлень",prepare_frames:"Підготовка кадрів",render_graphics:"Рендеринг графіки",encode:"Кодування MP4",master:"Фінальне зведення звуку",quality:"Контроль якості"};
+const phaseNames={source_asr:"Whisper · розпізнавання мовлення",visual:"Аналіз кадрів",rank:"AI Director · відбір реплік",cut_video:"Нарізка відео",cut_audio:"Монтаж звуку",assemble:"Збірка відео та звуку",cut_asr:"Whisper · синхронізація субтитрів",corrections:"Застосування виправлень",prepare_frames:"Підготовка кадрів",render_graphics:"Remotion · рендеринг сцен",encode:"Кодування MP4",master:"Фінальне зведення звуку",quality:"Контроль якості"};
 const pipelines={analyze:["source_asr","visual","rank","cut_video","cut_audio","assemble","cut_asr","corrections"],cut:["cut_video","cut_audio","assemble","cut_asr","corrections"],preview:["prepare_frames","render_graphics","encode","quality"],export:["prepare_frames","render_graphics","encode","master","quality"]};
 let progressDisconnected=false;
 function timeLabel(seconds){
@@ -126,6 +126,11 @@ async function request(path,body){
  if(!r.ok)throw Error(typeof data.detail==="string"?data.detail:JSON.stringify(data.detail||data));
  return data;
 }
+async function checkRenderEngine(){
+ try{const r=await request("render-engine");$("renderEngineStatus").textContent=r.verified?"Remotion 4 · встановлено, тестовий рендер пройдено":r.installed?"Remotion 4 · пакети встановлено, тест рендера ще не підтверджено":"Remotion 4 · не встановлено на Mac";}
+ catch(e){$("renderEngineStatus").textContent="Не вдалося перевірити рендерер: "+e.message;}
+}
+$("checkRenderEngine").onclick=()=>void checkRenderEngine();
 async function checkVision(){
  try{
   const v=await request("vision/status");trackingAvailable=v.tracking_available;
@@ -380,13 +385,15 @@ $("soundFile").onchange=async()=>{
 $("showStoryboard").onclick=async()=>{
  if(localBusy||!state.cut)return;localBusy=true;controls();const host=$("storyList");host.textContent="Побудова розкадровки…";
  try{
-  const l=look(),events=await request("storyboard",{look:l,captions:draftCues});host.replaceChildren();
-  for(const e of events){if(e.kind!=="cut"&&!l.graphics)continue;const sound=l.sound_effects?" · "+e.sound+(sounds.some(s=>s.kind===e.sound)?"":" (немає запису)"):"";host.append(el("p",(e.start_frame/30).toFixed(2)+" с · "+(techniqueNames[e.technique]||e.kind)+" · "+e.text+sound));}
+  const l=look(),events=await request("storyboard",{look:l,captions:draftCues,tracking:tracking()});host.replaceChildren();
+  for(const e of events){if(e.kind!=="cut"&&!l.graphics)continue;const sound=l.sound_effects&&e.sound?" · "+e.sound+(sounds.some(s=>s.kind===e.sound)?"":" (немає запису)"):"";host.append(el("p",(e.start_frame/30).toFixed(2)+" с · "+(techniqueNames[e.technique]||e.kind)+" · "+e.text+sound));}
   if(!host.children.length)host.textContent="Немає запланованих ефектів.";
  }catch(e){host.textContent=e.message;}finally{localBusy=false;controls();}
 };
 function renderQA(q){
  const host=$("qaReport");host.hidden=!q;host.replaceChildren();if(!q)return;
+ host.append(el("p","Рендерер: "+(q.engine==="remotion"?"Remotion 4":"Попередня версія")));
+ if(q.engine==="remotion")host.append(el("p","Графічні події: "+q.graphic_events+" · переходи: "+q.transition_events));
  host.append(el("p","Перевірено: "+q.width+" × "+q.height+" · "+q.fps+" FPS · "+q.video_codec+" / "+q.audio_codec),
   el("p",q.lufs==null?"Гучність не виміряно":("Гучність "+q.lufs.toFixed(1)+" LUFS · пік "+q.peak_dbtp.toFixed(1)+" dBTP · "+(q.audio_target_met?"ціль досягнуто":"поза цільовим рівнем"))));
  if(q.tracking)host.append(el("p","Трекінг: "+q.tracking.tracked_frames+" кадрів відстежено, "+q.tracking.missing_frames+" без цілі. "+(q.tracking.masked_frames?"Маска: "+q.tracking.masked_frames+" кадрів; відхилено "+q.tracking.mask_failed_frames+".":"")));
@@ -551,5 +558,5 @@ window.addEventListener("online",()=>{void refresh();void loadPrompts();void loa
 restoreSettings({goal:"Вибери найсильніші фрагменти, прибери повтори та довгі паузи."});
 if(lastGoal()!==null)set("goal",lastGoal());selectedStyle=rememberedStyle()?.id||"";renderStyles();renderPrompts();
 $("reloadPresets").onclick=()=>{void loadStyles();void loadPrompts();};
-void loadStyles();void loadPrompts();void loadLibraries();void checkVision();void refreshLinkJob();setInterval(()=>void refreshLinkJob(),3000);void refresh();setInterval(()=>{if(!active&&!localBusy)void refresh();},2500);
+void loadStyles();void loadPrompts();void loadLibraries();void checkVision();void checkRenderEngine();void refreshLinkJob();setInterval(()=>void refreshLinkJob(),3000);void refresh();setInterval(()=>{if(!active&&!localBusy)void refresh();},2500);
 })();
