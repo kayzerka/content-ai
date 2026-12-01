@@ -46,7 +46,7 @@ class Settings(BaseModel):
 
 # Prompt library is independent of the current upload and browser storage.
 DEFAULT_PROMPTS = (
-    {"id":"gladkova-reels","name":"Reels — повний AI-монтаж","text":"Змонтуй нове відео для Reels. Вибери сильний самодостатній хук для перших 3 секунд, збережи логіку розповіді, конкретні аргументи та висновок. Прибери невдалі дублі, повтори, зайві відступи й довгі паузи. Орієнтуйся на щільне природне мовлення без штучного прискорення. Збережи наявний у записі заклик до дії для фінальних 4–6 секунд, якщо він доречний. Виділи важливі іменники та цифри для графічних акцентів. Не вигадуй реплік, цифр чи обіцянок. Використовуй вибраний стиль монтажу та власний брендинг."},
+    {"id":"gladkova-reels","name":"Reels — повний AI-монтаж","text":"Змонтуй нове відео для Reels. Вибери сильний самодостатній хук для перших 3 секунд, збережи логіку розповіді, конкретні аргументи та висновок. Прибери невдалі дублі, повтори, зайві відступи й довгі паузи. Орієнтуйся на щільне природне мовлення без штучного прискорення. Збережи наявний у записі заклик до дії для фінальних 4–6 секунд, якщо він доречний. Виділи важливі іменники та цифри для графічних акцентів. Не вигадуй реплік, цифр чи обіцянок. Використовуй вибраний стиль монтажу, кольори графіки та субтитрів."},
     {"id":"reels","name":"Динамічний Reels","text":"Вибери найсильніші самодостатні фрагменти для Reels. Почни з чіпкої репліки, прибери повтори, зайві відступи та довгі паузи. Збережи логіку і природне мовлення."},
     {"id":"expert","name":"Експертне відео","text":"Залиши чітке пояснення основної думки, важливі аргументи та практичні висновки. Прибери повтори й слова-паразити. Збережи контекст і послідовність пояснення."},
     {"id":"sales","name":"Продаж / презентація послуги","text":"Вибери репліки, які розкривають потребу клієнта, цінність послуги, конкретну користь та наявний у відео заклик до дії. Прибери повтори. Не додавай вигаданих обіцянок."},
@@ -66,6 +66,8 @@ from mobile_video_vision_v1 import Tracking, TECHNIQUES, SUPPORTED
 class Look(BaseModel):
     model_config = ConfigDict(extra="forbid")
     captions: CaptionStyle = Field(default_factory=CaptionStyle)
+    # Optional signature overlay; legacy keys retained for saved profiles.
+    brand_enabled: bool = False
     brand: str = Field(default="", max_length=80)
     brand_color: str = Field(default="#ffffff", pattern=COLOR)
     brand_background: str = Field(default="#681f39", pattern=COLOR)
@@ -76,6 +78,10 @@ class Look(BaseModel):
     master: bool = False
     graphics: bool = False
     accent_color: str = Field(default="#ffffff",pattern=COLOR)
+    accent_background: str = Field(default="#681f39",pattern=COLOR)
+    accent_opacity: float = Field(default=220/255,ge=0,le=1)
+    accent_font_family: Literal["sans","serif"] = "sans"
+    accent_outline_color: str = Field(default="#000000",pattern=COLOR)
     accent_size: int = Field(default=38,ge=20,le=65)
     accent_interval: float = Field(default=2.5,ge=2,le=4)
     sound_effects: bool = False
@@ -106,7 +112,7 @@ def default_styles():
         dict(id="gladkova-reels-v1", guide="AI-монтажер для Reels, с. 7–8",
             description="Готова адаптація STYLE.md: ритм 1–3 с, хук 0–3 с, титри по словах, акценти, картки, переходи, звук −14 LUFS.",
             **StyleInput(name="Reels — графіка та динаміка",
-                guidance="Відбирай щільні, самодостатні репліки; орієнтир темпу 165–180 слів/хв і близько 93% мовлення, але не прискорюй голос штучно. Сильний хук на початку, конкретні ключові іменники та цифри, логічна аргументація. Зберігай наявний CTA наприкінці, не вигадуй його. Кольори, шрифти і тон тільки власного бренду.",
+                guidance="Відбирай щільні, самодостатні репліки; орієнтир темпу 165–180 слів/хв і близько 93% мовлення, але не прискорюй голос штучно. Сильний хук на початку, конкретні ключові іменники та цифри, логічна аргументація. Зберігай наявний CTA наприкінці, не вигадуй його. Кольори й шрифти бери з вибраного оформлення графіки та субтитрів. Постійний підпис тільки за окремим увімкненням.",
                 look=Look(captions=CaptionStyle(enabled=True,uppercase=False),zoom="dynamic",master=True,
                           graphics=True,sound_effects=True,word_highlight=True,rhythm_seconds=2.0,
                           accent_interval=2.0,techniques=["kinetic_text","ui_card","split_screen","zoom_blur","background_blur","progress_check","cta_pill"]),
@@ -267,9 +273,29 @@ def make_cut(folder, state, passages):
                  exported=None,preview=None,qa=None,credits=[],tracking=None,preview_tracking=None)
 
 
-def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=False):
-    from PIL import Image, ImageDraw, ImageColor
+def draw_optional_signature(picture,look):
+    """The signature is independent of every graphic and subtitle setting."""
+    if not look.brand_enabled or not look.brand.strip():
+        return picture
+    from PIL import Image,ImageDraw,ImageColor
     from marketing_studio_cards_v1 import font
+    w,h=picture.size
+    overlay=Image.new("RGBA",picture.size)
+    draw=ImageDraw.Draw(overlay)
+    size=round(look.brand_size*w/540)
+    face=font(size)
+    while size>10 and draw.textlength(look.brand,font=face)>w*.84:
+        size-=1;face=font(size)
+    tw=draw.textlength(look.brand,font=face)
+    x,y=w/2,h*look.brand_position
+    draw.rounded_rectangle((x-tw/2-20,y-size*.8,x+tw/2+20,y+size*.8),
+                           radius=12,fill=(*ImageColor.getrgb(look.brand_background),round(255*look.brand_opacity)))
+    draw.text((x,y),look.brand,font=face,anchor="mm",fill=look.brand_color)
+    return Image.alpha_composite(picture.convert("RGBA"),overlay).convert("RGB")
+
+
+def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=False):
+    from PIL import Image
     from marketing_ai_video_v1 import draw_caption
     from marketing_video_renderer_v1 import render_animated
     from marketing_director_storyboard_v1 import scenes_for_map, zoom_at, zoom_background, master_audio, verify_export
@@ -315,21 +341,7 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
             picture=draw_word_caption(picture,body.captions,state.get("words",[]),elapsed,look.captions)
         else:
             picture=draw_caption(picture,body.captions,elapsed,look.captions)
-        if look.brand.strip():
-            w,h = picture.size
-            overlay = Image.new("RGBA", picture.size)
-            draw = ImageDraw.Draw(overlay)
-            size = round(look.brand_size*w/540)
-            face = font(size)
-            while size > 10 and draw.textlength(look.brand, font=face) > w*.84:
-                size -= 1
-                face = font(size)
-            tw = draw.textlength(look.brand,font=face)
-            x,y = w/2,h*look.brand_position
-            draw.rounded_rectangle((x-tw/2-20,y-size*.8,x+tw/2+20,y+size*.8),
-                                   radius=12, fill=(*ImageColor.getrgb(look.brand_background),round(255*look.brand_opacity)))
-            draw.text((x,y),look.brand,font=face,anchor="mm",fill=look.brand_color)
-            picture = Image.alpha_composite(picture.convert("RGBA"),overlay).convert("RGB")
+        picture=draw_optional_signature(picture,look)
         buf = io.BytesIO()
         picture.save(buf,"JPEG",quality=92)
         return buf.getvalue()
@@ -498,7 +510,15 @@ def create_app(owner, public_host, storage=None):
         return Method.model_validate_json(method_path.read_text(encoding="utf-8")) if method_path.exists() else Method()
 
     def read_styles():
-        return default_styles()+(json.loads(styles_path.read_text(encoding="utf-8")) if styles_path.exists() else [])
+        custom=json.loads(styles_path.read_text(encoding="utf-8")) if styles_path.exists() else []
+        # Migrate old saved appearances in memory, without changing user files
+        # on read. An old signature string never implicitly enables an overlay.
+        for profile in custom:
+            look=dict(profile.get("look") or {})
+            look.setdefault("accent_background",look.get("brand_background","#681f39"))
+            look.setdefault("accent_font_family",(look.get("captions") or {}).get("font_family","sans"))
+            profile["look"]=Look.model_validate(look).model_dump()
+        return default_styles()+custom
 
     @app.get("/api/mobile/method")
     def get_method():
