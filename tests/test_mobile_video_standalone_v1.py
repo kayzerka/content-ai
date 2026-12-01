@@ -265,3 +265,35 @@ def test_builtin_presets_are_embedded_and_custom_presets_survive(tmp_path):
             assert (await client.get("/api/mobile/prompts",headers=AUTH)).json()==builtins["prompts"]+[prompt.json()]
             assert (await client.get("/api/mobile/styles",headers=AUTH)).json()==builtins["styles"]+[style.json()]
     asyncio.run(run())
+
+
+def test_deleted_fragment_removed_from_video_audio_and_subtitles(tmp_path, monkeypatch):
+    import marketing_ai_semantic_cut_v1 as semantic
+    import marketing_ai_video_v1 as video
+    source=tmp_path/"source.mp4"
+    source.write_bytes(b"immutable source")
+    first={"id":1,"text":"залишити","score":8,"keep":True,
+           "ranges":[{"start_frame":0,"end_frame":120}]}
+    second={"id":2,"text":"видалити","score":7,"keep":True,
+            "ranges":[{"start_frame":120,"end_frame":240}]}
+    state={"source_duration":8.0,"cut":"cut-"+"a"*32+".mp4",
+           "passages":[first,second],"settings":{"asr_mode":"turbo"}}
+    body=mobile.Edit(passages=[first],expected_cut=state["cut"])
+    edited=mobile.edited_passages(body,state)
+    assert [p["id"] for p in edited]==[1]
+    def cut(source,target,ranges,duration,audio,**kwargs):
+        assert [(r.start_frame,r.end_frame) for r in ranges]==[(0,120)]
+        assert [(r.start_frame,r.end_frame,r.position_frame) for r in audio]==[(0,120,0)]
+        target.write_bytes(b"new cut")
+        return [{"source_start_frame":0,"source_end_frame":120,
+                 "output_start_frame":0,"output_end_frame":120}]
+    def transcribe(path, mode):
+        return dict(duration=4.0,**video.words_to_plan([
+            {"word":"залишити","start":.2,"end":.9,"probability":.9}],4.0))
+    monkeypatch.setattr(semantic,"cut_file",cut)
+    monkeypatch.setattr(video,"analyze_file",transcribe)
+    mobile.make_cut(tmp_path,state,edited)
+    assert [p["id"] for p in state["passages"]]==[1]
+    assert state["duration"]==4.0
+    assert all("видалити" not in cue["text"] for cue in state["captions"])
+    assert source.read_bytes()==b"immutable source"
