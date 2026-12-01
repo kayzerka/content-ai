@@ -751,8 +751,15 @@ def create_app(owner, public_host, storage=None):
         folder,data=load()
         if data is None:
             return {"stage":"empty"}
-        if data["stage"] in ("normalize","analyze","cut","export","preview") and not lock.locked():
-            data=dict(data,stage="error",error="Попередню операцію перервано перезапуском. Повторіть її.")
+        if data["stage"] in ("normalize","analyze","cut","export","preview") and lock.acquire(False):
+            try:
+                # A worker may have saved its final state after our first read.
+                # Re-read while holding the same lock used by every worker.
+                folder,data=load()
+                if data["stage"] in ("normalize","analyze","cut","export","preview"):
+                    data=dict(data,stage="error",error="Попередню операцію перервано перезапуском. Повторіть її.")
+            finally:
+                lock.release()
         if data.get("progress_id"):
             progress=director_progress_status("mobile",folder.name,0,data["progress_id"])
             if data["stage"]=="ready" and progress["stage"]=="pending":
