@@ -47,6 +47,13 @@ def test_overlapping_intervals_preserve_text_and_observed_union():
         {"word":"три","start":1.2,"end":1.5,"probability":.8}]
 
 
+def test_small_overlaps_preserve_individual_word_timing():
+    rows=[seg("один",0,500),seg("два",460,1000),seg("три",950,1500)]
+    result=parse_json({"transcription":rows},15)
+    assert [(w["word"],w["start"],w["end"]) for w in result]==[
+        ("один",0.,.5),("два",.5,1.),("три",1.,1.5)]
+
+
 def test_final_interval_clipped_to_media_and_boundary_punctuation_retained():
     rows=[seg("кінець",14000,16000),seg(".",15000,15000)]
     result=parse_json({"transcription":rows},15)
