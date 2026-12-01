@@ -81,6 +81,7 @@ function renderStyles(){
  picker.value=styles.some(p=>p.id===selectedStyle)?selectedStyle:"";
  picker.disabled=styleLoading;
  const profile=styles.find(p=>p.id===selectedStyle);
+ $("updateStyle").hidden=!/^[a-f0-9]{32}$/.test(selectedStyle);
  if(profile)$("styleGuidance").value=profile.guidance;
 }
 async function loadStyles(){
@@ -94,6 +95,7 @@ async function loadStyles(){
 $("styleSelect").onchange=()=>{
  selectedStyle=value("styleSelect");
  const p=styles.find(p=>p.id===selectedStyle);
+ $("updateStyle").hidden=!/^[a-f0-9]{32}$/.test(selectedStyle);
  $("styleGuidance").value=p?.guidance||"";
  if(p){restoreLook(p.look);set("tighten",p.tighten);set("strongest",p.strongest_first);}
  store();invalidate();paintOverlay();styleMessage(p?"Застосовано: "+p.name:"Власні поточні налаштування.");
@@ -107,6 +109,22 @@ $("saveStyle").onclick=async()=>{
    styles.push(p);selectedStyle=p.id;renderStyles();$("styleName").value="";store();styleMessage("Стиль збережено: "+p.name);
  }catch(e){styleMessage(e.message);}
  finally{styleSaving=false;$("saveStyle").disabled=false;}
+};
+$("updateStyle").onclick=async()=>{
+ if(styleSaving)return;const p=styles.find(p=>p.id===selectedStyle);if(!p||!/^[a-f0-9]{32}$/.test(p.id))return;
+ styleSaving=true;$("updateStyle").disabled=true;
+ try{
+  const result=await request("styles/"+p.id,{name:value("styleName").trim()||p.name,guidance:value("styleGuidance").trim(),look:look(),tighten:checked("tighten"),strongest_first:checked("strongest")});
+  styles=styles.map(s=>s.id===result.id?result:s);renderStyles();$("styleName").value="";store();styleMessage("Стиль оновлено: "+result.name);
+ }catch(e){styleMessage(e.message);}
+ finally{styleSaving=false;$("updateStyle").disabled=false;}
+};
+$("saveRule").onclick=async()=>{
+ const rule=value("rememberRule").trim();if(rule.length<3){$("rememberStatus").textContent="Опиши правило.";return;}
+ if(methodSaving)return;methodSaving=true;$("saveRule").disabled=true;
+ try{const method=await request("method/remember",{rule});set("methodRules",method.rules);$("rememberRule").value="";$("rememberStatus").textContent="Правило збережено для наступних аналізів.";}
+ catch(e){$("rememberStatus").textContent=e.message;}
+ finally{methodSaving=false;$("saveRule").disabled=false;}
 };
 $("saveMethod").onclick=async()=>{
  if(methodSaving)return;methodSaving=true;$("saveMethod").disabled=true;
@@ -264,7 +282,7 @@ function adopt(s){
    if(s.exported&&s.exported!==previous.exported){$("download").href=media(s.exported,true);$("download").hidden=false;}
    else if(!s.exported||newCut)$("download").hidden=true;
  }
- $("storyPanel").hidden=!s.cut;
+ $("storyPanel").hidden=!s.cut;$("rememberPanel").hidden=!s.cut;
  if(!s.preview)$("renderedPreview").hidden=true;
  if(!s.exported){$("qaReport").hidden=true;$("creditsLink").hidden=true;}
  if(s.preview&&s.preview!==previous.preview){$("renderedPreview").src=media(s.preview);$("renderedPreview").hidden=false;if(s.preview_missing_sounds?.length)styleMessage("У тесті пропущено звуки: "+s.preview_missing_sounds.join(", "));}
