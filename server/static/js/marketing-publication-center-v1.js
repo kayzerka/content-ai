@@ -2,6 +2,7 @@
 "use strict";
 const root = document.getElementById("marketing-publication-root");
 if (!root) return;
+const editorOnly=root.dataset.editorOnly==="1";
 const base = "/api/crm/marketing/v1";
 const MAX_PROJECT_SECONDS=600,MIN_PROJECT_SECONDS=.1,MAX_SOURCE_WAV_BYTES=55000000,MAX_EXPORT_AUDIO_BYTES=110000000,MAX_CAPTIONS=2000;
 let current = null, products = [], campaigns = [], busy = false;
@@ -133,7 +134,7 @@ function draft() {
 }
 async function list() {
   campaigns=await api("/campaigns");const s=el("mp-list");s.replaceChildren();
-  const empty=node("option","Нова кампанія");empty.value="";s.append(empty);
+  const empty=node("option",editorOnly?"Оберіть проєкт":"Нова кампанія");empty.value="";s.append(empty);
   campaigns.forEach(c=>{const o=node("option",c.draft.title+" — "+c.status);o.value=c.id;s.append(o);});
   s.value=current?.id||"";
 }
@@ -188,9 +189,9 @@ root.innerHTML=`<h3>Маркетингові кампанії · AI</h3>
 <label>Додаткове завдання для AI</label><textarea id="mp-task" rows="3"></textarea>
 <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" id="mp-save">Зберегти кампанію</button><button class="btn" id="mp-strategy">Створити AI-стратегію</button><button class="btn" id="mp-plan">Створити контент-план</button></div>
 <p id="mp-status" role="status"></p><div id="mp-output" style="overflow-x:auto"></div>`;
-el("mp-refresh").onclick=()=>action(async()=>{products=await api("/products");options();await list();fill(campaigns.find(c=>c.id===current?.id)||null);await renderTab();});
+el("mp-refresh").onclick=()=>action(async()=>{if(!editorOnly){products=await api("/products");options();}await list();fill(campaigns.find(c=>c.id===current?.id)||null);await renderTab();});
 el("mp-new").onclick=()=>action(async()=>{fill(null);el("mp-list").value="";tab=0;await renderTab();});
-el("mp-list").onchange=()=>action(async()=>{fill(campaigns.find(c=>c.id===el("mp-list").value)||null);await renderTab();});
+el("mp-list").onchange=()=>action(async()=>{fill(campaigns.find(c=>c.id===el("mp-list").value)||null);if(editorOnly){tab=3;try{localStorage.setItem("mp-editor-only-project",current?.id||"");}catch{}}await renderTab();});
 el("mp-save").onclick=()=>action(save);
 for(const kind of ["strategy","plan"])el("mp-"+kind).onclick=()=>action(async()=>{
   if(!current)throw new Error("Спочатку збережіть кампанію");
@@ -426,7 +427,7 @@ el("mp-title").before(guide);formNodes.push(guide);
 
 
 const sections=["Кампанії","AI-стратегія","Контент-план","AI Studio","Бібліотека","Календар","Реакції та воронки","Аналітика","Інтеграції","Фірмовий стиль"];
-let tab=0;
+let tab=editorOnly?3:0;
 const studioSelections=new Map(),studioFilters=new Map(),studioTextDrafts=new Map();
 // STUDIO_NAV_HELPERS_BEGIN
 function studioFormat(t){
@@ -497,7 +498,7 @@ async function renderTab(){syncCampaignActions();
  if(tab===0)syncAudience();
  tabs.querySelectorAll("button").forEach((b,i)=>b.setAttribute("aria-pressed",String(i===tab)));
  if(!tab)return;
- panel.append(node("h3",sections[tab]));
+ if(!editorOnly)panel.append(node("h3",sections[tab]));
  if(tab===9){
    const data=await api("/brand-kit");const fields={};
    for(const [key,label] of [["background","Початок градієнта"],["middle","Середина градієнта"],["end","Кінець градієнта"],["accent","Акцент"],["foreground","Текст"],["style","Правила фірмового стилю"]]){
@@ -562,7 +563,7 @@ async function renderTab(){syncCampaignActions();
    for(const note of readiness.notes)panel.append(node("p",note));
    return;
  }
- if(!current){panel.append(node("p","Оберіть кампанію у першій вкладці."));return}
+ if(!current){panel.append(node("p",editorOnly?"Оберіть проєкт у списку вище.":"Оберіть кампанію у першій вкладці."));return}
  const p=pathFor();
  if(tab===1||tab===2){
  const kind=tab===1?"strategy":"plan";
@@ -669,8 +670,9 @@ async function renderTab(){syncCampaignActions();
    history.onchange=displayVersion;displayVersion();
  }
  }else if(tab===3||tab===4){
- if(tab===3)panel.append(btn("Створити завдання з плану",async()=>{await api(p+"/content","POST",{revision:current.revision});await refreshCurrent();await renderTab();const created=await api(p+"/content");if(!created.length)throw Error("Сервер не повернув жодного завдання після створення.");status("Завдань у AI Studio: "+created.length)}),btn("Згенерувати наступні 5 матеріалів",async()=>{const r=await api(p+"/content/generate-batch","POST");await refreshCurrent();await renderTab();status("Залишилось: "+r.remaining+"; помилок: "+r.results.filter(x=>x.status==="FAILED").length)}));
- const tasks=await api(p+"/content");
+ if(tab===3&&!editorOnly)panel.append(btn("Створити завдання з плану",async()=>{await api(p+"/content","POST",{revision:current.revision});await refreshCurrent();await renderTab();const created=await api(p+"/content");if(!created.length)throw Error("Сервер не повернув жодного завдання після створення.");status("Завдань у AI Studio: "+created.length)}),btn("Згенерувати наступні 5 матеріалів",async()=>{const r=await api(p+"/content/generate-batch","POST");await refreshCurrent();await renderTab();status("Залишилось: "+r.remaining+"; помилок: "+r.results.filter(x=>x.status==="FAILED").length)}));
+ const allTasks=await api(p+"/content");
+ const tasks=editorOnly?allTasks.filter(t=>studioFormat(t).video):allTasks;
  const brand=tab===3?await api("/brand-kit"):null;
  const cards=node("div","");cards.style.cssText="display:block!important;visibility:visible!important;width:100%;min-width:0";
  let visibleTasks=tasks;
@@ -679,7 +681,8 @@ async function renderTab(){syncCampaignActions();
    const css=node("style","");
    css.textContent=".mp-studio-workspace{display:grid;grid-template-columns:minmax(230px,300px) minmax(0,1fr);gap:14px;align-items:start}.mp-studio-nav{border:1px solid #cbd5e1;border-radius:10px;padding:12px;min-width:0}.mp-studio-nav button.mp-studio-item{width:100%;text-align:left;white-space:normal;display:block;padding:9px;margin:5px 0;border:1px solid #cbd5e1;border-radius:7px;background:#fff;color:#172033}.mp-studio-nav button.mp-studio-item[aria-pressed=true]{border:2px solid #315d91;background:#edf4ff}.mp-studio-nav label{display:block;font-size:12px;font-weight:600;margin:8px 0 3px}.mp-studio-nav input,.mp-studio-nav select{width:100%!important;max-width:100%;box-sizing:border-box}.mp-studio-date{font-size:13px;font-weight:700;margin:14px 0 5px;color:#334155}.mp-studio-item small{display:block;font-size:12px;margin:4px 0;color:#475569}.mp-studio-item strong{display:block;overflow-wrap:anywhere}.mp-studio-task-card{box-sizing:border-box}.mp-studio-workspace .mp-studio-task-card{margin-top:0!important}.mp-studio-copy>summary{cursor:pointer;font-weight:700;padding:8px 0}.mp-studio-nav-list{max-height:68vh;overflow:auto;overscroll-behavior:contain}.mp-studio-nav-list:focus-within{scrollbar-color:#94a3b8 transparent}@media(max-width:1050px){.mp-studio-workspace{grid-template-columns:minmax(0,1fr)}.mp-studio-nav-list{max-height:280px}}";
    // Build only one editor; the other dates are lightweight navigation.
-   const nav=node("aside","");nav.className="mp-studio-nav";
+   const nav=node(editorOnly?"details":"aside","");nav.className="mp-studio-nav";
+   if(editorOnly){nav.append(node("summary","Вибрати відеопроєкт"));nav.open=!studioSelections.has(current.id);}
    const workspace=node("div","");workspace.className="mp-studio-workspace";
    const groups=studioGroups(tasks,filter),matched=groups.flatMap(([,items])=>items);
    let selected=studioSelections.get(cid);
@@ -690,7 +693,7 @@ async function renderTab(){syncCampaignActions();
    const dateSelect=node("select",""),kindSelect=node("select",""),search=node("input","");
    function option(select,value,label){const o=node("option",label);o.value=value;select.append(o);}
    option(dateSelect,"","Усі дати");for(const [date,items] of studioGroups(tasks))option(dateSelect,date,studioDateLabel(date)+" · "+items.length);
-   for(const [key,label] of [["","Усі формати"],["video","Reels · відео"],["story","Stories"],["image","Зображення / пост"],["text","Інші / текст"]])option(kindSelect,key,label);
+   for(const [key,label] of [["",editorOnly?"Усі відео":"Усі формати"],["video","Reels · відео"],["story","Stories"],...(editorOnly?[]:[["image","Зображення / пост"],["text","Інші / текст"]])])option(kindSelect,key,label);
    dateSelect.value=filter.date;kindSelect.value=filter.kind;search.type="search";search.placeholder="Знайти матеріал…";search.value=filter.search;search.setAttribute("aria-label","Пошук матеріалу");
    dateSelect.setAttribute("aria-label","Дата матеріалу");kindSelect.setAttribute("aria-label","Формат матеріалу");
    const applyFilter=async()=>{if(busy||navigationPending){dateSelect.value=filter.date;kindSelect.value=filter.kind;search.value=filter.search;status("Дочекайтеся завершення операції.");return;}studioFilters.set(cid,{date:dateSelect.value,kind:kindSelect.value,search:search.value});await action(renderTab);};
@@ -708,8 +711,8 @@ async function renderTab(){syncCampaignActions();
        navList.append(b);
      }
    }
-   if(!matched.length)navList.append(node("p",tasks.length?"За фільтрами нічого не знайдено.":"Створіть завдання з контент-плану."));
-   panel.append(css,node("p","Кампанія: "+current.draft.title+" · "+studioStatus(current.status)),workspace);
+   if(!matched.length)navList.append(node("p",tasks.length?"За фільтрами нічого не знайдено.":editorOnly?"У цьому проєкті немає відеоматеріалів. Оберіть інший проєкт.":"Створіть завдання з контент-плану."));
+   if(editorOnly)panel.append(css,workspace);else panel.append(css,node("p","Кампанія: "+current.draft.title+" · "+studioStatus(current.status)),workspace);
    workspace.append(nav,cards);
    if(!chosen)cards.append(node("p","Оберіть матеріал для роботи."));
  }else panel.append(cards);
@@ -722,7 +725,7 @@ async function renderTab(){syncCampaignActions();
  const input=node("textarea","");input.rows=5;input.style.width="100%";input.value=tab===3?(studioTextDrafts.get(draftKey)??t.text??""):(t.text||"");
  const copy=tab===3?node("details",""):box;
  if(tab===3){
-   copy.className="mp-studio-copy";copy.open=!access.ok||input.value!==(t.text||"")||!(f.video||f.image);
+   copy.className="mp-studio-copy";if(editorOnly)copy.hidden=true;copy.open=!access.ok||input.value!==(t.text||"")||!(f.video||f.image);
    const summary=node("summary","Текст публікації · "+(input.value===(t.text||"")?"збережена версія":"є незбережені зміни"));
    copy.append(summary);box.append(copy);
    input.addEventListener("input",()=>{if(input.value===(t.text||""))studioTextDrafts.delete(draftKey);else studioTextDrafts.set(draftKey,input.value);summary.textContent="Текст публікації · "+(input.value===(t.text||"")?"збережена версія":"є незбережені зміни");});
@@ -909,8 +912,8 @@ async function renderTab(){syncCampaignActions();
      else if(!playing&&!v.paused)v.pause();
    }
    const outputModeKey="mp-studio-output-mode:"+endpoint+":"+t.revision;
-   let outputMode=supportsImage?"image":"video";
-   try{const saved=localStorage.getItem(outputModeKey);if(saved==="image"&&supportsImage||saved==="video"&&supportsVideo)outputMode=saved;}catch{}
+   let outputMode=editorOnly?"video":supportsImage?"image":"video";
+   if(!editorOnly)try{const saved=localStorage.getItem(outputModeKey);if(saved==="image"&&supportsImage||saved==="video"&&supportsVideo)outputMode=saved;}catch{}
    const imageEditorPanel=node("div",""),videoEditorPanel=node("div",""),renderedFilePanel=node("div",""),modeBar=node("div","");
    let sharedLayoutEdited=false,layoutReady=false;
    for(const panel of [imageEditorPanel,videoEditorPanel,renderedFilePanel])panel.style.cssText="min-width:0;margin:12px 0";
@@ -4069,7 +4072,7 @@ async function renderTab(){syncCampaignActions();
    let directorPanel=null,runDirector=null,renderImageButton=null,renderVideoButton=null,importSourceUpload=null,reconnectSourceAudio=null;
    if(mediaEditable&&supported){
      exportSection.body.append(node("p",access.localOnly?"Приватна чернетка. Публікація потребує збереження та погодження тексту.":"Експорт створює новий файл із поточного монтажу."));
-     if(supportsImage){renderImageButton=btn("Рендеринг JPEG",async()=>{if(outputMode!=="image")setPreviewMode("image",true);await renderMedia("image");});exportSection.body.append(renderImageButton);}
+     if(supportsImage&&!editorOnly){renderImageButton=btn("Рендеринг JPEG",async()=>{if(outputMode!=="image")setPreviewMode("image",true);await renderMedia("image");});exportSection.body.append(renderImageButton);}
      if(supportsVideo){renderVideoButton=btn("Рендеринг MP4",async()=>{if(outputMode!=="video")setPreviewMode("video",true);await renderMedia("video");});exportSection.body.append(renderVideoButton);}
      if(supportsVideo){
        directorPanel=node("div","");
@@ -4809,7 +4812,7 @@ async function renderTab(){syncCampaignActions();
    const modeStatus=node("small","");
    modeBar.append(node("strong","Формат / перегляд:"));
    for(const [mode,label,allowed] of [["image","Картинка · JPEG",supportsImage],["video","Відео · MP4",supportsVideo],["file","Готовий файл",supported]]){
-     if(!allowed)continue;
+     if(!allowed||editorOnly&&mode==="image")continue;
      const button=node("button",label);button.type="button";button.className="btn";button.onclick=()=>setPreviewMode(mode,true);
      modeBar.append(button);previewButtons.set(mode,button);
    }
@@ -4925,7 +4928,8 @@ async function renderTab(){syncCampaignActions();
        inspect.onclick=()=>{previewInteracted=true;showRenderedAsset(asset);for(const b of mediaList.querySelectorAll("button[data-preview-asset]")){b.disabled=b.dataset.previewAsset===asset.asset_id;b.textContent=b.disabled?"Показано у прев’ю":"Переглянути цей файл";}previewStage.scrollIntoView({block:"nearest"});};
        holder.append(inspect);
      }
-     if(asset.status==="VERIFIED_PUBLIC"&&!asset.selected&&asset.revision===t.revision&&mediaEditable&&compatible)
+     if(editorOnly&&video){const download=node("a","Завантажити MP4");download.href=asset.preview_url;download.download="video-"+asset.asset_id.slice(0,8)+".mp4";download.className="btn";holder.append(download);}
+     if(!editorOnly&&asset.status==="VERIFIED_PUBLIC"&&!asset.selected&&asset.revision===t.revision&&mediaEditable&&compatible)
        holder.append(btn("Обрати для публікації",async()=>{
          await api(endpoint+"/studio-assets/"+asset.asset_id+"/select","POST");
          await loadMediaAssets(asset.asset_id);status("Верифікований медіафайл обрано. Постинг не запускався.");
@@ -5069,8 +5073,21 @@ sections.forEach((name,i)=>{
  });
  tabs.append(b);
 });
-renderTab().catch(e=>status("Помилка вкладки: "+e.message));
-loadAudienceGroups();
-action(async()=>{products=await api("/products");options();await list();await renderTab();status("Кампанії завантажено. Оберіть кампанію або створіть нову.");});
+if(editorOnly){
+ tabs.hidden=true;el("mp-new").hidden=true;el("mp-refresh").textContent="Оновити";
+ listLabel.textContent="Проєкт";
+ campaignPicker.classList.add("mp-editor-project-picker");
+ action(async()=>{
+   await list();
+   let id="";try{id=localStorage.getItem("mp-editor-only-project")||"";}catch{}
+   const selected=campaigns.find(c=>c.id===id)||campaigns.find(c=>["REVIEW_REQUIRED","PLAN_READY","READY","SCHEDULED"].includes(c.status));
+   if(selected){fill(selected);el("mp-list").value=selected.id;}
+   tab=3;await renderTab();status(selected?"":"Оберіть проєкт для монтажу.");
+ });
+}else{
+ renderTab().catch(e=>status("Помилка вкладки: "+e.message));
+ loadAudienceGroups();
+ action(async()=>{products=await api("/products");options();await list();await renderTab();status("Кампанії завантажено. Оберіть кампанію або створіть нову.");});
+}
 
 })();
