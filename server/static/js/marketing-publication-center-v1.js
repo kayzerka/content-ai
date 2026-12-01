@@ -2505,7 +2505,7 @@ async function renderTab(){syncCampaignActions();
        return {asset_id:cut.asset_id,video,audio,linked:directorLinked(video,audio)};
      }
      function directorEditLimit(cut){
-       return Math.floor(Number(cut.source_duration)*30+1e-6)||Math.max(...cut.time_map.map(r=>r.source_end_frame));
+       return Math.floor(Number(cut.source_duration||directorWaveforms.get(cut.source_asset_id)?.duration)*30+1e-6)||Math.max(...cut.time_map.map(r=>r.source_end_frame));
      }
      function dirtyDirectorEdit(cut,d){
        const base=baseDirectorEdit(cut);
@@ -2616,6 +2616,7 @@ async function renderTab(){syncCampaignActions();
          const label=node("span",(track==="video"?"V":"A")+(i+1));label.style.cssText="flex:1;overflow:hidden;text-align:center;cursor:"+(track==="audio"&&!d.linked?"grab":"pointer");
          if(track==="audio"){
            label.style.cssText+=";position:relative;height:100%;display:flex;align-items:flex-start;justify-content:center";
+           if(r.muted)label.style.opacity=".55";
            const wave=node("canvas","");wave.width=500;wave.height=48;wave.style.cssText="position:absolute;left:0;right:0;bottom:2px;width:100%;height:48px;pointer-events:none";
            label.append(wave);drawDirectorWaveform(wave,directorWaveforms.get(cut.source_asset_id),r);
          }
@@ -2630,10 +2631,13 @@ async function renderTab(){syncCampaignActions();
            directorSelection=null;closeDirectorMenu();
            lane.setPointerCapture(e.pointerId);
          }
+         if(track==="audio")for(const [edge,side] of [["fade-in","left"],["fade-out","right"]]){
+           const handle=node("span","");handle.title="Fade · перетягніть або ⌘ + край";handle.style.cssText="position:absolute;"+side+":9px;top:24px;width:10px;height:10px;border-radius:50%;background:#f8df91;cursor:ew-resize;z-index:3;touch-action:none";handle.onpointerdown=e=>begin(e,edge);label.append(handle);
+         }
          for(const edge of ["left","right"]){
            const grip=node("span","");grip.title=edge==="left"?"Повернути / обрізати початок":"Повернути / обрізати кінець";
            grip.style.cssText="width:7px;min-width:3px;height:100%;background:#ffffff55;cursor:ew-resize;touch-action:none";
-           grip.title+=" · ⌘/Ctrl — Fade";grip.onpointerdown=e=>begin(e,edge);
+           if(track==="audio")grip.title+=" · ⌘/Ctrl — Fade";grip.onpointerdown=e=>begin(e,edge);
            if(edge==="left")clip.append(grip,label);else clip.append(grip);
          }
          const hitFrame=e=>r.start_frame+Math.max(0,Math.min(len,Math.round((e.clientX-clip.getBoundingClientRect().left)/Math.max(1,clip.getBoundingClientRect().width)*len)));
@@ -2657,21 +2661,26 @@ async function renderTab(){syncCampaignActions();
        if(track==="audio")directorAudioHead=head;else directorVideoHead=head;
        lane.onpointermove=e=>{
          const drag=directorDrag;if(!drag||drag.pointer!==e.pointerId||drag.track!==track)return;
-         const delta=Math.round((e.clientX-drag.x)*drag.scale/drag.width);
+         const rawDelta=(e.clientX-drag.x)*drag.scale/drag.width,delta=Math.round(rawDelta);
          if(drag.edge==="range"){
            const r=drag.base.audio[drag.i],p=Math.max(r.position_frame,Math.min(r.position_frame+r.end_frame-r.start_frame,drag.anchor+delta));
            directorSelection={i:drag.i,start:Math.min(p,drag.anchor),end:Math.max(p,drag.anchor)};
            const el=lane.querySelectorAll("[data-director-clip]")[drag.i];if(el){let mark=el.querySelector("[data-director-selection]");if(!mark){mark=node("span","");mark.dataset.directorSelection="1";el.append(mark);}mark.style.cssText="position:absolute;top:24px;bottom:0;background:#a78bfa77;pointer-events:none;left:"+((directorSelection.start-r.position_frame)/(r.end_frame-r.start_frame)*100)+"%;width:"+((directorSelection.end-directorSelection.start)/(r.end_frame-r.start_frame)*100)+"%";}
            return;
          }
-         const next=drag.edge.startsWith("fade-")?directorFadeEdit(drag.base,drag.i,drag.edge,delta):directorTrimEdit(drag.base,track,drag.i,drag.edge,delta,directorEditLimit(cut));
+         const next=drag.edge.startsWith("fade-")?directorFadeEdit(drag.base,drag.i,drag.edge,rawDelta):directorTrimEdit(drag.base,track,drag.i,drag.edge,delta,directorEditLimit(cut));
          drag.next=next;directorLiveDraft=next;redrawDirectorRows(cut,next);
        };
        lane.onpointerup=e=>{
          const drag=directorDrag;if(!drag||drag.pointer!==e.pointerId||drag.track!==track)return;
-         directorDrag=null;
+         lane.onpointermove(e);directorDrag=null;
          if(drag.edge==="range"){paintDirectorClips();return;}
-         commitDirectorEdit(cut,drag.next||drag.base);
+         const next=drag.next||drag.base,r=(track==="video"?next.video:next.audio)[drag.i];
+         if(r&&["left","right"].includes(drag.edge)){
+           const pos=track==="video"?next.video.slice(0,drag.i).reduce((a,v)=>a+v.end_frame-v.start_frame,0):r.position_frame;
+           projectCursor=(pos+(drag.edge==="right"?Math.max(0,r.end_frame-r.start_frame-1):0))/30;
+         }
+         commitDirectorEdit(cut,next);
        };
        lane.onpointercancel=()=>{directorDrag=null;paintDirectorClips();paint(projectCursor,false,false);};
        lane.oncontextmenu=e=>{e.preventDefault();if(e.target===lane)openDirectorMenu(e,cut,d,track,-1,0);};
@@ -2689,7 +2698,7 @@ async function renderTab(){syncCampaignActions();
        if(!bound){if(voiceFile)clipStrip.append(node("small","Відео AI Director: для редагування кліпів потрібен відповідний оригінальний голос."));clipStrip.style.display=voiceFile?"block":"none";return;}
        const limit=directorEditLimit(cut);
        if(directorDraft?.asset_id!==cut.asset_id){
-         directorSelected=null;directorDraft=baseDirectorEdit(cut);
+         directorSelected=null;directorSelection=null;directorDraft=baseDirectorEdit(cut);
          try{const saved=JSON.parse(localStorage.getItem(directorEditKey(cut.asset_id))||"null");if(saved?.asset_id===cut.asset_id&&directorValidEdit(saved,limit))directorDraft=saved;}catch{}
        }
        const d=directorDraft,frames=directorVideoFrames(d.video),dirty=dirtyDirectorEdit(cut,d);
@@ -3668,7 +3677,7 @@ async function renderTab(){syncCampaignActions();
          v.onerror=()=>reject(Error("Не вдалося завантажити оригінальний MP4"));
        });
        v.onseeked=()=>{if(studio.isConnected&&directorOriginalVideo===v&&!playing&&!starting)repaintVideoBackground();};
-       directorOriginalReady.catch(()=>{if(directorOriginalVideo===v)releaseDirectorVideo();});
+       directorOriginalReady.catch(()=>{});
        v.src=asset.preview_url;
        return directorOriginalReady;
      }
@@ -3710,7 +3719,7 @@ async function renderTab(){syncCampaignActions();
        group.gain.value=params.volume;group.connect(globalEnvelope);globalEnvelope.connect(previewContext.destination);
        c.previewGain=group;directorNodes.add(group);directorNodes.add(globalEnvelope);
        const total=directorVideoFrames(d.video)/30,fi=Math.min(total,params.fade_in),fo=Math.min(total,params.fade_out);
-       const env=t=>Math.max(0,Math.min(1,fi?t/fi:1,fo?(total-t)/fo:1));
+       const env=t=>Math.max(0,Math.min(1,fi?t/fi:1))*Math.max(0,Math.min(1,fo?(total-t)/fo:1));
        const span=until-from,points=Math.max(2,Math.min(4096,Math.ceil(span*120)+1));
        const curve=new Float32Array(points);for(let j=0;j<points;j++)curve[j]=env(from+span*j/(points-1));
        if(span>.001)globalEnvelope.gain.setValueCurveAtTime(curve,clock,span);else globalEnvelope.gain.setValueAtTime(curve[0],clock);
@@ -4332,12 +4341,12 @@ async function renderTab(){syncCampaignActions();
          await ensureVideoReady();
          if(Math.abs(Number(duration.value)-cut.duration)>=.12)throw Error("Поверніть тривалість проєкту до тривалості монтажу перед застосуванням кліпів.");
          const c=audioControls[0],old=c?.file.files[0],p=c?trackParams(c):null;
-         if(!old||!voiceManual||old.name!=="source-"+cut.asset_id+".wav"||Math.abs(p.start)>.005||Math.abs(p.offset)>.005||Math.abs(p.rate-1)>.0001||Math.abs(p.length-cut.duration)>.03)throw Error("Голосова доріжка змінена окремо. Монтаж не перезаписано.");
+         if(!old||!voiceManual||old.name!=="source-"+cut.asset_id+".wav"||Math.abs(p.start)>.005||Math.abs(p.offset)>.005||Math.abs(p.rate-1)>.0001)throw Error("Голосова доріжка змінена окремо. Монтаж не перезаписано.");
          stopTimelinePreview();
          status("Застосування меж відео та аудіо з оригіналу…");
          const active=await api(endpoint+"/ai-director/extract-source-audio","POST",{revision:t.revision,asset_id:cut.asset_id});
          const expected=sourceFileFrom(active),a=new Uint8Array(await old.arrayBuffer()),b=new Uint8Array(await expected.arrayBuffer());
-         if(a.length!==b.length||!a.every((v,i)=>v===b[i]))throw Error("Голосова доріжка змінена вручну; монтаж не перезаписано.");
+         if(a.length!==b.length||!a.every((v,i)=>v===b[i])||(Math.abs(p.length-cut.duration)>.03&&Math.abs(p.length-active.duration)>.03))throw Error("Голосова доріжка змінена вручну; монтаж не перезаписано.");
          const global=Object.fromEntries(["volume","fade_in","fade_out"].map(k=>[k,c[k].value]));
          const result=await trackedDirectorRequest("/ai-director/semantic-cut",{revision:t.revision,asset_id:cut.source_asset_id,asr_mode:cut.asr_mode||"legacy",ranges:d.video,audio_ranges:d.audio,parent_cut_asset_id:cut.asset_id});
          if(!studio.isConnected||videoBackgroundAsset?.asset_id!==cut.asset_id||c.file.files[0]!==old||result.source_asset_id!==cut.source_asset_id||!validSourceCues(result.captions,result.duration))throw Error("Проєкт змінився або результат монтажу некоректний.");
