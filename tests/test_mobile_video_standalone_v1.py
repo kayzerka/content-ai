@@ -91,3 +91,29 @@ def test_settings_and_caption_style_use_existing_validation():
         mobile.Settings(target_seconds=181)
     with pytest.raises(ValueError):
         mobile.Look(brand_background="bad")
+
+
+def test_prompt_library_persists_without_video_project(tmp_path):
+    async def run():
+        app = mobile.create_app(OWNER, HOST, tmp_path)
+        transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 50000))
+        async with httpx.AsyncClient(transport=transport, base_url="https://" + HOST) as client:
+            assert (await client.get("/api/mobile/prompts")).status_code == 403
+            initial = (await client.get("/api/mobile/prompts", headers=AUTH)).json()
+            assert len(initial) >= 4
+            assert (await client.get("/api/mobile/state", headers=AUTH)).json()["stage"] == "empty"
+            body = {"name":"Мій монтаж", "text":"Залиши основні аргументи."}
+            assert (await client.post("/api/mobile/prompts", headers=AUTH, json=body)).status_code == 403
+            assert (await client.post("/api/mobile/prompts", headers=WRITE, json={"name":" ", "text":"   "})).status_code == 422
+            saved = await client.post("/api/mobile/prompts", headers=WRITE, json=body)
+            assert saved.status_code == 200
+            entry = saved.json()
+            assert entry["text"] == body["text"]
+            assert (await client.post("/api/mobile/prompts", headers=WRITE, json=body)).status_code == 409
+        restarted = mobile.create_app(OWNER, HOST, tmp_path)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=restarted, client=("127.0.0.1", 50000)), base_url="https://" + HOST) as client:
+            assert entry in (await client.get("/api/mobile/prompts", headers=AUTH)).json()
+            html = (await client.get("/", headers=AUTH)).text
+            assert 'id="promptSelect"' in html
+            assert 'id="promptSave"' in html
+    asyncio.run(run())
