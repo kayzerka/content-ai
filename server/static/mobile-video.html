@@ -40,6 +40,19 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 #passages .fragment-order select{grid-column:1/-1}
 #passages .fragment-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
 #planStatus{white-space:pre-wrap}
+#directorProgress{background:#101827;border:1px solid var(--line);border-radius:12px;padding:12px;margin:12px 0}
+.progress-heading{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.progress-heading strong{font-size:15px}
+#directorPercent{font-weight:700;color:var(--text);font-variant-numeric:tabular-nums}
+#directorBar,#directorPhaseBar{height:12px;margin:8px 0}
+.progress-times{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+.progress-times>div{background:var(--panel,#1b2638);border-radius:8px;padding:8px}
+.progress-times small,.progress-times strong{display:block;font-variant-numeric:tabular-nums}
+.progress-times small{font-size:12px;color:var(--muted)}
+.progress-times strong{font-size:17px}
+.progress-stages{font-size:13px;color:var(--muted);display:grid;gap:5px}
+.progress-stages .current{color:var(--text);font-weight:700}
+.progress-stages .done{color:#86efac}
 </style>
 </head>
 <body>
@@ -100,6 +113,17 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 </details>
 <button id="analyze" class="primary" disabled>✦ AI Director — аналіз і монтаж</button>
 <p id="status" role="status" aria-live="polite"></p>
+<div id="directorProgress" hidden>
+  <div class="progress-heading"><strong id="directorPhase">Підготовка…</strong><span id="directorPercent">—</span></div>
+  <progress id="directorBar" max="100" aria-label="Прогрес етапів AI Director"></progress>
+  <p id="directorStep" class="hint"></p>
+  <progress id="directorPhaseBar" max="100" aria-label="Прогрес поточного етапу" hidden></progress>
+  <div class="progress-times"><div><small>Минуло</small><strong id="directorElapsed">—</strong></div><div><small>До кінця етапу</small><strong id="directorEta">—</strong></div></div>
+  <p id="directorTotalEta" class="hint"></p>
+  <p id="directorDetail" class="hint"></p>
+  <div id="directorStages" class="progress-stages"></div>
+  <p id="directorConnection" class="hint" hidden>Зв’язок із Mac перервано. Останній отриманий прогрес збережено.</p>
+</div>
 </section>
 <section id="previewSection" hidden>
 <h2>3. Результат</h2>
@@ -168,6 +192,6 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <div id="qaReport" class="hint" hidden></div><a id="creditsLink" class="button" href="/api/mobile/credits" hidden>Авторство звуків</a>
 </section>
 </main>
-<script src="/mobile-video.js?v=20261201-fragment-edit-10"></script>
+<script src="/mobile-video.js?v=20261201-progress-11"></script>
 </body>
 </html>
