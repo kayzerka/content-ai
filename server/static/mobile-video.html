@@ -94,6 +94,7 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <details id="trackingPanel" hidden><summary>Трекінг об’єкта / обличчя</summary>
 <label for="trackingMode">Режим</label><select id="trackingMode"><option value="none">Вимкнено</option><option value="face">Автоматично: обличчя</option><option value="object">Вибрати об’єкт вручну</option></select>
 <button id="selectTrack" type="button" hidden>Виділити об’єкт на поточному кадрі</button>
+<div id="trackPlacementRow" hidden><label for="trackPlacement">Розташування графіки</label><select id="trackPlacement"><option value="adjacent">Поруч із об’єктом</option><option value="behind">За об’єктом (експериментальна маска)</option></select></div>
 <label for="trackLabel">Текст, що рухається разом із ціллю</label><input id="trackLabel" maxlength="80" placeholder="Порожньо — використовувати акцентні слова">
 <p id="trackingStatus" class="hint" role="status"></p>
 <p class="hint">Для ручного трекінгу зупини відео, виділи рамкою руку або предмет. Трек завершується на склейці або при втраті об’єкта; підсумок дивись у тестовому рендері.</p></details>
@@ -148,6 +149,6 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <div id="qaReport" class="hint" hidden></div><a id="creditsLink" class="button" href="/api/mobile/credits" hidden>Авторство звуків</a>
 </section>
 </main>
-<script src="/mobile-video.js?v=20261201-vision-7"></script>
+<script src="/mobile-video.js?v=20261201-vision-8"></script>
 </body>
 </html>
