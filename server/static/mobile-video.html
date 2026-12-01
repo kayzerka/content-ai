@@ -76,12 +76,12 @@ body.advanced-mode .advanced-only:not([hidden]){display:revert!important}
 </section>
 <section>
 <h2>2. AI-монтаж</h2>
-<p id="autoProfile" class="hint">Повний Reels-монтаж: AI сам відбирає репліки, планує графіку та звук.</p>
-<div class="advanced-only">
-<label for="styleSelect">Готові та власні стилі монтажу</label>
-<select id="styleSelect"><option value="">Мої поточні налаштування</option></select>
+<p id="autoProfile" class="hint">AI сам створює сцени за змістом запису.</p>
+<div class="grid"><div><label for="styleSelect">Стиль монтажу</label><select id="styleSelect"><option value="">Мої налаштування</option></select></div><div><label for="quickTopic">Тема / мета</label><select id="quickTopic"></select></div></div>
+<label for="quickPalette">Кольори графіки</label><select id="quickPalette"></select>
 <p id="presetStatus" class="hint" role="status"></p>
 <p id="styleDescription" class="hint"></p>
+<div class="advanced-only">
 <button id="reloadPresets" type="button">Оновити бібліотеку стилів і промптів</button>
 <details><summary>Стилі та постійні правила</summary>
 <label for="styleGuidance">Правила відбору для стилю</label><textarea id="styleGuidance" rows="3" maxlength="800" placeholder="Наприклад: зберігай послідовність аргументів"></textarea>

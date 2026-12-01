@@ -54,6 +54,26 @@ DEFAULT_PROMPTS = (
 )
 
 
+QUICK_TOPICS = (
+    {"id":"auto","name":"AI визначає за змістом","text":DEFAULT_PROMPTS[0]["text"]},
+    {"id":"expert","name":"Експертне пояснення","text":DEFAULT_PROMPTS[2]["text"]},
+    {"id":"sales","name":"Продаж / послуга","text":DEFAULT_PROMPTS[3]["text"]},
+    {"id":"education","name":"Навчання / інструкція","text":"Збережи послідовність кроків і всі необхідні умови. Графіка має пояснювати сказане, а не вигадувати дані."},
+    {"id":"story","name":"Особиста історія / кейс","text":"Збережи контекст, поворотні моменти й результат у природній послідовності. Не вигадуй подій, не виривай репліки з контексту."},
+    {"id":"inspiration","name":"Мотивація / усвідомлення","text":"Підсиль головну думку та емоційний розвиток, збережи важливі паузи. Не додавай вигаданих обіцянок."},
+    {"id":"interview","name":"Інтерв’ю / діалог","text":"Збережи зв’язок питання та відповіді, логіку й контекст кожної репліки."},
+    {"id":"announcement","name":"Анонс / подія","text":"Акцентуй лише названі в записі дату, час, місце, умови та наступну дію."},
+)
+QUICK_PALETTES = (
+    {"id":"burgundy","name":"Бордо / кремовий","text":"#FFF2E5","bg":"#681F39","outline":"#2D101C","caption":"#FFFFFF","caption_bg":"#28141B","font":"sans"},
+    {"id":"midnight","name":"Темно-синій / білий","text":"#F5F8FF","bg":"#163454","outline":"#0C1C30","caption":"#FFFFFF","caption_bg":"#0C1726","font":"sans"},
+    {"id":"minimal","name":"Монохром","text":"#FFFFFF","bg":"#232323","outline":"#101010","caption":"#FFFFFF","caption_bg":"#161616","font":"sans"},
+    {"id":"gold","name":"Чорний / золото","text":"#FFE0A0","bg":"#302720","outline":"#17110D","caption":"#FFF5DF","caption_bg":"#211B16","font":"serif"},
+    {"id":"sage","name":"Шавлія / кремовий","text":"#FFF8E8","bg":"#385E4C","outline":"#172C23","caption":"#FFFFFF","caption_bg":"#1E3328","font":"sans"},
+    {"id":"violet","name":"Фіолетовий / лавандовий","text":"#F2E9FF","bg":"#53358B","outline":"#21113D","caption":"#FFFFFF","caption_bg":"#281B40","font":"sans"},
+)
+
+
 class PromptInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=80)
@@ -123,6 +143,26 @@ def default_styles():
         dict(id="expert-natural", **StyleInput(name="Спокійний експертний",
             guidance="Збережи послідовність аргументації та зміст пояснення.",
             look=Look(zoom="subtle",master=True), strongest_first=False).model_dump()),
+        dict(id="cinematic-story",description="М’які переходи, емоційні акценти, плавний рух.",
+            **StyleInput(name="Кінематографічна історія",
+                guidance="Збережи хронологію, емоційні паузи та контекст; м’який рух і змістовна композиція, без хаотичних переходів.",
+                look=Look(zoom="subtle",master=True,graphics=True,sound_effects=True,word_highlight=True,rhythm_seconds=3.0,accent_interval=3.5,techniques=["kinetic_text","background_blur","collage","zoom_blur"]),strongest_first=False).model_dump()),
+        dict(id="expert-visual",description="Схеми, порівняння, короткі графічні картки.",
+            **StyleInput(name="Експертний з графікою",
+                guidance="Збережи логіку аргументів. Картки, порівняння, схеми та ключові слова пояснюють зміст, без вигаданих даних.",
+                look=Look(zoom="subtle",master=True,graphics=True,sound_effects=True,word_highlight=True,rhythm_seconds=3.0,accent_interval=3.0,techniques=["ui_card","split_screen","progress_check","kinetic_text","background_blur"]),strongest_first=False).model_dump()),
+        dict(id="premium-minimal",description="Чистий дизайн, стриманий рух і делікатний звук.",
+            **StyleInput(name="Преміальний мінімалізм",
+                guidance="Лаконічні композиції, вільний простір, плавні акценти лише на змістовних словах, без візуального шуму.",
+                look=Look(zoom="subtle",master=True,graphics=True,sound_effects=True,word_highlight=True,accent_interval=4.0,accent_size=34,techniques=["kinetic_text","ui_card","cta_pill"]),strongest_first=False).model_dump()),
+        dict(id="fast-social",description="Активні переходи, кінетичний текст, швидкий ритм.",
+            **StyleInput(name="Енергійний TikTok / Shorts",
+                guidance="Сильний самодостатній початок, швидкі осмислені зміни графіки, виразні акценти та переходи. Не прискорюй голос штучно.",
+                look=Look(zoom="dynamic",master=True,graphics=True,sound_effects=True,word_highlight=True,rhythm_seconds=1.5,accent_interval=2.0,techniques=["kinetic_text","ui_card","split_screen","zoom_blur","whip_pan","progress_check","collage","cta_pill"]),strongest_first=True).model_dump()),
+        dict(id="calm-emotional",description="М’які акценти, природна мова, спокійний ритм.",
+            **StyleInput(name="М’який емоційний",
+                guidance="Не руйнуй емоційний ритм і важливі паузи. Графіка ненав’язлива, підсилює головну фразу.",
+                look=Look(zoom="subtle",master=True,graphics=True,sound_effects=False,word_highlight=True,accent_interval=4.0,techniques=["kinetic_text","background_blur","ui_card"]),tighten=False,strongest_first=False).model_dump()),
     ]
 
 
@@ -466,7 +506,7 @@ def create_app(owner, public_host, storage=None):
     def page():
         # Always provide built-in presets with the first HTML response. Custom
         # libraries load independently, so a failed API call cannot empty them.
-        preset_json=json.dumps({"prompts":DEFAULT_PROMPTS,"styles":default_styles()},ensure_ascii=False).replace("<","\\u003c")
+        preset_json=json.dumps({"prompts":DEFAULT_PROMPTS,"styles":default_styles(),"topics":QUICK_TOPICS,"palettes":QUICK_PALETTES},ensure_ascii=False).replace("<","\\u003c")
         html=(HERE/"static"/"mobile-video.html").read_text(encoding="utf-8")
         html=html.replace("__MOBILE_BUILTIN_PRESETS__",preset_json)
         return Response(html,media_type="text/html")

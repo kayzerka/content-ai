@@ -400,3 +400,18 @@ def test_automatic_mobile_director_defaults_and_pipeline(tmp_path,monkeypatch):
             await ready()
             assert calls[-1]=="export"
     asyncio.run(run())
+
+def test_quick_profiles_have_real_look_parameters():
+    styles={p["id"]:p for p in mobile.default_styles()}
+    assert len(styles)>=8
+    for key in ("cinematic-story","expert-visual","premium-minimal","fast-social","calm-emotional"):
+        look=mobile.Look.model_validate(styles[key]["look"])
+        assert look.graphics and look.master and look.techniques
+        assert not look.brand_enabled
+    assert styles["fast-social"]["look"]["rhythm_seconds"]<styles["cinematic-story"]["look"]["rhythm_seconds"]
+    assert styles["calm-emotional"]["tighten"] is False
+    assert len(mobile.QUICK_TOPICS)==8
+    assert all(len(p["text"]+" "+mobile.DEFAULT_PROMPTS[0]["text"])<=1200 for p in mobile.QUICK_TOPICS)
+    for p in mobile.QUICK_PALETTES:
+        mobile.Look(accent_color=p["text"],accent_background=p["bg"],accent_outline_color=p["outline"],
+                    accent_font_family=p["font"],captions=mobile.CaptionStyle(color=p["caption"],background=p["caption_bg"],font_family=p["font"]))
