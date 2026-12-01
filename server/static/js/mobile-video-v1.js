@@ -13,8 +13,8 @@ const renderable=["kinetic_text","ui_card","split_screen","zoom_blur","backgroun
 const techniqueInputs=new Map();
 for(const k of renderable){const l=el("label");l.className="check";const box=el("input");box.type="checkbox";l.append(box,el("span",techniqueNames[k]));$("techniqueControls").append(l);techniqueInputs.set(k,box);box.onchange=()=>{store();invalidate();};}
 let trackingBox=null,trackingStart=0,trackingAvailable=null,drag=null;
-function tracking(){return {mode:value("trackingMode"),box:value("trackingMode")==="object"?trackingBox:null,start_frame:trackingStart,label:value("trackLabel").trim()};}
-function restoreTracking(t){set("trackingMode",t?.mode||"none");set("trackLabel",t?.label||"");trackingBox=t?.box||null;trackingStart=t?.start_frame||0;$("trackPicker").hidden=true;$("selectTrack").hidden=value("trackingMode")!=="object";$("trackingStatus").textContent=trackingBox?"Об’єкт вибрано · "+(trackingStart/30).toFixed(2)+" с":"";}
+function tracking(){return {mode:value("trackingMode"),box:value("trackingMode")==="object"?trackingBox:null,start_frame:trackingStart,label:value("trackLabel").trim(),placement:value("trackingMode")==="object"?value("trackPlacement"):"adjacent"};}
+function restoreTracking(t){set("trackingMode",t?.mode||"none");set("trackLabel",t?.label||"");set("trackPlacement",t?.placement||"adjacent");$("trackPlacementRow").hidden=value("trackingMode")!=="object";trackingBox=t?.box||null;trackingStart=t?.start_frame||0;$("trackPicker").hidden=true;$("selectTrack").hidden=value("trackingMode")!=="object";$("trackingStatus").textContent=trackingBox?"Об’єкт вибрано · "+(trackingStart/30).toFixed(2)+" с":"";}
 function validTracking(){return value("trackingMode")==="none"||(trackingAvailable!==false&&(value("trackingMode")!=="object"||!!trackingBox));}
 function trackingChanged(){store();invalidate();controls();}
 const settingIds=["goal","target","model","asr","tighten","strongest"];
@@ -58,11 +58,11 @@ async function checkVision(){
 }
 $("checkVision").onclick=()=>void checkVision();
 $("trackingMode").onchange=()=>{
- $("selectTrack").hidden=value("trackingMode")!=="object";$("trackPicker").hidden=true;
+ $("selectTrack").hidden=value("trackingMode")!=="object";$("trackPlacementRow").hidden=value("trackingMode")!=="object";$("trackPicker").hidden=true;
  $("trackingStatus").textContent=value("trackingMode")==="object"&&!trackingBox?"Вибери об’єкт рамкою.":"";
  trackingChanged();
 };
-$("trackLabel").oninput=trackingChanged;
+$("trackLabel").oninput=trackingChanged;$("trackPlacement").onchange=trackingChanged;
 $("selectTrack").onclick=()=>{
  const v=$("video");if(v.readyState<2||!state.cut)return;
  v.pause();trackingStart=Math.min(Math.max(0,Math.ceil(v.currentTime*30-1e-6)),Math.max(0,Math.ceil(state.duration*30)-1));
@@ -260,7 +260,7 @@ function renderQA(q){
  const host=$("qaReport");host.hidden=!q;host.replaceChildren();if(!q)return;
  host.append(el("p","Перевірено: "+q.width+" × "+q.height+" · "+q.fps+" FPS · "+q.video_codec+" / "+q.audio_codec),
   el("p",q.lufs==null?"Гучність не виміряно":("Гучність "+q.lufs.toFixed(1)+" LUFS · пік "+q.peak_dbtp.toFixed(1)+" dBTP · "+(q.audio_target_met?"ціль досягнуто":"поза цільовим рівнем"))));
- if(q.tracking)host.append(el("p","Трекінг: "+q.tracking.tracked_frames+" кадрів відстежено, "+q.tracking.missing_frames+" без цілі."));
+ if(q.tracking)host.append(el("p","Трекінг: "+q.tracking.tracked_frames+" кадрів відстежено, "+q.tracking.missing_frames+" без цілі. "+(q.tracking.masked_frames?"Маска: "+q.tracking.masked_frames+" кадрів; відхилено "+q.tracking.mask_failed_frames+".":"")));
  if(q.missing_sounds?.length)host.append(el("p","Пропущено звуки: "+q.missing_sounds.join(", ")));
 }
 function paintOverlay(){
