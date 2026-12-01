@@ -1,0 +1,372 @@
+"""Standalone private phone editor. No CRM, campaigns, publishing or proxy token.
+
+Reuse the local Director, ASR, caption and video renderer modules directly.
+Each upload is an immutable project; the current project is remembered on Mac.
+"""
+import argparse
+import hmac
+import io
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+from typing import Literal
+from uuid import uuid4
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+HERE = Path(__file__).resolve().parent
+LOG = logging.getLogger("uvicorn.error")
+COLOR = r"^#[0-9a-fA-F]{6}$"
+ID = r"[a-f0-9]{32}"
+from marketing_ai_video_v1 import CaptionStyle, CaptionCue, validate_captions
+from marketing_ai_semantic_cut_v1 import Range, AudioRange, SavedPassage, validate_ranges, validate_audio_ranges
+
+
+class Settings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    goal: str = Field(default="Вибери найсильніші фрагменти, прибери повтори та довгі паузи.", min_length=3, max_length=1200)
+    target_seconds: int = Field(default=45, ge=5, le=180)
+    mode: Literal["local", "deepseek", "hybrid"] = "local"
+    asr_mode: Literal["legacy", "small", "turbo"] = "turbo"
+    tighten: bool = True
+    strongest_first: bool = False
+
+
+class Look(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    captions: CaptionStyle = Field(default_factory=CaptionStyle)
+    brand: str = Field(default="", max_length=80)
+    brand_color: str = Field(default="#ffffff", pattern=COLOR)
+    brand_background: str = Field(default="#681f39", pattern=COLOR)
+    brand_opacity: float = Field(default=.85, ge=0, le=1)
+    brand_position: float = Field(default=.10, ge=.04, le=.30)
+    brand_size: int = Field(default=22, ge=14, le=50)
+    zoom: Literal["none", "subtle", "dynamic"] = "subtle"
+    master: bool = False
+
+
+class Edit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    passages: list[SavedPassage] = Field(min_length=1, max_length=80)
+
+
+class Export(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    look: Look
+    captions: list[CaptionCue] = Field(max_length=2000)
+
+
+class Proofread(BaseModel):
+    text: str = Field(min_length=1, max_length=6000)
+    provider: Literal["local", "deepseek"] = "local"
+
+
+def atomic_json(path, value):
+    tmp = path.with_name(path.name + "." + uuid4().hex + ".tmp")
+    try:
+        tmp.write_text(json.dumps(value, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def normalize_source(original, target):
+    """Phone MOV/HEVC/HDR sources become browser-compatible H.264 + AAC."""
+    from marketing_video_renderer_v1 import binary
+    from marketing_ai_semantic_cut_v1 import inspect_source
+    duration = inspect_source(original)
+    # Preserve the original upload separately; cap working resolution, not duration.
+    subprocess.run([binary("ffmpeg"), "-nostdin", "-v", "error", "-y", "-i", str(original),
+                    "-map", "0:v:0", "-map", "0:a:0", "-vf",
+                    "scale=w='min(iw,1920)':h='min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuv420p",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(target)],
+                   check=True, capture_output=True, timeout=max(180, int(duration*20)))
+    return inspect_source(target)
+
+
+def analyze_project(folder, state, settings):
+    from marketing_ai_video_v1 import analyze_file
+    from marketing_ai_semantic_cut_v1 import PlanRequest, make_semantic_plan
+    from marketing_director_cache_v1 import cached_analysis, validate_visual
+    from marketing_director_visual_v1 import sample_frames
+    source = folder / "source.mp4"
+    raw = analyze_file(source, settings.asr_mode)
+    duration = raw["duration"]
+    body = PlanRequest(revision=0, asset_id=folder.name, words=raw["words"], **settings.model_dump(exclude={"asr_mode"}))
+    visual, _ = cached_analysis(source, "visual", {"version":1,"duration":duration,"width":96,"height":54,"interval":2},
+                                lambda: sample_frames(source,duration), validate_visual)
+    plan = make_semantic_plan(body, duration, visual_samples=visual)
+    passages = [dict(p, keep=True, original_text=p["text"], text_ranges=p["ranges"]) for p in plan["passages"]]
+    state.update(settings=settings.model_dump(), provider=plan["provider"], passages=passages,
+                 source_duration=duration)
+    make_cut(folder, state, passages)
+
+
+def make_cut(folder, state, passages):
+    from marketing_ai_semantic_cut_v1 import cut_file, default_audio_ranges
+    from marketing_ai_video_v1 import analyze_file
+    from marketing_director_text_v1 import plan_corrections, apply_corrections
+    ranges = [Range.model_validate(r) for p in passages if p.get("keep", True) for r in p["ranges"]]
+    validate_ranges(ranges, state["source_duration"], allow_source_overlap=True)
+    audio = default_audio_ranges(ranges)
+    target = folder / ("cut-" + uuid4().hex + ".mp4")
+    try:
+        mapping = cut_file(folder / "source.mp4", target, ranges, state["source_duration"], audio,
+                           allow_source_overlap=True)
+        result = analyze_file(target, state["settings"]["asr_mode"])
+        result = apply_corrections(result, plan_corrections(passages), audio)
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
+    state.update(passages=passages, cut=target.name, duration=result["duration"], captions=result["captions"],
+                 correction_report=result["correction_report"], time_map=mapping, exported=None)
+
+
+def export_project(folder, state, body):
+    from PIL import Image, ImageDraw, ImageColor
+    from marketing_studio_cards_v1 import font
+    from marketing_ai_video_v1 import draw_caption
+    from marketing_video_renderer_v1 import render_animated
+    from marketing_director_storyboard_v1 import scenes_for_map, zoom_at, zoom_background, master_audio, verify_export
+    duration = state["duration"]
+    validate_captions(body.captions, duration)
+    look = body.look
+    source = folder / state["cut"]
+    output = folder / ("export-" + uuid4().hex + ".mp4")
+    scenes = scenes_for_map(state["time_map"], look.zoom)
+    def frame(elapsed, background):
+        with Image.open(background) as im:
+            picture = zoom_background(im.convert("RGB"), zoom_at(scenes, elapsed))
+        picture = draw_caption(picture, body.captions, elapsed, look.captions)
+        if look.brand.strip():
+            w,h = picture.size
+            overlay = Image.new("RGBA", picture.size)
+            draw = ImageDraw.Draw(overlay)
+            size = round(look.brand_size*w/540)
+            face = font(size)
+            while size > 10 and draw.textlength(look.brand, font=face) > w*.84:
+                size -= 1
+                face = font(size)
+            tw = draw.textlength(look.brand,font=face)
+            x,y = w/2,h*look.brand_position
+            draw.rounded_rectangle((x-tw/2-20,y-size*.8,x+tw/2+20,y+size*.8),
+                                   radius=12, fill=(*ImageColor.getrgb(look.brand_background),round(255*look.brand_opacity)))
+            draw.text((x,y),look.brand,font=face,anchor="mm",fill=look.brand_color)
+            picture = Image.alpha_composite(picture.convert("RGBA"),overlay).convert("RGB")
+        buf = io.BytesIO()
+        picture.save(buf,"JPEG",quality=92)
+        return buf.getvalue()
+    try:
+        render_animated(output,duration,frame,[{"path":source,"start":0,"length":duration,"fade_in":0,"fade_out":0,"volume":1}],
+                        background_video=source,fps=30)
+        if look.master:
+            mastered=folder/("export-"+uuid4().hex+".mp4")
+            master_audio(output,mastered,duration)
+            output.unlink()
+            output=mastered
+        verify_export(output,duration)
+    except Exception:
+        output.unlink(missing_ok=True)
+        raise
+    state.update(exported=output.name,look=look.model_dump(),captions=[c.model_dump() for c in body.captions])
+
+
+def create_app(owner, public_host, storage=None):
+    owner=owner.strip().casefold()
+    public_host=public_host.strip().lower()
+    if not owner or not re.fullmatch(r"[a-z0-9][a-z0-9.-]+\.ts\.net",public_host):
+        raise ValueError("Configure Tailscale owner and hostname")
+    root=Path(storage or os.getenv("MOBILE_VIDEO_DATA_DIR", str(HERE/"data"/"mobile-video"))).resolve()
+    root.mkdir(parents=True,exist_ok=True)
+    current=root/"current.json"
+    lock=threading.Lock()
+    app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
+
+    def load():
+        if not current.exists():
+            return None,None
+        key=json.loads(current.read_text())["id"]
+        if not re.fullmatch(ID,key):
+            raise ValueError("Invalid project ID")
+        folder=root/key
+        return folder,json.loads((folder/"state.json").read_text())
+
+    def save(folder,state):
+        atomic_json(folder/"state.json",state)
+
+    def job(name, folder, state, work):
+        if not lock.acquire(False):
+            raise HTTPException(409,"Монтаж уже виконується.")
+        working=dict(state,stage=name,error=None)
+        try:
+            save(folder,working)
+        except Exception:
+            lock.release()
+            raise
+        def run():
+            try:
+                work(working)
+                working.update(stage="ready",error=None)
+            except Exception as exc:
+                LOG.exception("mobile video %s failed",name)
+                # Retain the last completed project state, not partial changes.
+                working.clear()
+                working.update(state,stage="error",error=str(exc)[:800])
+            finally:
+                try:
+                    save(folder,working)
+                finally:
+                    lock.release()
+        threading.Thread(target=run,daemon=True,name="mobile-video-"+name).start()
+        return {"stage":name}
+
+    @app.middleware("http")
+    async def authorize(request,call_next):
+        login=request.headers.get("tailscale-user-login","").strip().casefold()
+        peer=request.client.host if request.client else ""
+        if peer not in ("127.0.0.1","::1") or not hmac.compare_digest(login.encode(),owner.encode()):
+            return JSONResponse({"detail":"Відкрийте приватний редактор через свій Tailscale."},403)
+        if request.method not in ("GET","HEAD"):
+            if request.headers.get("x-mobile-editor")!="1" or request.headers.get("origin","https://"+public_host)!="https://"+public_host:
+                return JSONResponse({"detail":"Invalid editor origin"},403)
+        response=await call_next(request)
+        response.headers["Cache-Control"]="no-store"
+        response.headers["X-Content-Type-Options"]="nosniff"
+        response.headers["Content-Security-Policy"]="frame-ancestors 'none'"
+        return response
+
+    @app.get("/")
+    @app.get("/editor")
+    def page():
+        return FileResponse(HERE/"static"/"mobile-video.html")
+
+    @app.get("/mobile-video.js")
+    def js():
+        return FileResponse(HERE/"static"/"js"/"mobile-video-v1.js",media_type="application/javascript")
+
+    @app.get("/manifest.webmanifest")
+    def manifest():
+        return {"name":"AI Video Studio","short_name":"AI Video","start_url":"/","scope":"/","display":"standalone",
+                "background_color":"#101827","theme_color":"#101827","icons":[{"src":"/icon.png","sizes":"192x192","type":"image/png"}]}
+
+    @app.get("/icon.png")
+    def icon():
+        from PIL import Image, ImageDraw
+        im=Image.new("RGB",(192,192),"#101827")
+        d=ImageDraw.Draw(im)
+        d.rounded_rectangle((23,38,169,154),radius=24,fill="#7c3aed")
+        d.polygon([(76,65),(76,127),(132,96)],fill="white")
+        out=io.BytesIO()
+        im.save(out,"PNG")
+        return Response(out.getvalue(),media_type="image/png")
+
+    @app.get("/api/mobile/state")
+    def state():
+        folder,data=load()
+        if data is None:
+            return {"stage":"empty"}
+        if data["stage"] in ("normalize","analyze","cut","export") and not lock.locked():
+            data=dict(data,stage="error",error="Попередню операцію перервано перезапуском. Повторіть її.")
+        return data
+
+    @app.post("/api/mobile/upload")
+    async def upload(request:Request):
+        if not lock.acquire(False):
+            raise HTTPException(409,"Дочекайтеся завершення монтажу.")
+        folder=root/uuid4().hex
+        folder.mkdir(mode=0o700)
+        original=folder/"original.video"
+        size=0
+        try:
+            with original.open("wb") as stream:
+                async for chunk in request.stream():
+                    if shutil.disk_usage(folder).free < len(chunk)+128_000_000:
+                        raise HTTPException(507,"Недостатньо місця на Mac")
+                    size+=len(chunk)
+                    stream.write(chunk)
+            if not size:
+                raise HTTPException(422,"Порожній відеофайл")
+            data={"id":folder.name,"stage":"normalize","error":None,"settings":Settings().model_dump(),"look":Look().model_dump()}
+            save(folder,data)
+            atomic_json(current,{"id":folder.name})
+        except Exception:
+            shutil.rmtree(folder,ignore_errors=True)
+            lock.release()
+            raise
+        def run():
+            try:
+                duration=normalize_source(original,folder/"source.mp4")
+                data.update(stage="ready",source_duration=duration)
+            except Exception as exc:
+                LOG.exception("mobile source normalization")
+                data.update(stage="error",error=str(exc)[:800])
+            finally:
+                try:save(folder,data)
+                finally:lock.release()
+        threading.Thread(target=run,daemon=True).start()
+        return {"stage":"normalize","id":folder.name}
+
+    @app.post("/api/mobile/analyze")
+    def analyze(body:Settings):
+        folder,data=load()
+        if folder is None or not (folder/"source.mp4").is_file() or "source_duration" not in data:
+            raise HTTPException(422,"Спочатку завантажте відео")
+        return job("analyze",folder,data,lambda working:analyze_project(folder,working,body))
+
+    @app.post("/api/mobile/cut")
+    def cut(body:Edit):
+        folder,data=load()
+        if not data or not data.get("passages"):
+            raise HTTPException(422,"Спочатку виконайте AI Director")
+        passages=[p.model_dump() for p in body.passages]
+        return job("cut",folder,data,lambda working:make_cut(folder,working,passages))
+
+    @app.post("/api/mobile/proofread")
+    def proofread(body:Proofread):
+        from marketing_ai_semantic_cut_v1 import proofread_text
+        if not lock.acquire(False):
+            raise HTTPException(409,"Дочекайтеся завершення монтажу")
+        try:
+            return {"text":proofread_text(body.text,body.provider)}
+        except Exception as exc:
+            LOG.exception("mobile proofreading")
+            raise HTTPException(422,str(exc)[:400]) from exc
+        finally:
+            lock.release()
+
+    @app.post("/api/mobile/export")
+    def export(body:Export):
+        folder,data=load()
+        if not data or not data.get("cut"):
+            raise HTTPException(422,"Спочатку виконайте монтаж")
+        return job("export",folder,data,lambda working:export_project(folder,working,body))
+
+    @app.get("/media/{project}/{name}")
+    def media(project:str,name:str,download:bool=False):
+        if not re.fullmatch(ID,project) or not re.fullmatch(r"(?:source|(?:cut|export)-[a-f0-9]{32})\.mp4",name):
+            raise HTTPException(404)
+        path=root/project/name
+        if not path.is_file():
+            raise HTTPException(404)
+        return FileResponse(path,media_type="video/mp4",filename="AI-video.mp4" if download else None)
+
+    return app
+
+
+if __name__=="__main__":
+    import uvicorn
+    load_dotenv(HERE/".env")
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--owner",required=True)
+    parser.add_argument("--host",required=True)
+    args=parser.parse_args()
+    uvicorn.run(create_app(args.owner,args.host),host="127.0.0.1",port=8001,proxy_headers=False,access_log=False)
