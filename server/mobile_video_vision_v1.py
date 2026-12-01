@@ -73,10 +73,10 @@ def classify_sheet(jpeg,times):
     image="data:image/jpeg;base64,"+base64.b64encode(jpeg).decode("ascii")
     payload={"model":os.getenv("AI_DIRECTOR_VISION_MODEL","qwen2.5-vl"),
              "messages":[{"role":"user","content":[{"type":"text","text":prompt},{"type":"image_url","image_url":{"url":image}}]}],
-             "temperature":0.0,"max_tokens":500,"response_format":{"type":"json_object"}}
+             "temperature":0.0,"max_tokens":320,"response_format":{"type":"json_object"}}
     with requests.Session() as session:
         session.trust_env=False
-        r=session.post(endpoint(),json=payload,timeout=(3,180),allow_redirects=False)
+        r=session.post(endpoint(),json=payload,timeout=(3,420),allow_redirects=False)
         r.raise_for_status()
         raw=r.json()["choices"][0]["message"]["content"]
     return validate_events(json.loads(raw),times)
@@ -126,9 +126,11 @@ class Tracking(BaseModel):
     box:list[float]|None=Field(default=None,min_length=4,max_length=4)
     start_frame:int=Field(default=0,ge=0,le=18000)
     label:str=Field(default="",max_length=80)
+    placement:Literal["adjacent","behind"]="adjacent"
     @model_validator(mode="after")
     def geometry(self):
         if self.mode=="object" and self.box is None:raise ValueError("select_object_first")
+        if self.placement=="behind" and self.mode!="object":raise ValueError("behind_requires_manual_object")
         if self.box is not None:
             x,y,w,h=self.box
             if min(x,y)<0 or min(w,h)<.025 or x+w>1.000001 or y+h>1.000001:raise ValueError("invalid_tracking_box")
@@ -151,7 +153,7 @@ class FrameTracker:
         self.cv=cv_module()
         self.cuts={r["output_start_frame"] for r in mapping[1:]}
         self.tracker=None;self.manual_started=False;self.manual_ended=False
-        self.valid=0;self.missing=0
+        self.valid=0;self.missing=0;self.masked=0;self.mask_failed=0
         self.face=None
         if config.mode=="face":
             self.face=self.cv.CascadeClassifier(self.cv.data.haarcascades+"haarcascade_frontalface_default.xml")
@@ -205,7 +207,7 @@ class FrameTracker:
         return (x/target_w,y/target_h,bw/target_w,bh/target_h)
 
     def report(self):
-        return {"mode":self.config.mode,"tracked_frames":self.valid,"missing_frames":self.missing}
+        return {"mode":self.config.mode,"tracked_frames":self.valid,"missing_frames":self.missing,"masked_frames":self.masked,"mask_failed_frames":self.mask_failed}
 
 
 def zoom_box(box,scale):
@@ -231,3 +233,37 @@ def draw_tracking_label(image,box,text,look):
                         radius=round(8*scale),fill=(*ImageColor.getrgb(look.brand_background),230))
     d.text((cx,cy),text,font=face,anchor="mm",fill=look.accent_color)
     return Image.alpha_composite(image.convert("RGBA"),layer).convert("RGB")
+
+
+def draw_behind_object(image,box,text,look):
+    """Experimental foreground mask inside a selected, tracked object box.
+    Return no effect if GrabCut cannot separate foreground from background.
+    """
+    import numpy as np
+    from PIL import ImageColor
+    from marketing_studio_cards_v1 import font
+    cv=cv_module()
+    if box is None or not text.strip():return image,False
+    w,h=image.size;x,y,bw,bh=box
+    sw=min(w,270);sh=round(h*sw/w)
+    small=cv.cvtColor(np.asarray(image.resize((sw,sh))),cv.COLOR_RGB2BGR)
+    a=max(1,round(x*sw));b=max(1,round(y*sh))
+    right=min(sw-1,round((x+bw)*sw));bottom=min(sh-1,round((y+bh)*sh))
+    if right-a<8 or bottom-b<8:return image,False
+    mask=np.zeros((sh,sw),np.uint8)
+    try:
+        cv.grabCut(small,mask,(a,b,right-a,bottom-b),np.zeros((1,65),np.float64),np.zeros((1,65),np.float64),2,cv.GC_INIT_WITH_RECT)
+    except cv.error:
+        return image,False
+    foreground=(mask==cv.GC_FGD)|(mask==cv.GC_PR_FGD)
+    fraction=float(foreground.sum())/((right-a)*(bottom-b))
+    if not .12<=fraction<=.97:return image,False
+    alpha=Image.fromarray(foreground.astype(np.uint8)*255).resize((w,h),Image.Resampling.BILINEAR)
+    layer=Image.new("RGBA",image.size);d=ImageDraw.Draw(layer)
+    face=font(round(look.accent_size*w/540))
+    while d.textlength(text,font=face)>w*.86 and face.size>12:face=font(face.size-1)
+    d.text((w/2,max(.12,min(.85,y+bh*.6))*h),text,font=face,anchor="mm",
+           fill=look.accent_color,stroke_width=max(1,round(w/540)),stroke_fill=look.captions.background)
+    composited=Image.alpha_composite(image.convert("RGBA"),layer).convert("RGB")
+    composited.paste(image,(0,0),alpha)
+    return composited,True
