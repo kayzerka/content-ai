@@ -67,8 +67,11 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 </section>
 <section>
 <h2>2. Завдання для AI Director</h2>
-<label for="styleSelect">Стиль монтажу</label>
+<label for="styleSelect">Готові та власні стилі монтажу</label>
 <select id="styleSelect"><option value="">Мої поточні налаштування</option></select>
+<p id="presetStatus" class="hint" role="status"></p>
+<p id="styleDescription" class="hint"></p>
+<button id="reloadPresets" type="button">Оновити бібліотеку стилів і промптів</button>
 <details><summary>Стилі та постійні правила</summary>
 <label for="styleGuidance">Правила відбору для стилю</label><textarea id="styleGuidance" rows="3" maxlength="800" placeholder="Наприклад: зберігай послідовність аргументів"></textarea>
 <label for="styleName">Назва нового стилю</label><input id="styleName" maxlength="80" placeholder="Мій стиль">
@@ -95,7 +98,7 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <p class="hint">Параметри пауз діють на виміряні проміжки всередині фрагментів; точність залежить від таймкодів Whisper та 30 FPS.</p>
 <p id="styleStatus" class="hint" role="status" aria-live="polite"></p>
 </details>
-<label for="promptSelect">Завдання конкретного відео</label>
+<label for="promptSelect">Готові та власні промпти</label>
 <select id="promptSelect" aria-label="Вибрати збережений промпт"><option value="">Вибрати промпт…</option></select>
 <textarea id="goal" rows="4" maxlength="1200" placeholder="Наприклад: зроби Reels на 45 секунд, залиш найсильніші фрази, прибери паузи…"></textarea>
 <button id="promptSaveToggle" type="button">＋ Зберегти поточний промпт</button>
@@ -192,6 +195,7 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <div id="qaReport" class="hint" hidden></div><a id="creditsLink" class="button" href="/api/mobile/credits" hidden>Авторство звуків</a>
 </section>
 </main>
-<script src="/mobile-video.js?v=20261201-progress-11"></script>
+<script id="builtinPresets" type="application/json">__MOBILE_BUILTIN_PRESETS__</script>
+<script src="/mobile-video.js?v=20261201-presets-12"></script>
 </body>
 </html>
