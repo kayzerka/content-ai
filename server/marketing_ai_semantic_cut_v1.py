@@ -270,16 +270,21 @@ def proofread_text(text,provider):
     return checked_proofread(raw,text)
 
 
-def passage_ranges(candidate, tighten):
+def passage_ranges(candidate, tighten, *, pause_targets=None):
     start, end = candidate["start_frame"], candidate["end_frame"]
     result = []
     if tighten:
         words = candidate["words"]
         for a,b in zip(words,words[1:]):
-            if b.start-a.end >= .65:
-                # Preserve natural speech edges; trim only a clearly measured gap.
-                left = min(end, math.ceil((a.end+.08)*FPS))
-                right = max(start, math.floor((b.start-.08)*FPS))
+            if pause_targets is None:
+                threshold, padding = .65, .08
+            else:
+                target = pause_targets[1] if a.text.rstrip().endswith((".", "!", "?", "…")) else pause_targets[0]
+                # Frame-quantized silence reduction, never cut measured speech.
+                threshold, padding = target + 2/FPS, target/2
+            if b.start-a.end >= threshold:
+                left = min(end, math.ceil((a.end+padding)*FPS))
+                right = max(start, math.floor((b.start-padding)*FPS))
                 if start < left < right < end:
                     result.append(Range(start_frame=start,end_frame=left))
                     start=right
@@ -288,7 +293,7 @@ def passage_ranges(candidate, tighten):
     return result
 
 
-def select_passages(rows, scores, target_seconds, tighten, strongest_first):
+def select_passages(rows, scores, target_seconds, tighten, strongest_first, *, pause_targets=None):
     budget = target_seconds * FPS
     used = 0
     chosen = []
@@ -303,7 +308,7 @@ def select_passages(rows, scores, target_seconds, tighten, strongest_first):
         if len(tokens)>=5 and any(len(other:=terms(c["text"]))>=5 and
                                   len(tokens&other)/max(1,len(tokens|other))>=.90 for c in chosen):
             continue
-        ranges=passage_ranges(row,tighten)
+        ranges=passage_ranges(row,tighten,pause_targets=pause_targets)
         frames=sum(r.end_frame-r.start_frame for r in ranges)
         if used+frames > budget or sum(len(c["ranges"]) for c in chosen)+len(ranges)>MAX_CLIPS:
             continue
@@ -320,7 +325,7 @@ def select_passages(rows, scores, target_seconds, tighten, strongest_first):
     return chosen
 
 
-def make_semantic_plan(body,duration,ranker=rank_batch,visual_samples=None):
+def make_semantic_plan(body,duration,ranker=rank_batch,visual_samples=None,*,pause_targets=None):
     from marketing_director_visual_v1 import summarize_interval
     rows=candidates(body.words,duration)
     for row in rows:
@@ -337,7 +342,7 @@ def make_semantic_plan(body,duration,ranker=rank_batch,visual_samples=None):
                 scores.update(checked_scores(ranker(provider,body.goal,batch),batch))
                 report("rank_batch_done",provider=provider,batch=i//size+1,batches=math.ceil(len(rows)/size))
             report("select_passages",provider=provider)
-            chosen=select_passages(rows,scores,body.target_seconds,body.tighten,body.strongest_first)
+            chosen=select_passages(rows,scores,body.target_seconds,body.tighten,body.strongest_first,pause_targets=pause_targets)
             return {"provider":provider,"fallback":bool(failures),"external_ai_used":provider=="deepseek",
                     "analyzed_words":len(body.words),"analyzed_passages":len(rows),
                     "visual_sample_count":len(visual_samples or []),
