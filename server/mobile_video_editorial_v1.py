@@ -41,6 +41,11 @@ def reference_metrics(path, asr_mode="turbo"):
         result.update(lufs=levels["input_i"],peak_dbtp=levels["input_tp"])
     except Exception as exc:
         result["audio_warning"]=str(exc)[:200]
+    from mobile_video_vision_v1 import analyze_reference
+    try:
+        result["vision"]=analyze_reference(path,duration)
+    except Exception as exc:
+        result["vision"]={"status":"error","events":[],"sampled_windows":0,"error":str(exc)[:200]}
     return result
 
 
@@ -50,12 +55,13 @@ def summarize_references(rows):
     def med(key):
         values=[r[key] for r in rows if r.get(key) is not None]
         return round(median(values),3) if values else None
-    return {"count":len(rows),"scene_seconds":med("median_scene_seconds"),
+    from mobile_video_vision_v1 import reference_techniques
+    return {"count":len(rows),"vision":reference_techniques(rows),"scene_seconds":med("median_scene_seconds"),
             "words_per_minute":med("words_per_minute"),"speech_fraction":med("speech_fraction"),
             "lufs":med("lufs"),"peak_dbtp":med("peak_dbtp")}
 
 
-def storyboard(words,cues,mapping,duration,interval=2.5):
+def storyboard(words,cues,mapping,duration,interval=2.5,techniques=()):
     """Only real ASR units trigger graphics. Corrected cue must contain the unit."""
     events=[]
     end_frame=math.floor(duration*FPS+1e-6)
@@ -86,6 +92,16 @@ def storyboard(words,cues,mapping,duration,interval=2.5):
         a=r["output_start_frame"]
         if a<end_frame and all(abs(e["start_frame"]-a)>=2*FPS for e in events):
             events.append(dict(kind="cut",text="",start_frame=a,end_frame=min(end_frame,a+1),sound="whoosh"))
+    # Use recognized, renderable techniques in the new storyboard, not the reference's content.
+    from mobile_video_vision_v1 import SUPPORTED
+    choices=[k for k in techniques if k in SUPPORTED]
+    for i,e in enumerate(events):
+        if e["kind"]=="cut":
+            if "zoom_blur" in choices:
+                e["technique"]="zoom_blur";e["end_frame"]=min(end_frame,e["start_frame"]+8)
+        elif choices:
+            options=[k for k in choices if k!="zoom_blur"]
+            if options:e["technique"]=options[i%len(options)]
     return sorted(events,key=lambda e:e["start_frame"])
 
 
@@ -134,13 +150,33 @@ def draw_word_caption(image,cues,words,elapsed,style):
 
 
 def draw_event(image,event,elapsed,look):
-    if not event or event["kind"]=="cut":
+    if not event:
+        return image
+    technique=event.get("technique","")
+    if event["kind"]=="cut":
+        if technique=="zoom_blur":
+            from PIL import ImageFilter
+            t=max(0,min(1,(elapsed*FPS-event["start_frame"])/8))
+            return image.filter(ImageFilter.GaussianBlur(radius=9*(1-t)))
         return image
     from PIL import Image,ImageDraw,ImageColor
     from marketing_studio_cards_v1 import font
     w,h=image.size
     scale=w/540
     t=max(0,min(1,(elapsed*FPS-event["start_frame"])/8))
+    if technique in ("split_screen","background_blur"):
+        from PIL import ImageFilter,ImageOps
+        source=image
+        if technique=="split_screen":
+            # Actual two-part composition: source video above, branded text panel below.
+            image=Image.new("RGB",(w,h),look.brand_background)
+            upper=ImageOps.fit(source,(w,round(h*.56)))
+            image.paste(upper,(0,0))
+        else:
+            image=source.filter(ImageFilter.GaussianBlur(radius=20))
+            inset=ImageOps.contain(source,(round(w*.8),round(h*.66)))
+            image.paste(inset,((w-inset.width)//2,round(h*.04)))
+
     size=round((look.accent_size if event["kind"]!="hook" else look.accent_size*1.12)*scale*(.86+.14*t))
     face=font(size,look.captions.font_family=="serif")
     layer=Image.new("RGBA",image.size)
@@ -150,11 +186,17 @@ def draw_event(image,event,elapsed,look):
     if d.textlength(event["text"],font=face)>w*.78:
         face=font(max(1,round(size*w*.78/d.textlength(event["text"],font=face))),look.captions.font_family=="serif")
     tw=d.textlength(event["text"],font=face)
-    x,y=w/2,h*.33
-    if event["kind"] in ("card","hook"):
+    x,y=w/2,h*(.64 if technique=="split_screen" else .70 if technique=="background_blur" else .33)
+    if technique=="progress_check":
+        draw_text="✓ "+event["text"]
+        face=font(max(12,round(size*.8)),look.captions.font_family=="serif")
+        while d.textlength(draw_text,font=face)>w*.78 and face.size>12:face=font(face.size-1,look.captions.font_family=="serif")
+        tw=d.textlength(draw_text,font=face)
+    else:draw_text=event["text"]
+    if event["kind"] in ("card","hook") or technique in ("ui_card","cta_pill","progress_check"):
         d.rounded_rectangle((x-tw/2-18*scale,y-size*.8,x+tw/2+18*scale,y+size*.8),
                             radius=round(14*scale),fill=(*ImageColor.getrgb(look.brand_background),220))
-    d.text((x,y),event["text"],font=face,anchor="mm",fill=look.accent_color,
+    d.text((x,y),draw_text,font=face,anchor="mm",fill=look.accent_color,
            stroke_width=max(1,round(scale)),stroke_fill=look.captions.background)
     return Image.alpha_composite(image.convert("RGBA"),layer).convert("RGB")
 
