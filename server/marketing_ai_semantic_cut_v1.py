@@ -529,7 +529,7 @@ def register(router,auth,connect):
     from marketing_campaign_core_v1 import read
     from marketing_campaign_content_v1 import get
     from marketing_studio_cards_v1 import editable_local_media, load_file, persist_media
-    from marketing_ai_video_v1 import analyze_file
+    from marketing_ai_video_v1 import analyze_file, extract_file
     import marketing_director_project_v1 as project
     from marketing_director_storyboard_v1 import Style, scene_presets, scenes_for_map
 
@@ -721,7 +721,11 @@ def register(router,auth,connect):
                 edit_data={"source_duration":source_duration,"asr_mode":body.asr_mode,
                            "audio_ranges":[r.model_dump() for r in audio_ranges]}
                 # Re-transcribe the actual concatenated audio, not the old source.
-                result=analyze_file(target,body.asr_mode)
+                if body.parent_cut_asset_id is not None and all(r.muted for r in audio_ranges):
+                    result=dict(extract_file(target),words=[],captions=[],pause_candidates=[],transcript="")
+                    result.update(asr_mode=body.asr_mode)
+                else:
+                    result=analyze_file(target,body.asr_mode)
                 result=apply_corrections(result,corrections,audio_ranges)
                 edit_data["text_corrections"]=corrections
                 edit_data["correction_report"]=result["correction_report"]
