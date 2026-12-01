@@ -1669,6 +1669,11 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 def ui():
     return FileResponse("static/index.html")
 
+
+@app.get("/editor", include_in_schema=False)
+def video_editor_page():
+    return FileResponse("static/editor.html", headers={"Cache-Control": "no-store"})
+
 def init_drafts_db():
     con = sqlite3.connect(DB_PATH)
     cur = con.cursor()
