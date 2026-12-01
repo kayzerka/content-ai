@@ -94,11 +94,12 @@ if errors:
 print(f"Earshot listening dependency graph verified ({len({name for name, _ in seen})} distributions).")
 DEPCHECK
 ffmpeg -v error -y -f lavfi -i 'sine=frequency=440:sample_rate=48000' -t 0.6 "$DIR/smoke.wav"
+ffmpeg -v error -y -f lavfi -i 'anoisesrc=color=pink:amplitude=0.15:sample_rate=48000:seed=42' -t 1.2 "$DIR/smoke-noise.wav"
 "$PY" - "$DIR" <<'PYTEST'
 import json,sys
 from pathlib import Path
 p=Path(sys.argv[1])
-(p/"smoke-job.json").write_text(json.dumps({"operation":"smoke","path":str(p/"smoke.wav")}))
+(p/"smoke-job.json").write_text(json.dumps({"operation":"smoke","path":str(p/"smoke.wav"),"noise_path":str(p/"smoke-noise.wav")}))
 PYTEST
 EARSHOT_THREADS="${EARSHOT_THREADS:-3}" CUDA_VISIBLE_DEVICES="" "$PY" "$ROOT/server/mobile_earshot_worker_v1.py" "$DIR/smoke-job.json" "$DIR/smoke-result.json"
 "$PY" - "$DIR" "$PIN" <<'PYTEST'
@@ -107,6 +108,7 @@ from pathlib import Path
 p=Path(sys.argv[1])
 result=json.loads((p/"smoke-result.json").read_text())
 assert result["rank"]["n_files"]==1 and result["realness"]["p_real"] is not None
-(p/"verified.json").write_text(json.dumps({"pin":sys.argv[2],"python":str(Path(sys.executable).resolve()),"torch":result["torch"]}))
+assert result["non_tonal_realness"]["p_real"] is not None and result["numerics"]["contract"]==1
+(p/"verified.json").write_text(json.dumps({"pin":sys.argv[2],"python":str(Path(sys.executable).resolve()),"torch":result["torch"],"numerics":result["numerics"]}))
 print("Earshot rank + realness models actually executed on CPU.")
 PYTEST

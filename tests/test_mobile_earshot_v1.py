@@ -27,3 +27,16 @@ def test_download_hosts_are_restricted():
     assert not e.download_url("https://127.0.0.1/a")
     assert not e.download_url("https://cdn.freesound.org.evil.test/a")
     assert not e.download_url("http://cdn.freesound.org/a")
+
+def test_fft_numerical_contract_and_json_guard():
+    import numpy as np
+    import pytest
+    from scipy import fft
+    from mobile_earshot_numerics_v1 import verify_fft, require_finite_json, _adapter
+    verify_fft(np.fft)
+    verify_fft(fft)
+    output=np.empty(5,dtype=complex)
+    assert _adapter(fft.rfft)(np.ones(8),out=output) is output
+    np.testing.assert_allclose(output,[8,0,0,0,0])
+    with pytest.raises(RuntimeError,match=r"rank\.results\[0\]\.z"):
+        require_finite_json({"rank":{"results":[{"z":float("nan")}]}})

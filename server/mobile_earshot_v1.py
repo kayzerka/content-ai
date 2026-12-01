@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
+from mobile_earshot_numerics_v1 import NUMERICS_CONTRACT
 
 HERE=Path(__file__).resolve().parent
 RUNTIME=Path(os.environ.get("MOBILE_EARSHOT_HOME",str(HERE/"mobile_earshot"/".runtime")))
@@ -26,7 +27,7 @@ def status():
     py=runtime_python()
     try:
         marker=json.loads((RUNTIME/"verified.json").read_text())
-        verified=py.is_file() and marker.get("pin")==PIN and marker.get("python")==str(py.resolve())
+        verified=py.is_file() and marker.get("pin")==PIN and marker.get("python")==str(py.resolve()) and marker.get("numerics",{}).get("contract")==NUMERICS_CONTRACT
     except (OSError,ValueError):
         verified=False
     return {"installed":py.is_file(),"verified":verified,"engine":"earshot","pin":PIN}
@@ -37,7 +38,7 @@ def run_worker(job):
     with tempfile.TemporaryDirectory(prefix="earshot-job-") as directory:
         root=Path(directory);request=root/"request.json";output=root/"result.json"
         request.write_text(json.dumps(job,ensure_ascii=False),encoding="utf-8")
-        env={**os.environ,"EARSHOT_THREADS":os.environ.get("EARSHOT_THREADS","3"),"CUDA_VISIBLE_DEVICES":""}
+        env={**os.environ,"EARSHOT_THREADS":os.environ.get("EARSHOT_THREADS","3"),"CUDA_VISIBLE_DEVICES":"","MOBILE_EARSHOT_HOME":str(RUNTIME)}
         proc=subprocess.run([str(runtime_python()),str(HERE/"mobile_earshot_worker_v1.py"),str(request),str(output)],
             capture_output=True,text=True,timeout=3600,env=env)
         if proc.returncode or not output.is_file():
