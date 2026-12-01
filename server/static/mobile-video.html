@@ -49,6 +49,13 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <label for="styleGuidance">Правила відбору для стилю</label><textarea id="styleGuidance" rows="3" maxlength="800" placeholder="Наприклад: зберігай послідовність аргументів"></textarea>
 <label for="styleName">Назва нового стилю</label><input id="styleName" maxlength="80" placeholder="Мій стиль">
 <button id="saveStyle" type="button">Зберегти поточний стиль і брендинг</button>
+<details><summary>Навчити стиль за відеореференсами</summary>
+<p class="hint">Додай до 6 прикладів для стилю. Вимірюємо зміни кадру, ритм мови та гучність. Кольори й шрифти — з твого брендингу.</p>
+<input id="refFiles" type="file" accept="video/*,.mov,.mp4" multiple hidden>
+<button id="addRefs" type="button">＋ Аналіз відеореференсів</button>
+<div id="refList"></div>
+<button id="saveRefStyle" type="button">Створити стиль за вибраними референсами</button>
+</details>
 <label for="methodRules">Постійні правила AI Director</label><textarea id="methodRules" rows="3" maxlength="1200"></textarea>
 <div class="grid"><div><label for="wordPause">Пауза між словами, с</label><input id="wordPause" type="number" min=".10" max="1" step=".01" value=".16"></div><div><label for="sentencePause">Пауза між реченнями, с</label><input id="sentencePause" type="number" min=".16" max="2" step=".01" value=".35"></div></div>
 <button id="saveMethod" type="button">Зберегти постійні правила</button>
@@ -77,7 +84,11 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <section id="previewSection" hidden>
 <h2>3. Результат</h2>
 <div id="preview"><video id="video" playsinline controls preload="metadata"></video><div id="brandPreview" hidden></div><div id="caption" hidden></div></div>
-<p id="previewTip">Прев’ю титрів і брендингу. Зум застосовується під час експорту.</p>
+<p id="previewTip">Швидке прев’ю титрів і брендингу. Для повної перевірки ефектів і звуку — тестовий рендер.</p>
+<button id="renderPreview" type="button" disabled>▶ Тестове відео до 15 с</button>
+<video id="renderedPreview" controls playsinline preload="metadata" style="width:100%;max-height:60vh;border-radius:12px" hidden></video>
+<details id="storyPanel" hidden><summary>Розкадровка · графіка і звук</summary>
+<button id="showStoryboard" type="button">Показати план ефектів</button><div id="storyList"></div></details>
 <div id="resultInfo" class="hint"></div>
 <details id="planPanel" hidden><summary>Фрагменти та розпізнаний текст</summary><div id="passages"></div><button id="applyCut">Оновити нарізку</button></details>
 <details id="subtitlePanel" hidden><summary>Виправити субтитри</summary><div id="cues" class="cueList"></div></details>
@@ -99,11 +110,27 @@ small,.hint{color:var(--muted);font-size:13px} summary{font-weight:650;cursor:po
 <label>Прозорість фону бренду</label><input id="brandOpacity" type="range" min="0" max="1" step=".01" value=".85">
 <label>Зум у місцях склейки</label><select id="zoom"><option value="none">Без зуму</option><option value="subtle" selected>Плавний · 4%</option><option value="dynamic">Динамічний · 8%</option></select>
 <label class="check"><input id="master" type="checkbox">Фінальне зведення −14 LUFS</label>
+<label class="check"><input id="graphics" type="checkbox">Акцентні слова, хук і графічні картки</label>
+<div class="grid"><div><label for="accentColor">Колір акцентів</label><input id="accentColor" type="color" value="#ffffff"></div><div><label for="accentSize">Розмір</label><input id="accentSize" type="range" min="20" max="65" value="38"></div></div>
+<label for="accentInterval">Інтервал акцентів, с</label><input id="accentInterval" type="number" min="2" max="4" step=".1" value="2.5">
+<label class="check"><input id="soundEffects" type="checkbox">Звукові ефекти з бібліотеки</label>
+<details><summary>Бібліотека реальних звуків</summary>
+<label for="soundKind">Тип звуку</label><select id="soundKind"><option value="hit">Хук / удар</option><option value="pop">Поява слова</option><option value="ding">Цифра / картка</option><option value="whoosh">Перехід</option></select>
+<button id="findSounds" type="button">Знайти CC0 / CC BY в Openverse</button><div id="soundSearch"></div>
+<label for="soundName">Назва запису</label><input id="soundName" maxlength="120">
+<label for="soundLicense">Ліцензія</label><select id="soundLicense"><option value="own">Власний запис / мої права</option><option value="CC0">CC0</option><option value="CC BY">CC BY</option></select>
+<label for="soundAuthor">Автор</label><input id="soundAuthor" maxlength="200">
+<label for="soundUrl">Посилання на джерело</label><input id="soundUrl" type="url" maxlength="1000">
+<input id="soundFile" type="file" accept="audio/*,.wav,.mp3,.m4a" hidden><button id="addSound" type="button">＋ Додати запис до бібліотеки</button>
+<p id="soundStatus" class="hint" role="status"></p><div id="soundList"></div>
+<p class="hint">Перевір ліцензію на сторінці оригіналу, завантаж звук і додай його сюди. Перший запис кожної категорії використовується автоматично. Без запису ефект пропускається.</p>
+</details>
 </details>
 <button id="export" class="primary" disabled>Експорт MP4 · 1080 × 1920</button>
 <a id="download" class="button primary" hidden>↓ Завантажити готове відео</a>
+<div id="qaReport" class="hint" hidden></div><a id="creditsLink" class="button" href="/api/mobile/credits" hidden>Авторство звуків</a>
 </section>
 </main>
-<script src="/mobile-video.js?v=20261201-styles-3"></script>
+<script src="/mobile-video.js?v=20261201-editorial-4"></script>
 </body>
 </html>
