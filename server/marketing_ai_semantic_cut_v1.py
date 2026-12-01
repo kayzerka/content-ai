@@ -96,6 +96,7 @@ class ProofreadRequest(Source):
 class AudioRange(Range):
     position_frame: int = Field(ge=0, le=MAX_PROJECT_SECONDS * FPS)
     gain_db: float = Field(default=0, ge=-24, le=12)
+    muted: bool = False
     fade_in_ms: int = Field(default=12, ge=0, le=1000)
     fade_out_ms: int = Field(default=12, ge=0, le=1000)
 
@@ -349,13 +350,13 @@ def make_semantic_plan(body,duration,ranker=rank_batch,visual_samples=None):
     raise ValueError("director_semantic_plan_failed:"+",".join(failures))
 
 
-def validate_ranges(ranges,duration):
+def validate_ranges(ranges,duration,allow_source_overlap=False):
     limit=math.floor(duration*FPS+1e-6)
     if not 1<=len(ranges)<=MAX_CLIPS:
         raise ValueError("director_invalid_ranges")
     last=0
     for r in sorted(ranges,key=lambda r:r.start_frame):
-        if not last<=r.start_frame<r.end_frame<=limit:
+        if not (0<=r.start_frame<r.end_frame<=limit and (allow_source_overlap or last<=r.start_frame)):
             raise ValueError("director_overlapping_or_out_of_bounds_ranges")
         last=r.end_frame
     frames=sum(r.end_frame-r.start_frame for r in ranges)
@@ -398,7 +399,9 @@ def audio_filter(r):
     fi=min(samples//2,round(r.fade_in_ms*44.1))
     fo=min(samples//2,round(r.fade_out_ms*44.1))
     filters=["aresample=44100:async=1:first_pts=0","apad",f"atrim=end_sample={samples}"]
-    if r.gain_db:
+    if r.muted:
+        filters.append("volume=0")
+    elif r.gain_db:
         filters.append(f"volume={r.gain_db}dB")
     if fi:
         filters.append(f"afade=t=in:ss=0:ns={fi}")
@@ -407,14 +410,14 @@ def audio_filter(r):
     return ",".join(filters)
 
 
-def cut_file(source,destination,ranges,duration,audio_ranges=None):
+def cut_file(source,destination,ranges,duration,audio_ranges=None,*,allow_source_overlap=False):
     """Render source-linked video edits and a separate PCM audio timeline.
     Both tracks use the same 30fps clock; audio is concatenated only here.
     """
     import shutil
     import wave
     from marketing_video_renderer_v1 import binary
-    frames=validate_ranges(ranges,duration)
+    frames=validate_ranges(ranges,duration,allow_source_overlap=allow_source_overlap)
     audio_ranges=validate_audio_ranges(default_audio_ranges(ranges) if audio_ranges is None else audio_ranges,duration,frames)
     mapping=[]
     cursor=0
@@ -714,7 +717,7 @@ def register(router,auth,connect):
                 report("cut")
                 source_duration=inspect_source(path)
                 audio_ranges=default_audio_ranges(body.ranges) if body.audio_ranges is None else body.audio_ranges
-                mapping=cut_file(path,target,body.ranges,source_duration,audio_ranges)
+                mapping=cut_file(path,target,body.ranges,source_duration,audio_ranges,allow_source_overlap=body.parent_cut_asset_id is not None)
                 edit_data={"source_duration":source_duration,"asr_mode":body.asr_mode,
                            "audio_ranges":[r.model_dump() for r in audio_ranges]}
                 # Re-transcribe the actual concatenated audio, not the old source.
