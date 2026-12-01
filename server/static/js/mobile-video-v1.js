@@ -30,6 +30,65 @@ function savedLook(){try{return JSON.parse(localStorage.getItem("mobile-video-lo
 function lastGoal(){try{return localStorage.getItem("mobile-video-last-goal");}catch{return null;}}
 function readDraft(){try{return JSON.parse(localStorage.getItem("mobile-video-draft:"+state.id)||"null");}catch{return null;}}
 function invalidate(){ $("download").hidden=true;$("renderedPreview").hidden=true;$("qaReport").hidden=true;$("creditsLink").hidden=true;$("storyList").replaceChildren(); }
+const phaseNames={source_asr:"Whisper · розпізнавання мовлення",visual:"Аналіз кадрів",rank:"AI Director · відбір реплік",cut_video:"Нарізка відео",cut_audio:"Монтаж звуку",assemble:"Збірка відео та звуку",cut_asr:"Whisper · синхронізація субтитрів",corrections:"Застосування виправлень",prepare_frames:"Підготовка кадрів",render_graphics:"Рендеринг графіки",encode:"Кодування MP4",master:"Фінальне зведення звуку",quality:"Контроль якості"};
+const pipelines={analyze:["source_asr","visual","rank","cut_video","cut_audio","assemble","cut_asr","corrections"],cut:["cut_video","cut_audio","assemble","cut_asr","corrections"],preview:["prepare_frames","render_graphics","encode","quality"],export:["prepare_frames","render_graphics","encode","master","quality"]};
+let progressDisconnected=false;
+function timeLabel(seconds){
+ if(!Number.isFinite(seconds)||seconds<0)return "—";
+ const s=Math.ceil(seconds),m=Math.floor(s/60);
+ return m?m+" хв "+String(s%60).padStart(2,"0")+" с":s+" с";
+}
+function progressEstimate(s){
+ const p=s.progress||{},operation=running(s.stage)?s.stage:s.last_operation;
+ const phases=(pipelines[operation]||[]).filter(k=>k!=="master"||s.operation_master||p.phase==="master"||p.phase_durations?.master!==undefined);
+ const completed=s.stage==="ready"&&p.stage==="done";
+ const failed=s.stage==="error";
+ const index=phases.indexOf(p.phase);
+ const fraction=Number.isFinite(p.phase_fraction)?Math.max(0,Math.min(1,p.phase_fraction)):null;
+ const overall=completed?100:index>=0?Math.min(99,Math.floor(100*(index+(fraction??0))/phases.length)):null;
+ let remaining=null;
+ const prior=s.progress_history?.[operation]?.phase_durations||{};
+ if(!completed&&!failed&&index>=0){
+  const later=phases.slice(index+1);
+  const own=Number.isFinite(p.stage_eta_seconds)?p.stage_eta_seconds:Number.isFinite(prior[p.phase])?Math.max(0,prior[p.phase]-(p.phase_seconds||0)):null;
+  if(own!==null&&later.every(k=>Number.isFinite(prior[k])))remaining=own+later.reduce((n,k)=>n+prior[k],0);
+ }
+ return {p,operation,phases,completed,failed,index,fraction,overall,remaining};
+}
+function paintDirectorProgress(s){
+ const model=progressEstimate(s),{p,operation,phases,completed,failed,index,fraction,overall,remaining}=model;
+ const host=$("directorProgress");
+ host.hidden=!phases.length||(!running(s.stage)&&!completed&&!failed);
+ if(host.hidden)return;
+ $("directorConnection").hidden=!progressDisconnected;
+ $("directorPhase").textContent=completed?"Операцію завершено":failed?"Операцію перервано":phaseNames[p.phase]||"Підготовка до обробки…";
+ $("directorPercent").textContent=overall===null?"—":(completed?"100%":"≈ "+overall+"%");
+ const bar=$("directorBar");if(overall===null)bar.removeAttribute("value");else bar.value=overall;
+ $("directorStep").textContent=completed?"Усі етапи завершені":failed?"Перевір повідомлення про помилку":index>=0?"Етап "+(index+1)+" із "+phases.length+" · загальний прогрес за етапами":"Очікуємо відповідь двигуна";
+ const current=$("directorPhaseBar");current.hidden=completed||failed||fraction===null;if(fraction!==null)current.value=Math.round(fraction*100);
+ $("directorElapsed").textContent=timeLabel(p.elapsed_seconds);
+ $("directorEta").textContent=completed?"Готово":failed?"—":Number.isFinite(p.stage_eta_seconds)?(p.stage_eta_seconds===0?"Завершення…":"≈ "+timeLabel(p.stage_eta_seconds)):"Ще невідомо";
+ $("directorTotalEta").textContent=completed||failed?"":remaining!==null?"Орієнтовно до кінця всього процесу: "+timeLabel(remaining)+(index===phases.length-1?"":" (за попереднім запуском)"):"Загальний залишок часу поки невідомий — залежить від наступних етапів.";
+ const d=p.details||{};
+ let detail="";
+ if(!completed&&!failed){
+  if(p.stage==="whisper_percent")detail="Whisper: "+d.percent+"% аудіо оброблено";
+  else if(p.stage==="whisper_cache")detail="Розшифровку отримано з кешу";
+  else if(p.stage==="whisper")detail="Whisper завантажує модель / розпізнає аудіо";
+  else if(p.stage==="rank_batch"||p.stage==="rank_batch_done"||p.stage==="deepseek_request")detail=(d.provider==="deepseek"?"DeepSeek":"Qwen")+" · "+(d.batch||"?")+" із "+(d.batches||"?")+" пакетів"+(p.stage==="rank_batch_done"?" завершено":"");
+  else if(p.stage==="cut_video_progress")detail="Кадри відео: "+d.done+" / "+d.total;
+  else if(p.stage==="cut_audio_progress")detail="Звукові фрагменти: "+d.done+" / "+d.total;
+  else if(p.stage==="render_frames")detail="Кадри графіки: "+d.done+" / "+d.total;
+  else if(p.stage==="provider_failed")detail="Поточна AI-модель не відповіла; перевіряємо доступний резервний режим.";
+ }
+ $("directorDetail").textContent=detail;
+ const stages=$("directorStages");stages.replaceChildren();
+ phases.forEach((phase,i)=>{
+  const done=completed||i<index,now=i===index&&!completed;
+  const row=el("div",(done?"✓ ":now?"● ":"○ ")+phaseNames[phase]+(now&&fraction!==null?" · "+Math.round(fraction*100)+"%":""));
+  row.className=done?"done":now?"current":"";stages.append(row);
+ });
+}
 function controls(){
  const busy=active||localBusy||linkRunning||linkSubmitting||running(state.stage);
  $("upload").disabled=busy;$("analyze").disabled=busy||!state.source_duration;
@@ -45,8 +104,8 @@ function controls(){
    if(n.disabled!==disabled)n.disabled=disabled;
  }
  updatePlanStatus();
- $("progress").hidden=!busy;
- if(running(state.stage))$("progress").removeAttribute("value");
+ $("progress").hidden=!busy||["analyze","cut","export","preview"].includes(state.stage);
+ if(state.stage==="normalize")$("progress").removeAttribute("value");
 }
 async function request(path,body){
  const opts={cache:"no-store",credentials:"same-origin",headers:{"X-Mobile-Editor":"1"}};
@@ -418,9 +477,9 @@ function adopt(s){
  if(s.exported&&s.exported!==previous.exported){renderQA(s.qa);$("creditsLink").hidden=!s.credits?.length;}
  seen=s.id||"empty";
  if(running(s.stage))status(labels[s.stage]);else if(first||transition||newCut||s.error!==previous.error||s.exported!==previous.exported||$("status").textContent.startsWith("Немає зв’язку")){if(s.error)status(s.error,true);else if(s.stage==="ready")status(s.exported?"Готовий MP4 збережено.":s.cut?"Монтаж готовий. Перевір титри та натисни експорт.":"Відео готове до аналізу.");else status("");}
- controls();paintOverlay();
+ controls();paintOverlay();paintDirectorProgress(s);
 }
-async function refresh(){if(polling)return;polling=true;try{adopt(await request("state"));}catch(e){status("Немає зв’язку з Mac. "+e.message,true);}finally{polling=false;}}
+async function refresh(){if(polling)return;polling=true;try{const next=await request("state");progressDisconnected=false;adopt(next);}catch(e){progressDisconnected=true;paintDirectorProgress(state);status("Немає зв’язку з Mac. "+e.message,true);}finally{polling=false;}}
 async function operation(path,body){if(active||localBusy||linkRunning||linkSubmitting||running(state.stage))return;active=true;controls();store();try{await request(path,body);await refresh();}catch(e){status(e.message,true);if(path==="cut")planMessage=e.message;}finally{active=false;controls();}}
 $("upload").onclick=()=>$("file").click();
 $("file").onchange=()=>{
