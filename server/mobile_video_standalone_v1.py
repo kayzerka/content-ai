@@ -121,6 +121,11 @@ def plan_with_rules(body,duration,method,style,visual,ranker=None):
                               pause_targets=(method.word_pause,method.sentence_pause))
 
 
+class RuleInput(BaseModel):
+    model_config=ConfigDict(extra="forbid",str_strip_whitespace=True)
+    rule:str=Field(min_length=3,max_length=400)
+
+
 class ReferenceStyle(StyleInput):
     reference_ids: list[str] = Field(min_length=1,max_length=6)
 
@@ -414,6 +419,17 @@ def create_app(owner, public_host, storage=None):
             atomic_json(method_path,body.model_dump())
             return body
 
+    @app.post("/api/mobile/method/remember")
+    def remember_rule(body:RuleInput):
+        with prompts_lock:
+            method=read_method()
+            if body.rule not in method.rules.splitlines():
+                combined=method.rules+"\n"+body.rule
+                if len(combined)>1200:raise HTTPException(422,"Відредагуйте постійні правила: досягнуто 1200 символів.")
+                method=Method.model_validate(dict(method.model_dump(),rules=combined))
+                atomic_json(method_path,method.model_dump())
+            return method
+
     @app.get("/api/mobile/styles")
     def list_styles():
         with prompts_lock:
@@ -431,6 +447,22 @@ def create_app(owner, public_host, storage=None):
             entry=dict(id=uuid4().hex,**body.model_dump())
             atomic_json(styles_path,[*custom,entry])
             return entry
+
+    @app.post("/api/mobile/styles/{style_id}")
+    def update_style(style_id:str,body:StyleInput):
+        if not re.fullmatch(ID,style_id):raise HTTPException(422,"Збережіть окрему копію базового стилю.")
+        with prompts_lock:
+            styles=read_styles()
+            if any(p["id"]!=style_id and p["name"].casefold()==body.name.casefold() for p in styles):
+                raise HTTPException(409,"Інший стиль має таку назву.")
+            custom=[p for p in styles if re.fullmatch(ID,p["id"])]
+            for i,old in enumerate(custom):
+                if old["id"]==style_id:
+                    entry=dict(old,**body.model_dump())
+                    custom[i]=entry
+                    atomic_json(styles_path,custom)
+                    return entry
+            raise HTTPException(404,"Стиль не знайдено.")
 
     def reference_rows():
         return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(refs_dir.glob("*.json"))]
