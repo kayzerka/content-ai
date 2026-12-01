@@ -1,0 +1,23 @@
+import {bundle} from '@remotion/bundler';
+import {selectComposition,renderMedia} from '@remotion/renderer';
+import {readFile,mkdir} from 'node:fs/promises';
+import {resolve,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+const root=dirname(fileURLToPath(import.meta.url));
+const [jobPath,publicDir,out]=process.argv.slice(2);
+if(!jobPath||!publicDir||!out)throw Error('Usage: render.mjs job.json public output.mp4');
+const inputProps=JSON.parse(await readFile(jobPath,'utf8'));
+const send=(event,fields={})=>console.log(JSON.stringify({mobile_remotion:event,...fields}));
+const browserExecutable=process.env.MOBILE_REMOTION_BROWSER||undefined;
+const options={browserExecutable,timeoutInMilliseconds:90000,offthreadVideoThreads:2,logLevel:'warn'};
+send('bundle');
+const serveUrl=await bundle({entryPoint:resolve(root,'src/index.jsx'),publicDir:resolve(publicDir),outDir:resolve(dirname(jobPath),'bundle')});
+send('select');
+const composition=await selectComposition({serveUrl,id:'MobileReels',inputProps,...options});
+let previous=-1;
+await renderMedia({serveUrl,composition,inputProps,codec:'h264',outputLocation:resolve(out),muted:true,
+  scale:inputProps.preview?.5:1,concurrency:1,overwrite:false,crf:20,pixelFormat:'yuv420p',
+  ...options,onProgress:p=>{
+    if(p.renderedFrames!==previous){previous=p.renderedFrames;send('frames',{done:p.renderedFrames,total:composition.durationInFrames});}
+  }});
+send('done');
