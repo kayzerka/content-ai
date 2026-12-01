@@ -78,3 +78,19 @@ def history(
         return history_batch(after_id=after_id, limit=limit)
     except Exception:
         raise HTTPException(503, "Queue history unavailable")
+
+
+class DiscoveryRequest(BaseModel):
+    username: str = Field(min_length=1,max_length=30,pattern=r"^[A-Za-z0-9._]+$")
+    limit: int = Field(default=25,ge=1,le=50)
+
+
+@router.post("/business-discovery")
+def business_discovery(request: DiscoveryRequest, authorization: str | None = Header(default=None)):
+    """Read-only bridge: existing Mac sync credential; Meta credential stays here."""
+    authorize(authorization)
+    from marketing_business_discovery_v1 import discover, DiscoveryError
+    try:
+        return discover(request.username,request.limit)
+    except DiscoveryError as exc:
+        raise HTTPException(exc.status,str(exc)) from None
