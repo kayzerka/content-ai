@@ -56,11 +56,11 @@ def test_audio_edit_ranges_and_sample_exact_fades():
     edited=[AudioRange(start_frame=140,end_frame=200,position_frame=10,gain_db=-3),
             AudioRange(start_frame=0,end_frame=40,position_frame=80)]
     assert validate_audio_ranges(edited[::-1],8,120)==edited
+    overlap=[AudioRange(start_frame=0,end_frame=60,position_frame=0),AudioRange(start_frame=100,end_frame=140,position_frame=59)]
+    assert validate_audio_ranges(overlap,8,120)==overlap
     for bad in [
         [AudioRange(start_frame=0,end_frame=60,position_frame=70)],
         [AudioRange(start_frame=235,end_frame=241,position_frame=0)],
-        [AudioRange(start_frame=0,end_frame=60,position_frame=0),
-         AudioRange(start_frame=100,end_frame=140,position_frame=59)],
         [AudioRange(start_frame=100,end_frame=100,position_frame=0)]
     ]:
         with pytest.raises(ValueError,match="director_audio_overlap_or_out_of_bounds"):
@@ -107,6 +107,38 @@ def test_real_independent_audio_trim_fades_and_silence(tmp_path):
     assert rms(.5,.503)<rms(.53,.56)*.65
     assert rms(1.997,2)<rms(1.94,1.97)*.65
     assert source.read_bytes()==before
+
+
+def test_director_browser_edit_geometry():
+    if not shutil.which("node"):
+        pytest.skip("node unavailable")
+    js=(Path(__file__).resolve().parents[1]/"server/static/js/marketing-publication-center-v1.js").read_text()
+    geometry=js.split("// DIRECTOR_EDIT_GEOMETRY_BEGIN",1)[1].split("// DIRECTOR_EDIT_GEOMETRY_END",1)[0]
+    code=geometry+"""
+const assert=require("node:assert/strict");
+const video=[{start_frame:30,end_frame:90},{start_frame:150,end_frame:240},{start_frame:300,end_frame:360}];
+let at=0;
+const audio=video.map(r=>{const a={...r,position_frame:at,gain_db:0,fade_in_ms:12,fade_out_ms:12};at+=r.end_frame-r.start_frame;return a;});
+const d={video,audio,linked:true};
+assert.ok(directorValidEdit(d,450));
+let n=directorTrimEdit(d,"video",1,"left",-30,450);
+assert.equal(n.video[1].start_frame,120);assert.equal(n.audio[1].start_frame,120);
+assert.equal(n.audio[2].position_frame,180);assert.equal(directorVideoFrames(n.video),240);
+n=directorTrimEdit(d,"audio",1,"right",20,450);
+assert.equal(n.video[1].end_frame,260);assert.equal(n.audio[1].end_frame,260);assert.equal(n.audio[2].position_frame,170);
+const u={...d,linked:false};
+n=directorTrimEdit(u,"audio",1,"left",-15,450);
+assert.equal(n.audio[1].start_frame,135);assert.equal(n.audio[1].position_frame,45);
+assert.deepEqual(n.video,d.video);assert.ok(directorValidEdit(n,450));assert.ok(!directorLinked(n.video,n.audio));
+n=directorTrimEdit(u,"audio",0,"right",30,450);
+assert.equal(n.audio[0].end_frame,120);assert.deepEqual(n.video,d.video);
+n=directorTrimEdit(u,"audio",0,"move",15,450);
+assert.equal(n.audio[0].position_frame,15);assert.equal(n.audio[0].start_frame,30);
+n=directorTrimEdit(d,"video",1,"right",500,450);
+assert.equal(n.video[1].end_frame,300);
+assert.equal(d.video[1].start_frame,150);assert.equal(d.audio[1].position_frame,60);
+"""
+    subprocess.run(["node","-e",code],check=True)
 
 
 def test_semantic_model_cannot_invent_ids_or_scores():
