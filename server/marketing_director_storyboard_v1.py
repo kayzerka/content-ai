@@ -87,7 +87,7 @@ def master_audio(source,destination,duration):
         raise
 
 
-def verify_export(source,duration):
+def verify_export(source,duration,*,width=1080,height=1920):
     """Check actual encoded streams before the existing publication boundary."""
     from fractions import Fraction
     from marketing_video_renderer_v1 import binary
@@ -97,7 +97,7 @@ def verify_export(source,duration):
     audio=next((s for s in data["streams"] if s.get("codec_type")=="audio"),None)
     if not video or not audio:
         raise ValueError("director_qa_missing_stream")
-    if (video.get("width"),video.get("height"),video.get("codec_name"))!=(1080,1920,"h264") or audio.get("codec_name")!="aac":
+    if (video.get("width"),video.get("height"),video.get("codec_name"))!=(width,height,"h264") or audio.get("codec_name")!="aac":
         raise ValueError("director_qa_invalid_format")
     try:
         fps=float(Fraction(video["avg_frame_rate"]))
@@ -113,6 +113,6 @@ def verify_export(source,duration):
         raise ValueError("director_qa_frame_count")
     if max(abs(video_sec-duration),abs(audio_sec-duration),abs(actual-duration),abs(video_sec-audio_sec))>.15:
         raise ValueError("director_qa_duration_mismatch")
-    return {"width":1080,"height":1920,"fps":fps,"frames":frames,
+    return {"width":width,"height":height,"fps":fps,"frames":frames,
             "video_duration":video_sec,"audio_duration":audio_sec,"duration":actual,
             "video_codec":"h264","audio_codec":"aac","validated":True}
