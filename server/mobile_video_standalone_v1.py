@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import threading
+from marketing_director_progress_v1 import report,track,status as director_progress_status
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -217,12 +218,15 @@ def analyze_project(folder, state, settings):
     from marketing_director_cache_v1 import cached_analysis, validate_visual
     from marketing_director_visual_v1 import sample_frames
     source = folder / "source.mp4"
+    report("mobile_phase",phase="source_asr")
     raw = analyze_file(source, settings.asr_mode)
     duration = raw["duration"]
     body = PlanRequest(revision=0, asset_id=folder.name, words=raw["words"], **settings.model_dump(exclude={"asr_mode","style_id"}))
+    report("mobile_phase",phase="visual")
     visual, _ = cached_analysis(source, "visual", {"version":1,"duration":duration,"width":96,"height":54,"interval":2},
                                 lambda: sample_frames(source,duration), validate_visual)
     method=Method.model_validate(state.get("method_snapshot",{}))
+    report("mobile_phase",phase="rank")
     plan = plan_with_rules(body,duration,method,state.get("style_snapshot"),visual)
     passages = [dict(p, keep=True, original_text=p["text"], text_ranges=p["ranges"]) for p in plan["passages"]]
     state.update(settings=settings.model_dump(), provider=plan["provider"], passages=passages,
@@ -239,9 +243,12 @@ def make_cut(folder, state, passages):
     audio = default_audio_ranges(ranges)
     target = folder / ("cut-" + uuid4().hex + ".mp4")
     try:
+        report("mobile_phase",phase="cut_video")
         mapping = cut_file(folder / "source.mp4", target, ranges, state["source_duration"], audio,
                            allow_source_overlap=True)
+        report("mobile_phase",phase="cut_asr")
         result = analyze_file(target, state["settings"]["asr_mode"])
+        report("mobile_phase",phase="corrections")
         result = apply_corrections(result, plan_corrections(passages), audio)
     except Exception:
         target.unlink(missing_ok=True)
@@ -321,10 +328,12 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
         render_animated(output,duration,frame,tracks,
                         background_video=source,fps=30)
         if look.master and not preview:
+            report("mobile_phase",phase="master")
             mastered=folder/("export-"+uuid4().hex+".mp4")
             master_audio(output,mastered,duration)
             output.unlink()
             output=mastered
+        report("mobile_phase",phase="quality")
         qa=verify_export(output,duration)
         if tracker:qa["tracking"]=tracker.report()
         if not preview:
@@ -381,7 +390,8 @@ def create_app(owner, public_host, storage=None):
     def job(name, folder, state, work):
         if not lock.acquire(False):
             raise HTTPException(409,"Монтаж уже виконується.")
-        working=dict(state,stage=name,error=None)
+        operation_id=uuid4().hex
+        working=dict(state,stage=name,error=None,progress_id=operation_id)
         try:
             save(folder,working)
         except Exception:
@@ -389,13 +399,14 @@ def create_app(owner, public_host, storage=None):
             raise
         def run():
             try:
-                work(working)
+                with track("mobile",folder.name,0,operation_id):
+                    work(working)
                 working.update(stage="ready",error=None)
             except Exception as exc:
                 LOG.exception("mobile video %s failed",name)
                 # Retain the last completed project state, not partial changes.
                 working.clear()
-                working.update(state,stage="error",error=str(exc)[:800])
+                working.update(state,stage="error",error=str(exc)[:800],progress_id=operation_id)
             finally:
                 try:
                     save(folder,working)
@@ -737,6 +748,8 @@ def create_app(owner, public_host, storage=None):
             return {"stage":"empty"}
         if data["stage"] in ("normalize","analyze","cut","export","preview") and not lock.locked():
             data=dict(data,stage="error",error="Попередню операцію перервано перезапуском. Повторіть її.")
+        if data.get("progress_id"):
+            data["progress"]=director_progress_status("mobile",folder.name,0,data["progress_id"])
         return data
 
     @app.post("/api/mobile/upload")
