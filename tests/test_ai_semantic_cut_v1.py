@@ -167,10 +167,82 @@ assert.equal(n.audio[0].end_frame,120);assert.deepEqual(n.video,d.video);
 n=directorTrimEdit(u,"audio",0,"move",15,450);
 assert.equal(n.audio[0].position_frame,15);assert.equal(n.audio[0].start_frame,30);
 n=directorTrimEdit(d,"video",1,"right",500,450);
-assert.equal(n.video[1].end_frame,300);
+assert.equal(n.video[1].end_frame,450);
+assert.equal(n.video[2].start_frame,300);
+assert.equal(n.audio[2].position_frame,360);
 assert.equal(d.video[1].start_frame,150);assert.equal(d.audio[1].position_frame,60);
+const adjacent={video:[{start_frame:0,end_frame:60},{start_frame:60,end_frame:150}],audio:[{start_frame:0,end_frame:60,position_frame:0,gain_db:0,fade_in_ms:12,fade_out_ms:12},{start_frame:60,end_frame:150,position_frame:60,gain_db:0,fade_in_ms:12,fade_out_ms:12}],linked:true};
+const extended=directorTrimEdit(adjacent,"video",0,"right",30,300);
+assert.equal(directorVideoFrames(extended.video),180);
+assert.equal(extended.video[1].start_frame,60);
+assert.equal(extended.audio[1].position_frame,90);
+assert.equal(directorSourceAt(extended.video,2.5).time,2.5);
+assert.equal(directorSourceAt(extended.video,3).time,2);
+const fade=directorFadeEdit(extended,0,"fade-in",3);
+assert.equal(fade.audio[0].fade_in_ms,112);
+assert.equal(fade.audio[1].fade_in_ms,12);
+assert.deepEqual(fade.video,extended.video);
+const split=directorSplitEdit(adjacent,"audio",1,90,300);
+assert.equal(split.video.length,3);assert.equal(split.audio.length,3);
+assert.ok(directorLinked(split.video,split.audio));
+const glued=directorGlueEdit(split,"audio",1,300);
+assert.deepEqual(glued.video,adjacent.video);
+assert.ok(directorLinked(glued.video,glued.audio));
 """
     subprocess.run(["node","-e",code],check=True)
+
+
+def test_manual_trim_source_overlap_is_explicit():
+    ranges=[Range(start_frame=0,end_frame=90),Range(start_frame=60,end_frame=150)]
+    with pytest.raises(ValueError):
+        validate_ranges(ranges,10)
+    assert validate_ranges(ranges,10,allow_source_overlap=True)==180
+
+
+def test_manual_overlap_render_reads_extended_original(tmp_path):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg unavailable")
+    source=tmp_path/"source.mp4";out=tmp_path/"cut.mp4"
+    subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=s=160x240:r=30",
+                    "-f","lavfi","-i","sine=frequency=440:sample_rate=44100",
+                    "-t","8","-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac",str(source)],check=True)
+    before=source.read_bytes()
+    ranges=[Range(start_frame=0,end_frame=90),Range(start_frame=60,end_frame=150)]
+    mapping=cut_file(source,out,ranges,8,allow_source_overlap=True)
+    assert mapping==[
+        {"source_start_frame":0,"source_end_frame":90,"output_start_frame":0,"output_end_frame":90},
+        {"source_start_frame":60,"source_end_frame":150,"output_start_frame":90,"output_end_frame":180}]
+    info=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_format","-of","json",str(out)]))
+    assert float(info["format"]["duration"])==pytest.approx(6,abs=.12)
+    assert source.read_bytes()==before
+
+
+def test_director_live_preview_reads_source_clips_not_flattened_wav():
+    if not shutil.which("node"):
+        pytest.skip("node unavailable")
+    js=(Path(__file__).resolve().parents[1]/"server/static/js/marketing-publication-center-v1.js").read_text()
+    helper=js.split("function scheduleDirectorAudio(",1)[1].split("function previewMessage(",1)[0]
+    code="function scheduleDirectorAudio("+helper+"""
+const assert=require("node:assert/strict");
+const calls=[],ramps=[];
+const param=()=>({value:0,setValueAtTime:(v,t)=>ramps.push(["set",v,t]),linearRampToValueAtTime:(v,t)=>ramps.push(["ramp",v,t]),setValueCurveAtTime(){}});
+const previewContext={createGain:()=>({gain:param(),connect(){},disconnect(){}}),createBufferSource:()=>({connect(){},disconnect(){},start:(t,a,b)=>calls.push([t,a,b]),stop(){}}),destination:{}};
+const directorNodes=new Set();
+const trackParams=()=>({volume:1,fade_in:0,fade_out:0});
+const directorVideoFrames=v=>v.reduce((n,r)=>n+r.end_frame-r.start_frame,0);
+const d={video:[{start_frame:30,end_frame:120},{start_frame:90,end_frame:180}],audio:[
+{start_frame:30,end_frame:120,position_frame:0,fade_in_ms:12,fade_out_ms:12,gain_db:0},
+{start_frame:90,end_frame:180,position_frame:90,fade_in_ms:12,fade_out_ms:12,gain_db:0}]};
+scheduleDirectorAudio(d,{duration:10},0,6,10,{});
+assert.deepEqual(calls,[[10,1,3],[13,3,3]]);
+assert.ok(ramps.some(r=>r[0]==="ramp"&&Math.abs(r[2]-10.012)<1e-8&&r[1]===1));
+assert.ok(ramps.some(r=>r[0]==="ramp"&&Math.abs(r[2]-13)<1e-8&&r[1]===0));
+"""
+    subprocess.run(["node","-e",code],check=True)
+    assert "e.metaKey||e.ctrlKey" in js
+    assert "clip.oncontextmenu=e=>openDirectorMenu" in js
+    assert "redrawDirectorRows(cut,next)" in js
+    assert "directorPicture(time,playing)" in js
 
 
 def test_manual_transcript_correction_keeps_observed_timing():
