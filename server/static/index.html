@@ -577,6 +577,7 @@
     <button id="nav_youtube" onclick="showSection('youtube'); loadYouTube()">▶️ YouTube</button>
     <button id="nav_publish" onclick="showSection('publish')">✍️ Центр публікацій</button>
     <button id="nav_planner" onclick="showSection('planner')">📅 Планувальник (Trello+Календар)</button>
+    <button id="nav_personal_tasks" onclick="showSection('personal_tasks'); window.PersonalTasks && window.PersonalTasks.load()">📋 Планувальник задач · Олексій / Дарія</button>
     <button id="nav_crm" onclick="showSection('crm'); window.crmNativeLoad && window.crmNativeLoad();">👥 CRM</button>
     <button id="nav_telegram" onclick="showSection('telegram'); tgLoadChats();">🤖 Telegram Center</button>
     <button id="nav_astranova" onclick="showSection('astranova'); window.loadAstraNovaCounts && window.loadAstraNovaCounts();">✨ AstraNova</button>
@@ -745,6 +746,55 @@
         </div>
 
         <div id="funnels-native-root" style="margin-top:18px;"></div>
+      </div>
+    </section>
+
+    <section id="personal_tasks">
+      <style>
+      #personal_tasks .pt-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;align-items:end}
+      #personal_tasks label{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600}
+      #personal_tasks input,#personal_tasks select,#personal_tasks textarea{width:100%;box-sizing:border-box;padding:9px;border:1px solid #d0d7de;border-radius:8px;font:inherit;background:#fff;color:#172033}
+      #personal_tasks .pt-task-field{grid-column:1/-1}
+      #personal_tasks .pt-table-wrap{overflow-x:auto}
+      #personal_tasks table{width:100%;min-width:660px;border-collapse:collapse}
+      #personal_tasks th,#personal_tasks td{padding:10px;text-align:left;border-bottom:1px solid #e5e7eb;vertical-align:middle}
+      #personal_tasks th{background:#f3f4f6;white-space:nowrap}
+      #personal_tasks .pt-person{display:inline-block;padding:4px 9px;border-radius:7px;white-space:nowrap;font-weight:600}
+      #personal_tasks .pt-oleksii{background:#e5efff;color:#17468b}
+      #personal_tasks .pt-daria{background:#f8e6ef;color:#83284f}
+      #personal_tasks .pt-done .pt-task-text{color:#64748b;text-decoration:line-through}
+      #personal_tasks .pt-task-text{white-space:pre-wrap;overflow-wrap:anywhere;min-width:180px}
+      #personal_tasks .pt-overdue{color:#b91c1c}
+      #personal_tasks .pt-overdue small{display:block;font-size:11px}
+      #personal_tasks td button{margin:2px;white-space:nowrap}
+      #personal_tasks .pt-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+      #personal_tasks [hidden]{display:none!important}
+      </style>
+      <h2>📋 Планувальник задач · Олексій / Дарія</h2>
+      <p class="muted">Спільний список задач за датою та відповідальним. Зберігається локально на Mac.</p>
+      <div class="card">
+        <h3>Додати або редагувати задачу</h3>
+        <form id="pt_form">
+          <div class="pt-grid">
+            <label>Дата<input id="pt_date" type="date" required></label>
+            <label>Відповідальний<select id="pt_owner"><option>Олексій</option><option>Дарія</option></select></label>
+            <label>Статус<select id="pt_status"><option value="planned">Заплановано</option><option value="in_progress">В роботі</option><option value="done">Виконано</option></select></label>
+            <label class="pt-task-field">Задача<textarea id="pt_title" rows="2" maxlength="500" required placeholder="Що потрібно зробити?"></textarea></label>
+          </div>
+          <div class="pt-actions"><button class="btn primary" id="pt_submit" type="submit">Додати задачу</button><button class="btn" id="pt_cancel" type="button" hidden>Скасувати</button></div>
+        </form>
+        <p id="pt_message" role="status" aria-live="polite"></p>
+      </div>
+      <div class="card">
+        <div class="pt-grid">
+          <label>Відповідальний<select id="pt_filter_owner"><option value="">Усі</option><option>Олексій</option><option>Дарія</option></select></label>
+          <label>Від дати<input id="pt_from" type="date"></label>
+          <label>До дати<input id="pt_to" type="date"></label>
+          <label>Статус<select id="pt_filter_status"><option value="">Усі</option><option value="planned">Заплановано</option><option value="in_progress">В роботі</option><option value="done">Виконано</option></select></label>
+        </div>
+        <div class="pt-actions"><button class="btn" id="pt_today" type="button">Сьогодні</button><button class="btn" id="pt_all" type="button">Усі задачі</button><button class="btn" id="pt_refresh" type="button">Оновити</button></div>
+        <p id="pt_count" class="muted"></p>
+        <div class="pt-table-wrap"><table><thead><tr><th>Дата</th><th>Ім’я</th><th>Задача</th><th>Статус</th><th>Дії</th></tr></thead><tbody id="pt_rows"></tbody></table></div>
       </div>
     </section>
 
@@ -2223,6 +2273,7 @@ window.restoreFunnelsSeedData = restoreFunnelsSeedData;
 <script src="/static/js/crm-campaign-canvas-v5.js?v=campaign-linked-technical-v14"></script>
   <script src="/static/js/telegram-birthday-module.js"></script>
   <script src="/static/js/courses.js?v=20261029_110438"></script>
+  <script src="/static/js/personal-tasks-v1.js?v=1"></script>
   <script src="/static/js/astranova-admin.js?v=2"></script>
   <script src="/static/js/marketing-publication-center-v1.js?v=20261201-director-live-ripple-v13"></script>
 </body>
