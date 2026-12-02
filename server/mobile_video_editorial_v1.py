@@ -206,7 +206,20 @@ def editorial_profile(style_id):
         "premium-minimal":dict(min_interval=4.5,max_effect_seconds=2.5,sound_gap=5.0,zoom_amount=.012,enter_frames=14,exit_frames=12,motion="minimal",transitions=["hard_cut"]),
         "calm-emotional":dict(min_interval=5.0,max_effect_seconds=3.0,sound_gap=6.0,zoom_amount=.01,enter_frames=16,exit_frames=14,motion="calm",transitions=["hard_cut"]),
     }
-    return {**common,**overrides.get(style_id,{})}
+    # Mandatory renderer-owned design, independent of optional LLM scenes.
+    # Each preset has a different kinetic typography and edge treatment.
+    designs={
+        "gladkova-reels-v1":dict(kind="split_rail",rise=14,scale=.12,stroke=5),
+        "reels-dynamic":dict(kind="sweep",rise=16,scale=.10,stroke=5),
+        "fast-social":dict(kind="snap",rise=22,scale=.17,stroke=6),
+        "cinematic-story":dict(kind="cinema",rise=8,scale=.025,stroke=3),
+        "expert-natural":dict(kind="baseline",rise=5,scale=.015,stroke=2),
+        "expert-visual":dict(kind="brackets",rise=10,scale=.04,stroke=4),
+        "premium-minimal":dict(kind="centerline",rise=5,scale=.02,stroke=2),
+        "calm-emotional":dict(kind="soft",rise=7,scale=.025,stroke=3),
+    }
+    return {**common,**overrides.get(style_id,{}),
+            "design":designs.get(style_id,designs["gladkova-reels-v1"])}
 
 
 def rhythm_scenes(mapping,style,rhythm,style_id=""):
