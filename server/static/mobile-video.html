@@ -78,6 +78,10 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 #reviewVideo{width:100%;height:100%;object-fit:cover}
 #reviewTitle{position:absolute;transform:translate(-50%,-50%);width:max-content;max-width:82%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.15;font-weight:700;text-align:center;padding:4px 6px;border-radius:5px;touch-action:none;cursor:grab;user-select:none;z-index:2}
 #reviewDialog h2{margin-bottom:4px}
+#reviewCaption{position:absolute;z-index:3;transform:translate(-50%,-50%);width:max-content;white-space:nowrap;line-height:1.15;font-weight:600;text-align:center;border-radius:4px;touch-action:none;cursor:grab;user-select:none;box-sizing:border-box}
+#reviewCaptionZone{position:absolute;left:0;right:0;border-top:1px dashed #b5a2ff;border-bottom:1px dashed #b5a2ff;background:#a78bfa12;pointer-events:none;z-index:1}
+#reviewSubtitleControls{border:1px solid var(--line);border-radius:12px;padding:12px;margin:12px 0}
+#reviewSubtitleControls h3{margin:0 0 8px;font-size:16px}
 </style>
 </head>
 <body>
@@ -115,6 +119,7 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 <button id="renderPreview" type="button" class="primary" disabled>▶ Переглянути монтаж</button>
 <button id="retryPreview" class="primary" type="button" hidden>↻ Повторити лише створення прев’ю</button>
 <button id="editPreview" type="button" disabled>✎ Змінити тему, стиль, текст або ефекти</button>
+<button id="editSubtitles" type="button" disabled>✎ Субтитри · стиль, колір, позиція</button>
 <video id="renderedPreview" controls playsinline preload="metadata" style="width:100%;max-height:60vh;border-radius:12px" hidden></video>
 <button id="export" class="primary" disabled>Готове відео · MP4</button>
 <button id="saveGallery" class="primary" type="button" hidden>↓ Зберегти відео у Фото</button>
@@ -144,10 +149,25 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
  <label for="reviewGoal">Власне завдання / тема</label><textarea id="reviewGoal" rows="2" maxlength="1200"></textarea>
  <label for="reviewNotes">Що змінити в ефектах?</label><textarea id="reviewNotes" rows="3" maxlength="2000" placeholder="Наприклад: прибери приціл, залиш чисту типографіку, не додавай зайві віджети"></textarea>
  <label for="manualText">Текст на відео (не субтитри)</label><textarea id="manualText" rows="3" maxlength="400" placeholder="Введи заголовок або напис"></textarea>
- <div id="reviewCanvas"><video id="reviewVideo" controls playsinline preload="metadata"></video><div id="reviewTitle" hidden></div></div>
+ <div id="reviewCanvas"><video id="reviewVideo" controls playsinline preload="metadata"></video><div id="reviewCaptionZone" hidden></div><div id="reviewTitle" hidden></div><div id="reviewCaption" hidden></div></div>
  <label for="manualX">Позиція по горизонталі</label><input id="manualX" type="range" min="0.12" max="0.88" step="0.01" value="0.5">
  <label for="manualY">Позиція по вертикалі</label><input id="manualY" type="range" min="0.08" max="0.86" step="0.01" value="0.28">
  <label for="manualSize">Розмір тексту</label><input id="manualSize" type="range" min="18" max="70" step="1" value="38">
+ <div id="reviewSubtitleControls">
+  <h3>Субтитри · окремий шар</h3>
+  <p class="hint" id="reviewCaptionHint">Перетягни субтитри пальцем на кадрі або зміни позицію повзунками. Пунктир показує зону без AI-графіки.</p>
+  <label class="check"><input id="reviewCapEnabled" type="checkbox" checked>Показувати субтитри</label>
+  <label for="reviewCapPreset">Стиль субтитрів</label><select id="reviewCapPreset"><option value="custom">Власний</option><option value="clean">Мінімалістичний · без підкладки</option><option value="solid">Контрастний · з підкладкою</option><option value="outline">З контуром</option><option value="karaoke">Підсвічування слів</option><option value="serif">Елегантний · із засічками</option></select>
+  <div class="grid"><div><label for="reviewCapColor">Колір тексту</label><input id="reviewCapColor" type="color" value="#ffffff"></div><div><label for="reviewCapBg">Колір підкладки</label><input id="reviewCapBg" type="color" value="#000000"></div></div>
+  <label for="reviewCapSize">Розмір</label><input id="reviewCapSize" type="range" min="14" max="50" value="24">
+  <label for="reviewCapX">Горизонтальна позиція</label><input id="reviewCapX" type="range" min=".15" max=".85" step=".01" value=".5">
+  <label for="reviewCapY">Вертикальна позиція</label><input id="reviewCapY" type="range" min=".12" max=".86" step=".01" value=".76">
+  <div class="grid"><button type="button" id="reviewCapTop">Вгорі</button><button type="button" id="reviewCapMiddle">Посередині</button><button type="button" id="reviewCapBottom">Внизу</button><button type="button" id="reviewCapCenter">По центру X</button></div>
+  <label for="reviewCapOpacity">Прозорість підкладки</label><input id="reviewCapOpacity" type="range" min="0" max="1" step=".005" value=".765">
+  <div class="grid"><div><label for="reviewCapFont">Шрифт</label><select id="reviewCapFont"><option value="sans">Без засічок</option><option value="serif">Із засічками</option></select></div><div><label for="reviewCapOutline">Контур</label><input id="reviewCapOutline" type="number" min="0" max="4" value="0"></div></div>
+  <label class="check"><input id="reviewCapUpper" type="checkbox">Великі літери</label>
+  <label class="check"><input id="reviewCapHighlight" type="checkbox">Підсвічувати вимовлені слова</label>
+ </div>
  <p class="hint" id="reviewError" role="status"></p>
  <button id="applyReview" class="primary" type="button">Застосувати правки й оновити прев’ю</button>
  <button id="closeReview" type="button">Закрити</button>
@@ -223,8 +243,9 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 <label class="check"><input id="enabled" type="checkbox" checked>Показувати субтитри</label>
 <div class="grid"><div><label>Колір тексту</label><input id="color" type="color" value="#ffffff"></div><div><label>Колір підкладки</label><input id="background" type="color" value="#000000"></div></div>
 <label>Розмір титрів</label><input id="size" type="range" min="14" max="50" value="24">
-<label>Позиція титрів</label><input id="position" type="range" min=".12" max=".86" step=".01" value=".76">
-<label>Прозорість підкладки</label><input id="opacity" type="range" min="0" max="1" step=".01" value=".765">
+<label>Позиція титрів по горизонталі</label><input id="captionX" type="range" min=".15" max=".85" step=".01" value=".5">
+<label>Позиція титрів по вертикалі</label><input id="position" type="range" min=".12" max=".86" step=".01" value=".76">
+<label>Прозорість підкладки</label><input id="opacity" type="range" min="0" max="1" step=".005" value=".765">
 <div class="grid"><div><label>Шрифт</label><select id="font"><option value="sans">Без засічок</option><option value="serif">Із засічками</option></select></div><div><label>Контур</label><input id="outline" type="number" min="0" max="4" value="0"></div></div>
 <label class="check"><input id="uppercase" type="checkbox">Великі літери</label>
 <details id="signaturePanel"><summary>Постійний підпис / водяний знак (необов’язково)</summary>
@@ -268,6 +289,6 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 </section>
 </main>
 <script id="builtinPresets" type="application/json">__MOBILE_BUILTIN_PRESETS__</script>
-<script src="/mobile-video.js?v=20261202-retry-20"></script>
+<script src="/mobile-video.js?v=20261202-subtitles-21"></script>
 </body>
 </html>
