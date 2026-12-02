@@ -191,16 +191,52 @@ def remotion_storyboard(words,cues,mapping,duration,interval=2.5,techniques=(),*
     return sorted(events,key=lambda e:(e["start_frame"],e["kind"]=="cut"))
 
 
-def rhythm_scenes(mapping,style,rhythm):
+# These are actual rendering constraints, not just prompt adjectives.
+def editorial_profile(style_id):
+    common=dict(min_interval=2.0,max_effect_seconds=2.4,sound_gap=2.0,
+                transition_frames=8,transitions=["hard_cut","zoom_blur"],
+                zoom_amount=.045,enter_frames=7,exit_frames=6,motion="reels")
+    overrides={
+        "gladkova-reels-v1":dict(zoom_amount=.055,transitions=["hard_cut","zoom_blur","whip_pan"]),
+        "reels-dynamic":dict(zoom_amount=.065,transitions=["hard_cut","zoom_blur","whip_pan"]),
+        "fast-social":dict(min_interval=1.5,max_effect_seconds=1.8,sound_gap=1.6,transition_frames=5,zoom_amount=.085,enter_frames=4,exit_frames=4,motion="fast",transitions=["hard_cut","zoom_blur","whip_pan"]),
+        "cinematic-story":dict(min_interval=4.0,max_effect_seconds=3.0,sound_gap=5.0,transition_frames=16,zoom_amount=.025,enter_frames=14,exit_frames=12,motion="cinema"),
+        "expert-natural":dict(min_interval=5.0,max_effect_seconds=2.5,sound_gap=6.0,zoom_amount=.015,enter_frames=12,exit_frames=10,motion="natural",transitions=["hard_cut"]),
+        "expert-visual":dict(min_interval=3.0,max_effect_seconds=3.0,sound_gap=3.0,zoom_amount=.02,enter_frames=9,exit_frames=9,motion="expert",transitions=["hard_cut"]),
+        "premium-minimal":dict(min_interval=4.5,max_effect_seconds=2.5,sound_gap=5.0,zoom_amount=.012,enter_frames=14,exit_frames=12,motion="minimal",transitions=["hard_cut"]),
+        "calm-emotional":dict(min_interval=5.0,max_effect_seconds=3.0,sound_gap=6.0,zoom_amount=.01,enter_frames=16,exit_frames=14,motion="calm",transitions=["hard_cut"]),
+    }
+    return {**common,**overrides.get(style_id,{})}
+
+
+def rhythm_scenes(mapping,style,rhythm,style_id=""):
     from marketing_director_storyboard_v1 import scenes_for_map
-    if rhythm<=0 or style=="none":return scenes_for_map(mapping,style)
-    step=max(30,round(rhythm*FPS))
-    intervals=[]
+    if not style_id:
+        if rhythm<=0 or style=="none":return scenes_for_map(mapping,style)
+        step=max(30,round(rhythm*FPS))
+        intervals=[]
+        for r in mapping:
+            start,end=r["output_start_frame"],r["output_end_frame"]
+            for a in range(start,end,step):
+                intervals.append({"output_start_frame":a,"output_end_frame":min(end,a+step)})
+        return scenes_for_map(intervals,style)
+    p=editorial_profile(style_id);result=[]
+    calm=p["motion"] in ("cinema","calm","minimal","natural","expert")
     for r in mapping:
         start,end=r["output_start_frame"],r["output_end_frame"]
+        if end<=start:continue
+        step=end-start if calm or not rhythm else max(30,round(max(rhythm,p["min_interval"])*FPS))
         for a in range(start,end,step):
-            intervals.append({"output_start_frame":a,"output_end_frame":min(end,a+step)})
-    return scenes_for_map(intervals,style)
+            b=min(end,a+step)
+            amount=0 if style=="none" else p["zoom_amount"]*(.65 if style=="subtle" else 1)
+            if calm:
+                scale_from,scale_to,ramp=1.,1.+amount,b-a
+            else:
+                scale_from,scale_to,ramp=1.+amount,1.,min(b-a,p["enter_frames"]+6)
+            result.append({"id":f"scene-{len(result)}","kind":"zoom" if amount else "hold",
+                "start_frame":a,"end_frame":b,"scale_from":scale_from,"scale_to":scale_to,
+                "ramp_frames":max(1,ramp),"transition":"hard_cut"})
+    return result
 
 
 def draw_word_caption(image,cues,words,elapsed,style):
