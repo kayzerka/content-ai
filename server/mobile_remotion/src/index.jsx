@@ -76,15 +76,15 @@ function FittedGraphic({children,lane,face,preferred,frame,sceneId,maxHeight}){
  useLayoutEffect(()=>{
   if(!host.current||!content.current)return;
   const node=content.current;
-  node.style.transform='none';node.style.visibility='hidden';
+  node.style.transform='none';node.style.visibility='visible';
   const bounds=paintedBounds(node,host.current);
   const point=preferred|| (bounds?{x:bounds.x+bounds.w/2,y:bounds.y+bounds.h/2}:{x:540,y:850});
   const fit=fitGraphicBounds(bounds,protectedLanes(host.current,lane,face),point,maxHeight);
-  if(fit){node.style.transform='translate('+fit.tx+'px,'+fit.ty+'px) scale('+fit.s+')';node.style.visibility='visible';}
+  if(fit){node.style.transform='translate('+fit.tx+'px,'+fit.ty+'px) scale('+fit.s+')';}else node.style.visibility='hidden';
  },[frame,sceneId,lane,face,preferred,maxHeight]);
- return <AbsoluteFill ref={host} style={{pointerEvents:'none',overflow:'visible'}}>
+ return <div ref={host} style={{position:'absolute',inset:0,pointerEvents:'none',overflow:'visible'}}>
   <div ref={content} style={{position:'absolute',left:0,top:0,width:1080,height:1685,transformOrigin:'top left',overflow:'visible',visibility:'hidden'}}>{children}</div>
- </AbsoluteFill>;
+ </div>;
 }
 function Caption({look,cues,words,frame,event,motion,manualTitle}){
  const c=look.captions,t=frame/30,cue=cues.find(x=>x.start<=t&&t<x.end);
@@ -141,9 +141,10 @@ function ManualTitle({title,look}){
 }
 function Reels(props){
  const frame=useCurrentFrame(),look=props.look||defaultLook,lane=captionLane(look,props.cues),motion=props.motion||{motion:'reels',enter_frames:7,exit_frames:6};
- const faceSample=(props.frame_layout||[]).findLast(x=>x.frame<=frame),face=faceSample?.face||null;
+ const faceSample=(props.frame_layout||[]).findLast(x=>x.frame<=frame),rawFace=faceSample?.face||null;
  const scene=anchor(props.scenes,frame);
  const zoom=scene?scene.scale_from+(scene.scale_to-scene.scale_from)*ease(clamp((frame-scene.start_frame)/scene.ramp_frames,0,1)):1;
+ const face=rawFace?[(rawFace[0]-.5)*zoom+.5,(rawFace[1]-.5)*zoom+.5,rawFace[2]*zoom,rawFace[3]*zoom]:null;
  const event=look.graphics?anchor(props.events.filter(e=>e.kind!=='cut'),frame):null;
  const transition=look.graphics?anchor(props.events.filter(e=>e.kind==='cut'),frame):null;
  const tech=event?.technique;
