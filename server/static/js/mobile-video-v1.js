@@ -158,7 +158,7 @@ function controls(){
  $("applyCut").disabled=busy||!draftPassages.length||!dirtyPlan;
  $("export").disabled=busy||stale||!state.cut||dirtyPlan||!validTracking()||!previewCurrent();
  $("trackingMode").disabled=busy;$("selectTrack").disabled=busy||!state.cut;$("trackLabel").disabled=busy;
- $("retryPreview").hidden=!state.cut;$("retryPreview").textContent=state.preview_render_version!==9?"↻ Перебудувати ефекти нового монтажу":"↻ Оновити лише прев’ю";$("retryPreview").disabled=busy||stale||dirtyPlan||!validTracking();
+ $("retryPreview").hidden=!state.cut;$("retryPreview").textContent=state.preview_render_version!==10?"↻ Перебудувати ефекти нового монтажу":"↻ Оновити лише прев’ю";$("retryPreview").disabled=busy||stale||dirtyPlan||!validTracking();
  $("removeTitle").hidden=!state.cut||!manualDraft.enabled||!manualDraft.text.trim();$("removeTitle").disabled=busy||stale||dirtyPlan||!validTracking();
  $("renderPreview").disabled=busy||!state.preview;$("editPreview").disabled=busy||!state.source_duration;$("editSubtitles").disabled=busy||!state.cut;$("applyReview").disabled=busy;$("showStoryboard").disabled=busy||stale||!state.cut||dirtyPlan;
  for(const id of ["addRefs","saveRefStyle","addSound","findSounds","importRefUrls","scanReferenceFolder"])$(id).disabled=busy;
@@ -290,7 +290,7 @@ $("styleSelect").onchange=()=>{
   const current=look();
   // Built-in editorial presets apply rhythm and effects, not someone else's brand.
   const next=isBuiltin(p)?{...p.look,brand_enabled:current.brand_enabled,brand:current.brand,brand_color:current.brand_color,brand_background:current.brand_background,brand_opacity:current.brand_opacity,brand_position:current.brand_position,brand_size:current.brand_size,accent_color:current.accent_color,accent_background:current.accent_background,accent_opacity:current.accent_opacity,accent_font_family:current.accent_font_family,accent_outline_color:current.accent_outline_color,captions:{...p.look.captions,color:current.captions.color,background:current.captions.background,font_family:current.captions.font_family}}:p.look;
-  restoreLook(next);set("tighten",p.tighten);set("strongest",p.strongest_first);
+  restoreLook({...next,graphics:true});set("tighten",p.tighten);set("strongest",p.strongest_first);
  }
  $("styleDescription").textContent=p?.description||"";
  syncQuick();store();invalidate();paintOverlay();if(state.cut)status("Стиль змінено. Змонтуй відео знову.");styleMessage(p?"Застосовано: "+p.name:"Власні поточні налаштування.");
@@ -449,7 +449,7 @@ $("soundFile").onchange=async()=>{
 };
 function directorBody(){return {look:look(),captions:draftCues,tracking:tracking(),scene_notes:value("sceneNotes"),manual_text:manualDraft};}
 function canonical(v){if(Array.isArray(v))return v.map(canonical);if(v&&typeof v==="object")return Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])]));return v;}
-function previewCurrent(){return state.preview_render_version===9&&!!state.preview&&!!state.preview_request&&JSON.stringify(canonical(state.preview_request))===JSON.stringify(canonical(directorBody()));}
+function previewCurrent(){return state.preview_render_version===10&&!!state.preview&&!!state.preview_request&&JSON.stringify(canonical(state.preview_request))===JSON.stringify(canonical(directorBody()));}
 function copySelect(from,to){const target=$(to);target.replaceChildren(...Array.from($(from).children,n=>n.cloneNode(true)));target.value=value(from);}
 function reviewText(){return {text:value("manualText").trim(),enabled:checked("manualEnabled"),x:num("manualX"),y:num("manualY"),size:num("manualSize")};}
 function paintReviewTitle(){
@@ -731,6 +731,7 @@ function adopt(s){
      restoreLook(d?.look||s.look||savedLook());
      set("sceneNotes",d?.scene_notes??s.director_scene_notes??"");
      selectedStyle=d?.settings?.style_id??s.settings?.style_id??AUTO_STYLE;
+     if(selectedStyle&&s.preview_render_version!==10)set("graphics",true);
    }
    renderStyles();
    if(d&&d.cut===(s.cut||null)){draftPassages=d.passages||s.passages||[];draftCues=d.cues||s.captions||[];removedPassages=d.removedPassages||[];dirtyPlan=!!d.dirtyPlan;}
@@ -752,7 +753,7 @@ function adopt(s){
  $("trackingPanel").hidden=!s.cut;$("storyPanel").hidden=!s.cut;$("rememberPanel").hidden=!s.cut;
  if(!s.preview)$("renderedPreview").hidden=true;
  if(!s.exported){$("qaReport").hidden=true;$("creditsLink").hidden=true;$("qualityPanel").hidden=true;}
- if(s.preview&&s.preview_qa&&!s.exported){const q=s.preview_qa;$("resultInfo").textContent="Монтаж · "+s.duration.toFixed(1)+" с · Remotion: "+(q.generated_scenes||0)+" AI JSX-сцен, з них "+(q.caption_art_scenes||0)+" у субтитрах · дизайн стилю: "+(q.style_design||"попередня версія")+" · анімованих реплік: "+(q.style_caption_cues||0)+(q.skipped_scenes?.length?" · пропущено "+q.skipped_scenes.length:"");}
+ if(s.preview&&s.preview_qa&&!s.exported){const q=s.preview_qa;$("resultInfo").textContent="Монтаж · "+s.duration.toFixed(1)+" с · Remotion: "+(q.generated_scenes||0)+" AI JSX-сцен, з них "+(q.caption_art_scenes||0)+" у субтитрах · окремі сцени: "+(q.scene_layout?.placed_scenes??"—")+"/"+(q.scene_layout?.standalone_scenes??"—")+" · дизайн стилю: "+(q.style_design||"попередня версія")+" · анімованих реплік: "+(q.style_caption_cues||0)+(q.skipped_scenes?.length?" · пропущено "+q.skipped_scenes.length:"")+(q.graphics_warning?" · "+q.graphics_warning:"");}
  if(s.preview&&s.preview!==previous.preview){$("renderedPreview").src=media(s.preview);$("renderedPreview").hidden=false;if(s.preview_tracking)$("trackingStatus").textContent="Тест: "+s.preview_tracking.tracked_frames+" кадрів відстежено, "+s.preview_tracking.missing_frames+" без цілі.";if(s.preview_missing_sounds?.length)styleMessage("У тесті пропущено звуки: "+s.preview_missing_sounds.join(", "));}
  if(s.exported&&s.exported!==previous.exported){renderQA(s.qa);$("creditsLink").hidden=!s.credits?.length;$("qualityPanel").hidden=!s.qa&&!s.credits?.length;}
  seen=s.id||"empty";
