@@ -454,3 +454,14 @@ def test_preview_button_does_not_call_backend_and_review_fields_exist():
     assert "v.play()" in playback and "operation(" not in playback and "fetch(" not in playback
     for field in ("reviewDialog","manualText","manualX","manualY","reviewNotes","reviewStyle","reviewTopic"):
         assert 'id="'+field+'"' in html
+
+
+def test_gallery_save_uses_native_share_and_keeps_download():
+    js=(SERVER/"static/js/mobile-video-v1.js").read_text()
+    html=(SERVER/"static/mobile-video.html").read_text()
+    assert 'id="saveGallery"' in html and 'id="download"' in html
+    handler=js.split('$("saveGallery").onclick=async()=>{',1)[1].split('\n};',1)[0]
+    assert "navigator.share({files:[galleryFile]})" in handler
+    assert "navigator.canShare({files:[file]})" in handler
+    assert "fetch(media(state.exported)" in handler
+    assert "operation(" not in handler
