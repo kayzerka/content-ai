@@ -426,14 +426,16 @@ def draw_optional_signature(picture,look):
 
 def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=False):
     from marketing_director_storyboard_v1 import master_audio, verify_export
-    from mobile_video_editorial_v1 import rhythm_scenes
+    from mobile_video_editorial_v1 import rhythm_scenes, editorial_profile
     from mobile_remotion_v1 import render
     validate_captions(body.captions,state["duration"])
     duration = state["duration"]  # Preview covers the complete edit.
     look = body.look
     source = folder / state["cut"]
     output = folder / (("preview-" if preview else "export-") + uuid4().hex + ".mp4")
-    scenes = rhythm_scenes(state["time_map"],look.zoom,look.rhythm_seconds)
+    style_id=state.get("settings",{}).get("style_id","")
+    motion=editorial_profile(style_id)
+    scenes = rhythm_scenes(state["time_map"],look.zoom,look.rhythm_seconds,style_id)
     from mobile_scene_director_v1 import load_plan,compile_scenes,sound_for_render,plan_quality
     events=[];key=None;skipped=[]
     tracks=[{"path":source,"start":0,"length":duration,"fade_in":0,"fade_out":0,"volume":1}]
@@ -456,7 +458,8 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
             tracks.extend(extra)
     try:
         tracking_qa=render(source,output,duration,look,body.captions,state.get("words",[]),events,scenes,
-                           body.tracking,state["time_map"],tracks,preview=preview,manual_text=body.manual_text.model_dump())
+                           body.tracking,state["time_map"],tracks,preview=preview,manual_text=body.manual_text.model_dump(),
+                           motion=motion,frame_layout=state.get("frame_layout",[]))
         if look.master and not preview:
             report("mobile_phase",phase="master")
             mastered=folder/("export-"+uuid4().hex+".mp4")
@@ -468,6 +471,9 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
         qa["engine"]="remotion"
         qa["scene_engine"]="llm_react_jsx" if look.graphics else "none"
         qa["generated_scenes"]=sum(bool(e.get("jsx")) for e in events)
+        qa["caption_accents"]=sum(e.get("text_mode")=="caption_accent" for e in events)
+        qa["motion_profile"]=motion
+        qa["frame_layout_samples"]=len(state.get("frame_layout",[]))
         qa["skipped_scenes"]=skipped
         if key:
             qa["director_plan_key"]=key
@@ -968,6 +974,10 @@ def create_app(owner, public_host, storage=None):
     def build_storyboard(folder,working,body):
         from mobile_scene_director_v1 import prepare_storyboard
         validate_captions(body.captions,working["duration"])
+        if working.get("frame_layout_cut")!=working.get("cut"):
+            from mobile_remotion_v1 import sample_frame_layout
+            working["frame_layout"]=sample_frame_layout(folder/working["cut"],working["duration"])
+            working["frame_layout_cut"]=working["cut"]
         key,plan=prepare_storyboard(folder,working,body,sounds=read_sounds(),sound_root=sounds_dir)
         if working.get("director_plan_key")!=key:
             working.update(director_preview_key=None,preview=None,preview_qa=None,exported=None,qa=None)
