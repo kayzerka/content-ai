@@ -86,6 +86,11 @@ def test_standalone_has_no_crm_and_requires_private_identity(tmp_path, monkeypat
 
 def test_settings_and_caption_style_use_existing_validation():
     assert mobile.Settings().asr_mode == "turbo"
+    assert mobile.Settings().mode == "deepseek"
+    assert mobile.auto_settings().mode == "deepseek"
+    for legacy in ("local", "hybrid", "deepseek"):
+        assert mobile.Settings(mode=legacy).mode == "deepseek"
+    assert mobile.Proofread(text="Текст",provider="local").provider == "deepseek"
     assert mobile.Look().captions.color == "#ffffff"
     with pytest.raises(ValueError):
         mobile.Settings(target_seconds=181)
@@ -350,6 +355,7 @@ def test_automatic_mobile_director_defaults_and_pipeline(tmp_path,monkeypatch):
         return 12.
     def analyze(folder,state,settings):
         calls.append("cut")
+        assert settings.mode=="deepseek"
         assert settings.style_id==mobile.AUTO_STYLE_ID
         assert settings.goal==mobile.DEFAULT_PROMPTS[0]["text"]
         assert settings.strongest_first and settings.tighten
