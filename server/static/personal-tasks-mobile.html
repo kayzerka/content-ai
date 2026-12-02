@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101827"><title>Планувальник задач</title>
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}
+:root{color-scheme:dark;--bg:#101827;--card:#1b2638;--line:#36445a;--text:#f2f5fb;--muted:#aab8cb}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+header{padding:calc(12px + env(safe-area-inset-top)) 16px 10px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px}
+header a{color:var(--text);text-decoration:none;padding:9px 14px;border:1px solid var(--line);border-radius:10px}
+h1{font-size:20px;margin:0}h2{font-size:18px;margin:0 0 12px}
+main{max-width:760px;margin:auto;padding:12px 14px calc(24px + env(safe-area-inset-bottom))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin:12px 0}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--muted)}
+.wide{grid-column:1/-1}
+input,select,textarea,button{font:inherit;width:100%;min-height:44px;border:1px solid var(--line);border-radius:9px;color:var(--text);background:var(--bg);padding:9px;min-width:0}
+textarea{resize:vertical}button{background:#29384f;font-weight:650;cursor:pointer}button:disabled{opacity:.5}
+.primary{background:#7547d8;border-color:#956df4}
+.actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}.actions button{flex:1}
+.hint{color:var(--muted);font-size:13px}
+#pt_message{font-size:14px;color:#a7f3d0!important}#pt_message[style*="185"]{color:#fca5a5!important}
+table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;padding:8px 4px;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+th{font-size:12px;color:var(--muted)}td{font-size:14px}
+.pt-person{display:inline-block;font-size:12px;font-weight:650;border-radius:6px;padding:4px 5px}
+.pt-oleksii{background:#263e63;color:#bfdbfe}.pt-daria{background:#60334c;color:#fbcfe8}
+.pt-done .pt-task-text{text-decoration:line-through;color:var(--muted)}
+.pt-overdue{color:#fca5a5}.pt-overdue small{display:block}
+.pt-task-text{white-space:pre-wrap}
+@media(max-width:600px){table,tbody,tr,td{display:block;width:100%}thead{display:none}tbody tr{border:1px solid var(--line);border-radius:12px;padding:9px;margin:8px 0;display:grid;grid-template-columns:1fr 1fr;gap:6px}td{border:0;padding:4px;min-width:0}td:nth-child(3),td:nth-child(4),td:nth-child(5),td[colspan]{grid-column:1/-1}td:nth-child(5){display:flex;gap:8px}td:nth-child(5) button{flex:1;font-size:14px}.pt-task-text{font-size:16px}}
+</style></head>
+<body data-personal-tasks-page="mobile">
+<header><a href="/">‹ AI Video</a><h1>Планувальник задач</h1></header>
+<main>
+<p class="hint">Олексій / Дарія · спільний список на Mac</p>
+<div class="card"><h2>Додати або редагувати задачу</h2>
+<form id="pt_form"><div class="grid">
+<label>Дата<input id="pt_date" type="date" required></label>
+<label>Ім’я<select id="pt_owner"><option>Олексій</option><option>Дарія</option></select></label>
+<label class="wide">Задача<textarea id="pt_title" rows="3" maxlength="500" required placeholder="Що потрібно зробити?"></textarea></label>
+<label class="wide">Статус<select id="pt_status"><option value="planned">Заплановано</option><option value="in_progress">В роботі</option><option value="done">Виконано</option></select></label>
+</div><div class="actions"><button id="pt_submit" class="primary" type="submit">Додати задачу</button><button id="pt_cancel" type="button" hidden>Скасувати</button></div></form>
+<p id="pt_message" role="status" aria-live="polite"></p>
+</div>
+<div class="card"><h2>Задачі</h2><div class="grid">
+<label>Ім’я<select id="pt_filter_owner"><option value="">Усі</option><option>Олексій</option><option>Дарія</option></select></label>
+<label>Статус<select id="pt_filter_status"><option value="">Усі</option><option value="planned">Заплановано</option><option value="in_progress">В роботі</option><option value="done">Виконано</option></select></label>
+<label>Від дати<input id="pt_from" type="date"></label><label>До дати<input id="pt_to" type="date"></label>
+</div><div class="actions"><button id="pt_today" type="button">Сьогодні</button><button id="pt_all" type="button">Усі задачі</button><button id="pt_refresh" type="button">Оновити</button></div>
+<p class="hint" id="pt_count"></p>
+<table><thead><tr><th>Дата</th><th>Ім’я</th><th>Задача</th><th>Статус</th><th>Дії</th></tr></thead><tbody id="pt_rows"></tbody></table>
+</div></main><script src="/personal-tasks.js?v=1"></script></body></html>
