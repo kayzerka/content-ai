@@ -27,6 +27,7 @@ def test_preview_and_final_reuse_actual_source(tmp_path):
     event={"kind":"hook","scene_id":"scene-0000","text":"Тест","start_frame":0,"end_frame":90}
     plan={"events":[event]};body=fixture();calls=[]
     def ask(*a,**k):
+        assert a[0]=="deepseek"  # old local project must use the cloud provider
         calls.append(1)
         return {"jsx":"<div style={{color:accent}}>{text}</div>"}
     first=d.compile_scenes(tmp_path,plan,state,body,allow_generate=True,ask=ask,validator=lambda x:None)
