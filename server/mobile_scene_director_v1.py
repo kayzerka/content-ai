@@ -73,8 +73,17 @@ strokeLinecap,strokeLinejoin,opacity,transform,textAnchor,fontSize,fontWeight.
 Use only literals, these variable identifiers, arithmetic, comparison,
 logical/ternary operators, and JSX. Use string concatenation for animated
 transforms e.g. 'translateY('+((1-enter)*50)+'px) scale('+pop+')'.
-No imports, JS calls, loops, member access, global state, event handlers,
-URLs, external assets, scripts or HTML injection. For tracked graphics use
+Only these pure calls are allowed: Math.round/floor/ceil/abs/sin/cos/sqrt (one argument),
+Math.min/max (1-8 arguments), Math.pow (2 arguments), and text/word1..word8
+.toUpperCase(), .toLowerCase(), .trim() (no arguments).
+Every other function call, computed property, standalone member access, callbacks,
+imports, loops, global state, event handlers, URLs, external assets and scripts are prohibited.
+Do not use interpolate(), spring(), .map(), .split(), .toFixed(), or arbitrary
+helpers: enter, exit, progress and pop already provide animation values.
+Example: <div style={{position:'absolute',top:Math.round(600+40*(1-enter)),left:100,
+opacity:Math.min(1,enter),transform:'scale('+pop+')',color:accent}}>{text.toUpperCase()}</div>.
+On a validation retry, repair previous_jsx according to previous_error; keep the
+same composition and meaning, remove unsupported operations instead of inventing new ones. For tracked graphics use
 trackX/trackY as pixel positions. Build actual differentiated visual design."""
 
 def ask_json(provider,system,payload,*,tokens=2600):
@@ -324,16 +333,21 @@ def compile_scenes(root,plan,state,body,*,allow_generate,ask=None,validator=None
         event=dict(e)
         if e["kind"]=="cut":result.append(event);continue
         path=source_dir/(e["scene_id"]+".jsx")
+        source="";error=""
         if path.is_file():
-            source=path.read_text(encoding="utf-8");validator(source)
-            if re.sub(r"\s+","",source) in used_sources:raise ValueError("Duplicate cached React scene; regenerate storyboard.")
-        else:
-            if not allow_generate:raise ValueError("Код сцени відсутній. Перегенеруйте прев’ю.")
-            error=""
+            source=path.read_text(encoding="utf-8")
+            try:
+                validator(source)
+                if re.sub(r"\s+","",source) in used_sources:raise ValueError("Duplicate cached React scene; create a different composition.")
+            except ValueError as exc:
+                error=str(exc)[:900]
+        if not source or error:
+            if not allow_generate:raise ValueError("Код сцени відсутній або невалідний. Перегенеруйте прев’ю.")
             for _ in range(3):
                 try:
                     raw=ask(MOBILE_PROVIDER,CODE_SYSTEM,{**ctx,"event":e,
-                        "brand_tokens":brand_tokens(body.look),"previous_concepts":[x.get("concept","") for x in result[-4:]],"previous_error":error},tokens=3200)
+                        "brand_tokens":brand_tokens(body.look),"previous_concepts":[x.get("concept","") for x in result[-4:]],"previous_error":error,
+                        "previous_jsx":source if error else ""},tokens=3200)
                     if set(raw)!={"jsx"} or not isinstance(raw["jsx"],str) or not 10<=len(raw["jsx"])<=16000:
                         raise ValueError("director JSX response schema")
                     source=raw["jsx"];validator(source)
