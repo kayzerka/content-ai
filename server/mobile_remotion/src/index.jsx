@@ -49,6 +49,15 @@ function Signature({look}){
  if(!look.brand_enabled||!look.brand?.trim())return null;
  return <div style={{position:'absolute',top:look.brand_position*100+'%',left:'50%',transform:'translate(-50%,-50%)',maxWidth:'84%',padding:'12px 22px',borderRadius:14,background:rgba(look.brand_background,look.brand_opacity),color:look.brand_color,fontFamily:'Arial',fontSize:fit(look.brand,look.brand_size*2,840),textAlign:'center'}}>{look.brand}</div>;
 }
+function ManualTitle({title,look}){
+ if(!title?.text?.trim())return null;
+ return <div style={{position:'absolute',left:(title.x??.5)*100+'%',top:(title.y??.28)*100+'%',
+ transform:'translate(-50%,-50%)',width:'max-content',maxWidth:'82%',whiteSpace:'pre-wrap',
+ overflowWrap:'anywhere',textAlign:'center',lineHeight:1.15,fontWeight:700,
+ fontFamily:family(look.accent_font_family),fontSize:(title.size??38)*2,
+ color:look.accent_color,background:rgba(look.accent_background,look.accent_opacity),
+ padding:'12px 20px',borderRadius:14}}>{title.text}</div>;
+}
 function Reels(props){
  const frame=useCurrentFrame(),look=props.look||defaultLook;
  const scene=anchor(props.scenes,frame);
@@ -80,6 +89,7 @@ function Reels(props){
  {!event&&manualLabel&&trackBox&&<ManualTrackedLabel text={manualLabel} look={look} box={trackBox}/>}
  <Caption look={look} cues={props.cues} words={props.words} frame={frame}/>
  <Signature look={look}/>
+ <ManualTitle title={props.manual_text} look={look}/>
  </AbsoluteFill>;
 }
 const defaults={frames:90,preview:false,look:defaultLook,cues:[],words:[],events:[],scenes:[],tracking:null};
