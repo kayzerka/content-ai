@@ -30,8 +30,8 @@ def local_access(request: Request):
             raise HTTPException(403, "Неприпустимий запит.")
 
 
-router = APIRouter(prefix="/api/personal-tasks", tags=["personal-tasks"],
-                   dependencies=[Depends(local_access)])
+# The mobile app mounts the same CRUD routes behind its Tailscale middleware.
+shared_router = APIRouter(prefix="/api/personal-tasks", tags=["personal-tasks"])
 
 
 class TaskInput(BaseModel):
@@ -77,7 +77,7 @@ def get_task(con, task_id):
     return dict(row)
 
 
-@router.get("")
+@shared_router.get("")
 def list_tasks():
     with db() as con:
         rows = con.execute("""SELECT * FROM personal_tasks
@@ -86,7 +86,7 @@ def list_tasks():
         return {"tasks": [dict(row) for row in rows]}
 
 
-@router.post("", status_code=201)
+@shared_router.post("", status_code=201)
 def create_task(body: TaskInput):
     task_id = uuid4().hex
     stamp = now()
@@ -97,7 +97,7 @@ def create_task(body: TaskInput):
         return get_task(con, task_id)
 
 
-@router.put("/{task_id}")
+@shared_router.put("/{task_id}")
 def update_task(task_id: str, body: TaskInput):
     with db() as con:
         get_task(con, task_id)
@@ -107,9 +107,13 @@ def update_task(task_id: str, body: TaskInput):
         return get_task(con, task_id)
 
 
-@router.delete("/{task_id}")
+@shared_router.delete("/{task_id}")
 def delete_task(task_id: str):
     with db() as con:
         get_task(con, task_id)
         con.execute("DELETE FROM personal_tasks WHERE id=?", (task_id,))
     return {"ok": True}
+
+
+router = APIRouter(dependencies=[Depends(local_access)])
+router.include_router(shared_router)
