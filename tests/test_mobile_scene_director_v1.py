@@ -114,3 +114,60 @@ def test_invalid_scene_is_omitted_from_preview_and_final_without_new_ai_calls(tm
     second=d.compile_scenes(tmp_path,plan,{},fixture(),allow_generate=False,ask=ask,
                             validator=validator,skipped=skipped)
     assert first==second and len(calls)==4
+
+
+def test_old_caption_style_cache_migrates_without_new_ai_calls(tmp_path):
+    import json
+    from mobile_video_standalone_v1 import Export, Look
+    state={"cut":"cut-original.mp4","duration":5.0,"words":[],"time_map":[]}
+    original=Export(look=Look(graphics=True),captions=[])
+    previous=original.model_dump()
+    previous["look"]["captions"].pop("x")
+    old_key=d.snapshot_key(d.snapshot(state,original,request=previous,version=4))
+    old=tmp_path/"director"/old_key
+    (old/"scenes").mkdir(parents=True)
+    (old/"scenes"/"scene-0000.jsx").write_text("<div>{text}</div>")
+    (old/"storyboard.json").write_text(json.dumps({"key":old_key,"events":[]}))
+    skipped=[{"scene_id":"scene-0001","reason":"invalid JSX"}]
+    state.update(preview_request=previous,director_plan_key=old_key,
+                 director_preview_key=old_key,preview_qa={"skipped_scenes":skipped})
+    changed=original.model_copy(deep=True)
+    changed.look.captions.x=.70
+    changed.look.captions.position=.32
+    changed.look.captions.color="#ffcc00"
+    changed.look.word_highlight=True
+    assert d.plan_key(state,original)==d.plan_key(state,changed)
+    key,plan=d.prepare_storyboard(tmp_path,state,changed,
+        ask=lambda *a,**k: pytest.fail("unexpected paid AI call"))
+    assert key!=old_key
+    assert plan["migrated_preview_skipped_scenes"]==skipped
+    assert (tmp_path/"director"/key/"scenes"/"scene-0000.jsx").read_text()=="<div>{text}</div>"
+    changed.scene_notes="Новий ефект"
+    assert d.plan_key(state,changed)!=key
+
+
+def test_remotion_protected_caption_lane_geometry():
+    import shutil
+    import subprocess
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is not installed")
+    source=(d.HERE/"mobile_remotion"/"src"/"index.jsx").read_text()
+    functions="function captionLane"+source.split("function captionLane",1)[1].split("function Caption(",1)[0]
+    script=functions+r"""
+const assert=require('node:assert/strict');
+for(const y of [.12,.16,.50,.76,.86]){
+ const look={captions:{enabled:true,position:y,size:50,outline:4}};
+ const lane=captionLane(look,[{text:'test'}]);
+ const style=graphicLayout(lane,false);
+ const match=style.transform.match(/translate\(([^p]+)px,([^p]+)px\) scale\(([^)]+)\)/);
+ const top=Number(match[2]),scale=Number(match[3]),bottom=top+1685*scale;
+ assert(bottom<=lane.top+1e-6||top>=lane.bottom-1e-6);
+ assert(scale>0&&scale<=1);
+ assert(graphicLayout(lane,true).maskImage.includes('transparent'));
+}
+assert.equal(captionLane({captions:{enabled:false}},[{}]),null);
+assert.equal(captionLane({captions:{enabled:true}},[]),null);
+assert.deepEqual(graphicLayout(null,false),{});
+"""
+    subprocess.run([node,"-e",script],check=True,capture_output=True,text=True)
