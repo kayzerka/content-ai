@@ -12,7 +12,7 @@ from mobile_earshot_v1 import write_json
 
 HERE=Path(__file__).resolve().parent
 FPS=30
-VERSION=4
+VERSION=5
 MOBILE_PROVIDER="deepseek"
 DEFAULT_TECH=("kinetic_text","ui_card","split_screen","background_blur","progress_check","collage","cta_pill")
 TRANSITIONS={"whip_pan","zoom_blur","hard_cut"}
@@ -48,7 +48,7 @@ CODE_SYSTEM="""Write a unique React JSX EXPRESSION for ONE approved Reels graphi
 scene. This is actual new JSX source, not a template ID or a JSON layout.
 Return JSON only: {"jsx":"<div style={{...}}>...</div>"}.
 The expression runs in Remotion at 1080x1920, 30 fps. Base footage, caption
-layer, cuts and tracking mask are supplied separately. Use the event concept
+layer, cuts and tracking mask are supplied separately. Do not generate full subtitle lines inside your scene. Use only a meaningful short graphic accent; the renderer reserves a subtitle-safe band independently of the AI. Use the event concept
 and exact transcript; use reference_design as observational evidence only. Invent a fresh composition and animated SVG/JSX for this meaning rather than copying the reference or repeating the previous composition; build a composition with multiple elements as useful:
 Do not pretend to generate new footage: source_footage observations are visual inspiration only unless the actual asset is separately provided. For numeric or CTA designs use only current words and verified data.
 Never create crosshair/reticle/targeting HUD, radar, scanner or unrelated circular
@@ -111,20 +111,49 @@ def ask_json(provider,system,payload,*,tokens=2600):
 def at(word):
     return max(0,math.ceil(float(word["start"])*FPS-1e-6))
 
-def snapshot(state,body):
-    request=body.model_dump()
-    # Position and size of the independent title are render-only edits.
+def snapshot(state,body,*,request=None,version=VERSION):
+    import copy
+    request=copy.deepcopy(body.model_dump() if request is None else request)
+    # Caption appearance and independent title positioning are renderer-only.
     manual=request.pop("manual_text",{})
     request["manual_text"]=manual.get("text","")
-    return {"version":VERSION,"cut":state["cut"],"duration":state["duration"],
+    if version>=5:
+        look=request.get("look",{})
+        look.pop("captions",None)
+        look.pop("word_highlight",None)
+    return {"version":version,"cut":state["cut"],"duration":state["duration"],
         "words":state.get("words",[]),"time_map":state.get("time_map",[]),
         "provider":MOBILE_PROVIDER,"settings":state.get("settings",{}),
         "method":state.get("method_snapshot",{}),"style":state.get("style_snapshot",{}),
         "reference_design":state.get("reference_design",[]),"research_principles":state.get("research_principles",[]),"request":request}
 
-def plan_key(state,body):
-    return hashlib.sha256(json.dumps(snapshot(state,body),sort_keys=True,ensure_ascii=False,
+def snapshot_key(value):
+    return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False,
                                     allow_nan=False).encode()).hexdigest()[:32]
+
+
+def plan_key(state,body):
+    return snapshot_key(snapshot(state,body))
+
+
+def migrate_caption_cache(folder,state,body,key,root):
+    """Reuse an existing v4 plan only when its original request is verified."""
+    previous=state.get("preview_request")
+    old_key=state.get("director_plan_key")
+    if not isinstance(previous,dict) or not re.fullmatch(r"[a-f0-9]{32}",str(old_key or "")):
+        return None
+    if snapshot(state,body,request=previous)!=snapshot(state,body):
+        return None
+    if snapshot_key(snapshot(state,body,request=previous,version=4))!=old_key:
+        return None
+    old=folder/"director"/old_key
+    if not (old/"storyboard.json").is_file():
+        return None
+    shutil.copytree(old,root,dirs_exist_ok=True)
+    plan=json.loads((root/"storyboard.json").read_text(encoding="utf-8"))
+    plan["key"]=key
+    write_json(root/"storyboard.json",plan)
+    return plan
 
 def context(state,body):
     style=state.get("style_snapshot") or {}
@@ -288,6 +317,9 @@ def prepare_storyboard(folder,state,body,*,sounds=(),sound_root=None,ask=None):
     ready=root/"storyboard.json"
     if ready.is_file():
         return key,json.loads(ready.read_text(encoding="utf-8"))
+    migrated=migrate_caption_cache(folder,state,body,key,root)
+    if migrated is not None:
+        return key,migrated
     report("mobile_phase",phase="scene_plan")
     events=generate_plan(state,body,ask=audited_ask(root,"plan",ask))
     if body.look.sound_effects:
