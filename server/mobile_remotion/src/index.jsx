@@ -74,9 +74,14 @@ function paintedBounds(root,host){
  for(const n of root.querySelectorAll('*')){
   const s=getComputedStyle(n);
   if(s.display==='none'||s.visibility==='hidden')continue;
+  let effectiveOpacity=1;
+  for(let parent=n;parent&&parent!==root;parent=parent.parentElement)effectiveOpacity*=Number(getComputedStyle(parent).opacity);
+  if(effectiveOpacity<.025)continue;
   const svg=n instanceof SVGElement;
-  // Measure painted primitives and boxes. Ignore transparent positioning wrappers.
-  const painted=svg?['rect','circle','ellipse','line','path','polygon','polyline','text'].includes(n.localName):
+  const hasPaint=v=>v&&v!=='none'&&v!=='transparent'&&!/^rgba\(.*,[ ]*0(?:\.0+)?\)$/.test(v);
+  // Measure actually paintable primitives, not transparent SVG wrappers.
+  const painted=svg?['rect','circle','ellipse','line','path','polygon','polyline','text'].includes(n.localName)&&
+   ((n.localName!=='line'&&hasPaint(s.fill)&&Number(s.fillOpacity)>.02)||(hasPaint(s.stroke)&&Number(s.strokeOpacity)>.02&&parseFloat(s.strokeWidth)>0)):
    s.backgroundColor!=='rgba(0, 0, 0, 0)'&&s.backgroundColor!=='transparent'||
    ['Top','Right','Bottom','Left'].some(k=>parseFloat(s['border'+k+'Width'])>0&&s['border'+k+'Style']!=='none')||
    s.boxShadow!=='none'||Array.from(n.childNodes).some(x=>x.nodeType===3&&x.textContent.trim());
