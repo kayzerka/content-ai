@@ -158,7 +158,7 @@ function controls(){
  $("applyCut").disabled=busy||!draftPassages.length||!dirtyPlan;
  $("export").disabled=busy||stale||!state.cut||dirtyPlan||!validTracking()||!previewCurrent();
  $("trackingMode").disabled=busy;$("selectTrack").disabled=busy||!state.cut;$("trackLabel").disabled=busy;
- $("retryPreview").hidden=!state.cut;$("retryPreview").textContent=state.preview_render_version!==6?"↻ Перебудувати ефекти нового монтажу":"↻ Оновити лише прев’ю";$("retryPreview").disabled=busy||stale||dirtyPlan||!validTracking();
+ $("retryPreview").hidden=!state.cut;$("retryPreview").textContent=state.preview_render_version!==7?"↻ Перебудувати ефекти нового монтажу":"↻ Оновити лише прев’ю";$("retryPreview").disabled=busy||stale||dirtyPlan||!validTracking();
  $("renderPreview").disabled=busy||!state.preview;$("editPreview").disabled=busy||!state.source_duration;$("editSubtitles").disabled=busy||!state.cut;$("applyReview").disabled=busy;$("showStoryboard").disabled=busy||stale||!state.cut||dirtyPlan;
  for(const id of ["addRefs","saveRefStyle","addSound","findSounds","importRefUrls","scanReferenceFolder"])$(id).disabled=busy;
  // Reference imports block server work, not local draft editing.
@@ -448,16 +448,32 @@ $("soundFile").onchange=async()=>{
 };
 function directorBody(){return {look:look(),captions:draftCues,tracking:tracking(),scene_notes:value("sceneNotes"),manual_text:manualDraft};}
 function canonical(v){if(Array.isArray(v))return v.map(canonical);if(v&&typeof v==="object")return Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])]));return v;}
-function previewCurrent(){return state.preview_render_version===6&&!!state.preview&&!!state.preview_request&&JSON.stringify(canonical(state.preview_request))===JSON.stringify(canonical(directorBody()));}
+function previewCurrent(){return state.preview_render_version===7&&!!state.preview&&!!state.preview_request&&JSON.stringify(canonical(state.preview_request))===JSON.stringify(canonical(directorBody()));}
 function copySelect(from,to){const target=$(to);target.replaceChildren(...Array.from($(from).children,n=>n.cloneNode(true)));target.value=value(from);}
 function reviewText(){return {text:value("manualText").trim(),x:num("manualX"),y:num("manualY"),size:num("manualSize")};}
 function paintReviewTitle(){
- const title=reviewText(),n=$("reviewTitle"),p=quickPalettes.find(p=>p.id===value("reviewPalette")),l=look();
- n.hidden=!title.text;n.textContent=title.text;
- n.style.left=title.x*100+"%";n.style.top=title.y*100+"%";
- n.style.fontSize=Math.max(9,title.size*$("reviewCanvas").clientWidth/540)+"px";
- n.style.color=p?.text||l.accent_color;n.style.background=(p?.bg||l.accent_background)+Math.round(l.accent_opacity*255).toString(16).padStart(2,"0");
- n.style.fontFamily=(p?.font||l.accent_font_family)==="serif"?"Georgia,serif":"Arial,sans-serif";
+ const title=reviewText(),n=$("reviewTitle"),c=reviewCaptionStyle(),canvas=$("reviewCanvas");
+ n.hidden=!title.text;if(n.hidden)return;
+ n.textContent=c.uppercase?title.text.toUpperCase():title.text;
+ const scale=canvas.clientWidth/1080;if(!scale)return;
+ n.style.fontFamily=c.font_family==="serif"?"Georgia, Times New Roman, serif":"Arial, Helvetica, sans-serif";
+ n.style.fontSize=title.size*2*scale+"px";n.style.maxWidth=880*scale+"px";
+ n.style.padding=8*scale+"px "+18*scale+"px";n.style.borderRadius=13*scale+"px";
+ n.style.color=c.color;n.style.background=c.background+Math.round(c.opacity*255).toString(16).padStart(2,"0");
+ n.style.webkitTextStroke=c.outline*2*scale+"px "+c.background;
+ n.style.transform="none";n.style.left="0";n.style.top="0";
+ const w=n.offsetWidth/scale,h=n.offsetHeight/scale,preferred={x:title.x*1080,y:title.y*1920};
+ const half=Math.ceil(c.size*2*1.15/2+8+2*c.outline+24),center=c.position*1920;
+ const bands=c.enabled&&draftCues.length?[[84,Math.min(1685,center-half-22)],[Math.max(84,center+half+22),1685]]:[[84,1685]];
+ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+ const candidates=bands.filter(([a,b])=>b-a>=72).map(([a,b])=>{
+  const s=Math.min(1,952/Math.max(1,w),(b-a)/Math.max(1,h),620/Math.max(1,h));
+  const x=clamp(preferred.x-w*s/2,64,1016-w*s),y=clamp(preferred.y-h*s/2,a,b-h*s);
+  return {s,x,y,score:s-Math.hypot(x+w*s/2-preferred.x,y+h*s/2-preferred.y)/3000};
+ }).sort((a,b)=>b.score-a.score);
+ const fit=candidates[0];
+ n.hidden=!fit||fit.s<.12;if(n.hidden)return;
+ n.style.left=fit.x*scale+"px";n.style.top=fit.y*scale+"px";n.style.transformOrigin="top left";n.style.transform="scale("+fit.s+")";
 }
 const reviewCaptionFields={reviewCapEnabled:"enabled",reviewCapColor:"color",reviewCapBg:"background",reviewCapSize:"size",reviewCapX:"captionX",reviewCapY:"position",reviewCapOpacity:"opacity",reviewCapFont:"font",reviewCapOutline:"outline",reviewCapUpper:"uppercase",reviewCapHighlight:"wordHighlight"};
 function reviewCaptionStyle(){
@@ -473,6 +489,7 @@ function applyCaptionControls(){
 function paintReviewCaption(){
  const c=reviewCaptionStyle(),v=$("reviewVideo"),n=$("reviewCaption"),zone=$("reviewCaptionZone");
  const activeCue=draftCues.find(x=>x.start<=v.currentTime&&v.currentTime<x.end),cue=activeCue||(v.paused?draftCues[0]:null);
+ paintReviewTitle();
  zone.hidden=!c.enabled||!draftCues.length;
  const half=Math.ceil(c.size*2*1.15/2+8+2*c.outline+24);
  zone.style.top=Math.max(0,c.position*100-half/19.2)+"%";
@@ -520,7 +537,7 @@ function openReview(subtitlesOnly=false){
  copySelect("styleSelect","reviewStyle");copySelect("quickTopic","reviewTopic");copySelect("quickPalette","reviewPalette");
  set("reviewGoal",value("goal"));set("reviewNotes",value("sceneNotes"));
  for(const [id,key] of [["manualText","text"],["manualX","x"],["manualY","y"],["manualSize","size"]])set(id,manualDraft[key]);
- $("reviewHeading").textContent=subtitlesOnly?"Оформлення субтитрів":state.needs_text?"Який текст додати до відео?":"Правки до відео";
+ $("reviewHeading").textContent=subtitlesOnly?"Єдиний стиль відео":state.needs_text?"Який текст додати до відео?":"Правки до відео";
  $("reviewHint").textContent=state.needs_text?"Whisper не знайшов мовлення. Введи власний напис; AI не вигадуватиме текст.":"Перемісти напис пальцем на вихідному кадрі. Ефекти перевір у готовому прев’ю після застосування.";
  $("reviewError").textContent="";
  const v=$("reviewVideo"),src=media(state.cut||"source.mp4");
@@ -535,7 +552,12 @@ $("closeReview").onclick=()=>$("reviewDialog").close();
 $("reviewDialog").addEventListener("close",()=>$("reviewVideo").pause());
 $("reviewTopic").onchange=()=>{const p=quickTopics.find(p=>p.id===value("reviewTopic"));if(p)set("reviewGoal",topicGoal(p));};
 $("reviewGoal").oninput=()=>{const p=quickTopics.find(p=>topicGoal(p)===value("reviewGoal"));set("reviewTopic",p?.id||"custom");};
-for(const id of ["manualText","manualX","manualY","manualSize","reviewPalette"])$(id).addEventListener("input",paintReviewTitle);
+for(const id of ["manualText","manualX","manualY","manualSize"])$(id).addEventListener("input",paintReviewTitle);
+$("reviewPalette").onchange=()=>{
+ const p=quickPalettes.find(p=>p.id===value("reviewPalette"));
+ if(p){set("reviewCapColor",p.caption);set("reviewCapBg",p.caption_bg);set("reviewCapFont",p.font);set("reviewCapPreset","custom");}
+ paintReviewCaption();
+};
 let titlePointer=null;
 $("reviewTitle").onpointerdown=e=>{e.preventDefault();titlePointer=e.pointerId;$("reviewTitle").setPointerCapture(e.pointerId);};
 $("reviewTitle").onpointermove=e=>{if(titlePointer!==e.pointerId)return;const b=$("reviewCanvas").getBoundingClientRect();set("manualX",Math.max(.12,Math.min(.88,(e.clientX-b.left)/b.width)));set("manualY",Math.max(.08,Math.min(.86,(e.clientY-b.top)/b.height)));paintReviewTitle();};
@@ -600,9 +622,9 @@ function paintOverlay(){
  if(!cap.hidden){paint(cap,c.uppercase?cue.text.toUpperCase():cue.text,c.color,c.background,c.opacity,c.position,c.size,c.font_family==="serif"?"Georgia,serif":"Arial,sans-serif",c.outline);cap.style.left=c.x*100+"%";const max=Math.min(850,2*Math.min(c.x,1-c.x)*1080-48);cap.style.maxWidth=(max+36)*scale/2+"px";cap.style.fontSize=Math.min(c.size,max/2/Math.max(1,cue.text.length*.56))*scale+"px";}
  if(!cap.hidden&&l.word_highlight){const units=(state.words||[]).filter(w=>cue.start<=w.start+1e-6&&w.end<=cue.end+1e-6);if(units.map(w=>w.text).join(" ")===cue.text){cap.replaceChildren();units.forEach((unit,i)=>{if(i)cap.append(document.createTextNode(" "));const span=el("span",c.uppercase?unit.text.toUpperCase():unit.text);span.style.opacity=v.currentTime>=unit.start?"1":".45";cap.append(span);});}}
  $("signatureFields").hidden=!l.brand_enabled;
- const sample=$("accentSample");sample.style.color=l.accent_color;sample.style.background=l.accent_background+Math.round(l.accent_opacity*255).toString(16).padStart(2,"0");sample.style.fontFamily=l.accent_font_family==="serif"?"Georgia,serif":"Arial,sans-serif";sample.style.fontSize=Math.round(l.accent_size*.72)+"px";sample.style.webkitTextStroke=".5px "+l.accent_outline_color;
+ const sample=$("accentSample");sample.style.color=c.color;sample.style.background=c.background+Math.round(c.opacity*255).toString(16).padStart(2,"0");sample.style.fontFamily=c.font_family==="serif"?"Georgia,serif":"Arial,sans-serif";sample.style.fontSize=Math.round(c.size*.72)+"px";sample.style.webkitTextStroke=c.outline+"px "+c.background;
  const brand=$("brandPreview");brand.hidden=!l.brand_enabled||!l.brand.trim();
- if(!brand.hidden)paint(brand,l.brand,l.brand_color,l.brand_background,l.brand_opacity,l.brand_position,l.brand_size,"Arial,sans-serif",0);
+ if(!brand.hidden)paint(brand,l.brand,c.color,c.background,c.opacity,l.brand_position,l.brand_size,c.font_family==="serif"?"Georgia,serif":"Arial,sans-serif",c.outline);
 }
 let planMessage="";
 function updatePlanStatus(){
