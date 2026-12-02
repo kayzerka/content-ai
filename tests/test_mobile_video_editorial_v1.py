@@ -93,8 +93,10 @@ def test_real_mp4_preview_and_export_with_graphics(tmp_path,monkeypatch):
                     "-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac",str(source)],check=True)
     state={"cut":source.name,"duration":1.2,"words":[{"text":"Тест","start":.1,"end":.5},{"text":"відео","start":.5,"end":.9}],
            "time_map":[{"output_start_frame":0,"output_end_frame":36}]}
-    body=mobile.Export(look=mobile.Look(graphics=True,word_highlight=True,brand="Brand"),
-                       captions=[CaptionCue(start=.1,end=.9,text="Тест відео")])
+    body=mobile.Export(look=mobile.Look(graphics=True,word_highlight=True,brand="Brand",
+                       captions=mobile.CaptionStyle(color="#00ffcc",background="#152b49",opacity=1)),
+                       captions=[CaptionCue(start=.1,end=.9,text="Тест відео")],
+                       manual_text=mobile.ManualText(text="Заголовок",x=.5,y=.76,size=22))
     from mobile_scene_director_v1 import prepare_storyboard
     import mobile_scene_director_v1 as director
     state["provider"]="local"
@@ -120,12 +122,25 @@ def test_real_mp4_preview_and_export_with_graphics(tmp_path,monkeypatch):
     raw=subprocess.check_output(["ffmpeg","-v","error","-ss",".4","-i",
         str(tmp_path/state["preview"]),"-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","pipe:1"])
     frame=np.frombuffer(raw,dtype=np.uint8).reshape((960,540,3))
-    mask=(frame[:,:,0]>150)&(frame[:,:,2]>150)&(frame[:,:,1]<80)
-    ys,xs=np.where(mask)
-    assert len(xs)>2000, "AI graphic was not actually painted"
+    # The AI requested magenta, but the shared theme requires cyan.
+    magenta=(frame[:,:,0]>150)&(frame[:,:,2]>150)&(frame[:,:,1]<80)
+    assert magenta.sum()<10, "a competing AI palette leaked through"
+    cyan=(frame[:,:,0]<65)&(frame[:,:,1]>150)&(frame[:,:,2]>120)
+    wide_rows=cyan.sum(axis=1)>145
+    ys,xs=np.where(cyan&wide_rows[:,None])
+    assert len(xs)>2000, "AI graphic was not actually painted in the shared palette"
     assert xs.min()>=30 and xs.max()<510 and ys.min()>=40 and ys.max()<843
     assert ys.max()<680 or ys.min()>780, "AI graphic overlaps captions"
     assert (xs.max()-xs.min())/(ys.max()-ys.min())==pytest.approx(400/180,rel=.15)
+    # The title was intentionally placed directly on the caption. In the
+    # encoded frame their common blue backplates must occupy separate bands.
+    bg=(frame[:,:,0]>8)&(frame[:,:,0]<40)&(frame[:,:,1]>24)&(frame[:,:,1]<65)&(frame[:,:,2]>48)&(frame[:,:,2]<100)
+    rows=np.flatnonzero(bg.sum(axis=1)>45)
+    bands=np.split(rows,np.flatnonzero(np.diff(rows)>1)+1)
+    bands=[b for b in bands if len(b)>=8]
+    assert len(bands)==2, "title and caption must have independent themed backplates"
+    assert bands[0][-1]+5<bands[1][0]
+    assert state["preview_qa"]["design_system"]=="unified_subtitle_theme_v7"
     mobile.export_project(tmp_path,state,body)
     assert (tmp_path/state["exported"]).is_file()
     assert state["qa"]["validated"] and state["qa"]["frames"]==36
