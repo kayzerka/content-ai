@@ -158,7 +158,7 @@ function controls(){
  $("applyCut").disabled=busy||!draftPassages.length||!dirtyPlan;
  $("export").disabled=busy||stale||!state.cut||dirtyPlan||!validTracking()||!previewCurrent();
  $("trackingMode").disabled=busy;$("selectTrack").disabled=busy||!state.cut;$("trackLabel").disabled=busy;
- $("retryPreview").hidden=!state.cut||!(!state.preview||state.director_warning||state.stage==="error");$("retryPreview").disabled=busy||stale||dirtyPlan||!validTracking();
+ $("retryPreview").hidden=!state.cut;$("retryPreview").textContent=state.preview_render_version!==6?"↻ Перебудувати ефекти нового монтажу":"↻ Оновити лише прев’ю";$("retryPreview").disabled=busy||stale||dirtyPlan||!validTracking();
  $("renderPreview").disabled=busy||!state.preview;$("editPreview").disabled=busy||!state.source_duration;$("editSubtitles").disabled=busy||!state.cut;$("applyReview").disabled=busy;$("showStoryboard").disabled=busy||stale||!state.cut||dirtyPlan;
  for(const id of ["addRefs","saveRefStyle","addSound","findSounds","importRefUrls","scanReferenceFolder"])$(id).disabled=busy;
  // Reference imports block server work, not local draft editing.
@@ -448,7 +448,7 @@ $("soundFile").onchange=async()=>{
 };
 function directorBody(){return {look:look(),captions:draftCues,tracking:tracking(),scene_notes:value("sceneNotes"),manual_text:manualDraft};}
 function canonical(v){if(Array.isArray(v))return v.map(canonical);if(v&&typeof v==="object")return Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])]));return v;}
-function previewCurrent(){return !!state.preview&&!!state.preview_request&&JSON.stringify(canonical(state.preview_request))===JSON.stringify(canonical(directorBody()));}
+function previewCurrent(){return state.preview_render_version===6&&!!state.preview&&!!state.preview_request&&JSON.stringify(canonical(state.preview_request))===JSON.stringify(canonical(directorBody()));}
 function copySelect(from,to){const target=$(to);target.replaceChildren(...Array.from($(from).children,n=>n.cloneNode(true)));target.value=value(from);}
 function reviewText(){return {text:value("manualText").trim(),x:num("manualX"),y:num("manualY"),size:num("manualSize")};}
 function paintReviewTitle(){
@@ -582,6 +582,7 @@ function renderQA(q){
  const host=$("qaReport");host.hidden=!q;host.replaceChildren();if(!q)return;
  host.append(el("p","Рендерер: "+(q.engine==="remotion"?"Remotion 4":"Попередня версія")));
  if(q.engine==="remotion")host.append(el("p","Графічні події: "+q.graphic_events+" · переходи: "+q.transition_events+" · індивідуальні React-сцени: "+(q.generated_scenes||0)));
+ if(q.motion_profile)host.append(el("p","Профіль руху: "+q.motion_profile.motion+" · графіка: "+(q.generated_scenes||0)+" · акценти субтитрів: "+(q.caption_accents||0)+" · аналіз кадрів: "+(q.frame_layout_samples||0)));
  if(q.earshot?.summary)host.append(el("p","Earshot: "+q.earshot.summary));
  host.append(el("p","Перевірено: "+q.width+" × "+q.height+" · "+q.fps+" FPS · "+q.video_codec+" / "+q.audio_codec),
   el("p",q.lufs==null?"Гучність не виміряно":("Гучність "+q.lufs.toFixed(1)+" LUFS · пік "+q.peak_dbtp.toFixed(1)+" dBTP · "+(q.audio_target_met?"ціль досягнуто":"поза цільовим рівнем"))));
