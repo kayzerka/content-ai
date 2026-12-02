@@ -403,6 +403,14 @@ def test_automatic_mobile_director_defaults_and_pipeline(tmp_path,monkeypatch):
             assert (await c.post("/api/mobile/auto-preview",headers=WRITE,json=moved)).status_code==200
             await ready()
             assert calls==["cut","storyboard","preview","preview"]
+            styled={**moved,"look":{**moved["look"],"word_highlight":False,
+                    "captions":{**moved["look"]["captions"],"x":.65,"position":.40,
+                                "color":"#f8e71c","font_family":"serif","size":36}}}
+            assert (await c.post("/api/mobile/auto-preview",headers=WRITE,json=styled)).status_code==200
+            current=await ready()
+            assert calls==["cut","storyboard","preview","preview","preview"]
+            assert current["preview_request"]["look"]["captions"]["x"]==.65
+            assert (await c.post("/api/mobile/export",headers=WRITE,json=moved)).status_code==422
             changed=dict(body,scene_notes="Уточнення сцени")
             assert (await c.post("/api/mobile/auto-preview",headers=WRITE,json=changed)).status_code==200
             await ready()
@@ -465,3 +473,15 @@ def test_gallery_save_uses_native_share_and_keeps_download():
     assert "navigator.canShare({files:[file]})" in handler
     assert "fetch(media(state.exported)" in handler
     assert "operation(" not in handler
+
+
+def test_subtitle_preview_controls_are_independent():
+    js=(SERVER/"static/js/mobile-video-v1.js").read_text()
+    html=(SERVER/"static/mobile-video.html").read_text()
+    for field in ("editSubtitles","reviewCaption","reviewCaptionZone","reviewCapPreset",
+                  "reviewCapColor","reviewCapBg","reviewCapX","reviewCapY","reviewCapSize"):
+        assert 'id="'+field+'"' in html
+    assert '$("editSubtitles").onclick=()=>openReview(true)' in js
+    branch=js.split('classList.contains("subtitle-mode")',1)[1].split("const title=reviewText()",1)[0]
+    assert 'operation("auto-preview",directorBody())' in branch
+    assert "startMontage()" not in branch
