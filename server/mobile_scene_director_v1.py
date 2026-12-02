@@ -12,7 +12,7 @@ from mobile_earshot_v1 import write_json
 
 HERE=Path(__file__).resolve().parent
 FPS=30
-VERSION=6
+VERSION=7
 MOBILE_PROVIDER="deepseek"
 DEFAULT_TECH=("kinetic_text","ui_card","split_screen","background_blur","progress_check","collage","cta_pill")
 TRANSITIONS={"whip_pan","zoom_blur","hard_cut"}
@@ -29,8 +29,7 @@ actual CTA, a comment-pill or meaningful closing graphic. Vary layout, rhythm,
 typography, graphic shapes and movement. Keep face and bottom safe area clear.
 Do not add crosshairs, reticles, targeting HUD, radar, aiming marks, meaningless rings,
 scanning lines, fake buttons or decorative widgets unrelated to the actual subject.
-Select a graphic only when it communicates this exact phrase. Otherwise choose technique
-"none" with no sound and hard_cut; quiet footage is better than meaningless graphics.
+Every selected style already has its own Remotion typography motion. Add actual bespoke JSX designs when meaningful: for speaking clips with captions enabled, at least one well-motivated caption_accent (kinetic_text) should be planned, if allowed. Do not return an entirely empty visual plan just because a standalone diagram is unnecessary. For other windows choose "none" with no sound and hard_cut when no graphic is justified; quiet footage is better than meaningless graphics.
 For manual text in a silent clip, the supplied anchor is editorial timing, not speech.
 The manual title is rendered separately: avoid duplicating it or inventing spoken words.
 Use actual word start AND end timestamps. No effect merely to fill a time window.
@@ -295,6 +294,24 @@ def generate_plan(state,body,*,ask=None):
                 error=str(exc)[:300]
         else:
             raise ValueError("Мовна модель не створила коректну розкадровку: "+error)
+    # If the director returned none for every window, use an observed spoken
+    # phrase as a real caption accent. No fabricated text, icons or SFX.
+    # This is an explicit design decision, not a fake generated JSX scene.
+    if not events and not state.get("silent_source") and body.look.captions.enabled and "kinetic_text" in allowed:
+        first=windows[0]
+        ids=[w["id"] for w in first["words"]]
+        a=ids[0];b=a
+        cue=next((c for c in body.captions if c.start<=words[a]["start"]<c.end),None)
+        if cue is not None:
+            for i in ids[1:8]:
+                if i!=b+1 or words[i]["start"]>=cue.end:break
+                b=i
+            raw={"events":[{"window_id":first["window_id"],"word_index":a,"end_word_index":b,
+                  "kind":"hook","technique":"kinetic_text",
+                  "concept":"Create a distinctive wordless animated caption reveal using the "+profile["design"]["kind"]+" motion style; emphasize the actual opening phrase without duplicating text.",
+                  "sound":None,"sound_query":None,"transition":"hard_cut"}]}
+            events=checked_events(raw,[first],words,allowed,transitions,total)
+            for e in events:e["design_origin"]="style_caption_fallback"
     finalized=[]
     for event in events:
         if finalized and event["start_frame"]-finalized[-1]["start_frame"]<round(profile["min_interval"]*FPS):continue
