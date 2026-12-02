@@ -247,3 +247,51 @@ assert(normalized.includes('fontFamily:font'));
 assert(normalized.includes('themeBorder(("2px solid red"))'));
 """
     subprocess.run(["node","--input-type=module","-e",script],check=True,capture_output=True,text=True)
+
+
+def test_all_builtin_styles_have_different_active_remotion_designs():
+    import json
+    import shutil
+    import subprocess
+    from mobile_video_standalone_v1 import default_styles
+    from mobile_video_editorial_v1 import editorial_profile
+    profiles={p["id"]:editorial_profile(p["id"]) for p in default_styles()}
+    assert len(profiles)==8
+    assert len({p["design"]["kind"] for p in profiles.values()})==8
+    assert all(p["look"]["graphics"] for p in default_styles())
+    assert all(p["design"]["rise"]>0 and p["design"]["scale"]>0 for p in profiles.values())
+    if not shutil.which("node"):
+        pytest.skip("node required for frame motion verification")
+    source=(d.HERE/"mobile_remotion"/"src"/"index.jsx").read_text()
+    helper="function styleDesignFrame"+source.split("function styleDesignFrame",1)[1].split("function StyleAccent",1)[0]
+    script="const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));const ease=t=>t*t*(3-2*t);"+helper+"""
+const assert=require('node:assert/strict');
+const profiles="""+json.dumps(profiles)+""";
+for(const p of Object.values(profiles)){
+ const early=styleDesignFrame(p,3,3,36),late=styleDesignFrame(p,22,3,36);
+ assert(early.kind===p.design.kind);
+ assert(early.y>late.y&&early.scale<late.scale&&early.opacity<late.opacity);
+ assert(late.scale<=1&&late.opacity<=1&&late.reveal<=1);
+ assert(late.progress>early.progress);
+}
+"""
+    subprocess.run(["node","-e",script],check=True,capture_output=True,text=True)
+
+
+def test_empty_ai_visual_plan_retains_semantic_caption_design():
+    from marketing_ai_video_v1 import CaptionCue
+    from mobile_video_standalone_v1 import Export, Look
+    state={"cut":"cut.mp4","duration":3.0,"words":[{"text":"Важлива","start":.1,"end":.4},
+           {"text":"фраза","start":.4,"end":.8}],"time_map":[{"output_start_frame":0,"output_end_frame":90}],
+           "settings":{"style_id":"expert-natural"}}
+    body=Export(look=Look(graphics=True,techniques=["kinetic_text","ui_card"]),
+        captions=[CaptionCue(start=.1,end=.8,text="Важлива фраза")])
+    def none(provider,system,payload,**kwargs):
+        return {"events":[{"window_id":w["window_id"],"word_index":w["words"][0]["id"],
+            "end_word_index":w["words"][0]["id"],"kind":"hook" if w["is_hook"] else "accent",
+            "technique":"none","concept":"No standalone illustration needed",
+            "sound":None,"sound_query":None,"transition":"hard_cut"} for w in payload["windows"]]}
+    events=d.generate_plan(state,body,ask=none)
+    assert len(events)==1
+    assert events[0]["text"]=="Важлива фраза" and events[0]["text_mode"]=="caption_accent"
+    assert events[0]["design_origin"]=="style_caption_fallback" and events[0]["sound"] is None
