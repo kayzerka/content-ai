@@ -116,21 +116,18 @@ def test_invalid_scene_is_omitted_from_preview_and_final_without_new_ai_calls(tm
     assert first==second and len(calls)==4
 
 
-def test_old_caption_style_cache_migrates_without_new_ai_calls(tmp_path):
+def test_v6_does_not_reuse_old_duplicate_text_plan(tmp_path):
     import json
     from mobile_video_standalone_v1 import Export, Look
     state={"cut":"cut-original.mp4","duration":5.0,"words":[],"time_map":[]}
     original=Export(look=Look(graphics=True),captions=[])
     previous=original.model_dump()
-    previous["look"]["captions"].pop("x")
-    old_key=d.snapshot_key(d.snapshot(state,original,request=previous,version=4))
+    old_key=d.snapshot_key(d.snapshot(state,original,request=previous,version=5))
     old=tmp_path/"director"/old_key
     (old/"scenes").mkdir(parents=True)
     (old/"scenes"/"scene-0000.jsx").write_text("<div>{text}</div>")
     (old/"storyboard.json").write_text(json.dumps({"key":old_key,"events":[]}))
-    skipped=[{"scene_id":"scene-0001","reason":"invalid JSX"}]
-    state.update(preview_request=previous,director_plan_key=old_key,
-                 director_preview_key=old_key,preview_qa={"skipped_scenes":skipped})
+    state.update(preview_request=previous,director_plan_key=old_key,director_preview_key=old_key)
     changed=original.model_copy(deep=True)
     changed.look.captions.x=.70
     changed.look.captions.position=.32
@@ -138,36 +135,72 @@ def test_old_caption_style_cache_migrates_without_new_ai_calls(tmp_path):
     changed.look.word_highlight=True
     assert d.plan_key(state,original)==d.plan_key(state,changed)
     key,plan=d.prepare_storyboard(tmp_path,state,changed,
-        ask=lambda *a,**k: pytest.fail("unexpected paid AI call"))
+        ask=lambda *a,**k: pytest.fail("no words, no AI call"))
     assert key!=old_key
-    assert plan["migrated_preview_skipped_scenes"]==skipped
-    assert (tmp_path/"director"/key/"scenes"/"scene-0000.jsx").read_text()=="<div>{text}</div>"
+    assert not (tmp_path/"director"/key/"scenes"/"scene-0000.jsx").exists()
+    assert (old/"scenes"/"scene-0000.jsx").is_file()
+    assert plan["events"]==[]
     changed.scene_notes="Новий ефект"
     assert d.plan_key(state,changed)!=key
 
 
-def test_remotion_protected_caption_lane_geometry():
+def test_remotion_measured_bounds_do_not_overlap_or_leave_frame():
     import shutil
     import subprocess
     node=shutil.which("node")
     if not node:
         pytest.skip("Node.js is not installed")
     source=(d.HERE/"mobile_remotion"/"src"/"index.jsx").read_text()
-    functions="function captionLane"+source.split("function captionLane",1)[1].split("function Caption(",1)[0]
+    functions="const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));\nfunction captionLane"+source.split("function captionLane",1)[1].split("function paintedBounds(",1)[0]
     script=functions+r"""
 const assert=require('node:assert/strict');
 for(const y of [.12,.16,.50,.76,.86]){
- const look={captions:{enabled:true,position:y,size:50,outline:4}};
- const lane=captionLane(look,[{text:'test'}]);
- const style=graphicLayout(lane,false);
- const match=style.transform.match(/translate\(([^p]+)px,([^p]+)px\) scale\(([^)]+)\)/);
- const top=Number(match[2]),scale=Number(match[3]),bottom=top+1685*scale;
- assert(bottom<=lane.top+1e-6||top>=lane.bottom-1e-6);
- assert(scale>0&&scale<=1);
- assert(graphicLayout(lane,true).maskImage.includes('transparent'));
+ const lane=captionLane({captions:{enabled:true,position:y,size:50,outline:4}},[{}]);
+ for(const bounds of [{x:-380,y:1580,w:1500,h:480},{x:950,y:1400,w:400,h:180},{x:0,y:-80,w:1080,h:2100}]){
+  const fit=fitGraphicBounds(bounds,[lane],{x:930,y:1550});
+  assert(fit&&fit.s>0&&fit.s<=1);
+  assert(fit.x>=64&&fit.x+bounds.w*fit.s<=1016+1e-6);
+  assert(fit.y>=84&&fit.y+bounds.h*fit.s<=1685+1e-6);
+  assert(fit.y+bounds.h*fit.s<=lane.top-22+1e-6||fit.y>=lane.bottom+22-1e-6);
+  assert(Math.abs(bounds.x*fit.s+fit.tx-fit.x)<1e-6);
+ }
 }
 assert.equal(captionLane({captions:{enabled:false}},[{}]),null);
 assert.equal(captionLane({captions:{enabled:true}},[]),null);
-assert.deepEqual(graphicLayout(null,false),{});
 """
     subprocess.run([node,"-e",script],check=True,capture_output=True,text=True)
+
+
+def test_phrase_clock_and_caption_accent_no_second_jsx(tmp_path):
+    words=[{"text":"Перше","start":.1,"end":.4},{"text":"слово","start":.4,"end":.6}]
+    batch=d.windows_for(words,8,2)
+    raw={"events":[{"window_id":0,"word_index":0,"end_word_index":1,"kind":"hook",
+                  "technique":"kinetic_text","concept":"Emphasize the spoken phrase",
+                  "sound":None,"sound_query":None,"transition":"hard_cut"}]}
+    event=d.checked_events(raw,batch,words,["kinetic_text"],["hard_cut"],240)[0]
+    assert event["start_frame"]==3 and event["spoken_end_frame"]==18 and event["end_frame"]==24
+    assert event["text_mode"]=="caption_accent"
+    plan={"events":[event]}
+    assert d.compile_scenes(tmp_path,plan,{},fixture(),allow_generate=True,
+       ask=lambda *a,**k:pytest.fail("caption already owns the text"))==[event]
+
+
+def test_visual_only_validator_rejects_duplicate_transcript():
+    import shutil
+    if not shutil.which("node") or not (d.HERE/"mobile_remotion"/"node_modules"/"@babel/parser").is_dir():
+        pytest.skip("local JSX validator unavailable")
+    d.validate_jsx('<svg width={200} height={100}><rect width={100} height={50} fill={accent}/></svg>',visual_only=True)
+    with pytest.raises(ValueError,match="visual-only"):
+        d.validate_jsx('<div style={{color:accent}}>{text}</div>',visual_only=True)
+
+
+def test_actual_style_motion_profiles_differ():
+    from mobile_video_editorial_v1 import editorial_profile, rhythm_scenes
+    mapping=[{"output_start_frame":0,"output_end_frame":240}]
+    cinema=rhythm_scenes(mapping,"subtle",3,"cinematic-story")
+    social=rhythm_scenes(mapping,"dynamic",1.5,"fast-social")
+    assert len(cinema)==1 and len(social)>3
+    assert cinema[0]["ramp_frames"]==240
+    assert cinema[0]["scale_to"]>cinema[0]["scale_from"]
+    assert social[0]["scale_to"]<social[0]["scale_from"]
+    assert editorial_profile("cinematic-story")["sound_gap"]>editorial_profile("fast-social")["sound_gap"]
