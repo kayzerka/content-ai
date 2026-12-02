@@ -12,7 +12,7 @@ from mobile_earshot_v1 import write_json
 
 HERE=Path(__file__).resolve().parent
 FPS=30
-VERSION=7
+VERSION=8
 MOBILE_PROVIDER="deepseek"
 DEFAULT_TECH=("kinetic_text","ui_card","split_screen","background_blur","progress_check","collage","cta_pill")
 TRANSITIONS={"whip_pan","zoom_blur","hard_cut"}
@@ -29,7 +29,7 @@ actual CTA, a comment-pill or meaningful closing graphic. Vary layout, rhythm,
 typography, graphic shapes and movement. Keep face and bottom safe area clear.
 Do not add crosshairs, reticles, targeting HUD, radar, aiming marks, meaningless rings,
 scanning lines, fake buttons or decorative widgets unrelated to the actual subject.
-Every selected style already has its own Remotion typography motion. Add actual bespoke JSX designs when meaningful: for speaking clips with captions enabled, at least one well-motivated caption_accent (kinetic_text) should be planned, if allowed. Do not return an entirely empty visual plan just because a standalone diagram is unnecessary. For other windows choose "none" with no sound and hard_cut when no graphic is justified; quiet footage is better than meaningless graphics.
+Every selected style already has its own Remotion typography motion. Caption accents are NOT a substitute for standalone visual editing. If ui_card or progress_check is allowed, plan at least one separate, clearly visible, wordless graphic illustrating the actual meaning of a spoken phrase. For longer clips, use further semantic standalone scenes according to the style's density. Choose a visual metaphor, comparison, spatial relationship, sequence, or causal diagram grounded in the words; not a random frame, underline, or decorative card. Explain the intended graphic explicitly in concept. Caption accents are optional additional effects. For other windows choose "none" with no sound and hard_cut if no graphic is justified.
 For manual text in a silent clip, the supplied anchor is editorial timing, not speech.
 The manual title is rendered separately: avoid duplicating it or inventing spoken words.
 Use actual word start AND end timestamps. No effect merely to fill a time window.
@@ -85,7 +85,7 @@ Do not use interpolate(), spring(), .map(), .split(), .toFixed(), or arbitrary
 helpers: enter, exit, progress and pop already provide animation values.
 Example: <div style={{position:'absolute',top:Math.round(600+40*(1-enter)),left:100,
 opacity:Math.min(1,enter),transform:'scale('+pop+')',color:accent}}>{text.toUpperCase()}</div>.
-If event.text_mode is visual_only, do not render any words, letters, digits or SVG text. Use shapes or symbols that communicate the event meaning; the spoken words already appear in the caption layer. If no meaningful visual is possible, return a minimal transparent composition. On a validation retry, repair previous_jsx according to previous_error; keep the
+If event.text_mode is visual_only, do not render any words, letters, digits or SVG text. Use shapes or symbols that communicate the event meaning; the spoken words already appear in the caption layer. For a selected standalone visual scene, return a substantial visible graphic with animated geometry and high contrast. Do not return an empty, transparent or zero-size composition. Prefer a compact SVG composition about 600–850px wide and 240–440px high in a 1080px canvas. Do not just underline text or draw a tiny corner ornament. If the concept is abstract, illustrate its actual relationship or contrast without inventing numerical values. On a validation retry, repair previous_jsx according to previous_error; keep the
 same composition and meaning, remove unsupported operations instead of inventing new ones. For tracked graphics use
 trackX/trackY as pixel positions. Build actual differentiated visual design."""
 
@@ -300,27 +300,35 @@ def generate_plan(state,body,*,ask=None):
                 error=str(exc)[:300]
         else:
             raise ValueError("Мовна модель не створила коректну розкадровку: "+error)
-    # If the director returned none for every window, use an observed spoken
-    # phrase as a real caption accent. No fabricated text, icons or SFX.
-    # This is an explicit design decision, not a fake generated JSX scene.
-    if not events and not state.get("silent_source") and body.look.captions.enabled and "kinetic_text" in allowed:
-        first=windows[0]
-        ids=[w["id"] for w in first["words"]]
+    # A separate visual is not the same thing as decoration inside a caption.
+    # Preserve the model's actual standalone selections. If it only chose
+    # typography/none, request a real standalone composition for one phrase.
+    standalone=[e for e in events if e["text_mode"]=="visual_only"]
+    available=[k for k in ("ui_card","progress_check") if k in allowed]
+    if not standalone and available and not state.get("silent_source"):
+        # Prefer a complete longer phrase, not an arbitrary isolated word.
+        win=max(windows,key=lambda w:(min(8,len(w["words"])),w["end_frame"]-w["start_frame"]))
+        ids=[w["id"] for w in win["words"]][:8]
         a=ids[0];b=a
-        cue=next((c for c in body.captions if c.start<=words[a]["start"]<c.end),None)
-        if cue is not None:
-            for i in ids[1:8]:
-                if i!=b+1 or words[i]["start"]>=cue.end:break
-                b=i
-            raw={"events":[{"window_id":first["window_id"],"word_index":a,"end_word_index":b,
-                  "kind":"hook","technique":"kinetic_text",
-                  "concept":"Create a distinctive wordless animated caption reveal using the "+profile["design"]["kind"]+" motion style; emphasize the actual opening phrase without duplicating text.",
-                  "sound":None,"sound_query":None,"transition":"hard_cut"}]}
-            events=checked_events(raw,[first],words,allowed,transitions,total)
-            for e in events:e["design_origin"]="style_caption_fallback"
+        for i in ids[1:]:
+            if i!=b+1:break
+            b=i
+        raw={"events":[{"window_id":win["window_id"],"word_index":a,"end_word_index":b,
+              "kind":"hook" if win["is_hook"] else "card","technique":available[0],
+              "concept":"Create a separate substantial animated visual explanation of the exact selected phrase, with its own composition in the "+profile["motion"]+" editorial style. Use an appropriate semantic metaphor or relationship, not subtitle decoration or invented data.",
+              "sound":None,"sound_query":None,"transition":"hard_cut"}]}
+        independent=checked_events(raw,[win],words,allowed,transitions,total)[0]
+        independent["design_origin"]="standalone_visual_recovery"
+        # Replace an accent in this same window, rather than duplicate layers.
+        events=[e for e in events if e["window_id"]!=win["window_id"]]
+        events.append(independent)
+        events.sort(key=lambda e:e["start_frame"])
     finalized=[]
     for event in events:
-        if finalized and event["start_frame"]-finalized[-1]["start_frame"]<round(profile["min_interval"]*FPS):continue
+        if finalized and event["start_frame"]-finalized[-1]["start_frame"]<round(profile["min_interval"]*FPS):
+            if event.get("design_origin")=="standalone_visual_recovery" and finalized[-1]["text_mode"]=="caption_accent":
+                finalized.pop()
+            else:continue
         event["end_frame"]=min(event["end_frame"],max(event["spoken_end_frame"],event["start_frame"]+round(profile["max_effect_seconds"]*FPS)))
         if finalized and event["start_frame"]<finalized[-1]["end_frame"]:
             finalized[-1]["end_frame"]=event["start_frame"]
