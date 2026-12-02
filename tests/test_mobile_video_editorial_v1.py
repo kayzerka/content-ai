@@ -84,6 +84,60 @@ def test_sound_selection_has_real_file_credits_and_peak_alignment(tmp_path):
     assert tracks[0]["path"].is_file()
 
 
+def _backplate_bands(frame):
+    """Recover backplate row extents despite foreground glyphs and H.264 noise.
+
+    Text removes background-coloured pixels in the middle of a row, not
+    the left/right padding. Count the horizontal span rather than requiring
+    a large number of blue pixels in every row. Do not join distant runs:
+    two overlapping/touching backplates must still fail the separation check.
+    """
+    import numpy as np
+    bg=(frame[:,:,0]>8)&(frame[:,:,0]<40)&(frame[:,:,1]>24)&(frame[:,:,1]<65)&(frame[:,:,2]>48)&(frame[:,:,2]<100)
+    rows=[]
+    for y,row in enumerate(bg):
+        xs=np.flatnonzero(row)
+        if len(xs)>=4 and xs[-1]-xs[0]>=35:
+            rows.append(y)
+    rows=np.asarray(rows,dtype=int)
+    if not len(rows):
+        return []
+    # Tolerate a single missing scanline from antialiasing/codec rounding,
+    # never bridge the actual minimum clearance between text blocks.
+    bands=np.split(rows,np.flatnonzero(np.diff(rows)>2)+1)
+    return [(int(b[0]),int(b[-1])) for b in bands if len(b)>=8]
+
+
+def _assert_separate_backplates(frame, caption_center):
+    bands=_backplate_bands(frame)
+    assert len(bands)==2, f"expected two independent text backplates, found {bands}"
+    assert bands[0][1]+5<bands[1][0], f"text backplates too close: {bands}"
+    assert sum(a<=caption_center<=b for a,b in bands)==1, f"subtitle not at selected position: {bands}"
+    return bands
+
+
+def test_backplate_detection_handles_text_holes_without_accepting_overlap():
+    import numpy as np
+    frame=np.zeros((160,240,3),dtype=np.uint8)
+    blue=(21,43,73)
+    frame[20:53,60:180]=blue
+    frame[80:113,60:180]=blue
+    # Foreground glyphs remove most blue pixels, but not side padding.
+    frame[29:44,65:175]=(0,255,204)
+    frame[89:104,65:175]=(0,255,204)
+    assert _assert_separate_backplates(frame,96)==[(20,52),(80,112)]
+    # Genuine collision/occlusion produces one band and must fail.
+    frame[52:81,60:180]=blue
+    with pytest.raises(AssertionError,match="two independent"):
+        _assert_separate_backplates(frame,96)
+    # Adjacent blocks without adequate clearance also fail.
+    frame[:]=0
+    frame[20:53,60:180]=blue
+    frame[56:89,60:180]=blue
+    with pytest.raises(AssertionError,match="too close"):
+        _assert_separate_backplates(frame,72)
+
+
 def test_real_mp4_preview_and_export_with_graphics(tmp_path,monkeypatch):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("ffmpeg and ffprobe required")
@@ -134,12 +188,9 @@ def test_real_mp4_preview_and_export_with_graphics(tmp_path,monkeypatch):
     assert (xs.max()-xs.min())/(ys.max()-ys.min())==pytest.approx(400/180,rel=.15)
     # The title was intentionally placed directly on the caption. In the
     # encoded frame their common blue backplates must occupy separate bands.
-    bg=(frame[:,:,0]>8)&(frame[:,:,0]<40)&(frame[:,:,1]>24)&(frame[:,:,1]<65)&(frame[:,:,2]>48)&(frame[:,:,2]<100)
-    rows=np.flatnonzero(bg.sum(axis=1)>45)
-    bands=np.split(rows,np.flatnonzero(np.diff(rows)>1)+1)
-    bands=[b for b in bands if len(b)>=8]
-    assert len(bands)==2, "title and caption must have independent themed backplates"
-    assert bands[0][-1]+5<bands[1][0]
+    bands=_assert_separate_backplates(frame,round(body.look.captions.position*960))
+    for top,bottom in bands:
+        assert ys.max()<top-5 or ys.min()>bottom+5, f"AI graphic overlaps text band {(top,bottom)}"
     assert state["preview_qa"]["design_system"]=="unified_subtitle_theme_v7"
     mobile.export_project(tmp_path,state,body)
     assert (tmp_path/state["exported"]).is_file()
