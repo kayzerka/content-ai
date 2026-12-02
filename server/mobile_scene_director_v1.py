@@ -62,7 +62,7 @@ custom typography, shapes, cards, bars, SVG lines/paths/circles, callouts,
 kinetic reveals, visual comparisons. Do not cover the face, do not place
 anything below y=1685. Never add unsupported claims, words, numbers or a
 signature. All visible alphanumeric text must come from {text} or {word1}
-through {word8}; no literal text labels. Use available BRAND tokens accent,
+through {word8}; no literal text labels. Use the shared subtitle theme only; never choose competing colors or fonts. Use available BRAND tokens accent,
 background, font, size, opacity. Use frame (local), progress (0..1), enter,
 exit, pop, duration (frames), trackX, trackY for frame-driven animation.
 JSX tags: div span svg g rect circle ellipse line path polygon polyline text.
@@ -317,9 +317,14 @@ def generate_plan(state,body,*,ask=None):
     return combined
 
 def brand_tokens(look):
-    return {"accent":look.accent_color,"background":look.accent_background,
-        "font":"Georgia, Times New Roman, serif" if look.accent_font_family=="serif" else "Arial, Helvetica, sans-serif",
-        "size":look.accent_size*2,"opacity":look.accent_opacity}
+    c=getattr(look,"captions",None)
+    if c is None:
+        return {"accent":look.accent_color,"background":look.accent_background,
+            "font":"Georgia, Times New Roman, serif" if look.accent_font_family=="serif" else "Arial, Helvetica, sans-serif",
+            "size":look.accent_size*2,"opacity":look.accent_opacity}
+    return {"accent":c.color,"background":c.background,
+        "font":"Georgia, Times New Roman, serif" if c.font_family=="serif" else "Arial, Helvetica, sans-serif",
+        "size":c.size*2,"opacity":c.opacity}
 
 def audited_ask(root,stage,ask):
     """Local-only evidence of the exact prompts and responses for debugging."""
