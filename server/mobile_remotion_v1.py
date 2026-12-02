@@ -26,6 +26,36 @@ def status():
             "verified":bool(node and deps and verified),"scene_engine":"llm_react_jsx"}
 
 
+def sample_frame_layout(source,duration):
+    """Measure face rectangles in actual output-frame coordinates, locally."""
+    try:
+        import cv2
+        import numpy as np
+        detector=cv2.CascadeClassifier(cv2.data.haarcascades+"haarcascade_frontalface_default.xml")
+        if detector.empty():return []
+        w,h=360,640;size=w*h;count=min(1200,max(1,math.ceil(duration*2)))
+        result=subprocess.run([binary("ffmpeg"),"-nostdin","-v","error","-i",str(source),
+            "-an","-sn","-vf","fps=2:start_time=0,scale=360:640:force_original_aspect_ratio=increase,crop=360:640,format=gray",
+            "-frames:v",str(count),"-f","rawvideo","-pix_fmt","gray","pipe:1"],
+            capture_output=True,check=True,timeout=max(90,int(duration*4)))
+        raw=result.stdout
+        if not raw or len(raw)%size:return []
+        samples=[]
+        for i in range(len(raw)//size):
+            gray=np.frombuffer(raw[i*size:(i+1)*size],dtype=np.uint8).reshape((h,w))
+            found=detector.detectMultiScale(gray,scaleFactor=1.1,minNeighbors=5,minSize=(30,30))
+            face=None
+            if len(found):
+                left=min(int(b[0]) for b in found);top=min(int(b[1]) for b in found)
+                right=max(int(b[0]+b[2]) for b in found);bottom=max(int(b[1]+b[3]) for b in found)
+                face=[left/w,top/h,(right-left)/w,(bottom-top)/h]
+            samples.append({"frame":i*15,"face":face})
+        return samples
+    except Exception:
+        # Face detection is optional, not evidence that the scene has no face.
+        return []
+
+
 def foreground_layer(image,box):
     """Produce a genuine foreground image with alpha, or reject ambiguous masks."""
     from mobile_video_vision_v1 import cv_module
@@ -138,7 +168,7 @@ def render_node(job,public,output):
                 proc.wait()
 
 
-def render(source,output,duration,look,cues,words,events,scenes,config,mapping,tracks,*,preview=False,manual_text=None):
+def render(source,output,duration,look,cues,words,events,scenes,config,mapping,tracks,*,preview=False,manual_text=None,motion=None,frame_layout=None):
     frames=max(1,round(duration*30))
     report("mobile_phase",phase="prepare_frames")
     with tempfile.TemporaryDirectory(prefix="remotion-",dir=output.parent) as temp:
@@ -146,7 +176,8 @@ def render(source,output,duration,look,cues,words,events,scenes,config,mapping,t
         shutil.copyfile(source,public/"source.mp4")
         tracking,qa=tracked_frames(source,public,frames,config,mapping,events)
         data={"frames":frames,"preview":preview,"look":look.model_dump(),"manual_text":manual_text or {},
-              "cues":[c.model_dump() for c in cues],"words":words,"events":events,"scenes":scenes,"tracking":tracking}
+              "cues":[c.model_dump() for c in cues],"words":words,"events":events,"scenes":scenes,"tracking":tracking,
+              "motion":motion,"frame_layout":frame_layout or []}
         job=root/"cues.json";job.write_text(json.dumps(data,ensure_ascii=False),encoding="utf-8")
         # Retain exact Remotion input locally after the temporary bundle is gone.
         audit=output.with_suffix(".remotion.json")
