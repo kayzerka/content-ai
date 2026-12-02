@@ -189,7 +189,8 @@ def allowed_techniques(body):
     if body.tracking.mode=="none":allowed-={"hand_attached_graphic","text_behind_person"}
     if body.tracking.mode!="object":allowed.discard("text_behind_person")
     graphics=sorted(allowed-TRANSITIONS)
-    if not graphics:raise ValueError("Виберіть хоча б один графічний прийом для AI-сцен.")
+    # A custom style with only transitions (or unavailable tracking) still
+    # gets the core design. No additional AI graphic is required.
     return graphics+["none"],sorted((allowed&TRANSITIONS)|{"hard_cut"})
 
 def windows_for(words,duration,interval):
@@ -269,6 +270,11 @@ def generate_plan(state,body,*,ask=None):
     transitions=[k for k in transitions if k in profile["transitions"]]
     if state.get("silent_source"):allowed=[k for k in allowed if k not in ("kinetic_text","cta_pill")]
     interval=max(profile["min_interval"],body.look.rhythm_seconds or body.look.accent_interval)
+    if allowed==["none"]:
+        for e in cuts:
+            if e["technique"] not in transitions:
+                e.update(technique="hard_cut",end_frame=e["start_frame"]+1,sound=None,sound_query=None)
+        return cuts
     if not words and state.get("silent_source"):
         title=getattr(getattr(body,"manual_text",None),"text","").strip()
         if not title:return cuts
