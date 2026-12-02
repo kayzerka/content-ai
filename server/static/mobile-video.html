@@ -115,7 +115,9 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 <button id="editPreview" type="button" disabled>✎ Змінити тему, стиль, текст або ефекти</button>
 <video id="renderedPreview" controls playsinline preload="metadata" style="width:100%;max-height:60vh;border-radius:12px" hidden></video>
 <button id="export" class="primary" disabled>Готове відео · MP4</button>
-<a id="download" class="button primary" hidden>↓ Завантажити готове відео</a>
+<button id="saveGallery" class="primary" type="button" hidden>↓ Зберегти відео у Фото</button>
+<p id="galleryStatus" class="hint" role="status" aria-live="polite" hidden></p>
+<a id="download" class="button" hidden>↓ Завантажити MP4 у Файли</a>
 <div id="rawPreviewPanel" class="advanced-only" hidden>
 <h3 class="look-heading">Ручне прев’ю вихідного монтажу</h3>
 <div id="preview"><video id="video" playsinline controls preload="metadata"></video><div id="brandPreview" hidden></div><div id="caption" hidden></div><div id="trackPicker" hidden><div id="trackBox" hidden></div></div></div>
@@ -264,6 +266,6 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 </section>
 </main>
 <script id="builtinPresets" type="application/json">__MOBILE_BUILTIN_PRESETS__</script>
-<script src="/mobile-video.js?v=20261202-review-18"></script>
+<script src="/mobile-video.js?v=20261202-gallery-19"></script>
 </body>
 </html>
