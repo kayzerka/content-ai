@@ -158,6 +158,7 @@ function controls(){
  $("applyCut").disabled=busy||!draftPassages.length||!dirtyPlan;
  $("export").disabled=busy||stale||!state.cut||dirtyPlan||!validTracking()||!previewCurrent();
  $("trackingMode").disabled=busy;$("selectTrack").disabled=busy||!state.cut;$("trackLabel").disabled=busy;
+ $("retryPreview").hidden=!state.cut||!(!state.preview||state.director_warning||state.stage==="error");$("retryPreview").disabled=busy||stale||dirtyPlan||!validTracking();
  $("renderPreview").disabled=busy||!state.preview;$("editPreview").disabled=busy||!state.source_duration;$("applyReview").disabled=busy;$("showStoryboard").disabled=busy||stale||!state.cut||dirtyPlan;
  for(const id of ["addRefs","saveRefStyle","addSound","findSounds","importRefUrls","scanReferenceFolder"])$(id).disabled=busy;
  // Reference imports block server work, not local draft editing.
@@ -472,6 +473,7 @@ function openReview(){
  paintReviewTitle();if(state.needs_text)$("manualText").focus();
 }
 $("editPreview").onclick=openReview;
+$("retryPreview").onclick=()=>void operation("auto-preview",directorBody());
 $("closeReview").onclick=()=>$("reviewDialog").close();
 $("reviewDialog").addEventListener("close",()=>$("reviewVideo").pause());
 $("reviewTopic").onchange=()=>{const p=quickTopics.find(p=>p.id===value("reviewTopic"));if(p)set("reviewGoal",topicGoal(p));};
@@ -655,7 +657,7 @@ function adopt(s){
  if(s.preview&&s.preview!==previous.preview){$("renderedPreview").src=media(s.preview);$("renderedPreview").hidden=false;if(s.preview_tracking)$("trackingStatus").textContent="Тест: "+s.preview_tracking.tracked_frames+" кадрів відстежено, "+s.preview_tracking.missing_frames+" без цілі.";if(s.preview_missing_sounds?.length)styleMessage("У тесті пропущено звуки: "+s.preview_missing_sounds.join(", "));}
  if(s.exported&&s.exported!==previous.exported){renderQA(s.qa);$("creditsLink").hidden=!s.credits?.length;$("qualityPanel").hidden=!s.qa&&!s.credits?.length;}
  seen=s.id||"empty";
- if(running(s.stage))status(labels[s.stage]);else if(first||transition||newCut||s.error!==previous.error||s.exported!==previous.exported||$("status").textContent.startsWith("Немає зв’язку")){if(s.error)status(s.error,true);else if(s.stage==="ready")status(s.exported?"Готовий MP4 збережено.":s.needs_text?"Мовлення не знайдено. Введи текст для відео.":s.cut?(s.director_warning?"Монтаж збережено, прев’ю не готове: "+s.director_warning+" · Відкрий правки та повтори рендер.":s.preview?"Монтаж і прев’ю готові.":"Монтаж готовий. Застосуй правки для створення прев’ю."):"Відео готове до аналізу.");else status("");}
+ if(running(s.stage))status(labels[s.stage]);else if(first||transition||newCut||s.error!==previous.error||s.exported!==previous.exported||$("status").textContent.startsWith("Немає зв’язку")){if(s.error)status(s.error,true);else if(s.stage==="ready")status(s.exported?"Готовий MP4 збережено.":s.needs_text?"Мовлення не знайдено. Введи текст для відео.":s.cut?(s.director_warning?"Монтаж збережено, прев’ю не готове: "+s.director_warning+" · Повтори лише створення прев’ю.":s.preview?"Монтаж і прев’ю готові.":"Монтаж готовий. Застосуй правки для створення прев’ю."):"Відео готове до аналізу.");else status("");}
  controls();paintOverlay();paintDirectorProgress(s);
  if(s.needs_text&&s.stage==="ready"&&reviewPrompted!==s.id){reviewPrompted=s.id;openReview();}
 }
