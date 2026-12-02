@@ -1,11 +1,12 @@
 # AI Director — local Reels editing method
 
-- Original video and reference assets are read-only. Work inside the per-video project directory.
-- Inspect and transcribe, select spoken passages, tighten pauses, cut, then transcribe the cut again. All graphic and sound anchors must use the final cut word clock at 30 fps.
-- Apply the selected saved style and persistent editing rules. Reference-derived rhythm is not a reason to copy somebody else's colors, signature or exact layout.
-- Plan a hook in the first half-second if speech permits, hold it for three seconds; vary the visual design about every one to three seconds. Prefer a real spoken CTA in the last four to six seconds; never invent it.
-- Design a unique scene around the meaning and the selected words, not just a subtitle on a fixed rectangle. Use real React JSX and frame-relative animation. Shared Remotion code handles the video, safe caption layer, transitions, tracking and masks.
-- Keep the bottom 235 pixels and the face clear. No fabricated numbers or claims. Use the selected accent and type tokens; do not color-grade footage or add an unsolicited signature.
-- Recorded sound first: local library, then commercial-use CC0/CC BY sources. Earshot must listen and reject weak/synthetic candidates; never silently replace the listening step with duration matching.
-- Review and approve the storyboard before generating individual scene source. Render the first fifteen seconds at half resolution, revise the direction if necessary. Reuse exactly the same approved source and soundtrack at final export. Keep versioned outputs.
-- Final target 1080x1920 H.264, 30fps. Master to -14 LUFS and <= -1 dBTP when mastering is enabled. Report actual sound gaps, timing and verification failures rather than marking them passed.
+- Original video and reference assets remain read-only. Work inside the per-video project directory.
+- Inspect and transcribe, select spoken passages, tighten pauses, cut, then transcribe the cut again. All graphic, subtitle and sound anchors use the final cut word clock at 30 fps.
+- Apply the selected saved style and persistent editing rules. The motion profile is enforced by the renderer: cinematic and calm use long smooth motion, fast social uses short punch-ins, expert uses measured explanatory accents. Respect the profile's effect density and transitions. Reference-derived rhythm is not permission to copy another creator's colors, signature or exact layout.
+- Use only meaningful spoken-word spans. Start accents at actual word starts; end around the selected phrase's observed end. A hook is optional when no meaningful opening effect is justified. Never invent a CTA.
+- There is exactly one spoken-text owner: the caption layer. Kinetic-text and CTA accents animate that layer rather than creating duplicate JSX labels. Other generated graphics use genuinely meaningful visual-only JSX. No reticles, random icons, fictional numeric data, decorative fillers or duplicate footage pretending to be a collage.
+- Render in the actual 1080x1920 frame. The compositor measures painted bounds of generated graphics and fits them inside the safe area, away from captions, title, signature and locally detected face rectangles where available. No clipping mask as a substitute for placement. If no suitable region exists, do not force the graphic.
+- For real transitions use actual cut boundaries. Preserve the source aspect ratio in the existing video pipeline; do not generate fake multi-source compositions from a single input. Do not color-grade footage or add an unsolicited signature.
+- Recorded sound first: local library, then commercial-use CC0/CC BY sources. Earshot must listen and reject weak candidates. Align each chosen transient peak to the visual event's frame; respect the style's sound spacing.
+- Build a full-duration half-resolution preview, revise direction if needed. Reuse the same approved JSX, timing, layout policy and soundtrack for final export. Caption styling changes alone must not trigger semantic re-analysis or new AI scene generation for a current plan.
+- Final target 1080x1920 H.264, 30 fps. Master to -14 LUFS and <= -1 dBTP when mastering is enabled. Report actual sound gaps, omitted scenes and verification failures rather than marking them passed.
