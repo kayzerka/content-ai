@@ -171,7 +171,7 @@ assert.equal(captionLane({captions:{enabled:true}},[]),null);
     subprocess.run([node,"-e",script],check=True,capture_output=True,text=True)
 
 
-def test_phrase_clock_and_caption_accent_no_second_jsx(tmp_path):
+def test_phrase_clock_and_caption_accent_uses_wordless_jsx(tmp_path):
     words=[{"text":"Перше","start":.1,"end":.4},{"text":"слово","start":.4,"end":.6}]
     batch=d.windows_for(words,8,2)
     raw={"events":[{"window_id":0,"word_index":0,"end_word_index":1,"kind":"hook",
@@ -181,8 +181,18 @@ def test_phrase_clock_and_caption_accent_no_second_jsx(tmp_path):
     assert event["start_frame"]==3 and event["spoken_end_frame"]==18 and event["end_frame"]==24
     assert event["text_mode"]=="caption_accent"
     plan={"events":[event]}
-    assert d.compile_scenes(tmp_path,plan,{},fixture(),allow_generate=True,
-       ask=lambda *a,**k:pytest.fail("caption already owns the text"))==[event]
+    calls=[]
+    source='<svg width={800} height={120}><rect x={20} y={108} width={760*progress} height={5} fill={accent}/></svg>'
+    def ask(provider,system,payload,**kwargs):
+        assert "SPECIAL CAPTION ART CONTRACT" in system
+        calls.append(payload["event"]["scene_id"])
+        return {"jsx":source}
+    compiled=d.compile_scenes(tmp_path,plan,{},fixture(),allow_generate=True,ask=ask,
+                              validator=lambda x:None)
+    assert compiled==[{**event,"jsx":source}]
+    assert d.compile_scenes(tmp_path,plan,{},fixture(),allow_generate=False,
+       ask=lambda *a,**k:pytest.fail("unexpected regeneration"),validator=lambda x:None)==compiled
+    assert len(calls)==1
 
 
 def test_visual_only_validator_rejects_duplicate_transcript():
