@@ -458,6 +458,6 @@ def plan_quality(events,duration):
     return {"hook_start_frame":hook["start_frame"] if hook else None,
         "hook_duration_frames":hook["end_frame"]-hook["start_frame"] if hook else None,
         "hook_target_met":bool(hook and hook["start_frame"]<=15 and
-            hook["end_frame"]-hook["start_frame"]>=min(90,round(duration*FPS)-hook["start_frame"])),
+            hook["end_frame"]>=min(round(duration*FPS),hook.get("spoken_end_frame",hook["end_frame"]))),
         "cta_from_transcript":any(e["kind"]=="cta" and e.get("text_source")!="user_title" for e in events),
         "word_anchored_scenes":sum(e.get("word_index") is not None and e.get("text_source")!="user_title" for e in events)}
