@@ -60,7 +60,7 @@ function GeneratedGraphic({event,look,frame,box,behind=false,lane}){
  const trackX=box?clamp((box[0]+box[2]/2)*1080,110,970):540;
  const trackY=box?clamp((box[1]>.12?box[1]-.06:box[1]+box[3]+.06)*1920,120,1640):(behind?825:570);
  return <AbsoluteFill style={{pointerEvents:'none',overflow:'hidden'}}>
- <div style={{position:'absolute',width:1080,height:1685,overflow:'hidden',opacity:exit,...graphicLayout(lane,!!box||behind)}}>
+ <div style={{position:'absolute',left:0,top:0,width:1080,height:1685,overflow:'hidden',opacity:exit,...graphicLayout(lane,!!box||behind)}}>
   <Scene {...words} text={text} frame={rel} progress={progress} enter={enter} exit={exit} pop={pop}
    duration={len} trackX={trackX} trackY={trackY}/>
  </div>
