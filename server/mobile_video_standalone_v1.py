@@ -337,8 +337,12 @@ def analyze_project(folder, state, settings):
             if str(exc) not in ("no_spoken_words", "source_video_has_no_audio"):
                 raise
             state["silent_source"] = True
-    if raw is not None and not raw.get("words"):
-        state["silent_source"] = True
+    if raw is not None:
+        transcript=" ".join(str(w.get("text","")) for w in raw.get("words",[])).strip()
+        # Whisper can produce non-speech marker tokens on music/silence.
+        spoken=re.sub(r"\[(?:blank_audio|music|silence|applause|музика|музыка|тиша|тишина)\]|\((?:music|silence|музика|музыка|тиша|тишина)\)", "", transcript, flags=re.I)
+        if not any(ch.isalnum() for ch in spoken):
+            state["silent_source"] = True
     if state.get("silent_source"):
         manual = ManualText.model_validate(state.get("manual_text") or {})
         state.update(settings=settings.model_dump(),provider="deepseek",words=[],captions=[],
@@ -391,7 +395,7 @@ def make_cut(folder, state, passages):
         raise
     state.update(passages=passages, cut=target.name, duration=result["duration"], captions=result["captions"],
                  correction_report=result["correction_report"], time_map=mapping, words=result["words"],
-                 exported=None,preview=None,qa=None,credits=[],tracking=None,preview_tracking=None,preview_qa=None,editorial_choices=None,director_plan_key=None,director_preview_key=None,director_storyboard=None)
+                 exported=None,preview=None,preview_request=None,qa=None,credits=[],tracking=None,preview_tracking=None,preview_qa=None,editorial_choices=None,director_plan_key=None,director_preview_key=None,director_storyboard=None)
 
 
 def draw_optional_signature(picture,look):
@@ -480,7 +484,7 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
         output.unlink(missing_ok=True)
         raise
     if preview:
-        state.update(preview=output.name,preview_missing_sounds=missing,preview_tracking=qa.get("tracking"),preview_qa=qa,director_preview_key=key,preview_request=body.model_dump(),manual_text=body.manual_text.model_dump(),look=look.model_dump(),director_scene_notes=body.scene_notes)
+        state.update(exported=None,qa=None,credits=[],captions=[c.model_dump() for c in body.captions],tracking=body.tracking.model_dump(),preview=output.name,preview_missing_sounds=missing,preview_tracking=qa.get("tracking"),preview_qa=qa,director_preview_key=key,preview_request=body.model_dump(),manual_text=body.manual_text.model_dump(),look=look.model_dump(),director_scene_notes=body.scene_notes)
     else:
         state.update(exported=output.name,look=look.model_dump(),captions=[c.model_dump() for c in body.captions],qa=qa,credits=credits,storyboard=[{k:v for k,v in e.items() if k!="jsx"} for e in events],tracking=body.tracking.model_dump())
         (folder/(output.stem+"-credits.txt")).write_text("\n".join(f"{s['name']} — {s['author']} — {s['license']} — {s['url']}" for s in credits),encoding="utf-8")
@@ -1100,6 +1104,8 @@ def create_app(owner, public_host, storage=None):
     def preview(body:Export):
         folder,data=load()
         if not data or not data.get("cut"):raise HTTPException(422,"Спочатку виконайте монтаж.")
+        if data.get("stage")=="ready" and data.get("preview_request")==body.model_dump() and data.get("preview") and (folder/data["preview"]).is_file():
+            return {"stage":"ready","reused":True}
         if body.look.graphics or body.look.sound_effects:
             from mobile_scene_director_v1 import plan_key
             if data.get("director_plan_key")!=plan_key(data,body):
