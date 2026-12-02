@@ -121,7 +121,7 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 <button id="renderPreview" type="button" class="primary" disabled>▶ Переглянути монтаж</button>
 <button id="retryPreview" class="primary" type="button" hidden>↻ Повторити лише створення прев’ю</button>
 <button id="editPreview" type="button" disabled>✎ Змінити тему, стиль, текст або ефекти</button>
-<button id="editSubtitles" type="button" disabled>✎ Субтитри · стиль, колір, позиція</button>
+<button id="editSubtitles" type="button" disabled>✎ Єдиний стиль · субтитри та ефекти</button>
 <video id="renderedPreview" controls playsinline preload="metadata" style="width:100%;max-height:60vh;border-radius:12px" hidden></video>
 <button id="export" class="primary" disabled>Готове відео · MP4</button>
 <button id="saveGallery" class="primary" type="button" hidden>↓ Зберегти відео у Фото</button>
@@ -160,8 +160,8 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
  <label for="manualSize">Розмір тексту</label><input id="manualSize" type="range" min="18" max="70" step="1" value="38">
  </div>
  <div id="reviewSubtitleControls">
-  <h3>Субтитри · окремий шар</h3>
-  <p class="hint" id="reviewCaptionHint">Перетягни субтитри пальцем на кадрі або зміни позицію повзунками. Пунктир показує зону без AI-графіки.</p>
+  <h3>Єдиний дизайн субтитрів, заголовків та ефектів</h3>
+  <p class="hint" id="reviewCaptionHint">Колір, шрифт і підкладка застосовуються до всіх графічних шарів. Перетягни субтитри пальцем; заголовки та графіка автоматично звільнять цю область.</p>
   <label class="check"><input id="reviewCapEnabled" type="checkbox" checked>Показувати субтитри</label>
   <label for="reviewCapPreset">Стиль субтитрів</label><select id="reviewCapPreset"><option value="custom">Власний</option><option value="clean">Мінімалістичний · без підкладки</option><option value="solid">Контрастний · з підкладкою</option><option value="outline">З контуром</option><option value="karaoke">Підсвічування слів</option><option value="serif">Елегантний · із засічками</option></select>
   <div class="grid"><div><label for="reviewCapColor">Колір тексту</label><input id="reviewCapColor" type="color" value="#ffffff"></div><div><label for="reviewCapBg">Колір підкладки</label><input id="reviewCapBg" type="color" value="#000000"></div></div>
@@ -245,7 +245,7 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 <section class="advanced-only">
 <h2>Розширене оформлення</h2>
 <p id="renderEngineStatus" class="hint" role="status">Перевірка Remotion 4…</p><button id="checkRenderEngine" type="button">Перевірити рендерер</button>
-<h3 class="look-heading">Субтитри</h3>
+<h3 class="look-heading">Єдиний дизайн відео</h3><p class="hint">Ці кольори, шрифт, контур та прозорість використовуються також заголовками і Remotion-графікою.</p>
 <label class="check"><input id="enabled" type="checkbox" checked>Показувати субтитри</label>
 <div class="grid"><div><label>Колір тексту</label><input id="color" type="color" value="#ffffff"></div><div><label>Колір підкладки</label><input id="background" type="color" value="#000000"></div></div>
 <label>Розмір титрів</label><input id="size" type="range" min="14" max="50" value="24">
@@ -258,10 +258,10 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 <label class="check"><input id="brandEnabled" type="checkbox">Показувати постійний підпис</label>
 <div id="signatureFields" hidden>
 <label for="brand">Текст підпису</label><input id="brand" maxlength="80" placeholder="Наприклад, @мій_акаунт">
-<div class="grid"><div><label for="brandColor">Колір тексту підпису</label><input id="brandColor" type="color" value="#ffffff"></div><div><label for="brandBg">Фон підпису</label><input id="brandBg" type="color" value="#681f39"></div></div>
+<div class="grid" hidden><div><label for="brandColor">Колір тексту підпису</label><input id="brandColor" type="color" value="#ffffff"></div><div><label for="brandBg">Фон підпису</label><input id="brandBg" type="color" value="#681f39"></div></div>
 <label for="brandSize">Розмір підпису</label><input id="brandSize" type="range" min="14" max="50" value="22">
 <label for="brandPos">Позиція підпису</label><input id="brandPos" type="range" min=".04" max=".30" step=".01" value=".10">
-<label for="brandOpacity">Непрозорість підкладки підпису</label><input id="brandOpacity" type="range" min="0" max="1" step=".01" value=".85">
+<input id="brandOpacity" type="range" min="0" max="1" step=".01" value=".85" hidden>
 </div>
 </details>
 <details><summary>Графіка, монтаж та звук</summary>
@@ -272,12 +272,12 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 <label class="check"><input id="graphics" type="checkbox">Акцентні слова, хук і графічні картки</label>
 <details><summary>Графічні прийоми стилю</summary><div id="techniqueControls"></div><p class="hint">Прийоми Remotion. Для тексту за об’єктом потрібен ручний трекінг; графіка на руці потребує виділення руки. Без надійної маски ефект за об’єктом пропускається.</p></details>
 <h3 class="look-heading">Оформлення графічних акцентів</h3>
-<p class="hint">Ці параметри діють на хук, картки, акцентні слова й прив’язаний до об’єкта текст. Колір вихідного відео не змінюється.</p>
+<p class="hint">Палітра, контур та шрифт беруться з єдиного оформлення субтитрів. Колір вихідного відео не змінюється.</p><div hidden>
 <div class="grid"><div><label for="accentColor">Колір тексту графіки</label><input id="accentColor" type="color" value="#ffffff"></div><div><label for="accentBg">Колір карток і графічних панелей</label><input id="accentBg" type="color" value="#681f39"></div><div><label for="accentOutlineColor">Колір контуру графіки</label><input id="accentOutlineColor" type="color" value="#000000"></div><div><label for="accentFont">Шрифт графіки</label><select id="accentFont"><option value="sans">Без засічок</option><option value="serif">Із засічками</option></select></div></div>
 <label for="accentOpacity">Непрозорість графічних карток</label><input id="accentOpacity" type="range" min="0" max="1" step=".01" value=".862745098">
 <label for="accentSize">Розмір тексту графіки</label><input id="accentSize" type="range" min="20" max="65" value="38">
-<div class="graphic-sample"><span id="accentSample">АКЦЕНТ</span></div>
-<p class="hint">Зразок кольорів картки. У відео графіка з’являється лише на відповідних моментах; панель split screen має суцільний графічний фон.</p>
+</div><div class="graphic-sample"><span id="accentSample">АКЦЕНТ</span></div>
+<p class="hint">Зразок єдиного оформлення. Ефекти підлаштовуються до субтитрів та заголовків.</p>
 <label for="accentInterval">Інтервал акцентів, с</label><input id="accentInterval" type="number" min="2" max="4" step=".1" value="2.5">
 <label class="check"><input id="soundEffects" type="checkbox">Звукові ефекти з бібліотеки</label>
 <details><summary>Бібліотека реальних звуків</summary>
@@ -295,6 +295,6 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 </section>
 </main>
 <script id="builtinPresets" type="application/json">__MOBILE_BUILTIN_PRESETS__</script>
-<script src="/mobile-video.js?v=20261202-director-22"></script>
+<script src="/mobile-video.js?v=20261202-unified-23"></script>
 </body>
 </html>
