@@ -326,7 +326,7 @@ def generate_plan(state,body,*,ask=None):
     finalized=[]
     for event in events:
         if finalized and event["start_frame"]-finalized[-1]["start_frame"]<round(profile["min_interval"]*FPS):
-            if event.get("design_origin")=="standalone_visual_recovery" and finalized[-1]["text_mode"]=="caption_accent":
+            if event["text_mode"]=="visual_only" and finalized[-1]["text_mode"]=="caption_accent" and not any(e["text_mode"]=="visual_only" for e in finalized):
                 finalized.pop()
             else:continue
         event["end_frame"]=min(event["end_frame"],max(event["spoken_end_frame"],event["start_frame"]+round(profile["max_effect_seconds"]*FPS)))
