@@ -515,6 +515,8 @@ def create_app(owner, public_host, storage=None):
     prompts_lock=threading.Lock()
     lock=threading.Lock()
     app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
+    from routes.personal_tasks_api_v1 import shared_router as personal_tasks_router
+    app.include_router(personal_tasks_router)
 
     def load():
         if not current.exists():
@@ -585,6 +587,14 @@ def create_app(owner, public_host, storage=None):
         html=(HERE/"static"/"mobile-video.html").read_text(encoding="utf-8")
         html=html.replace("__MOBILE_BUILTIN_PRESETS__",preset_json)
         return Response(html,media_type="text/html")
+
+    @app.get("/tasks")
+    def personal_tasks_page():
+        return FileResponse(HERE/"static"/"personal-tasks-mobile.html",media_type="text/html")
+
+    @app.get("/personal-tasks.js")
+    def personal_tasks_js():
+        return FileResponse(HERE/"static"/"js"/"personal-tasks-v1.js",media_type="application/javascript")
 
     @app.get("/mobile-video.js")
     def js():
