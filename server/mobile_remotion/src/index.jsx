@@ -87,6 +87,24 @@ function FittedGraphic({children,lane,face,preferred,frame,sceneId,maxHeight}){
   <div ref={content} style={{position:'absolute',left:0,top:0,width:1080,height:1685,transformOrigin:'top left',overflow:'visible',visibility:'hidden'}}>{children}</div>
  </div>;
 }
+// Actual model-authored JSX lives in the same measured caption box.
+// It can animate its border or ornament but cannot create another text node.
+function CaptionArt({event,frame,motion}){
+ const host=useRef(null),art=useRef(null),Scene=generatedScenes[event.scene_id];
+ useLayoutEffect(()=>{
+  if(!host.current||!art.current)return;
+  art.current.style.transform='scale('+host.current.clientWidth/800+','+host.current.clientHeight/120+')';
+ },[frame,event,Scene]);
+ if(!Scene)return null;
+ const rel=frame-event.start_frame,len=Math.max(1,event.end_frame-event.start_frame);
+ const progress=clamp(rel/len,0,1),enter=ease(clamp((rel+1)/Math.min(motion.enter_frames,Math.max(1,len/2)),0,1)),exit=ease(clamp((len-rel)/Math.min(motion.exit_frames,Math.max(1,len/2)),0,1));
+ const pop=.96+.04*enter;
+ return <div ref={host} aria-hidden="true" style={{position:'absolute',inset:0,borderRadius:'inherit',overflow:'hidden',pointerEvents:'none',opacity:.65,zIndex:0}}>
+  <div ref={art} style={{position:'absolute',left:0,top:0,width:800,height:120,transformOrigin:'top left'}}>
+   <Scene text="" word1="" word2="" word3="" word4="" word5="" word6="" word7="" word8="" frame={rel} progress={progress} enter={enter} exit={exit} pop={pop} duration={len} trackX={400} trackY={60}/>
+  </div>
+ </div>;
+}
 function Caption({look,cues,words,frame,event,motion,manualTitle}){
  const ref=useRef(null);
  useLayoutEffect(()=>{const n=ref.current;if(!n)return;let px=parseFloat(n.style.fontSize);while(n.scrollWidth>n.clientWidth+1&&px>4){px-=.5;n.style.fontSize=px+'px';}},[frame,look]);
@@ -102,7 +120,15 @@ function Caption({look,cues,words,frame,event,motion,manualTitle}){
  const x=clamp(c.x??.5,.15,.85),max=Math.min(850,2*Math.min(x,1-x)*1080-48);
  const rel=accent?frame-event.start_frame:0,emphasis=accent?Math.sin(Math.PI*clamp(rel/Math.max(1,motion.enter_frames*2),0,1)):0;
  return <div ref={ref} data-protected-overlay="caption" style={{position:'absolute',zIndex:20,top:c.position*100+'%',left:x*100+'%',transform:'translate(-50%,-50%)',maxWidth:max+36,width:'max-content',boxSizing:'border-box',whiteSpace:'nowrap',padding:'8px 18px',borderRadius:13,background:rgba(c.background,c.opacity),fontFamily:family(c.font_family),fontSize:fit(label,c.size*2,max),fontWeight:600,lineHeight:1.15,textAlign:'center',color:c.color,boxShadow:accent&&emphasis>0?'0 0 '+Math.round(emphasis*12)+'px '+rgba(c.color,.24):undefined,WebkitTextStroke:c.outline*2+'px '+c.background}}>
- {exact?units.map((w,i)=><React.Fragment key={i}>{i?' ':''}<span style={{opacity:look.word_highlight&&t<w.start ? .45 : 1,fontWeight:accent&&t>=w.start&&t<w.end?700:undefined,color:c.color}}>{c.uppercase?w.text.toUpperCase():w.text}</span></React.Fragment>):label}
+ {accent&&<CaptionArt event={event} frame={frame} motion={motion}/>}
+ <span style={{position:'relative',zIndex:1}}>
+ {exact?units.map((w,i)=>{
+  const active=accent&&t>=w.start&&t<w.end;
+  const phase=active?clamp((t-w.start)/Math.max(.05,w.end-w.start),0,1):0;
+  const rise=active?Math.sin(Math.PI*phase)*(motion.motion==='fast'?5:motion.motion==='reels'?3:1.5):0;
+  return <React.Fragment key={i}>{i?' ':''}<span style={{display:'inline-block',transform:'translateY('+(-rise)+'px)',opacity:look.word_highlight&&t<w.start ? .45 : 1,fontWeight:active?700:undefined,color:c.color}}>{c.uppercase?w.text.toUpperCase():w.text}</span></React.Fragment>;
+ }):label}
+ </span>
  </div>;
 }
 function GeneratedGraphic({event,look,frame,box,behind=false,lane,face,motion}){
@@ -190,7 +216,7 @@ function Reels(props){
  const trackBox=box?[(box[0]-.5)*zoom+.5,(box[1]-.5)*zoom+.5,box[2]*zoom,box[3]*zoom]:null;
  const candidate=trackEvent||((tech==='hand_attached_graphic'||tech==='text_behind_person')?null:event);
  const graphic=candidate&&candidate.text_mode!=='caption_accent'?candidate:null;
- const title=props.manual_text;
+ const title=props.manual_text?.enabled===false?null:props.manual_text;
  const cue=look.captions.enabled?props.cues.find(c=>c.start<=frame/30&&frame/30<c.end):null;
  const titleDuplicate=!!cue&&normalizedText(cue.text)===normalizedText(title?.text);
  const signatureDuplicate=normalizedText(look.brand)===normalizedText(title?.text)||normalizedText(look.brand)===normalizedText(cue?.text);
