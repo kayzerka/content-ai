@@ -508,6 +508,7 @@ function renderStoryboard(events){
   host.append(item);
  }
  if(!host.children.length)host.textContent="Немає запланованих ефектів.";
+ for(const skipped of state.preview_qa?.skipped_scenes||[])host.append(el("p","Пропущено "+skipped.scene_id+": "+skipped.reason));
  else host.append(el("p","Це фактичні рішення AI для поточного монтажу. Для змін відкрий правки до відео."));
 }
 function renderQA(q){
@@ -650,14 +651,14 @@ function adopt(s){
    if(s.exported&&s.exported!==previous.exported){$("download").href=media(s.exported,true);$("download").hidden=false;$("export").hidden=true;showGallery();}
    else if(!s.exported||newCut){$("download").hidden=true;$("export").hidden=false;resetGallery();}
  }
- if(s.director_storyboard&&(first||s.director_plan_key!==previous.director_plan_key||(transition&&s.stage==="ready"&&s.last_operation==="storyboard")))renderStoryboard(s.director_storyboard);
+ if(s.director_storyboard&&(first||s.preview!==previous.preview||s.director_plan_key!==previous.director_plan_key||(transition&&s.stage==="ready"&&s.last_operation==="storyboard")))renderStoryboard(s.director_storyboard);
  $("trackingPanel").hidden=!s.cut;$("storyPanel").hidden=!s.cut;$("rememberPanel").hidden=!s.cut;
  if(!s.preview)$("renderedPreview").hidden=true;
  if(!s.exported){$("qaReport").hidden=true;$("creditsLink").hidden=true;$("qualityPanel").hidden=true;}
  if(s.preview&&s.preview!==previous.preview){$("renderedPreview").src=media(s.preview);$("renderedPreview").hidden=false;if(s.preview_tracking)$("trackingStatus").textContent="Тест: "+s.preview_tracking.tracked_frames+" кадрів відстежено, "+s.preview_tracking.missing_frames+" без цілі.";if(s.preview_missing_sounds?.length)styleMessage("У тесті пропущено звуки: "+s.preview_missing_sounds.join(", "));}
  if(s.exported&&s.exported!==previous.exported){renderQA(s.qa);$("creditsLink").hidden=!s.credits?.length;$("qualityPanel").hidden=!s.qa&&!s.credits?.length;}
  seen=s.id||"empty";
- if(running(s.stage))status(labels[s.stage]);else if(first||transition||newCut||s.error!==previous.error||s.exported!==previous.exported||$("status").textContent.startsWith("Немає зв’язку")){if(s.error)status(s.error,true);else if(s.stage==="ready")status(s.exported?"Готовий MP4 збережено.":s.needs_text?"Мовлення не знайдено. Введи текст для відео.":s.cut?(s.director_warning?"Монтаж збережено, прев’ю не готове: "+s.director_warning+" · Повтори лише створення прев’ю.":s.preview?"Монтаж і прев’ю готові.":"Монтаж готовий. Застосуй правки для створення прев’ю."):"Відео готове до аналізу.");else status("");}
+ if(running(s.stage))status(labels[s.stage]);else if(first||transition||newCut||s.error!==previous.error||s.exported!==previous.exported||$("status").textContent.startsWith("Немає зв’язку")){if(s.error)status(s.error,true);else if(s.stage==="ready")status(s.exported?"Готовий MP4 збережено.":s.needs_text?"Мовлення не знайдено. Введи текст для відео.":s.cut?(s.director_warning?"Монтаж збережено, прев’ю не готове: "+s.director_warning+" · Повтори лише створення прев’ю.":s.preview?(s.preview_qa?.skipped_scenes?.length?"Прев’ю готове. Пропущено невалідних AI-сцен: "+s.preview_qa.skipped_scenes.length+". Відео збережено без цих ефектів.":"Монтаж і прев’ю готові."):"Монтаж готовий. Застосуй правки для створення прев’ю."):"Відео готове до аналізу.");else status("");}
  controls();paintOverlay();paintDirectorProgress(s);
  if(s.needs_text&&s.stage==="ready"&&reviewPrompted!==s.id){reviewPrompted=s.id;openReview();}
 }
