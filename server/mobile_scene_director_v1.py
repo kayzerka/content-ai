@@ -169,12 +169,19 @@ def context(state,body):
     style=state.get("style_snapshot") or {}
     from mobile_video_editorial_v1 import editorial_profile
     style_id=state.get("settings",{}).get("style_id","")
+    shared=brand_tokens(body.look)
+    normalized_look=body.look.model_dump()
+    if "captions" in normalized_look:
+        c=normalized_look["captions"]
+        normalized_look.update(accent_color=c["color"],accent_background=c["background"],
+            accent_font_family=c["font_family"],accent_size=c["size"],accent_opacity=c["opacity"],
+            accent_outline_color=c["background"],brand_color=c["color"],brand_background=c["background"],brand_opacity=c["opacity"])
     return {"goal":state.get("settings",{}).get("goal",""),"style_id":style_id,
         "motion_profile":editorial_profile(style_id),"frame_layout":state.get("frame_layout",[]),
         "method":state.get("method_snapshot",{}),"style_guidance":style.get("guidance",""),
         "reference_measurements":style.get("measurements",{}),"reference_design":state.get("reference_design",[]),"research_principles":state.get("research_principles",[]),"notes":body.scene_notes,
         "manual_title":getattr(getattr(body,"manual_text",None),"text",""),"text_source":"user_title" if state.get("silent_source") else "spoken_transcript",
-        "look":body.look.model_dump(),"tracking":body.tracking.model_dump(),
+        "look":normalized_look,"shared_design_tokens":shared,"tracking":body.tracking.model_dump(),
         "director_rules":(HERE/"mobile_remotion"/"DIRECTOR.md").read_text(encoding="utf-8")}
 
 def allowed_techniques(body):
