@@ -8,7 +8,7 @@ const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+
 function node(tag,text){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;}
 function message(text,error=false){$("message").textContent=text;$("message").style.color=error?"#b91c1c":"#166534";}
 async function api(path="",method="GET",body){
- const opts={method,cache:"no-store",headers:{"X-Personal-Tasks":"1"}};
+ const opts={method,cache:"no-store",headers:{"X-Personal-Tasks":"1","X-Mobile-Editor":"1"}};
  if(body){opts.headers["Content-Type"]="application/json";opts.body=JSON.stringify(body);}
  const response=await fetch(API+path,opts);
  const data=await response.json();
@@ -82,4 +82,5 @@ for(const id of ["filter_owner","from","to","filter_status"])$(id).addEventListe
 $("today").onclick=()=>{$("from").value=today();$("to").value=today();render();};
 $("all").onclick=()=>{for(const id of ["filter_owner","from","to","filter_status"])$(id).value="";render();};
 reset();window.PersonalTasks={load};
+if(document.body.dataset.personalTasksPage==="mobile")void load();
 })();
