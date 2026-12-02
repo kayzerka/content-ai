@@ -117,6 +117,41 @@ export function validate(source,visualOnly=false){
  if(visualOnly)assertVisualOnly(tree);
  return true;
 }
+// The generated source controls geometry and animation, never a competing palette.
+export function themedSource(source){
+ const tree=parseExpression(source,{plugins:['jsx']});
+ const edits=[];
+ function visit(n){
+  if(!n||typeof n!=='object')return;
+  if(n.type==='JSXOpeningElement'){
+   for(const a of n.attributes){
+    const name=a.name.name;
+    if(name==='style'){
+     for(const p of a.value.expression.properties){
+      const k=key(p.key),v=p.value;
+      if(['color','backgroundColor','borderColor'].includes(k))
+       edits.push([v.start,v.end,'themePaint(('+source.slice(v.start,v.end)+'),'+JSON.stringify(k)+')']);
+      else if(k==='fontFamily')edits.push([v.start,v.end,'font']);
+      else if(k==='boxShadow'||k==='textShadow')edits.push([v.start,v.end,"'none'"]);
+      else if(k==='WebkitTextStroke')edits.push([v.start,v.end,'outline']);
+      else if(['border','borderTop','borderBottom','borderLeft','borderRight'].includes(k))
+       edits.push([v.start,v.end,'themeBorder(('+source.slice(v.start,v.end)+'))']);
+     }
+    }else if(name==='fill'||name==='stroke'){
+     const v=a.value,expr=v.type==='JSXExpressionContainer'?source.slice(v.expression.start,v.expression.end):JSON.stringify(v.value);
+     edits.push([v.start,v.end,'{themePaint(('+expr+'),'+JSON.stringify(name)+')}']);
+    }
+   }
+  }
+  for(const [k,v] of Object.entries(n)){
+   if(k==='loc'||k==='start'||k==='end'||k==='extra')continue;
+   if(Array.isArray(v))v.forEach(visit);else if(v&&typeof v==='object')visit(v);
+  }
+ }
+ visit(tree);
+ for(const [a,b,replacement] of edits.sort((x,y)=>y[0]-x[0]))source=source.slice(0,a)+replacement+source.slice(b);
+ return source;
+}
 export async function makeEntry(inputProps){
  const dir=resolve(ROOT,'.remotion','jobs');
  await mkdir(dir,{recursive:true});
@@ -127,15 +162,29 @@ export async function makeEntry(inputProps){
    if(event.kind==='cut'||event.text_mode==='caption_accent'||!inputProps.look.graphics)continue;
    if(!/^scene-\d{4}$/.test(event.scene_id||'')||ids.has(event.scene_id))fail('missing or duplicate generated scene ID');
    ids.add(event.scene_id);validate(event.jsx,event.text_mode==='visual_only');
-   components.push(JSON.stringify(event.scene_id)+': ({text,word1,word2,word3,word4,word5,word6,word7,word8,frame,progress,enter,exit,pop,duration,trackX,trackY}) => {\nconst {accent,background,font,size,opacity}=BRAND;\nreturn (\n'+event.jsx+'\n);\n}');
+   components.push(JSON.stringify(event.scene_id)+': ({text,word1,word2,word3,word4,word5,word6,word7,word8,frame,progress,enter,exit,pop,duration,trackX,trackY}) => {\nconst {accent,background,font,size,opacity,outline}=BRAND;\nreturn (\n'+themedSource(event.jsx)+'\n);\n}');
    delete event.jsx;
   }
-  const look=inputProps.look||{};
-  const brand={accent:look.accent_color,background:look.accent_background,
-   font:look.accent_font_family==='serif'?'Georgia, Times New Roman, serif':'Arial, Helvetica, sans-serif',
-   size:look.accent_size*2,opacity:look.accent_opacity};
+  const look=inputProps.look||{},c=look.captions||{};
+  const brand={accent:c.color||'#ffffff',background:c.background||'#000000',
+   font:c.font_family==='serif'?'Georgia, Times New Roman, serif':'Arial, Helvetica, sans-serif',
+   size:(c.size||24)*2,opacity:c.opacity??.765,outline:(c.outline||0)*2+'px '+(c.background||'#000000')};
   await writeFile(resolve(work,'brand.ts'),'export const BRAND = '+JSON.stringify(brand)+';\n');
-  await writeFile(resolve(work,'generated.jsx'),"import React from 'react';\nimport {BRAND} from './brand';\nexport const generatedScenes={\n"+components.join(',\n')+'\n};\n');
+  await writeFile(resolve(work,'generated.jsx'),"import React from 'react';\nimport {BRAND} from './brand';\n"+`
+function themePaint(value,role){
+ const s=String(value??'').trim().toLowerCase();
+ if(s==='none'||s==='transparent'||s==='currentcolor'||/^rgba\\(.*[, ]0(?:\\.0+)?\\)$/.test(s))return value;
+ if(role==='backgroundColor')return BRAND.background;
+ if(role==='color'||role==='stroke'||role==='borderColor')return BRAND.accent;
+ if(s===BRAND.background.toLowerCase()||s==='black'||s==='#000'||s==='#000000')return BRAND.background;
+ return BRAND.accent;
+}
+function themeBorder(value){
+ if(!value||value==='none'||value===0)return value;
+ const width=String(value).match(/^[0-9.]+(?:px)?/);
+ return (width?width[0]:'2px')+' solid '+BRAND.accent;
+}
+`+"\nexport const generatedScenes={\n"+components.join(',\n')+'\n};\n');
   await copyFile(resolve(ROOT,'src','index.jsx'),resolve(work,'index.jsx'));
   return {entryPoint:resolve(work,'index.jsx'),cleanup:()=>rm(work,{recursive:true,force:true})};
  }catch(e){await rm(work,{recursive:true,force:true});throw e;}
