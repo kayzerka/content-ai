@@ -14,12 +14,31 @@ const logical=new Set(['&&','||','??']);
 function fail(message){throw Error(message);}
 function string(s){if(typeof s!=='string'||s.length>1000||/(?:url\s*\(|@import|https?:|javascript:|data:|\\)/i.test(s))fail('unsafe string');}
 function key(n){if(n.type==='Identifier')return n.name;if(n.type==='StringLiteral')return n.value;fail('invalid property key');}
+// Permit only explicitly enumerated pure operations. No arbitrary calls,
+ // computed member access, callbacks, dynamic objects or global APIs.
+const mathCalls=new Map(Object.entries({round:[1,1],floor:[1,1],ceil:[1,1],abs:[1,1],min:[1,8],max:[1,8],sin:[1,1],cos:[1,1],sqrt:[1,1],pow:[2,2]}));
+const textCalls=new Set(['toUpperCase','toLowerCase','trim']);
+function safeCall(n,depth,visibleOnly=false){
+ const callee=n.callee;
+ if(n.optional||callee.type!=='MemberExpression'||callee.computed||callee.optional||
+    callee.object.type!=='Identifier'||callee.property.type!=='Identifier')fail('call not allowed: only whitelisted Math and transcript methods');
+ const obj=callee.object.name,method=callee.property.name;
+ if(/^(text|word[1-8])$/.test(obj)&&textCalls.has(method)&&n.arguments.length===0)return;
+ if(!visibleOnly&&obj==='Math'&&mathCalls.has(method)){
+  const [min,max]=mathCalls.get(method);
+  if(n.arguments.length<min||n.arguments.length>max)fail('invalid Math argument count: '+method);
+  for(const arg of n.arguments)walk(arg,depth+1);
+  return;
+ }
+ fail('call not allowed: '+obj+'.'+method);
+}
 function visible(n,depth){
  if(!n||depth>32)fail('visible expression too deep');
  switch(n.type){
   case 'Identifier':if(!/^(text|word[1-8])$/.test(n.name))fail('visible value must be transcript text');return;
   case 'StringLiteral':string(n.value);if(/[\p{L}\p{N}]/u.test(n.value))fail('literal label not allowed');return;
   case 'NullLiteral':return;
+  case 'CallExpression':safeCall(n,depth,true);return;
   case 'JSXElement':case 'JSXFragment':walk(n,depth+1);return;
   case 'ConditionalExpression':walk(n.test,depth+1);visible(n.consequent,depth+1);visible(n.alternate,depth+1);return;
   case 'LogicalExpression':if(n.operator!=='&&')fail('visible logical operator');walk(n.left,depth+1);visible(n.right,depth+1);return;
@@ -34,6 +53,7 @@ function walk(n,depth=0){
   case 'StringLiteral':string(n.value);return;
   case 'BooleanLiteral':case 'NullLiteral':return;
   case 'Identifier':if(!vars.has(n.name))fail('identifier not allowed: '+n.name);return;
+  case 'CallExpression':safeCall(n,depth);return;
   case 'BinaryExpression':if(!binaries.has(n.operator))fail('binary operator');next(n.left);next(n.right);return;
   case 'LogicalExpression':if(!logical.has(n.operator))fail('logical operator');next(n.left);next(n.right);return;
   case 'UnaryExpression':if(!['+','-','!'].includes(n.operator))fail('unary operator');next(n.argument);return;
