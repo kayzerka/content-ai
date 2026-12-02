@@ -121,6 +121,7 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 <button id="renderPreview" type="button" class="primary" disabled>▶ Переглянути монтаж</button>
 <button id="retryPreview" class="primary" type="button" hidden>↻ Повторити лише створення прев’ю</button>
 <button id="editPreview" type="button" disabled>✎ Змінити тему, стиль, текст або ефекти</button>
+<button id="removeTitle" type="button" hidden>× Прибрати заголовок з відео</button>
 <button id="editSubtitles" type="button" disabled>✎ Єдиний стиль · субтитри та ефекти</button>
 <video id="renderedPreview" controls playsinline preload="metadata" style="width:100%;max-height:60vh;border-radius:12px" hidden></video>
 <button id="export" class="primary" disabled>Готове відео · MP4</button>
@@ -151,7 +152,9 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
  <label for="reviewPalette">Кольори</label><select id="reviewPalette"></select>
  <label for="reviewGoal">Власне завдання / тема</label><textarea id="reviewGoal" rows="2" maxlength="1200"></textarea>
  <label for="reviewNotes">Що змінити в ефектах?</label><textarea id="reviewNotes" rows="3" maxlength="2000" placeholder="Наприклад: прибери приціл, залиш чисту типографіку, не додавай зайві віджети"></textarea>
+ <label class="check"><input id="manualEnabled" type="checkbox" checked>Показувати заголовок / власний напис</label>
  <label for="manualText">Текст на відео (не субтитри)</label><textarea id="manualText" rows="3" maxlength="400" placeholder="Введи заголовок або напис"></textarea>
+ <button id="clearTitle" type="button">× Без заголовка</button>
  </div>
  <div id="reviewCanvas"><video id="reviewVideo" controls playsinline preload="metadata"></video><div id="reviewCaptionZone" hidden></div><div id="reviewTitle" hidden></div><div id="reviewCaption" hidden></div></div>
  <div id="reviewManualFields">
@@ -295,6 +298,6 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 </section>
 </main>
 <script id="builtinPresets" type="application/json">__MOBILE_BUILTIN_PRESETS__</script>
-<script src="/mobile-video.js?v=20261202-unified-23"></script>
+<script src="/mobile-video.js?v=20261202-caption-art-24"></script>
 </body>
 </html>
