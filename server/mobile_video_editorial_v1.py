@@ -353,7 +353,7 @@ def sound_tracks(events,sounds,root,duration):
         target=.45 if k in ("pop","ding") else .8
         s=min(choices,key=lambda item:(abs(item["duration"]-target),item["id"]))
         anchor=e["start_frame"]/FPS
-        offset=anchor-(s["peak_time"] if k=="whoosh" else 0)
+        offset=anchor-s["peak_time"]
         start=max(0,-offset);offset=max(0,offset)
         length=min(s["duration"]-start,duration-offset)
         if length<=.03:continue
