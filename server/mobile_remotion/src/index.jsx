@@ -13,17 +13,43 @@ const defaultLook={captions:{enabled:true,size:24,color:'#fffFFF',background:'#0
 function Source({style={},zoom=1}){
  return <OffthreadVideo src={staticFile('source.mp4')} muted style={{width:'100%',height:'100%',objectFit:'cover',transform:'scale('+zoom+')',...style}}/>;
 }
+// The subtitle lane is stable throughout the clip. Generated JSX cannot draw
+// over it, even when the subtitle has a completely transparent background.
+function captionLane(look,cues){
+ const c=look.captions;
+ if(!c?.enabled||!cues.length)return null;
+ const center=c.position*1920,half=Math.ceil(c.size*2*1.15/2+8+2*c.outline+24);
+ return {top:Math.max(0,center-half),bottom:Math.min(1920,center+half)};
+}
+function laneMask(lane){
+ if(!lane)return undefined;
+ return 'linear-gradient(to bottom, black 0px, black '+lane.top+'px, transparent '+lane.top+'px, transparent '+lane.bottom+'px, black '+lane.bottom+'px, black 1920px)';
+}
+function graphicLayout(lane,tracked){
+ if(!lane)return {};
+ // Tracked graphics retain the object's true coordinates. Only the reserved
+ // strip is masked. Other scenes keep their aspect ratio in the larger lane.
+ if(tracked)return {maskImage:laneMask(lane),WebkitMaskImage:laneMask(lane)};
+ const height=1685;
+ const above=Math.min(height,lane.top),below=Math.max(0,height-lane.bottom);
+ const top=above>=below?0:lane.bottom;
+ const available=Math.max(above,below);
+ if(available>=height)return {};
+ const scale=available/height;
+ return {transform:'translate('+((1080-1080*scale)/2)+'px,'+top+'px) scale('+scale+')',transformOrigin:'top left'};
+}
 function Caption({look,cues,words,frame}){
  const c=look.captions,t=frame/30,cue=cues.find(x=>x.start<=t&&t<x.end);
  if(!c.enabled||!cue)return null;
  const units=words.filter(w=>cue.start<=w.start+1e-6&&w.end<=cue.end+1e-6);
  const exact=look.word_highlight&&units.length&&units.map(w=>w.text).join(' ')===cue.text;
  const label=c.uppercase?cue.text.toUpperCase():cue.text;
- return <div style={{position:'absolute',top:c.position*100+'%',left:'50%',transform:'translate(-50%,-50%)',maxWidth:'86%',width:'max-content',padding:'8px 18px',borderRadius:13,background:rgba(c.background,c.opacity),fontFamily:family(c.font_family),fontSize:fit(label,c.size*2,850),fontWeight:600,lineHeight:1.15,textAlign:'center',color:c.color,WebkitTextStroke:c.outline*2+'px '+c.background}}>
+ const x=clamp(c.x??.5,.15,.85),max=Math.min(850,2*Math.min(x,1-x)*1080-48);
+ return <div style={{position:'absolute',zIndex:20,top:c.position*100+'%',left:x*100+'%',transform:'translate(-50%,-50%)',maxWidth:max+36,width:'max-content',boxSizing:'border-box',whiteSpace:'nowrap',padding:'8px 18px',borderRadius:13,background:rgba(c.background,c.opacity),fontFamily:family(c.font_family),fontSize:fit(label,c.size*2,max),fontWeight:600,lineHeight:1.15,textAlign:'center',color:c.color,WebkitTextStroke:c.outline*2+'px '+c.background}}>
  {exact?units.map((w,i)=><React.Fragment key={i}>{i?' ':''}<span style={{opacity:t>=w.start?1:.45}}>{c.uppercase?w.text.toUpperCase():w.text}</span></React.Fragment>):label}
  </div>;
 }
-function GeneratedGraphic({event,look,frame,box,behind=false}){
+function GeneratedGraphic({event,look,frame,box,behind=false,lane}){
  const Scene=generatedScenes[event.scene_id];
  if(!Scene)throw Error('Missing model-generated React scene: '+event.scene_id);
  const rel=frame-event.start_frame,len=Math.max(1,event.end_frame-event.start_frame);
@@ -33,9 +59,11 @@ function GeneratedGraphic({event,look,frame,box,behind=false}){
  for(let i=0;i<8;i++)words['word'+(i+1)]=parts[i]||'';
  const trackX=box?clamp((box[0]+box[2]/2)*1080,110,970):540;
  const trackY=box?clamp((box[1]>.12?box[1]-.06:box[1]+box[3]+.06)*1920,120,1640):(behind?825:570);
- return <AbsoluteFill style={{pointerEvents:'none',opacity:exit,height:1685,overflow:'hidden'}}>
+ return <AbsoluteFill style={{pointerEvents:'none',overflow:'hidden'}}>
+ <div style={{position:'absolute',width:1080,height:1685,overflow:'hidden',opacity:exit,...graphicLayout(lane,!!box||behind)}}>
   <Scene {...words} text={text} frame={rel} progress={progress} enter={enter} exit={exit} pop={pop}
    duration={len} trackX={trackX} trackY={trackY}/>
+ </div>
  </AbsoluteFill>;
 }
 function ManualTrackedLabel({text,look,box}){
@@ -59,7 +87,7 @@ function ManualTitle({title,look}){
  padding:'12px 20px',borderRadius:14}}>{title.text}</div>;
 }
 function Reels(props){
- const frame=useCurrentFrame(),look=props.look||defaultLook;
+ const frame=useCurrentFrame(),look=props.look||defaultLook,lane=captionLane(look,props.cues);
  const scene=anchor(props.scenes,frame);
  const zoom=scene?scene.scale_from+(scene.scale_to-scene.scale_from)*ease(clamp((frame-scene.start_frame)/scene.ramp_frames,0,1)):1;
  const event=look.graphics?anchor(props.events.filter(e=>e.kind!=='cut'),frame):null;
@@ -84,12 +112,12 @@ function Reels(props){
  tech==='collage'?<><Source zoom={1.12} style={{filter:'blur(30px)',opacity:.6}}/>{[0,1].map(i=><div key={i} style={{position:'absolute',left:i?'48%':'5%',top:i?'27%':'7%',width:'46%',height:'51%',borderRadius:22,overflow:'hidden',border:'4px solid '+look.accent_color,transform:'rotate('+(i?4:-4)+'deg)'}}><Source zoom={i?1.17:1}/></div>)}</>:
  <Source zoom={zoom}/>}
  </AbsoluteFill>
- {graphic&&(!behind||foreground)&&<GeneratedGraphic event={graphic} look={look} frame={frame} box={behind?null:trackEvent?trackBox:null} behind={behind}/>}
+ {graphic&&(!behind||foreground)&&<GeneratedGraphic event={graphic} look={look} frame={frame} box={behind?null:trackEvent?trackBox:null} behind={behind} lane={lane}/>}
  {graphic&&foreground&&<AbsoluteFill style={{transform:'scale('+zoom+')'}}><Img src={staticFile(tracked.foreground)} style={{width:'100%',height:'100%',objectFit:'cover'}}/></AbsoluteFill>}
- {!event&&manualLabel&&trackBox&&<ManualTrackedLabel text={manualLabel} look={look} box={trackBox}/>}
- <Caption look={look} cues={props.cues} words={props.words} frame={frame}/>
+ {!event&&manualLabel&&trackBox&&<AbsoluteFill style={{pointerEvents:'none',maskImage:laneMask(lane),WebkitMaskImage:laneMask(lane)}}><ManualTrackedLabel text={manualLabel} look={look} box={trackBox}/></AbsoluteFill>}
  <Signature look={look}/>
  <ManualTitle title={props.manual_text} look={look}/>
+ <Caption look={look} cues={props.cues} words={props.words} frame={frame}/>
  </AbsoluteFill>;
 }
 const defaults={frames:90,preview:false,look:defaultLook,cues:[],words:[],events:[],scenes:[],tracking:null};
