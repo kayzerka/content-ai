@@ -752,6 +752,7 @@ function adopt(s){
  $("trackingPanel").hidden=!s.cut;$("storyPanel").hidden=!s.cut;$("rememberPanel").hidden=!s.cut;
  if(!s.preview)$("renderedPreview").hidden=true;
  if(!s.exported){$("qaReport").hidden=true;$("creditsLink").hidden=true;$("qualityPanel").hidden=true;}
+ if(s.preview&&s.preview_qa&&!s.exported){const q=s.preview_qa;$("resultInfo").textContent="Монтаж · "+s.duration.toFixed(1)+" с · Remotion: "+(q.generated_scenes||0)+" JSX-сцен, з них "+(q.caption_art_scenes||0)+" у субтитрах"+(q.skipped_scenes?.length?" · пропущено "+q.skipped_scenes.length:"");}
  if(s.preview&&s.preview!==previous.preview){$("renderedPreview").src=media(s.preview);$("renderedPreview").hidden=false;if(s.preview_tracking)$("trackingStatus").textContent="Тест: "+s.preview_tracking.tracked_frames+" кадрів відстежено, "+s.preview_tracking.missing_frames+" без цілі.";if(s.preview_missing_sounds?.length)styleMessage("У тесті пропущено звуки: "+s.preview_missing_sounds.join(", "));}
  if(s.exported&&s.exported!==previous.exported){renderQA(s.qa);$("creditsLink").hidden=!s.credits?.length;$("qualityPanel").hidden=!s.qa&&!s.credits?.length;}
  seen=s.id||"empty";
