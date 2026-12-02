@@ -34,7 +34,7 @@ Select a graphic only when it communicates this exact phrase. Otherwise choose t
 For manual text in a silent clip, the supplied anchor is editorial timing, not speech.
 The manual title is rendered separately: avoid duplicating it or inventing spoken words.
 Use actual word start AND end timestamps. No effect merely to fill a time window.
-Kinetic_text and cta_pill animate the existing caption/title layer, never a second text layer.
+Kinetic_text and cta_pill get actual animated Remotion JSX artwork integrated inside the existing subtitle box, plus synchronized typography motion. Describe a distinctive animation such as a progressive underline, opening line, split accent stroke or a meaningful reveal. Never a second text layer.
 Other techniques describe a meaningful wordless visual (diagram, symbol, comparison of shapes).
 Do not use split-screen/collage to duplicate the single input video. Respect the
 selected style's motion, density and sound limits. A calm film can have no overlays.
@@ -394,19 +394,36 @@ def validate_jsx(source,*,visual_only=False):
                      capture_output=True,timeout=30)
     if p.returncode:raise ValueError("Invalid generated JSX: "+p.stderr[-900:])
 
+CAPTION_ART_SYSTEM = CODE_SYSTEM + """
+SPECIAL CAPTION ART CONTRACT (overrides the larger scene canvas above):
+Draw a unique, animated, WORDLESS JSX design on a local 800x120 canvas.
+It sits behind the one existing caption text layer, within its actual measured
+box. The caption owns typography and timing. Use the event concept and selected
+style to design a restrained animated underline, paired side marks, progressive
+reveal or other appropriate graphic. Keep the central text area open. No text
+nodes, no transcript variables, no large filled rectangle, no unrelated icon.
+Use absolute positions or an SVG with viewBox="0 0 800 120", width=800,
+height=120. Use accent/background theme tokens and frame/enter/exit/progress.
+Return actual JSX in the same JSON schema; animation must use supplied timing.
+"""
+
+
 def compile_scenes(root,plan,state,body,*,allow_generate,ask=None,validator=None,skipped=None):
     ask=audited_ask(root,"jsx",ask)
     def check(source,event):
         if validator is not None:return validator(source)
-        return validate_jsx(source,visual_only=event.get("text_mode")=="visual_only")
+        return validate_jsx(source,visual_only=event.get("text_mode") in ("visual_only","caption_accent"))
     source_dir=root/"scenes";source_dir.mkdir(exist_ok=True)
     ctx=context(state,body);result=[];used_sources=set()
     # A caller-provided list opts into a disclosed clean-footage fallback.
     skip_ids={item["scene_id"] for item in (skipped or [])}
     for e in plan["events"]:
         event=dict(e)
-        if e["kind"]=="cut" or e.get("text_mode")=="caption_accent":result.append(event);continue
-        if e["scene_id"] in skip_ids:continue
+        if e["kind"]=="cut":result.append(event);continue
+        caption_art=e.get("text_mode")=="caption_accent"
+        if e["scene_id"] in skip_ids:
+            if caption_art:result.append(event)
+            continue
         path=source_dir/(e["scene_id"]+".jsx")
         source="";error=""
         if path.is_file():
@@ -420,7 +437,7 @@ def compile_scenes(root,plan,state,body,*,allow_generate,ask=None,validator=None
             if not allow_generate:raise ValueError("Код сцени відсутній або невалідний. Перегенеруйте прев’ю.")
             for _ in range(3):
                 try:
-                    raw=ask(MOBILE_PROVIDER,CODE_SYSTEM,{**ctx,"event":e,
+                    raw=ask(MOBILE_PROVIDER,CAPTION_ART_SYSTEM if caption_art else CODE_SYSTEM,{**ctx,"event":e,
                         "brand_tokens":brand_tokens(body.look),"previous_concepts":[x.get("concept","") for x in result[-4:]],"previous_error":error,
                         "previous_jsx":source if error else ""},tokens=3200)
                     if set(raw)!={"jsx"} or not isinstance(raw["jsx"],str) or not 10<=len(raw["jsx"])<=16000:
@@ -438,6 +455,7 @@ def compile_scenes(root,plan,state,body,*,allow_generate,ask=None,validator=None
                 skipped.append({"scene_id":e["scene_id"],"start_frame":e.get("start_frame",0),
                                 "reason":error})
                 report("scene_skipped",scene_id=e["scene_id"],reason="invalid_jsx")
+                if caption_art:result.append(event)
                 continue
             tmp=path.with_suffix(".tmp");tmp.write_text(source,encoding="utf-8");os.replace(tmp,path)
         used_sources.add(re.sub(r"\s+","",source))
