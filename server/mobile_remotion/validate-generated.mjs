@@ -174,15 +174,16 @@ export async function makeEntry(inputProps){
 function themePaint(value,role){
  const s=String(value??'').trim().toLowerCase();
  if(s==='none'||s==='transparent'||s==='currentcolor'||/^rgba\\(.*[, ]0(?:\\.0+)?\\)$/.test(s))return value;
- if(role==='backgroundColor')return BRAND.background;
+ if(role==='backgroundColor'){const h=BRAND.background;return 'rgba('+parseInt(h.slice(1,3),16)+','+parseInt(h.slice(3,5),16)+','+parseInt(h.slice(5,7),16)+','+BRAND.opacity+')';}
  if(role==='color'||role==='stroke'||role==='borderColor')return BRAND.accent;
+ if(s===BRAND.accent.toLowerCase())return BRAND.accent;
  if(s===BRAND.background.toLowerCase()||s==='black'||s==='#000'||s==='#000000')return BRAND.background;
  return BRAND.accent;
 }
 function themeBorder(value){
  if(!value||value==='none'||value===0)return value;
  const width=String(value).match(/^[0-9.]+(?:px)?/);
- return (width?width[0]:'2px')+' solid '+BRAND.accent;
+ return (width?width[0].endsWith('px')?width[0]:width[0]+'px':'2px')+' solid '+BRAND.accent;
 }
 `+"\nexport const generatedScenes={\n"+components.join(',\n')+'\n};\n');
   await copyFile(resolve(ROOT,'src','index.jsx'),resolve(work,'index.jsx'));
