@@ -267,3 +267,41 @@ def test_caption_art_render_and_hidden_manual_title(tmp_path,monkeypatch):
     # The generated underline is a continuous horizontal accent, unlike glyphs.
     accent=(frame[:,:,0]<65)&(frame[:,:,1]>100)&(frame[:,:,2]>90)
     assert np.max(accent.sum(axis=1))>55
+
+
+@pytest.mark.parametrize("style_id",[p["id"] for p in mobile.default_styles()])
+def test_each_style_renders_visible_design_even_without_ai_scenes(tmp_path,monkeypatch,style_id):
+    """Check pixels, not just style metadata or a generated scene count."""
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg and ffprobe required")
+    import numpy as np
+    import mobile_scene_director_v1 as director
+    source=tmp_path/"cut.mp4"
+    subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=c=black:s=180x320:r=30",
+        "-f","lavfi","-i","sine=frequency=440:sample_rate=48000","-t","1.2",
+        "-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac",str(source)],check=True)
+    state={"cut":source.name,"duration":1.2,"words":[],
+        "time_map":[{"output_start_frame":0,"output_end_frame":36}],
+        "settings":{"style_id":style_id}}
+    # An explicit opt-out from extra AI graphics must NOT disable core Remotion.
+    body=mobile.Export(look=mobile.Look(graphics=False,sound_effects=False,zoom="none",
+        captions=mobile.CaptionStyle(color="#00ffcc",background="#152b49",opacity=1,size=32)),
+        captions=[CaptionCue(start=.1,end=1.1,text="Тест дизайну")])
+    monkeypatch.setattr(director,"ask_json",lambda *a,**k:pytest.fail("core style must not call AI"))
+    mobile.export_project(tmp_path,state,body,preview=True)
+    qa=state["preview_qa"]
+    assert qa["generated_scenes"]==0 and qa["style_caption_cues"]==1
+    assert qa["style_design"]==editorial.editorial_profile(style_id)["design"]["kind"]
+    assert qa["engine"]=="remotion" and qa["design_system"]=="unified_subtitle_theme_v9"
+    def frame_at(t):
+        raw=subprocess.check_output(["ffmpeg","-v","error","-ss",str(t),"-i",str(tmp_path/state["preview"]),
+            "-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","pipe:1"])
+        return np.frombuffer(raw,dtype=np.uint8).reshape((960,540,3))
+    early,late=frame_at(.1),frame_at(.6)
+    center=round(body.look.captions.position*960)
+    a=early[center-70:center+70].astype(np.int16)
+    b=late[center-70:center+70].astype(np.int16)
+    assert np.abs(a-b).sum()>1500, "core animation not visible in encoded frames"
+    color=(late[:,:,0]<85)&(late[:,:,1]>100)&(late[:,:,2]>90)
+    ys,xs=np.where(color)
+    assert len(ys)>100 and ys.min()>center-70 and ys.max()<center+70
