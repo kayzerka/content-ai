@@ -249,9 +249,15 @@ function Reels(props){
  const titleDuplicate=!!cue&&normalizedText(cue.text)===normalizedText(title?.text);
  const signatureDuplicate=normalizedText(look.brand)===normalizedText(title?.text)||normalizedText(look.brand)===normalizedText(cue?.text);
  const trackedDuplicate=normalizedText(manualLabel)===normalizedText(title?.text)||normalizedText(manualLabel)===normalizedText(cue?.text);
+ const hasText=(look.captions.enabled&&props.cues.length>0)||!!title?.text?.trim();
+ const opening=styleDesignFrame(motion,frame,0,props.frames||90);
+ // No manufactured graphics or words for a deliberately text-free video.
+ // A neutral entrance treatment still participates in the selected style.
+ const openingShade=hasText?0:(1-opening.reveal)*(motion.motion==='fast' ? .24 : motion.motion==='reels' ? .18 : .12);
  return <div data-composition="1" style={{position:'absolute',inset:0,background:'#101018',overflow:'hidden',fontFamily:'Arial, sans-serif'}}>
  <AbsoluteFill style={{filter:blur?'blur('+blur+'px)':undefined,transform:'translateX('+pan+'px) scale('+(transitionScale+(pan?Math.abs(pan)/500:0))+')'}}>
  <Source zoom={zoom}/>
+ {openingShade>0&&<AbsoluteFill style={{pointerEvents:'none',background:'rgba(0,0,0,'+openingShade+')'}}/>}
  </AbsoluteFill>
  <Caption look={look} cues={props.cues} words={props.words} frame={frame} event={event} motion={motion} manualTitle={title}/>
  {!titleDuplicate&&<UnifiedText role="title" text={title?.text} x={title?.x??.5} y={title?.y??.28} size={title?.size??38} look={look} lane={lane} frame={frame} motion={motion} totalFrames={props.frames} uppercase={look.captions.uppercase}/>}
