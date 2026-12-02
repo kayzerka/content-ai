@@ -29,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 LOG = logging.getLogger("uvicorn.error")
 COLOR = r"^#[0-9a-fA-F]{6}$"
 ID = r"[a-f0-9]{32}"
-from marketing_ai_video_v1 import CaptionStyle, CaptionCue, validate_captions
+from marketing_ai_video_v1 import CaptionStyle as BaseCaptionStyle, CaptionCue, validate_captions
 from marketing_ai_semantic_cut_v1 import Range, AudioRange, SavedPassage, validate_ranges, validate_audio_ranges
 
 
@@ -88,6 +88,11 @@ class PromptInput(BaseModel):
 
 
 from mobile_video_vision_v1 import Tracking, TECHNIQUES, SUPPORTED
+
+
+class CaptionStyle(BaseCaptionStyle):
+    """Mobile-only horizontal positioning; older profiles remain compatible."""
+    x: float = Field(default=.5, ge=.15, le=.85)
 
 
 class Look(BaseModel):
