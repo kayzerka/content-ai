@@ -278,7 +278,7 @@ for(const p of Object.values(profiles)){
     subprocess.run(["node","-e",script],check=True,capture_output=True,text=True)
 
 
-def test_empty_ai_visual_plan_retains_semantic_caption_design():
+def test_empty_ai_visual_plan_requests_independent_semantic_graphic():
     from marketing_ai_video_v1 import CaptionCue
     from mobile_video_standalone_v1 import Export, Look
     state={"cut":"cut.mp4","duration":3.0,"words":[{"text":"Важлива","start":.1,"end":.4},
@@ -293,5 +293,5 @@ def test_empty_ai_visual_plan_retains_semantic_caption_design():
             "sound":None,"sound_query":None,"transition":"hard_cut"} for w in payload["windows"]]}
     events=d.generate_plan(state,body,ask=none)
     assert len(events)==1
-    assert events[0]["text"]=="Важлива фраза" and events[0]["text_mode"]=="caption_accent"
-    assert events[0]["design_origin"]=="style_caption_fallback" and events[0]["sound"] is None
+    assert events[0]["text"]=="Важлива фраза" and events[0]["text_mode"]=="visual_only"
+    assert events[0]["design_origin"]=="standalone_visual_recovery" and events[0]["sound"] is None
