@@ -464,7 +464,6 @@ function reviewCaptionStyle(){
  return {enabled:checked("reviewCapEnabled"),color:value("reviewCapColor"),background:value("reviewCapBg"),size:num("reviewCapSize"),x:num("reviewCapX"),position:num("reviewCapY"),opacity:num("reviewCapOpacity"),font_family:value("reviewCapFont"),outline:num("reviewCapOutline"),uppercase:checked("reviewCapUpper")};
 }
 function copyCaptionControls(){
- const style=look().captions;
  for(const [id,original] of Object.entries(reviewCaptionFields))set(id,$(original).type==="checkbox"?checked(original):value(original));
  set("reviewCapPreset","custom");
 }
@@ -544,6 +543,14 @@ for(const ev of ["pointerup","pointercancel","lostpointercapture"])$("reviewTitl
 function startMontage(){if(settings().goal.length<3)set("goal",defaultGoal());void operation("auto-analyze",{settings:settings(),look:look(),scene_notes:value("sceneNotes"),manual_text:manualDraft});}
 $("applyReview").onclick=()=>{
  if(dirtyPlan){$("reviewError").textContent="Спочатку застосуй правки до фрагментів у налаштуваннях.";return;}
+ if($("reviewDialog").classList.contains("subtitle-mode")){
+  // This action never launches auto-analyze. Pending editorial changes
+  // are applied separately, so a caption edit cannot trigger a new AI cut.
+  if(needsAnalysis()){$("reviewError").textContent="Є незастосовані зміни теми або стилю монтажу. Застосуй їх окремо або поверни попередній стиль.";return;}
+  applyCaptionControls();syncQuick();store();$("reviewDialog").close();
+  if(previewCurrent())return;
+  invalidate();void operation("auto-preview",directorBody());return;
+ }
  const title=reviewText();
  if(state.silent_source&&!title.text){$("reviewError").textContent="Введи текст для відео без мовлення.";return;}
  if(value("reviewStyle")!==value("styleSelect")){set("styleSelect",value("reviewStyle"));$("styleSelect").onchange();}
