@@ -191,7 +191,7 @@ def test_real_mp4_preview_and_export_with_graphics(tmp_path,monkeypatch):
     bands=_assert_separate_backplates(frame,round(body.look.captions.position*960))
     for top,bottom in bands:
         assert ys.max()<top-5 or ys.min()>bottom+5, f"AI graphic overlaps text band {(top,bottom)}"
-    assert state["preview_qa"]["design_system"]=="unified_subtitle_theme_v8"
+    assert state["preview_qa"]["design_system"]=="unified_subtitle_theme_v9"
     mobile.export_project(tmp_path,state,body)
     assert (tmp_path/state["exported"]).is_file()
     assert state["qa"]["validated"] and state["qa"]["frames"]==36
