@@ -172,7 +172,8 @@ export async function makeEntry(inputProps){
   await writeFile(resolve(work,'brand.ts'),'export const BRAND = '+JSON.stringify(brand)+';\n');
   await writeFile(resolve(work,'generated.jsx'),"import React from 'react';\nimport {BRAND} from './brand';\n"+`
 function themePaint(value,role){
- const s=String(value??'').trim().toLowerCase();
+ if(value==null||value==='')return value;
+ const s=String(value).trim().toLowerCase();
  if(s==='none'||s==='transparent'||s==='currentcolor'||/^rgba\\(.*[, ]0(?:\\.0+)?\\)$/.test(s))return value;
  if(role==='backgroundColor'){const h=BRAND.background;return 'rgba('+parseInt(h.slice(1,3),16)+','+parseInt(h.slice(3,5),16)+','+parseInt(h.slice(5,7),16)+','+BRAND.opacity+')';}
  if(role==='color'||role==='stroke'||role==='borderColor')return BRAND.accent;
