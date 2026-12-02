@@ -325,13 +325,16 @@ def validate_jsx(source):
                      capture_output=True,timeout=30)
     if p.returncode:raise ValueError("Invalid generated JSX: "+p.stderr[-900:])
 
-def compile_scenes(root,plan,state,body,*,allow_generate,ask=None,validator=None):
+def compile_scenes(root,plan,state,body,*,allow_generate,ask=None,validator=None,skipped=None):
     ask=audited_ask(root,"jsx",ask);validator=validator or validate_jsx
     source_dir=root/"scenes";source_dir.mkdir(exist_ok=True)
     ctx=context(state,body);result=[];used_sources=set()
+    # A caller-provided list opts into a disclosed clean-footage fallback.
+    skip_ids={item["scene_id"] for item in (skipped or [])}
     for e in plan["events"]:
         event=dict(e)
         if e["kind"]=="cut":result.append(event);continue
+        if e["scene_id"] in skip_ids:continue
         path=source_dir/(e["scene_id"]+".jsx")
         source="";error=""
         if path.is_file():
@@ -355,17 +358,28 @@ def compile_scenes(root,plan,state,body,*,allow_generate,ask=None,validator=None
                     break
                 except (ValueError,TypeError,KeyError) as exc:
                     error=str(exc)[:900]
-            else:raise ValueError("Мовна модель не написала валідну React-сцену "+e["scene_id"]+": "+error)
+                    if "DEEPSEEK_API_KEY" in error or "director_deepseek_not_configured" in error:
+                        raise
+            else:
+                if skipped is None:
+                    raise ValueError("Мовна модель не написала валідну React-сцену "+e["scene_id"]+": "+error)
+                skipped.append({"scene_id":e["scene_id"],"start_frame":e.get("start_frame",0),
+                                "reason":error})
+                report("scene_skipped",scene_id=e["scene_id"],reason="invalid_jsx")
+                continue
             tmp=path.with_suffix(".tmp");tmp.write_text(source,encoding="utf-8");os.replace(tmp,path)
         used_sources.add(re.sub(r"\s+","",source))
         event["jsx"]=source
         result.append(event)
     return result
 
-def sound_for_render(root,duration):
+def sound_for_render(root,duration,*,allowed_frames=None):
     plan=json.loads((root/"sound-plan.json").read_text(encoding="utf-8"))
+    audit=[a for a in plan["audit"] if a["frame"]/FPS<duration and (allowed_frames is None or a["frame"] in allowed_frames)]
+    approved=[(str(a["selected"]["id"]),max(0,a["frame"]/FPS-(a["selected"]["peak_time"] if a["kind"]=="whoosh" else 0))) for a in audit if a.get("selected")]
     tracks=[]
     for t in plan["tracks"]:
+        if allowed_frames is not None and not any(Path(t["path"]).stem==sid and abs(t.get("offset",0)-offset)<1e-6 for sid,offset in approved):continue
         if t.get("offset",0)>=duration:continue
         row=dict(t);row["length"]=min(t["length"],duration-t.get("offset",0))
         if row["length"]<=.03:continue
@@ -374,7 +388,6 @@ def sound_for_render(root,duration):
         row["path"]=Path(row["path"])
         if not row["path"].is_file():raise ValueError("Погоджений аудіозапис відсутній у бібліотеці.")
         tracks.append(row)
-    audit=[a for a in plan["audit"] if a["frame"]/FPS<duration]
     used={t["path"].stem for t in tracks}
     credits=[s for s in plan["credits"] if s["id"] in used]
     missing=sorted({a["kind"] for a in audit if not a.get("selected")})
