@@ -98,11 +98,23 @@ function walk(n,depth=0){
   default:fail('node not allowed: '+n.type);
  }
 }
-export function validate(source){
+// In v6 a graphic cannot reproduce words owned by the subtitle layer.
+function assertVisualOnly(n){
+ if(!n||typeof n!=='object')return;
+ if(n.type==='JSXOpeningElement'&&n.name.name==='text')fail('visual-only graphic: SVG text is not allowed');
+ if(n.type==='JSXText'&&n.value.trim())fail('visual-only graphic: literal text is not allowed');
+ if(n.type==='Identifier'&&/^(text|word[1-8])$/.test(n.name))fail('visual-only graphic: transcript belongs to the subtitle layer');
+ for(const [k,v] of Object.entries(n)){
+  if(k==='loc'||k==='start'||k==='end'||k==='extra')continue;
+  if(Array.isArray(v))v.forEach(assertVisualOnly);else if(v&&typeof v==='object')assertVisualOnly(v);
+ }
+}
+export function validate(source,visualOnly=false){
  if(typeof source!=='string'||source.length<10||source.length>16000)fail('invalid source length');
  const tree=parseExpression(source,{plugins:['jsx']});
  if(!['JSXElement','JSXFragment'].includes(tree.type))fail('expected JSX root');
  walk(tree);
+ if(visualOnly)assertVisualOnly(tree);
  return true;
 }
 export async function makeEntry(inputProps){
@@ -112,9 +124,9 @@ export async function makeEntry(inputProps){
  try{
   const components=[];const ids=new Set();
   for(const event of inputProps.events||[]){
-   if(event.kind==='cut'||!inputProps.look.graphics)continue;
+   if(event.kind==='cut'||event.text_mode==='caption_accent'||!inputProps.look.graphics)continue;
    if(!/^scene-\d{4}$/.test(event.scene_id||'')||ids.has(event.scene_id))fail('missing or duplicate generated scene ID');
-   ids.add(event.scene_id);validate(event.jsx);
+   ids.add(event.scene_id);validate(event.jsx,event.text_mode==='visual_only');
    components.push(JSON.stringify(event.scene_id)+': ({text,word1,word2,word3,word4,word5,word6,word7,word8,frame,progress,enter,exit,pop,duration,trackX,trackY}) => {\nconst {accent,background,font,size,opacity}=BRAND;\nreturn (\n'+event.jsx+'\n);\n}');
    delete event.jsx;
   }
@@ -129,6 +141,6 @@ export async function makeEntry(inputProps){
  }catch(e){await rm(work,{recursive:true,force:true});throw e;}
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- try{const input=JSON.parse(readFileSync(0,'utf8'));validate(input.jsx);console.log('valid JSX');}
+ try{const input=JSON.parse(readFileSync(0,'utf8'));validate(input.jsx,!!input.visual_only);console.log('valid JSX');}
  catch(e){console.error(e.message);process.exitCode=1;}
 }
