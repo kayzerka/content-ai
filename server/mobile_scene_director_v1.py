@@ -7,13 +7,13 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from urllib.parse import urlsplit
 from marketing_director_progress_v1 import report
 from mobile_earshot_v1 import write_json
 
 HERE=Path(__file__).resolve().parent
 FPS=30
-VERSION=2
+VERSION=3
+MOBILE_PROVIDER="deepseek"
 DEFAULT_TECH=("kinetic_text","ui_card","split_screen","background_blur","progress_check","collage","cta_pill")
 TRANSITIONS={"whip_pan","zoom_blur","hard_cut"}
 SOUNDS={"hit","pop","ding","whoosh"}
@@ -71,25 +71,14 @@ trackX/trackY as pixel positions. Build actual differentiated visual design."""
 def ask_json(provider,system,payload,*,tokens=2600):
     import requests
     data=json.dumps(payload,ensure_ascii=False)
-    if provider=="local":
-        url=os.getenv("AI_DIRECTOR_LOCAL_URL","").strip()
-        p=urlsplit(url)
-        if p.scheme!="http" or p.hostname not in ("localhost","127.0.0.1","::1") or p.path!="/completion" or p.username or p.password or p.query or p.fragment:
-            raise ValueError("director_local_not_configured")
-        prompt=("<|im_start|>system\n"+system+"<|im_end|>\n<|im_start|>user\n"+
-                data.replace("<","\\u003c")+"<|im_end|>\n<|im_start|>assistant\n")
-        with requests.Session() as session:
-            session.trust_env=False
-            response=session.post(url,json={"prompt":prompt,"temperature":.25,"n_predict":tokens,
-                "stream":False,"stop":["<|im_end|>","<|endoftext|>"]},timeout=(5,300),allow_redirects=False)
-        response.raise_for_status()
-        raw=response.json()["content"]
-    elif provider=="deepseek":
+    if provider in ("local","hybrid","deepseek",None):
         key=os.getenv("DEEPSEEK_API_KEY","").strip()
-        if not key:raise ValueError("director_deepseek_not_configured")
+        if not key:raise ValueError("DeepSeek API не налаштовано: перевірте DEEPSEEK_API_KEY на Mac.")
         base=(os.getenv("DEEPSEEK_API_BASE") or os.getenv("DEEPSEEK_BASE_URL") or "https://api.deepseek.com").rstrip("/")
+        model=os.getenv("DEEPSEEK_MODEL","deepseek-chat")
+        report("deepseek_request",provider=MOBILE_PROVIDER,model=model)
         response=requests.post(base+"/chat/completions",headers={"Authorization":"Bearer "+key},
-            json={"model":os.getenv("DEEPSEEK_MODEL","deepseek-chat"),"messages":[
+            json={"model":model,"messages":[
                 {"role":"system","content":system},{"role":"user","content":data}],
                 "temperature":.25,"max_tokens":tokens,"response_format":{"type":"json_object"}},
             timeout=(5,180))
@@ -107,7 +96,7 @@ def at(word):
 def snapshot(state,body):
     return {"version":VERSION,"cut":state["cut"],"duration":state["duration"],
         "words":state.get("words",[]),"time_map":state.get("time_map",[]),
-        "provider":state.get("provider"),"settings":state.get("settings",{}),
+        "provider":MOBILE_PROVIDER,"settings":state.get("settings",{}),
         "method":state.get("method_snapshot",{}),"style":state.get("style_snapshot",{}),
         "reference_design":state.get("reference_design",[]),"research_principles":state.get("research_principles",[]),"request":body.model_dump()}
 
@@ -201,7 +190,7 @@ def generate_plan(state,body,*,ask=None):
         batch=windows[i:i+3];error=""
         for _ in range(3):
             try:
-                raw=ask(state.get("provider"),PLAN_SYSTEM,{**ctx,"allowed_graphics":allowed,
+                raw=ask(MOBILE_PROVIDER,PLAN_SYSTEM,{**ctx,"allowed_graphics":allowed,
                     "allowed_transitions":transitions,"windows":batch,"duration_frames":total,
                     "caption_context":[c.model_dump() for c in body.captions if c.end*FPS>=batch[0]["start_frame"]-60
                                        and c.start*FPS<=batch[-1]["end_frame"]+60],
@@ -265,7 +254,7 @@ def prepare_storyboard(folder,state,body,*,sounds=(),sound_root=None,ask=None):
         "sound":e.get("sound")} for e in events]})
     write_json(root/"STYLE.json",context(state,body))
     (root/"brand.ts").write_text("export const BRAND = "+json.dumps(brand_tokens(body.look),ensure_ascii=False)+";\n",encoding="utf-8")
-    plan={"key":key,"events":events,"provider":state.get("provider"),"quality":plan_quality(events,state["duration"])}
+    plan={"key":key,"events":events,"provider":MOBILE_PROVIDER,"quality":plan_quality(events,state["duration"])}
     write_json(ready,plan)
     return key,plan
 
@@ -299,7 +288,7 @@ def compile_scenes(root,plan,state,body,*,allow_generate,ask=None,validator=None
             error=""
             for _ in range(3):
                 try:
-                    raw=ask(state.get("provider"),CODE_SYSTEM,{**ctx,"event":e,
+                    raw=ask(MOBILE_PROVIDER,CODE_SYSTEM,{**ctx,"event":e,
                         "brand_tokens":brand_tokens(body.look),"previous_concepts":[x.get("concept","") for x in result[-4:]],"previous_error":error},tokens=3200)
                     if set(raw)!={"jsx"} or not isinstance(raw["jsx"],str) or not 10<=len(raw["jsx"])<=16000:
                         raise ValueError("director JSX response schema")
