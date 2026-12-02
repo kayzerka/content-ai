@@ -370,6 +370,7 @@ def test_automatic_mobile_director_defaults_and_pipeline(tmp_path,monkeypatch):
         calls.append("preview" if preview else "export")
         assert state["director_plan_key"]==scenes.plan_key(state,body)
         if preview:
+            (folder/"preview.mp4").write_bytes(b"preview")
             state.update(preview="preview.mp4",director_preview_key=state["director_plan_key"])
         else:
             state.update(exported="export.mp4")
@@ -392,12 +393,16 @@ def test_automatic_mobile_director_defaults_and_pipeline(tmp_path,monkeypatch):
             await ready()
             assert (await c.post("/api/mobile/auto-analyze",headers=WRITE,json={})).status_code==200
             cut=await ready()
-            assert calls==["cut","storyboard"] and cut["director_plan_key"]
-            body={"look":cut["look"],"captions":cut["captions"]}
-            assert (await c.post("/api/mobile/export",headers=WRITE,json=body)).status_code==422
-            assert (await c.post("/api/mobile/auto-preview",headers=WRITE,json=body)).status_code==200
-            await ready()
+            assert calls==["cut","storyboard","preview"] and cut["director_plan_key"] and cut["preview"]
+            body=cut["preview_request"]
+            response=await c.post("/api/mobile/auto-preview",headers=WRITE,json=body)
+            assert response.status_code==200 and response.json()["reused"]
             assert calls==["cut","storyboard","preview"]
+            moved={**body,"manual_text":{**body["manual_text"],"x":.7}}
+            assert (await c.post("/api/mobile/export",headers=WRITE,json=moved)).status_code==422
+            assert (await c.post("/api/mobile/auto-preview",headers=WRITE,json=moved)).status_code==200
+            await ready()
+            assert calls==["cut","storyboard","preview","preview"]
             changed=dict(body,scene_notes="Уточнення сцени")
             assert (await c.post("/api/mobile/auto-preview",headers=WRITE,json=changed)).status_code==200
             await ready()
@@ -421,3 +426,31 @@ def test_quick_profiles_have_real_look_parameters():
     for p in mobile.QUICK_PALETTES:
         mobile.Look(accent_color=p["text"],accent_background=p["bg"],accent_outline_color=p["outline"],
                     accent_font_family=p["font"],captions=mobile.CaptionStyle(color=p["caption"],background=p["caption_bg"],font_family=p["font"]))
+
+
+def test_silent_video_requests_title_without_repeating_whisper(tmp_path,monkeypatch):
+    import marketing_ai_video_v1 as asr
+    calls=[]
+    def silent(*args):
+        calls.append("whisper")
+        raise ValueError("no_spoken_words")
+    monkeypatch.setattr(asr,"analyze_file",silent)
+    (tmp_path/"source.mp4").write_bytes(b"original")
+    state={"source_duration":7.7}
+    mobile.analyze_project(tmp_path,state,mobile.Settings())
+    assert state["needs_text"] and state["silent_source"] and not state.get("cut")
+    state["manual_text"]=mobile.ManualText(text="Власний заголовок",x=.7,y=.4).model_dump()
+    mobile.analyze_project(tmp_path,state,mobile.Settings())
+    assert not state["needs_text"] and not state["words"] and not state["captions"]
+    assert calls==["whisper"] and state["duration"]==7.7
+    assert (tmp_path/state["cut"]).read_bytes()==b"original"
+    assert state["time_map"][0]["output_end_frame"]==231
+
+
+def test_preview_button_does_not_call_backend_and_review_fields_exist():
+    js=(SERVER/"static/js/mobile-video-v1.js").read_text()
+    html=(SERVER/"static/mobile-video.html").read_text()
+    playback=js.split('$("renderPreview").onclick=()=>{',1)[1].split("\n};",1)[0]
+    assert "v.play()" in playback and "operation(" not in playback and "fetch(" not in playback
+    for field in ("reviewDialog","manualText","manualX","manualY","reviewNotes","reviewStyle","reviewTopic"):
+        assert 'id="'+field+'"' in html
