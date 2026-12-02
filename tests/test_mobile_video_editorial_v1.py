@@ -166,6 +166,7 @@ def test_real_mp4_preview_and_export_with_graphics(tmp_path,monkeypatch):
     state["director_plan_key"]=key
     mobile.export_project(tmp_path,state,body,preview=True)
     assert state["preview_qa"]["generated_scenes"]==1
+    assert state["preview_qa"]["scene_layout"]["placed_scenes"]==1
     assert (tmp_path/"director"/key/"scenes"/"scene-0000.jsx").is_file()
     assert (tmp_path/state["preview"]).is_file()
     assert state["preview_qa"]["engine"]=="remotion"
@@ -191,7 +192,7 @@ def test_real_mp4_preview_and_export_with_graphics(tmp_path,monkeypatch):
     bands=_assert_separate_backplates(frame,round(body.look.captions.position*960))
     for top,bottom in bands:
         assert ys.max()<top-5 or ys.min()>bottom+5, f"AI graphic overlaps text band {(top,bottom)}"
-    assert state["preview_qa"]["design_system"]=="unified_subtitle_theme_v9"
+    assert state["preview_qa"]["design_system"]=="unified_subtitle_theme_v10"
     mobile.export_project(tmp_path,state,body)
     assert (tmp_path/state["exported"]).is_file()
     assert state["qa"]["validated"] and state["qa"]["frames"]==36
@@ -231,7 +232,7 @@ def test_caption_art_render_and_hidden_manual_title(tmp_path,monkeypatch):
                     "-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac",str(source)],check=True)
     state={"cut":source.name,"duration":1.2,"words":[{"text":"Тест","start":.1,"end":.5},
            {"text":"відео","start":.5,"end":.9}],"time_map":[{"output_start_frame":0,"output_end_frame":36}]}
-    body=mobile.Export(look=mobile.Look(graphics=True,word_highlight=False,
+    body=mobile.Export(look=mobile.Look(graphics=True,word_highlight=False,techniques=["kinetic_text"],
                        captions=mobile.CaptionStyle(color="#00ffcc",background="#152b49",opacity=1,size=32)),
                        captions=[CaptionCue(start=.1,end=.9,text="Тест відео")],
                        manual_text=mobile.ManualText(text="Зайвий заголовок",enabled=False))
@@ -292,7 +293,7 @@ def test_each_style_renders_visible_design_even_without_ai_scenes(tmp_path,monke
     qa=state["preview_qa"]
     assert qa["generated_scenes"]==0 and qa["style_caption_cues"]==1
     assert qa["style_design"]==editorial.editorial_profile(style_id)["design"]["kind"]
-    assert qa["engine"]=="remotion" and qa["design_system"]=="unified_subtitle_theme_v9"
+    assert qa["engine"]=="remotion" and qa["design_system"]=="unified_subtitle_theme_v10"
     def frame_at(t):
         raw=subprocess.check_output(["ffmpeg","-v","error","-ss",str(t),"-i",str(tmp_path/state["preview"]),
             "-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","pipe:1"])
