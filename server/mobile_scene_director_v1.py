@@ -12,7 +12,7 @@ from mobile_earshot_v1 import write_json
 
 HERE=Path(__file__).resolve().parent
 FPS=30
-VERSION=3
+VERSION=4
 MOBILE_PROVIDER="deepseek"
 DEFAULT_TECH=("kinetic_text","ui_card","split_screen","background_blur","progress_check","collage","cta_pill")
 TRANSITIONS={"whip_pan","zoom_blur","hard_cut"}
@@ -27,6 +27,12 @@ A reference marked source_footage requires actual supplied footage, not a fictio
 for a contrast, show a comparison; for a number, a numerical reveal; for an
 actual CTA, a comment-pill or meaningful closing graphic. Vary layout, rhythm,
 typography, graphic shapes and movement. Keep face and bottom safe area clear.
+Do not add crosshairs, reticles, targeting HUD, radar, aiming marks, meaningless rings,
+scanning lines, fake buttons or decorative widgets unrelated to the actual subject.
+Select a graphic only when it communicates this exact phrase. Otherwise choose technique
+"none" with no sound and hard_cut; quiet footage is better than meaningless graphics.
+For manual text in a silent clip, the supplied anchor is editorial timing, not speech.
+The manual title is rendered separately: avoid duplicating it or inventing spoken words.
 The first window is the hook; anchor it to its first spoken word and hold it
 for three seconds where possible. Do not invent a CTA or any spoken claims.
 Return JSON only: {"events":[{"window_id":0,"word_index":0,"end_word_index":1,
@@ -45,6 +51,9 @@ The expression runs in Remotion at 1080x1920, 30 fps. Base footage, caption
 layer, cuts and tracking mask are supplied separately. Use the event concept
 and exact transcript; use reference_design as observational evidence only. Invent a fresh composition and animated SVG/JSX for this meaning rather than copying the reference or repeating the previous composition; build a composition with multiple elements as useful:
 Do not pretend to generate new footage: source_footage observations are visual inspiration only unless the actual asset is separately provided. For numeric or CTA designs use only current words and verified data.
+Never create crosshair/reticle/targeting HUD, radar, scanner or unrelated circular
+widgets. Do not copy graphical motifs merely because a reference contains them.
+If a manual title is present, it is rendered separately; do not duplicate that title.
 custom typography, shapes, cards, bars, SVG lines/paths/circles, callouts,
 kinetic reveals, visual comparisons. Do not cover the face, do not place
 anything below y=1685. Never add unsupported claims, words, numbers or a
@@ -94,11 +103,15 @@ def at(word):
     return max(0,math.ceil(float(word["start"])*FPS-1e-6))
 
 def snapshot(state,body):
+    request=body.model_dump()
+    # Position and size of the independent title are render-only edits.
+    manual=request.pop("manual_text",{})
+    request["manual_text"]=manual.get("text","")
     return {"version":VERSION,"cut":state["cut"],"duration":state["duration"],
         "words":state.get("words",[]),"time_map":state.get("time_map",[]),
         "provider":MOBILE_PROVIDER,"settings":state.get("settings",{}),
         "method":state.get("method_snapshot",{}),"style":state.get("style_snapshot",{}),
-        "reference_design":state.get("reference_design",[]),"research_principles":state.get("research_principles",[]),"request":body.model_dump()}
+        "reference_design":state.get("reference_design",[]),"research_principles":state.get("research_principles",[]),"request":request}
 
 def plan_key(state,body):
     return hashlib.sha256(json.dumps(snapshot(state,body),sort_keys=True,ensure_ascii=False,
@@ -109,6 +122,7 @@ def context(state,body):
     return {"goal":state.get("settings",{}).get("goal",""),
         "method":state.get("method_snapshot",{}),"style_guidance":style.get("guidance",""),
         "reference_measurements":style.get("measurements",{}),"reference_design":state.get("reference_design",[]),"research_principles":state.get("research_principles",[]),"notes":body.scene_notes,
+        "manual_title":getattr(getattr(body,"manual_text",None),"text",""),"text_source":"user_title" if state.get("silent_source") else "spoken_transcript",
         "look":body.look.model_dump(),"tracking":body.tracking.model_dump(),
         "director_rules":(HERE/"mobile_remotion"/"DIRECTOR.md").read_text(encoding="utf-8")}
 
@@ -119,7 +133,7 @@ def allowed_techniques(body):
     if body.tracking.mode!="object":allowed.discard("text_behind_person")
     graphics=sorted(allowed-TRANSITIONS)
     if not graphics:raise ValueError("Виберіть хоча б один графічний прийом для AI-сцен.")
-    return graphics,sorted((allowed&TRANSITIONS)|{"hard_cut"})
+    return graphics+["none"],sorted((allowed&TRANSITIONS)|{"hard_cut"})
 
 def windows_for(words,duration,interval):
     frames=max(1,round(duration*FPS))
@@ -150,8 +164,14 @@ def checked_events(raw,batch,words,graphics,transitions,total):
             raise ValueError("director word anchor outside approved window")
         if row["technique"] not in graphics or row["transition"] not in transitions:
             raise ValueError("director selected disabled technique")
+        if row["technique"]=="none":
+            if row["sound"] is not None or row["sound_query"] is not None or row["transition"]!="hard_cut":
+                raise ValueError("empty graphic must not add sound or transition")
+            continue
         if not isinstance(row["concept"],str) or not 8<=len(row["concept"].strip())<=500:
             raise ValueError("director missing specific visual concept")
+        if re.search(r"crosshair|reticle|targeting hud|aiming sight|radar|приціл|прицел",row["concept"],re.I):
+            raise ValueError("irrelevant targeting graphic prohibited")
         kind=row["kind"]
         text=" ".join(str(words[i]["text"]) for i in range(a,b+1)).strip()
         if win["is_hook"]:
@@ -184,6 +204,12 @@ def generate_plan(state,body,*,ask=None):
         return cuts if body.look.sound_effects else []
     allowed,transitions=allowed_techniques(body)
     interval=body.look.rhythm_seconds or body.look.accent_interval
+    if not words and state.get("silent_source"):
+        title=getattr(getattr(body,"manual_text",None),"text","").strip()
+        if not title:return cuts
+        # These anchors are explicitly user-authored title timing, never ASR.
+        words=[{"text":w,"start":0.0,"end":min(state["duration"],3.0)} for w in title.split()[:8]]
+    if not words:return cuts
     windows=windows_for(words,state["duration"],interval)
     ctx=context(state,body);events=[]
     for i in range(0,len(windows),3):
@@ -196,6 +222,8 @@ def generate_plan(state,body,*,ask=None):
                                        and c.start*FPS<=batch[-1]["end_frame"]+60],
                     "previous_concepts":[e["concept"] for e in events[-4:]],"previous_error":error},tokens=2500)
                 selected=checked_events(raw,batch,words,allowed,transitions,total)
+                if state.get("silent_source"):
+                    for e in selected:e["text_source"]="user_title"
                 events.extend(selected);break
             except (ValueError,TypeError,KeyError) as exc:
                 error=str(exc)[:300]
@@ -208,8 +236,8 @@ def generate_plan(state,body,*,ask=None):
             finalized[-1]["end_frame"]=event["start_frame"]
         finalized.append(event)
     for e in cuts:
-        nearest=min(finalized,key=lambda x:abs(x["start_frame"]-e["start_frame"]))
-        e["technique"]=nearest["transition"]
+        nearest=min(finalized,key=lambda x:abs(x["start_frame"]-e["start_frame"])) if finalized else None
+        e["technique"]=nearest["transition"] if nearest else "hard_cut"
         if e["technique"]=="hard_cut":
             e["end_frame"]=e["start_frame"]+1
         e["scene_id"]=f"cut-{e['start_frame']:06d}"
@@ -229,6 +257,22 @@ def brand_tokens(look):
         "font":"Georgia, Times New Roman, serif" if look.accent_font_family=="serif" else "Arial, Helvetica, sans-serif",
         "size":look.accent_size*2,"opacity":look.accent_opacity}
 
+def audited_ask(root,stage,ask):
+    """Local-only evidence of the exact prompts and responses for debugging."""
+    underlying=ask or ask_json
+    audit=root/"ai-requests"
+    audit.mkdir(parents=True,exist_ok=True)
+    from uuid import uuid4
+    def call(provider,system,payload,**kwargs):
+        path=audit/(stage+"-"+uuid4().hex+".json")
+        entry={"provider":provider,"system":system,"payload":payload,"options":kwargs}
+        write_json(path,entry)
+        response=underlying(provider,system,payload,**kwargs)
+        write_json(path,dict(entry,response=response))
+        return response
+    return call
+
+
 def prepare_storyboard(folder,state,body,*,sounds=(),sound_root=None,ask=None):
     from mobile_earshot_v1 import design_soundtrack,status
     key=plan_key(state,body);root=folder/"director"/key;root.mkdir(parents=True,exist_ok=True)
@@ -236,7 +280,7 @@ def prepare_storyboard(folder,state,body,*,sounds=(),sound_root=None,ask=None):
     if ready.is_file():
         return key,json.loads(ready.read_text(encoding="utf-8"))
     report("mobile_phase",phase="scene_plan")
-    events=generate_plan(state,body,ask=ask)
+    events=generate_plan(state,body,ask=audited_ask(root,"plan",ask))
     if body.look.sound_effects:
         if not status()["verified"]:raise RuntimeError("Earshot не пройшов перевірку на Mac. Запустіть server/setup_mobile_earshot_v1.sh.")
         report("mobile_phase",phase="earshot_select")
@@ -273,7 +317,7 @@ def validate_jsx(source):
     if p.returncode:raise ValueError("Invalid generated JSX: "+p.stderr[-900:])
 
 def compile_scenes(root,plan,state,body,*,allow_generate,ask=None,validator=None):
-    ask=ask or ask_json;validator=validator or validate_jsx
+    ask=audited_ask(root,"jsx",ask);validator=validator or validate_jsx
     source_dir=root/"scenes";source_dir.mkdir(exist_ok=True)
     ctx=context(state,body);result=[];used_sources=set()
     for e in plan["events"]:
@@ -328,5 +372,5 @@ def plan_quality(events,duration):
         "hook_duration_frames":hook["end_frame"]-hook["start_frame"] if hook else None,
         "hook_target_met":bool(hook and hook["start_frame"]<=15 and
             hook["end_frame"]-hook["start_frame"]>=min(90,round(duration*FPS)-hook["start_frame"])),
-        "cta_from_transcript":any(e["kind"]=="cta" for e in events),
-        "word_anchored_scenes":sum(e.get("word_index") is not None for e in events)}
+        "cta_from_transcript":any(e["kind"]=="cta" and e.get("text_source")!="user_title" for e in events),
+        "word_anchored_scenes":sum(e.get("word_index") is not None and e.get("text_source")!="user_title" for e in events)}
