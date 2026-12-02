@@ -119,7 +119,7 @@ def test_real_mp4_preview_and_export_with_graphics(tmp_path,monkeypatch):
     # Check an actual encoded frame: the deliberately off-screen graphic
     # must be visible, uncut, and outside the subtitle band.
     import numpy as np
-    raw=subprocess.check_output(["ffmpeg","-v","error","-ss",".4","-i",
+    raw=subprocess.check_output(["ffmpeg","-v","error","-ss","0.4","-i",
         str(tmp_path/state["preview"]),"-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","pipe:1"])
     frame=np.frombuffer(raw,dtype=np.uint8).reshape((960,540,3))
     # The AI requested magenta, but the shared theme requires cyan.
