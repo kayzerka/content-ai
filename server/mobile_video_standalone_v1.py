@@ -430,7 +430,7 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
     output = folder / (("preview-" if preview else "export-") + uuid4().hex + ".mp4")
     scenes = rhythm_scenes(state["time_map"],look.zoom,look.rhythm_seconds)
     from mobile_scene_director_v1 import load_plan,compile_scenes,sound_for_render,plan_quality
-    events=[];key=None
+    events=[];key=None;skipped=[]
     tracks=[{"path":source,"start":0,"length":duration,"fade_in":0,"fade_out":0,"volume":1}]
     credits=[];missing=[];sound_audit=[];audible_events=[]
     if look.graphics or look.sound_effects:
@@ -440,11 +440,13 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
         full_events=plan["events"]
         if look.graphics:
             report("mobile_phase",phase="scene_code")
-            full_events=compile_scenes(plan_dir,plan,state,body,allow_generate=preview)
+            if state.get("director_preview_key")==key:
+                skipped=list((state.get("preview_qa") or {}).get("skipped_scenes") or [])
+            full_events=compile_scenes(plan_dir,plan,state,body,allow_generate=preview,skipped=skipped)
         events=[e for e in full_events if e["start_frame"]<round(duration*30)]
         if look.sound_effects:
             audible_events=[e for e in events if e.get("sound") and (look.graphics or e["kind"]=="cut")]
-            extra,credits,missing,sound_audit=sound_for_render(plan_dir,duration)
+            extra,credits,missing,sound_audit=sound_for_render(plan_dir,duration,allowed_frames={e["start_frame"] for e in audible_events} if skipped else None)
             tracks.extend(extra)
     try:
         tracking_qa=render(source,output,duration,look,body.captions,state.get("words",[]),events,scenes,
@@ -460,6 +462,7 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
         qa["engine"]="remotion"
         qa["scene_engine"]="llm_react_jsx" if look.graphics else "none"
         qa["generated_scenes"]=sum(bool(e.get("jsx")) for e in events)
+        qa["skipped_scenes"]=skipped
         if key:
             qa["director_plan_key"]=key
             qa["storyboard_quality"]=plan_quality(full_events,state["duration"])
@@ -484,7 +487,7 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
         output.unlink(missing_ok=True)
         raise
     if preview:
-        state.update(exported=None,qa=None,credits=[],captions=[c.model_dump() for c in body.captions],tracking=body.tracking.model_dump(),preview=output.name,preview_missing_sounds=missing,preview_tracking=qa.get("tracking"),preview_qa=qa,director_preview_key=key,preview_request=body.model_dump(),manual_text=body.manual_text.model_dump(),look=look.model_dump(),director_scene_notes=body.scene_notes)
+        state.update(director_storyboard=[{k:v for k,v in e.items() if k!="jsx"} for e in events] if key else [],exported=None,qa=None,credits=[],captions=[c.model_dump() for c in body.captions],tracking=body.tracking.model_dump(),preview=output.name,preview_missing_sounds=missing,preview_tracking=qa.get("tracking"),preview_qa=qa,director_preview_key=key,preview_request=body.model_dump(),manual_text=body.manual_text.model_dump(),look=look.model_dump(),director_scene_notes=body.scene_notes)
     else:
         state.update(exported=output.name,look=look.model_dump(),captions=[c.model_dump() for c in body.captions],qa=qa,credits=credits,storyboard=[{k:v for k,v in e.items() if k!="jsx"} for e in events],tracking=body.tracking.model_dump())
         (folder/(output.stem+"-credits.txt")).write_text("\n".join(f"{s['name']} — {s['author']} — {s['license']} — {s['url']}" for s in credits),encoding="utf-8")
