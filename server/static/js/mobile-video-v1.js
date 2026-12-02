@@ -40,7 +40,7 @@ function syncQuick(){
  const own=el("option","Мої кольори");own.value="custom";picker.append(own);
  for(const p of quickPalettes){const o=el("option",p.name);o.value=p.id;picker.append(o);}
  const l=look(),eq=(a,b)=>String(a).toLowerCase()===String(b).toLowerCase();
- picker.value=quickPalettes.find(p=>eq(p.text,l.accent_color)&&eq(p.bg,l.accent_background)&&eq(p.outline,l.accent_outline_color)&&eq(p.caption,l.captions.color)&&eq(p.caption_bg,l.captions.background)&&p.font===l.accent_font_family&&p.font===l.captions.font_family)?.id||"custom";
+ picker.value=quickPalettes.find(p=>eq(p.caption,l.captions.color)&&eq(p.caption_bg,l.captions.background)&&p.font===l.captions.font_family)?.id||"custom";
 }
 function needsAnalysis(){
  if(!state.cut||!state.settings)return false;
@@ -53,7 +53,7 @@ $("quickTopic").onchange=()=>{
 };
 $("quickPalette").onchange=()=>{
  const p=quickPalettes.find(p=>p.id===value("quickPalette"));
- if(p){for(const [id,key] of [["accentColor","text"],["accentBg","bg"],["accentOutlineColor","outline"],["color","caption"],["background","caption_bg"],["font","font"],["accentFont","font"]])set(id,p[key]);store();invalidate();paintOverlay();}
+ if(p){for(const [id,key] of [["color","caption"],["background","caption_bg"],["font","font"]])set(id,p[key]);store();invalidate();paintOverlay();}
  else{$("advancedMode").checked=true;$("advancedMode").onchange();$("accentColor").focus();}
 };
 
@@ -457,7 +457,7 @@ function paintReviewTitle(){
  n.textContent=c.uppercase?title.text.toUpperCase():title.text;
  const scale=canvas.clientWidth/1080;if(!scale)return;
  n.style.fontFamily=c.font_family==="serif"?"Georgia, Times New Roman, serif":"Arial, Helvetica, sans-serif";
- n.style.fontSize=title.size*2*scale+"px";n.style.maxWidth=880*scale+"px";
+ n.style.fontSize=title.size*2*scale+"px";n.style.maxWidth=880*scale+"px";n.style.boxSizing="border-box";n.style.fontWeight="700";
  n.style.padding=8*scale+"px "+18*scale+"px";n.style.borderRadius=13*scale+"px";
  n.style.color=c.color;n.style.background=c.background+Math.round(c.opacity*255).toString(16).padStart(2,"0");
  n.style.webkitTextStroke=c.outline*2*scale+"px "+c.background;
