@@ -77,6 +77,7 @@ function FittedGraphic({children,lane,face,preferred,frame,sceneId,maxHeight}){
   if(!host.current||!content.current)return;
   const node=content.current;
   node.style.transform='none';node.style.visibility='visible';
+  for(const n of node.querySelectorAll('svg'))n.style.overflow='visible';
   const bounds=paintedBounds(node,host.current);
   const point=preferred|| (bounds?{x:bounds.x+bounds.w/2,y:bounds.y+bounds.h/2}:{x:540,y:850});
   const fit=fitGraphicBounds(bounds,protectedLanes(host.current,lane,face),point,maxHeight);
@@ -91,15 +92,15 @@ function Caption({look,cues,words,frame,event,motion,manualTitle}){
  const accent=event?.text_mode==='caption_accent'&&event.text_source!=='user_title';
  // One text owner per frame: no second copy of the spoken phrase.
  const activeCue=c.enabled?cue:null;
- const display=activeCue||(!c.enabled&&accent&&!manualTitle?.text?{text:event.text,start:event.start_frame/30,end:event.end_frame/30}:null);
+ const display=activeCue;
  if(!display)return null;
  const units=words.filter(w=>display.start<=w.start+1e-6&&w.end<=display.end+1e-6);
- const exact=look.word_highlight&&units.length&&units.map(w=>w.text).join(' ')===display.text;
+ const exact=(look.word_highlight||accent)&&units.length&&units.map(w=>w.text).join(' ')===display.text;
  const label=c.uppercase?display.text.toUpperCase():display.text;
  const x=clamp(c.x??.5,.15,.85),max=Math.min(850,2*Math.min(x,1-x)*1080-48);
  const rel=accent?frame-event.start_frame:0,emphasis=accent?Math.sin(Math.PI*clamp(rel/Math.max(1,motion.enter_frames*2),0,1)):0;
  return <div data-protected-overlay="caption" style={{position:'absolute',zIndex:20,top:c.position*100+'%',left:x*100+'%',transform:'translate(-50%,-50%)',maxWidth:max+36,width:'max-content',boxSizing:'border-box',whiteSpace:'nowrap',padding:'8px 18px',borderRadius:13,background:rgba(c.background,c.opacity),fontFamily:family(c.font_family),fontSize:fit(label,c.size*2,max),fontWeight:accent?750:600,lineHeight:1.15,textAlign:'center',color:c.color,boxShadow:accent&&emphasis>0?'0 0 '+Math.round(emphasis*16)+'px '+rgba(c.color,.32):undefined,WebkitTextStroke:c.outline*2+'px '+c.background}}>
- {exact?units.map((w,i)=><React.Fragment key={i}>{i?' ':''}<span style={{opacity:t>=w.start?1:.45}}>{c.uppercase?w.text.toUpperCase():w.text}</span></React.Fragment>):label}
+ {exact?units.map((w,i)=><React.Fragment key={i}>{i?' ':''}<span style={{opacity:look.word_highlight&&t<w.start?.45:1,fontWeight:accent&&t>=w.start&&t<w.end?800:undefined,color:accent&&t>=w.start&&t<w.end?look.accent_color:undefined}}>{c.uppercase?w.text.toUpperCase():w.text}</span></React.Fragment>):label}
  </div>;
 }
 function GeneratedGraphic({event,look,frame,box,behind=false,lane,face,motion}){
@@ -161,7 +162,7 @@ function Reels(props){
  const trackBox=box?[(box[0]-.5)*zoom+.5,(box[1]-.5)*zoom+.5,box[2]*zoom,box[3]*zoom]:null;
  const candidate=trackEvent||((tech==='hand_attached_graphic'||tech==='text_behind_person')?null:event);
  const graphic=candidate&&candidate.text_mode!=='caption_accent'?candidate:null;
- return <AbsoluteFill data-composition="1" style={{background:'#101018',overflow:'hidden',fontFamily:'Arial, sans-serif'}}>
+ return <div data-composition="1" style={{position:'absolute',inset:0,background:'#101018',overflow:'hidden',fontFamily:'Arial, sans-serif'}}>
  <AbsoluteFill style={{filter:blur?'blur('+blur+'px)':undefined,transform:'translateX('+pan+'px) scale('+(transitionScale+(pan?Math.abs(pan)/500:0))+')'}}>
  <Source zoom={zoom}/>
  </AbsoluteFill>
@@ -171,7 +172,7 @@ function Reels(props){
  <Signature look={look}/>
  <ManualTitle title={props.manual_text} look={look}/>
  <Caption look={look} cues={props.cues} words={props.words} frame={frame} event={event} motion={motion} manualTitle={props.manual_text}/>
- </AbsoluteFill>;
+ </div>;
 }
 const defaults={frames:90,preview:false,look:defaultLook,cues:[],words:[],events:[],scenes:[],tracking:null};
 registerRoot(()=> <Composition id="MobileReels" component={Reels} durationInFrames={90} width={1080} height={1920} fps={30} defaultProps={defaults} calculateMetadata={({props})=>({durationInFrames:props.frames})}/>);
