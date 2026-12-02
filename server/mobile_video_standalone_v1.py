@@ -23,7 +23,7 @@ from uuid import uuid4
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 HERE = Path(__file__).resolve().parent
 LOG = logging.getLogger("uvicorn.error")
@@ -37,7 +37,14 @@ class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     goal: str = Field(default="Вибери найсильніші фрагменти, прибери повтори та довгі паузи.", min_length=3, max_length=1200)
     target_seconds: int = Field(default=45, ge=5, le=180)
-    mode: Literal["local", "deepseek", "hybrid"] = "local"
+    mode: Literal["local", "deepseek", "hybrid"] = "deepseek"
+
+    @field_validator("mode")
+    @classmethod
+    def mobile_deepseek_only(cls, value):
+        # Old mobile clients and drafts may still send local/hybrid.
+        return "deepseek"
+
     asr_mode: Literal["legacy", "small", "turbo"] = "turbo"
     tighten: bool = True
     strongest_first: bool = False
@@ -256,7 +263,12 @@ class AutoAnalyze(BaseModel):
 
 class Proofread(BaseModel):
     text: str = Field(min_length=1, max_length=6000)
-    provider: Literal["local", "deepseek"] = "local"
+    provider: Literal["local", "deepseek"] = "deepseek"
+
+    @field_validator("provider")
+    @classmethod
+    def mobile_deepseek_only(cls, value):
+        return "deepseek"
 
 
 def atomic_json(path, value):
@@ -289,6 +301,8 @@ def analyze_project(folder, state, settings):
     from marketing_director_cache_v1 import cached_analysis, validate_visual
     from marketing_director_visual_v1 import sample_frames
     source = folder / "source.mp4"
+    if not os.getenv("DEEPSEEK_API_KEY", "").strip():
+        raise ValueError("DeepSeek API не налаштовано: перевірте DEEPSEEK_API_KEY на Mac.")
     report("mobile_phase",phase="source_asr")
     raw = analyze_file(source, settings.asr_mode)
     duration = raw["duration"]
@@ -1001,6 +1015,7 @@ def create_app(owner, public_host, storage=None):
         if not lock.acquire(False):
             raise HTTPException(409,"Дочекайтеся завершення монтажу")
         try:
+            LOG.info("mobile proofreading provider=deepseek")
             return {"text":proofread_text(body.text,body.provider)}
         except Exception as exc:
             LOG.exception("mobile proofreading")
