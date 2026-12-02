@@ -410,6 +410,11 @@ def test_automatic_mobile_director_defaults_and_pipeline(tmp_path,monkeypatch):
             current=await ready()
             assert calls==["cut","storyboard","preview","preview","preview"]
             assert current["preview_request"]["look"]["captions"]["x"]==.65
+            hidden={**styled,"manual_text":{**styled["manual_text"],"enabled":False}}
+            assert (await c.post("/api/mobile/auto-preview",headers=WRITE,json=hidden)).status_code==200
+            current=await ready()
+            assert current["preview_request"]["manual_text"]["enabled"] is False
+            assert calls==["cut","storyboard","preview","preview","preview","preview"]
             assert (await c.post("/api/mobile/export",headers=WRITE,json=moved)).status_code==422
             changed=dict(body,scene_notes="Уточнення сцени")
             assert (await c.post("/api/mobile/auto-preview",headers=WRITE,json=changed)).status_code==200
@@ -460,7 +465,7 @@ def test_preview_button_does_not_call_backend_and_review_fields_exist():
     html=(SERVER/"static/mobile-video.html").read_text()
     playback=js.split('$("renderPreview").onclick=()=>{',1)[1].split("\n};",1)[0]
     assert "v.play()" in playback and "operation(" not in playback and "fetch(" not in playback
-    for field in ("reviewDialog","manualText","manualX","manualY","reviewNotes","reviewStyle","reviewTopic"):
+    for field in ("reviewDialog","manualText","manualEnabled","removeTitle","clearTitle","manualX","manualY","reviewNotes","reviewStyle","reviewTopic"):
         assert 'id="'+field+'"' in html
 
 
