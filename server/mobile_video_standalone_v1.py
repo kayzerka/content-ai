@@ -445,6 +445,7 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
         full_events=plan["events"]
         if look.graphics:
             report("mobile_phase",phase="scene_code")
+            skipped=list(plan.get("migrated_preview_skipped_scenes") or [])
             if state.get("director_preview_key")==key:
                 skipped=list((state.get("preview_qa") or {}).get("skipped_scenes") or [])
             full_events=compile_scenes(plan_dir,plan,state,body,allow_generate=preview,skipped=skipped)
