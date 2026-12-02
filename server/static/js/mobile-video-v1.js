@@ -87,7 +87,7 @@ function store(){try{localStorage.setItem("mobile-video-last-style",JSON.stringi
 function savedLook(){try{return JSON.parse(localStorage.getItem("mobile-video-look")||"null");}catch{return null;}}
 function lastGoal(){try{return localStorage.getItem("mobile-video-last-goal");}catch{return null;}}
 function readDraft(){try{return JSON.parse(localStorage.getItem("mobile-video-draft:"+state.id)||"null");}catch{return null;}}
-function invalidate(){ $("export").hidden=false;$("download").hidden=true;$("renderedPreview").hidden=true;$("qaReport").hidden=true;$("qualityPanel").hidden=true;$("creditsLink").hidden=true;$("storyList").replaceChildren();controls(); }
+function invalidate(){ $("export").hidden=false;$("download").hidden=true;resetGallery();$("renderedPreview").hidden=true;$("qaReport").hidden=true;$("qualityPanel").hidden=true;$("creditsLink").hidden=true;$("storyList").replaceChildren();controls(); }
 const phaseNames={source_asr:"Whisper · розпізнавання мовлення",visual:"Аналіз кадрів",rank:"AI Director · відбір реплік",cut_video:"Нарізка відео",cut_audio:"Монтаж звуку",assemble:"Збірка відео та звуку",cut_asr:"Whisper · синхронізація субтитрів",corrections:"Застосування виправлень",scene_plan:"DeepSeek · індивідуальна розкадровка",scene_code:"DeepSeek · написання React-сцен",earshot_select:"Earshot · відбір записів",earshot_review:"Earshot · перевірка міксу",prepare_frames:"Підготовка кадрів",render_graphics:"Remotion · рендеринг сцен",encode:"Кодування MP4",master:"Фінальне зведення звуку",quality:"Контроль якості"};
 const pipelines={analyze:["source_asr","visual","rank","cut_video","cut_audio","assemble","cut_asr","corrections"],cut:["cut_video","cut_audio","assemble","cut_asr","corrections"],storyboard:["scene_plan","earshot_select"],preview:["scene_code","prepare_frames","render_graphics","encode","quality"],export:["scene_code","prepare_frames","render_graphics","encode","master","quality","earshot_review"]};
 let progressDisconnected=false;
@@ -645,8 +645,8 @@ function adopt(s){
    const name=s.cut||"source.mp4",key=s.id+":"+name;
    if(s.source_duration&&key!==videoKey){videoKey=key;$("video").src=media(name);}
    $("resultInfo").textContent=s.cut?"Монтаж · "+s.duration.toFixed(1)+" с"+(s.correction_report?.skipped?.length?" · перевір субтитри у налаштуваннях":""):"";
-   if(s.exported&&s.exported!==previous.exported){$("download").href=media(s.exported,true);$("download").hidden=false;$("export").hidden=true;}
-   else if(!s.exported||newCut){$("download").hidden=true;$("export").hidden=false;}
+   if(s.exported&&s.exported!==previous.exported){$("download").href=media(s.exported,true);$("download").hidden=false;$("export").hidden=true;showGallery();}
+   else if(!s.exported||newCut){$("download").hidden=true;$("export").hidden=false;resetGallery();}
  }
  if(s.director_storyboard&&(first||s.director_plan_key!==previous.director_plan_key||(transition&&s.stage==="ready"&&s.last_operation==="storyboard")))renderStoryboard(s.director_storyboard);
  $("trackingPanel").hidden=!s.cut;$("storyPanel").hidden=!s.cut;$("rememberPanel").hidden=!s.cut;
@@ -680,6 +680,61 @@ $("file").onchange=()=>{
 $("analyze").onclick=()=>{if(state.needs_text&&!manualDraft.text){openReview();return;}startMontage();};
 $("applyCut").onclick=applyPlan;
 $("undoDelete").onclick=undoDelete;
+// iOS Safari/PWA requires user activation for the native share sheet.
+// Prepare the file first, then use a fresh tap to share it. No renderer call.
+let galleryFile=null,galleryKey="",galleryGeneration=0,galleryBusy=false;
+function galleryMessage(message){
+ $("galleryStatus").textContent=message;
+ $("galleryStatus").hidden=!message;
+}
+function resetGallery(){
+ galleryGeneration++;galleryFile=null;galleryKey="";galleryBusy=false;
+ $("saveGallery").hidden=true;$("saveGallery").disabled=false;
+ $("saveGallery").textContent="↓ Зберегти відео у Фото";
+ galleryMessage("");
+}
+function showGallery(){
+ resetGallery();
+ $("saveGallery").hidden=false;
+ if(typeof navigator.share!=="function"||typeof navigator.canShare!=="function"){
+   galleryMessage("У цьому браузері немає системного меню для відео. Завантаж MP4 у Файли, відкрий його та обери «Поділитися → Зберегти відео».");
+   $("saveGallery").hidden=true;
+ }
+}
+$("saveGallery").onclick=async()=>{
+ if(!state.exported||$("saveGallery").hidden||galleryBusy||running(state.stage))return;
+ const key=state.id+":"+state.exported;
+ if(galleryFile&&galleryKey===key){
+   try{
+     if(!navigator.canShare({files:[galleryFile]}))throw Error("sharing unavailable");
+     // Invoke immediately during the tap; do not await fetch first.
+     await navigator.share({files:[galleryFile]});
+     if(galleryKey===key)galleryMessage("У системному меню обери «Зберегти відео», якщо ще не зробив цього.");
+   }catch(e){
+     if(e.name!=="AbortError"&&galleryKey===key)galleryMessage("Не вдалося відкрити меню Фото. Скористайся завантаженням MP4 у Файли.");
+   }
+   return;
+ }
+ const generation=galleryGeneration;
+ galleryBusy=true;$("saveGallery").disabled=true;
+ galleryMessage("Підготовка готового MP4 для галереї…");
+ try{
+   const response=await fetch(media(state.exported),{credentials:"same-origin",cache:"no-store"});
+   if(!response.ok)throw Error("HTTP "+response.status);
+   const blob=await response.blob();
+   if(generation!==galleryGeneration)return;
+   if(!blob.size||!blob.type.startsWith("video/"))throw Error("Некоректний MP4");
+   const file=new File([blob],"AI-video.mp4",{type:"video/mp4"});
+   if(!navigator.canShare({files:[file]}))throw Error("sharing unavailable");
+   galleryFile=file;galleryKey=key;
+   $("saveGallery").textContent="↓ Відкрити меню збереження у Фото";
+   galleryMessage("MP4 готовий. Натисни кнопку ще раз і вибери «Зберегти відео».");
+ }catch(e){
+   if(generation===galleryGeneration)galleryMessage("Не вдалося підготувати відео для Фото. Завантаж готовий MP4 у Файли.");
+ }finally{
+   if(generation===galleryGeneration){galleryBusy=false;$("saveGallery").disabled=false;}
+ }
+};
 $("export").onclick=()=>void operation("export",directorBody());
 $("renderPreview").onclick=()=>{
  if(!state.preview)return;
