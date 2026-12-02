@@ -159,9 +159,9 @@ export async function makeEntry(inputProps){
  try{
   const components=[];const ids=new Set();
   for(const event of inputProps.events||[]){
-   if(event.kind==='cut'||event.text_mode==='caption_accent'||!inputProps.look.graphics)continue;
+   if(event.kind==='cut'||!inputProps.look.graphics||(event.text_mode==='caption_accent'&&!event.jsx))continue;
    if(!/^scene-\d{4}$/.test(event.scene_id||'')||ids.has(event.scene_id))fail('missing or duplicate generated scene ID');
-   ids.add(event.scene_id);validate(event.jsx,event.text_mode==='visual_only');
+   ids.add(event.scene_id);validate(event.jsx,['visual_only','caption_accent'].includes(event.text_mode));
    components.push(JSON.stringify(event.scene_id)+': ({text,word1,word2,word3,word4,word5,word6,word7,word8,frame,progress,enter,exit,pop,duration,trackX,trackY}) => {\nconst {accent,background,font,size,opacity,outline}=BRAND;\nreturn (\n'+themedSource(event.jsx)+'\n);\n}');
    delete event.jsx;
   }
