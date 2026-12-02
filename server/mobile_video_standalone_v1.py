@@ -238,11 +238,21 @@ def edited_passages(body, state):
     return result
 
 
+class ManualText(BaseModel):
+    """User-authored title, independent of transcript, brand and AI scenes."""
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    text: str = Field(default="", max_length=400)
+    x: float = Field(default=.5, ge=.12, le=.88)
+    y: float = Field(default=.28, ge=.08, le=.86)
+    size: int = Field(default=38, ge=18, le=70)
+
+
 class Export(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tracking: Tracking = Field(default_factory=Tracking)
     look: Look
     captions: list[CaptionCue] = Field(max_length=2000)
+    manual_text: ManualText = Field(default_factory=ManualText)
     scene_notes: str = Field(default="",max_length=2000)
 
 
@@ -259,6 +269,7 @@ class AutoAnalyze(BaseModel):
     model_config = ConfigDict(extra="forbid")
     settings: Settings = Field(default_factory=auto_settings)
     look: Look = Field(default_factory=auto_look)
+    manual_text: ManualText = Field(default_factory=ManualText)
     scene_notes: str = Field(default="",max_length=2000)
 
 class Proofread(BaseModel):
@@ -284,10 +295,26 @@ def normalize_source(original, target):
     """Phone MOV/HEVC sources become browser-compatible H.264 + AAC."""
     from marketing_video_renderer_v1 import binary
     from marketing_ai_semantic_cut_v1 import inspect_source
-    duration = inspect_source(original)
+    # Support clips without an audio stream by adding a silent audio track.
+    try:
+        duration = inspect_source(original)
+        inputs = ["-i", str(original)]
+        audio_map = "0:a:0"
+    except ValueError as exc:
+        if str(exc) != "director_source_missing_audio":
+            raise
+        probe = subprocess.run([binary("ffprobe"), "-v", "error", "-show_format",
+                                "-of", "json", str(original)], capture_output=True,
+                               check=True, timeout=30)
+        duration = float(json.loads(probe.stdout)["format"]["duration"])
+        from marketing_studio_limits_v1 import MAX_PROJECT_SECONDS
+        if not math.isfinite(duration) or not .1 <= duration <= MAX_PROJECT_SECONDS:
+            raise ValueError("director_source_duration_invalid")
+        inputs = ["-i", str(original), "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
+        audio_map = "1:a:0"
     # Preserve the original upload separately; cap working resolution, not duration.
-    subprocess.run([binary("ffmpeg"), "-nostdin", "-v", "error", "-y", "-i", str(original),
-                    "-map", "0:v:0", "-map", "0:a:0", "-vf",
+    subprocess.run([binary("ffmpeg"), "-nostdin", "-v", "error", "-y", *inputs,
+                    "-map", "0:v:0", "-map", audio_map, "-t", str(duration), "-vf",
                     "scale=w='min(iw,1920)':h='min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuv420p",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
                     "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(target)],
@@ -301,10 +328,34 @@ def analyze_project(folder, state, settings):
     from marketing_director_cache_v1 import cached_analysis, validate_visual
     from marketing_director_visual_v1 import sample_frames
     source = folder / "source.mp4"
+    report("mobile_phase",phase="source_asr")
+    raw = None
+    if not state.get("silent_source"):
+        try:
+            raw = analyze_file(source, settings.asr_mode)
+        except ValueError as exc:
+            if str(exc) not in ("no_spoken_words", "source_video_has_no_audio"):
+                raise
+            state["silent_source"] = True
+    if raw is not None and not raw.get("words"):
+        state["silent_source"] = True
+    if state.get("silent_source"):
+        manual = ManualText.model_validate(state.get("manual_text") or {})
+        state.update(settings=settings.model_dump(),provider="deepseek",words=[],captions=[],
+                     passages=[],needs_text=not bool(manual.text.strip()),duration=state["source_duration"])
+        if state["needs_text"]:
+            return
+        target = folder / ("cut-" + uuid4().hex + ".mp4")
+        shutil.copyfile(source,target)
+        frames = max(1,round(state["source_duration"]*30))
+        state.update(cut=target.name,time_map=[{"source_start_frame":0,"source_end_frame":frames,
+                     "output_start_frame":0,"output_end_frame":frames}],preview=None,exported=None,
+                     qa=None,director_plan_key=None,director_preview_key=None,director_storyboard=None,
+                     preview_request=None,correction_report={},credits=[])
+        return
     if not os.getenv("DEEPSEEK_API_KEY", "").strip():
         raise ValueError("DeepSeek API не налаштовано: перевірте DEEPSEEK_API_KEY на Mac.")
-    report("mobile_phase",phase="source_asr")
-    raw = analyze_file(source, settings.asr_mode)
+    state["needs_text"] = False
     duration = raw["duration"]
     body = PlanRequest(revision=0, asset_id=folder.name, words=raw["words"], **settings.model_dump(exclude={"asr_mode","style_id"}))
     report("mobile_phase",phase="visual")
@@ -369,7 +420,7 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
     from mobile_video_editorial_v1 import rhythm_scenes
     from mobile_remotion_v1 import render
     validate_captions(body.captions,state["duration"])
-    duration = min(15,state["duration"]) if preview else state["duration"]
+    duration = state["duration"]  # Preview covers the complete edit.
     look = body.look
     source = folder / state["cut"]
     output = folder / (("preview-" if preview else "export-") + uuid4().hex + ".mp4")
@@ -393,7 +444,7 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
             tracks.extend(extra)
     try:
         tracking_qa=render(source,output,duration,look,body.captions,state.get("words",[]),events,scenes,
-                           body.tracking,state["time_map"],tracks,preview=preview)
+                           body.tracking,state["time_map"],tracks,preview=preview,manual_text=body.manual_text.model_dump())
         if look.master and not preview:
             report("mobile_phase",phase="master")
             mastered=folder/("export-"+uuid4().hex+".mp4")
@@ -429,7 +480,7 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
         output.unlink(missing_ok=True)
         raise
     if preview:
-        state.update(preview=output.name,preview_missing_sounds=missing,preview_tracking=qa.get("tracking"),preview_qa=qa,director_preview_key=key)
+        state.update(preview=output.name,preview_missing_sounds=missing,preview_tracking=qa.get("tracking"),preview_qa=qa,director_preview_key=key,preview_request=body.model_dump(),manual_text=body.manual_text.model_dump(),look=look.model_dump(),director_scene_notes=body.scene_notes)
     else:
         state.update(exported=output.name,look=look.model_dump(),captions=[c.model_dump() for c in body.captions],qa=qa,credits=credits,storyboard=[{k:v for k,v in e.items() if k!="jsx"} for e in events],tracking=body.tracking.model_dump())
         (folder/(output.stem+"-credits.txt")).write_text("\n".join(f"{s['name']} — {s['author']} — {s['license']} — {s['url']}" for s in credits),encoding="utf-8")
@@ -975,6 +1026,8 @@ def create_app(owner, public_host, storage=None):
             if body.style_id and style is None:
                 raise HTTPException(422,"Стиль монтажу не знайдено.")
         def work(working):
+            if automatic is not None:
+                working["manual_text"]=automatic.manual_text.model_dump()
             from mobile_reference_library_v1 import design_context,research_context
             refs=reference_rows()
             working.update(method_snapshot=method.model_dump(),style_snapshot=style,
@@ -982,15 +1035,19 @@ def create_app(owner, public_host, storage=None):
             analyze_project(folder,working,body)
             if automatic is not None:
                 working.update(look=automatic.look.model_dump(),director_scene_notes=automatic.scene_notes)
-                if automatic.look.graphics or automatic.look.sound_effects:
-                    render_body=Export(look=automatic.look,captions=working["captions"],scene_notes=automatic.scene_notes)
-                    # Preserve the completed cut if planning fails. Preview can retry
-                    # the same plan without repeating Whisper or the semantic cut.
-                    try:
+                if working.get("needs_text"):
+                    return
+                render_body=Export(look=automatic.look,captions=working["captions"],
+                                   scene_notes=automatic.scene_notes,manual_text=automatic.manual_text)
+                # The montage action owns the entire pipeline, including preview.
+                try:
+                    if automatic.look.graphics or automatic.look.sound_effects:
                         build_storyboard(folder,working,render_body)
-                    except Exception as exc:
-                        LOG.exception("automatic storyboard failed after cut")
-                        working.update(director_warning=str(exc)[:800])
+                    export_project(folder,working,render_body,sounds=read_sounds(),sound_root=sounds_dir,preview=True)
+                    working["preview_request"]=render_body.model_dump()
+                except Exception as exc:
+                    LOG.exception("automatic preview failed after cut")
+                    working.update(director_warning=str(exc)[:800])
         return job("analyze",folder,dict(data,auto_director=automatic is not None,director_warning=None),work)
 
     @app.post("/api/mobile/analyze")
@@ -1028,6 +1085,8 @@ def create_app(owner, public_host, storage=None):
         folder,data=load()
         if not data or not data.get("cut"):
             raise HTTPException(422,"Спочатку виконайте монтаж")
+        if data.get("preview_request") is not None and data["preview_request"]!=body.model_dump():
+            raise HTTPException(422,"Спочатку застосуйте зміни та перегляньте оновлене відео.")
         if body.look.graphics or body.look.sound_effects:
             from mobile_scene_director_v1 import plan_key
             if data.get("director_preview_key")!=plan_key(data,body):
@@ -1053,12 +1112,18 @@ def create_app(owner, public_host, storage=None):
         if not data or not data.get("cut"):
             raise HTTPException(422,"Спочатку виконайте монтаж.")
         validate_captions(body.captions,data["duration"])
+        if data.get("silent_source") and not body.manual_text.text.strip():
+            raise HTTPException(422,"Введіть текст для відео без мовлення.")
+        if data.get("stage")=="ready" and data.get("preview_request")==body.model_dump() and data.get("preview") and (folder/data["preview"]).is_file():
+            return {"stage":"ready","reused":True}
         def work(working):
             from mobile_scene_director_v1 import plan_key
             if (body.look.graphics or body.look.sound_effects) and working.get("director_plan_key")!=plan_key(working,body):
                 build_storyboard(folder,working,body)
             working["director_warning"]=None
             export_project(folder,working,body,sounds=read_sounds(),sound_root=sounds_dir,preview=True)
+            working.update(preview_request=body.model_dump(),manual_text=body.manual_text.model_dump(),
+                           look=body.look.model_dump(),director_scene_notes=body.scene_notes)
         return job("preview",folder,dict(data,auto_director=True),work)
 
     @app.get("/api/mobile/credits")
