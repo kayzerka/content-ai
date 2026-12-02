@@ -295,3 +295,43 @@ def test_empty_ai_visual_plan_requests_independent_semantic_graphic():
     assert len(events)==1
     assert events[0]["text"]=="Важлива фраза" and events[0]["text_mode"]=="visual_only"
     assert events[0]["design_origin"]=="standalone_visual_recovery" and events[0]["sound"] is None
+
+
+@pytest.mark.parametrize("style_id",["gladkova-reels-v1","reels-dynamic","fast-social","cinematic-story",
+    "expert-natural","expert-visual","premium-minimal","calm-emotional"])
+def test_named_style_does_not_reduce_ai_to_caption_art(style_id):
+    from marketing_ai_video_v1 import CaptionCue
+    from mobile_video_standalone_v1 import Export,Look,default_styles
+    preset=next(p for p in default_styles() if p["id"]==style_id)
+    body=Export(look=Look.model_validate(preset["look"]),
+        captions=[CaptionCue(start=.1,end=.9,text="Важлива фраза")])
+    body.look.sound_effects=False
+    state={"cut":"cut.mp4","duration":3.0,"words":[{"text":"Важлива","start":.1,"end":.4},
+           {"text":"фраза","start":.4,"end":.8}],"time_map":[{"output_start_frame":0,"output_end_frame":90}],
+           "settings":{"style_id":style_id}}
+    def caption_only(provider,system,payload,**kwargs):
+        return {"events":[{"window_id":w["window_id"],"word_index":w["words"][0]["id"],
+            "end_word_index":w["words"][-1]["id"],"kind":"hook" if w["is_hook"] else "accent",
+            "technique":"kinetic_text","concept":"Animate the existing caption",
+            "sound":None,"sound_query":None,"transition":"hard_cut"} for w in payload["windows"]]}
+    events=d.generate_plan(state,body,ask=caption_only)
+    assert any(e.get("text_mode")=="visual_only" for e in events)
+    assert all(e.get("text")=="Важлива фраза" for e in events if e["kind"]!="cut")
+
+
+def test_face_only_blocks_its_rectangle_not_whole_frame():
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("Node.js is not installed")
+    source=(d.HERE/"mobile_remotion"/"src"/"index.jsx").read_text()
+    helper="function fitSceneBounds"+source.split("function fitSceneBounds",1)[1].split("function paintedBounds",1)[0]
+    script="const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));"+helper+"""
+const assert=require('node:assert/strict');
+const face=[.25,.04,.5,.80],lane={top:1560,bottom:1685};
+const fit=fitSceneBounds({x:0,y:0,w:360,h:400},[lane],face,{x:150,y:800},500);
+assert(fit&&fit.w>=64&&fit.h>=28);
+assert(fit.x+fit.w<=.25*1080-24+1e-6||fit.x>=(.25+.5)*1080+24-1e-6);
+assert(fit.y+fit.h<=lane.top-22+1e-6);
+"""
+    subprocess.run(["node","-e",script],check=True,capture_output=True,text=True)
