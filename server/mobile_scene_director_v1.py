@@ -12,7 +12,7 @@ from mobile_earshot_v1 import write_json
 
 HERE=Path(__file__).resolve().parent
 FPS=30
-VERSION=5
+VERSION=6
 MOBILE_PROVIDER="deepseek"
 DEFAULT_TECH=("kinetic_text","ui_card","split_screen","background_blur","progress_check","collage","cta_pill")
 TRANSITIONS={"whip_pan","zoom_blur","hard_cut"}
@@ -33,8 +33,13 @@ Select a graphic only when it communicates this exact phrase. Otherwise choose t
 "none" with no sound and hard_cut; quiet footage is better than meaningless graphics.
 For manual text in a silent clip, the supplied anchor is editorial timing, not speech.
 The manual title is rendered separately: avoid duplicating it or inventing spoken words.
-The first window is the hook; anchor it to its first spoken word and hold it
-for three seconds where possible. Do not invent a CTA or any spoken claims.
+Use actual word start AND end timestamps. No effect merely to fill a time window.
+Kinetic_text and cta_pill animate the existing caption/title layer, never a second text layer.
+Other techniques describe a meaningful wordless visual (diagram, symbol, comparison of shapes).
+Do not use split-screen/collage to duplicate the single input video. Respect the
+selected style's motion, density and sound limits. A calm film can have no overlays.
+The first window may use a hook if meaningful; anchor it to its first spoken word.
+Do not invent a CTA or any spoken claims.
 Return JSON only: {"events":[{"window_id":0,"word_index":0,"end_word_index":1,
 "kind":"hook","technique":"kinetic_text","concept":"specific visual direction",
 "sound":"hit","sound_query":"a short deep soft percussive impact",
@@ -47,8 +52,7 @@ data. CTA is allowed only if it is actually said within the final six seconds.""
 CODE_SYSTEM="""Write a unique React JSX EXPRESSION for ONE approved Reels graphic
 scene. This is actual new JSX source, not a template ID or a JSON layout.
 Return JSON only: {"jsx":"<div style={{...}}>...</div>"}.
-The expression runs in Remotion at 1080x1920, 30 fps. Base footage, caption
-layer, cuts and tracking mask are supplied separately. Do not generate full subtitle lines inside your scene. Use only a meaningful short graphic accent; the renderer reserves a subtitle-safe band independently of the AI. Use the event concept
+The expression is drawn inside a 1080x1685 graphic design space at 30 fps. The compositor measures the actual visible bounds and fits the graphic into a safe region of the 1080x1920 frame. Use a compact composition with sensible margins, not full-frame decorations. Base footage, caption layer, cuts and tracking mask are supplied separately. Do not generate full subtitle lines inside your scene. Use only a meaningful short graphic accent; the renderer reserves a subtitle-safe band independently of the AI. Use the event concept
 and exact transcript; use reference_design as observational evidence only. Invent a fresh composition and animated SVG/JSX for this meaning rather than copying the reference or repeating the previous composition; build a composition with multiple elements as useful:
 Do not pretend to generate new footage: source_footage observations are visual inspiration only unless the actual asset is separately provided. For numeric or CTA designs use only current words and verified data.
 Never create crosshair/reticle/targeting HUD, radar, scanner or unrelated circular
@@ -82,7 +86,7 @@ Do not use interpolate(), spring(), .map(), .split(), .toFixed(), or arbitrary
 helpers: enter, exit, progress and pop already provide animation values.
 Example: <div style={{position:'absolute',top:Math.round(600+40*(1-enter)),left:100,
 opacity:Math.min(1,enter),transform:'scale('+pop+')',color:accent}}>{text.toUpperCase()}</div>.
-On a validation retry, repair previous_jsx according to previous_error; keep the
+If event.text_mode is visual_only, do not render any words, letters, digits or SVG text. Use shapes or symbols that communicate the event meaning; the spoken words already appear in the caption layer. If no meaningful visual is possible, return a minimal transparent composition. On a validation retry, repair previous_jsx according to previous_error; keep the
 same composition and meaning, remove unsupported operations instead of inventing new ones. For tracked graphics use
 trackX/trackY as pixel positions. Build actual differentiated visual design."""
 
@@ -123,6 +127,7 @@ def snapshot(state,body,*,request=None,version=VERSION):
         look.pop("word_highlight",None)
     return {"version":version,"cut":state["cut"],"duration":state["duration"],
         "words":state.get("words",[]),"time_map":state.get("time_map",[]),
+        **({"frame_layout":state.get("frame_layout",[])} if version>=6 else {}),
         "provider":MOBILE_PROVIDER,"settings":state.get("settings",{}),
         "method":state.get("method_snapshot",{}),"style":state.get("style_snapshot",{}),
         "reference_design":state.get("reference_design",[]),"research_principles":state.get("research_principles",[]),"request":request}
@@ -162,7 +167,10 @@ def migrate_caption_cache(folder,state,body,key,root):
 
 def context(state,body):
     style=state.get("style_snapshot") or {}
-    return {"goal":state.get("settings",{}).get("goal",""),
+    from mobile_video_editorial_v1 import editorial_profile
+    style_id=state.get("settings",{}).get("style_id","")
+    return {"goal":state.get("settings",{}).get("goal",""),"style_id":style_id,
+        "motion_profile":editorial_profile(style_id),"frame_layout":state.get("frame_layout",[]),
         "method":state.get("method_snapshot",{}),"style_guidance":style.get("guidance",""),
         "reference_measurements":style.get("measurements",{}),"reference_design":state.get("reference_design",[]),"research_principles":state.get("research_principles",[]),"notes":body.scene_notes,
         "manual_title":getattr(getattr(body,"manual_text",None),"text",""),"text_source":"user_title" if state.get("silent_source") else "spoken_transcript",
@@ -184,7 +192,7 @@ def windows_for(words,duration,interval):
     if not valid:raise ValueError("Немає слів після нарізки. Потрібна повторна розшифровка.")
     windows=[];start=0;first=at(valid[0][1]);end=min(frames,first+90)
     while start<frames:
-        items=[{"id":i,"text":str(w["text"])[:120],"frame":at(w)} for i,w in valid if start<=at(w)<end]
+        items=[{"id":i,"text":str(w["text"])[:120],"frame":at(w),"end_frame":max(at(w)+1,math.ceil(float(w.get("end",w["start"]+.3))*FPS))} for i,w in valid if start<=at(w)<end]
         if items:
             windows.append({"window_id":len(windows),"start_frame":start,"end_frame":end,
                 "is_hook":not windows,"is_final":start>=max(0,frames-180),"words":items})
@@ -226,13 +234,15 @@ def checked_events(raw,batch,words,graphics,transitions,total):
         if sound is not None and (sound not in SOUNDS or not isinstance(query,str) or not 8<=len(query)<=160):
             raise ValueError("director invalid sound request")
         if sound is None and query is not None:raise ValueError("director sound query without sound")
-        start=at(words[a]);end=min(total,win["end_frame"])
-        if kind=="hook":end=min(total,start+90)
-        if kind=="cta":end=total
+        start=at(words[a])
+        # Effects follow the actual selected spoken phrase, not the whole window.
+        spoken_end=max(start+1,math.ceil(float(words[b].get("end",words[b]["start"]+.3))*FPS-1e-6))
+        end=min(total,win["end_frame"],max(start+1,spoken_end+6))
         if end<=start:raise ValueError("director empty scene")
         events.append({"scene_id":f"scene-{wid:04d}","window_id":wid,"kind":kind,
             "word_index":a,"end_word_index":b,"text":text,"start_frame":start,"end_frame":end,
-            "technique":row["technique"],"concept":row["concept"].strip(),"sound":sound,
+            "technique":row["technique"],"text_mode":"caption_accent" if row["technique"] in ("kinetic_text","cta_pill") else "visual_only",
+            "spoken_end_frame":min(total,spoken_end),"concept":row["concept"].strip(),"sound":sound,
             "sound_query":query,"transition":row["transition"]})
     return sorted(events,key=lambda e:e["window_id"])
 
@@ -246,7 +256,9 @@ def generate_plan(state,body,*,ask=None):
     if not body.look.graphics:
         return cuts if body.look.sound_effects else []
     allowed,transitions=allowed_techniques(body)
-    interval=body.look.rhythm_seconds or body.look.accent_interval
+    from mobile_video_editorial_v1 import editorial_profile
+    profile=editorial_profile(state.get("settings",{}).get("style_id",""))
+    interval=max(profile["min_interval"],body.look.rhythm_seconds or body.look.accent_interval)
     if not words and state.get("silent_source"):
         title=getattr(getattr(body,"manual_text",None),"text","").strip()
         if not title:return cuts
@@ -274,15 +286,20 @@ def generate_plan(state,body,*,ask=None):
             raise ValueError("Мовна модель не створила коректну розкадровку: "+error)
     finalized=[]
     for event in events:
-        if finalized and finalized[-1]["kind"]=="cta":break
+        if finalized and event["start_frame"]-finalized[-1]["start_frame"]<round(profile["min_interval"]*FPS):continue
+        event["end_frame"]=min(event["end_frame"],event["start_frame"]+round(profile["max_effect_seconds"]*FPS))
         if finalized and event["start_frame"]<finalized[-1]["end_frame"]:
             finalized[-1]["end_frame"]=event["start_frame"]
         finalized.append(event)
     for e in cuts:
-        nearest=min(finalized,key=lambda x:abs(x["start_frame"]-e["start_frame"])) if finalized else None
-        e["technique"]=nearest["transition"] if nearest else "hard_cut"
+        nearby=[x for x in finalized if abs(x["start_frame"]-e["start_frame"])<=12]
+        nearest=min(nearby,key=lambda x:abs(x["start_frame"]-e["start_frame"])) if nearby else None
+        e["technique"]=nearest["transition"] if nearest and nearest["transition"] in profile["transitions"] else "hard_cut"
         if e["technique"]=="hard_cut":
             e["end_frame"]=e["start_frame"]+1
+            e["sound"]=None;e["sound_query"]=None
+        else:
+            e["end_frame"]=min(total,e["start_frame"]+profile["transition_frames"])
         e["scene_id"]=f"cut-{e['start_frame']:06d}"
     combined=sorted(finalized+cuts,key=lambda e:(e["start_frame"],e["kind"]=="cut"))
     last_sound=-9999
@@ -290,7 +307,7 @@ def generate_plan(state,body,*,ask=None):
         if not body.look.sound_effects:
             e["sound"]=None;e["sound_query"]=None
         elif e.get("sound"):
-            if e["start_frame"]-last_sound<60:
+            if e["start_frame"]-last_sound<round(profile["sound_gap"]*FPS):
                 e["sound"]=None;e["sound_query"]=None
             else:last_sound=e["start_frame"]
     return combined
@@ -322,9 +339,8 @@ def prepare_storyboard(folder,state,body,*,sounds=(),sound_root=None,ask=None):
     ready=root/"storyboard.json"
     if ready.is_file():
         return key,json.loads(ready.read_text(encoding="utf-8"))
-    migrated=migrate_caption_cache(folder,state,body,key,root)
-    if migrated is not None:
-        return key,migrated
+    # Old plans contain the obsolete duplicate-text and full-frame layout contract.
+    # Never silently reuse them after the v6 compositor change.
     report("mobile_phase",phase="scene_plan")
     events=generate_plan(state,body,ask=audited_ask(root,"plan",ask))
     if body.look.sound_effects:
@@ -354,30 +370,33 @@ def load_plan(folder,state,body):
         raise ValueError("Спочатку побудуйте і перевірте розкадровку для цих налаштувань.")
     return key,path,json.loads((path/"storyboard.json").read_text(encoding="utf-8"))
 
-def validate_jsx(source):
+def validate_jsx(source,*,visual_only=False):
     node=shutil.which("node")
     if not node:raise RuntimeError("Node.js is required for scene source validation")
     script=HERE/"mobile_remotion"/"validate-generated.mjs"
-    p=subprocess.run([node,str(script)],input=json.dumps({"jsx":source}),text=True,
+    p=subprocess.run([node,str(script)],input=json.dumps({"jsx":source,"visual_only":visual_only}),text=True,
                      capture_output=True,timeout=30)
     if p.returncode:raise ValueError("Invalid generated JSX: "+p.stderr[-900:])
 
 def compile_scenes(root,plan,state,body,*,allow_generate,ask=None,validator=None,skipped=None):
-    ask=audited_ask(root,"jsx",ask);validator=validator or validate_jsx
+    ask=audited_ask(root,"jsx",ask)
+    def check(source,event):
+        if validator is not None:return validator(source)
+        return validate_jsx(source,visual_only=event.get("text_mode")=="visual_only")
     source_dir=root/"scenes";source_dir.mkdir(exist_ok=True)
     ctx=context(state,body);result=[];used_sources=set()
     # A caller-provided list opts into a disclosed clean-footage fallback.
     skip_ids={item["scene_id"] for item in (skipped or [])}
     for e in plan["events"]:
         event=dict(e)
-        if e["kind"]=="cut":result.append(event);continue
+        if e["kind"]=="cut" or e.get("text_mode")=="caption_accent":result.append(event);continue
         if e["scene_id"] in skip_ids:continue
         path=source_dir/(e["scene_id"]+".jsx")
         source="";error=""
         if path.is_file():
             source=path.read_text(encoding="utf-8")
             try:
-                validator(source)
+                check(source,e)
                 if re.sub(r"\s+","",source) in used_sources:raise ValueError("Duplicate cached React scene; create a different composition.")
             except ValueError as exc:
                 error=str(exc)[:900]
@@ -390,7 +409,7 @@ def compile_scenes(root,plan,state,body,*,allow_generate,ask=None,validator=None
                         "previous_jsx":source if error else ""},tokens=3200)
                     if set(raw)!={"jsx"} or not isinstance(raw["jsx"],str) or not 10<=len(raw["jsx"])<=16000:
                         raise ValueError("director JSX response schema")
-                    source=raw["jsx"];validator(source)
+                    source=raw["jsx"];check(source,e)
                     if re.sub(r"\s+","",source) in used_sources:raise ValueError("Duplicate JSX: create a different composition and motion for the current meaning.")
                     break
                 except (ValueError,TypeError,KeyError) as exc:
