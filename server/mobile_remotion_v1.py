@@ -185,6 +185,23 @@ def render(source,output,duration,look,cues,words,events,scenes,config,mapping,t
         audit.chmod(0o600)
         visual=root/"visual.mp4"
         render_node(job,public,visual)
+        layout_file=root/"scene-layout.json"
+        layout=json.loads(layout_file.read_text()) if layout_file.is_file() else []
+        report_file=output.with_suffix(".layout.json")
+        report_file.write_text(json.dumps(layout,ensure_ascii=False,indent=2))
+        report_file.chmod(0o600)
+        independent=[e for e in events if e.get("jsx") and e.get("text_mode")!="caption_accent" and e["kind"]!="cut"]
+        summary=[]
+        for e in independent:
+            rows=[r for r in layout if r["scene_id"]==e["scene_id"]]
+            placed=[r for r in rows if r["status"]=="placed"]
+            summary.append({"scene_id":e["scene_id"],"start_frame":e["start_frame"],
+                "end_frame":e["end_frame"],"placed_frames":len(placed),
+                "observed_frames":len(rows),"reasons":sorted({r["status"] for r in rows if r["status"]!="placed"}),
+                "sample_box":placed[len(placed)//2]["box"] if placed else None})
+        qa=dict(qa or {})
+        qa["scene_layout"]={"observed":bool(layout),"standalone_scenes":len(independent),
+            "placed_scenes":sum(row["placed_frames"]>0 for row in summary),"scenes":summary}
         report("mobile_phase",phase="encode")
         mux_audio(visual,output,tracks,frames/30)
     return qa
