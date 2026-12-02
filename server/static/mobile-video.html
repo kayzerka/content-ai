@@ -82,6 +82,8 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 #reviewCaptionZone{position:absolute;left:0;right:0;border-top:1px dashed #b5a2ff;border-bottom:1px dashed #b5a2ff;background:#a78bfa12;pointer-events:none;z-index:1}
 #reviewSubtitleControls{border:1px solid var(--line);border-radius:12px;padding:12px;margin:12px 0}
 #reviewSubtitleControls h3{margin:0 0 8px;font-size:16px}
+#reviewDialog.subtitle-mode #reviewGeneralFields,#reviewDialog.subtitle-mode #reviewManualFields{display:none}
+#reviewDialog.subtitle-mode #reviewCanvas{position:sticky;top:0;width:min(100%,180px);z-index:5;box-shadow:0 4px 14px #0007}
 </style>
 </head>
 <body>
@@ -144,15 +146,19 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 <dialog id="reviewDialog">
  <h2 id="reviewHeading">Правки до відео</h2>
  <p class="hint" id="reviewHint">Переглянь вихідний кадр і перемісти текст пальцем. Ефекти видно у готовому прев’ю після застосування.</p>
+ <div id="reviewGeneralFields">
  <div class="grid"><div><label for="reviewStyle">Стиль монтажу</label><select id="reviewStyle"></select></div><div><label for="reviewTopic">Тема / мета</label><select id="reviewTopic"></select></div></div>
  <label for="reviewPalette">Кольори</label><select id="reviewPalette"></select>
  <label for="reviewGoal">Власне завдання / тема</label><textarea id="reviewGoal" rows="2" maxlength="1200"></textarea>
  <label for="reviewNotes">Що змінити в ефектах?</label><textarea id="reviewNotes" rows="3" maxlength="2000" placeholder="Наприклад: прибери приціл, залиш чисту типографіку, не додавай зайві віджети"></textarea>
  <label for="manualText">Текст на відео (не субтитри)</label><textarea id="manualText" rows="3" maxlength="400" placeholder="Введи заголовок або напис"></textarea>
+ </div>
  <div id="reviewCanvas"><video id="reviewVideo" controls playsinline preload="metadata"></video><div id="reviewCaptionZone" hidden></div><div id="reviewTitle" hidden></div><div id="reviewCaption" hidden></div></div>
+ <div id="reviewManualFields">
  <label for="manualX">Позиція по горизонталі</label><input id="manualX" type="range" min="0.12" max="0.88" step="0.01" value="0.5">
  <label for="manualY">Позиція по вертикалі</label><input id="manualY" type="range" min="0.08" max="0.86" step="0.01" value="0.28">
  <label for="manualSize">Розмір тексту</label><input id="manualSize" type="range" min="18" max="70" step="1" value="38">
+ </div>
  <div id="reviewSubtitleControls">
   <h3>Субтитри · окремий шар</h3>
   <p class="hint" id="reviewCaptionHint">Перетягни субтитри пальцем на кадрі або зміни позицію повзунками. Пунктир показує зону без AI-графіки.</p>
