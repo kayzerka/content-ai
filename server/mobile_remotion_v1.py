@@ -138,16 +138,20 @@ def render_node(job,public,output):
                 proc.wait()
 
 
-def render(source,output,duration,look,cues,words,events,scenes,config,mapping,tracks,*,preview=False):
+def render(source,output,duration,look,cues,words,events,scenes,config,mapping,tracks,*,preview=False,manual_text=None):
     frames=max(1,round(duration*30))
     report("mobile_phase",phase="prepare_frames")
     with tempfile.TemporaryDirectory(prefix="remotion-",dir=output.parent) as temp:
         root=Path(temp);public=root/"public";public.mkdir()
         shutil.copyfile(source,public/"source.mp4")
         tracking,qa=tracked_frames(source,public,frames,config,mapping,events)
-        data={"frames":frames,"preview":preview,"look":look.model_dump(),
+        data={"frames":frames,"preview":preview,"look":look.model_dump(),"manual_text":manual_text or {},
               "cues":[c.model_dump() for c in cues],"words":words,"events":events,"scenes":scenes,"tracking":tracking}
         job=root/"cues.json";job.write_text(json.dumps(data,ensure_ascii=False),encoding="utf-8")
+        # Retain exact Remotion input locally after the temporary bundle is gone.
+        audit=output.with_suffix(".remotion.json")
+        audit.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
+        audit.chmod(0o600)
         visual=root/"visual.mp4"
         render_node(job,public,visual)
         report("mobile_phase",phase="encode")
