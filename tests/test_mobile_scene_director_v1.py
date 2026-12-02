@@ -61,3 +61,34 @@ def test_exact_ai_payload_is_retained_locally(tmp_path):
     entry=json.loads(next((tmp_path/"ai-requests").glob("plan-*.json")).read_text())
     assert entry["payload"]=={"goal":"Тема"} and entry["response"]=={"events":[]}
     assert entry["provider"]=="deepseek" and entry["options"]["tokens"]==20
+
+
+def test_invalid_jsx_retry_receives_original_source_and_validation_error(tmp_path):
+    plan={"events":[{"kind":"hook","scene_id":"scene-0000","text":"Тест"}]}
+    bad="<div style={{top:interpolate(frame)}}>{text}</div>"
+    good="<div style={{top:Math.round(600+40*(1-enter))}}>{text}</div>"
+    calls=[]
+    def ask(provider,system,payload,**kwargs):
+        calls.append(payload)
+        if len(calls)==1:return {"jsx":bad}
+        assert payload["previous_jsx"]==bad
+        assert "interpolate" in payload["previous_error"]
+        return {"jsx":good}
+    def validator(source):
+        if source==bad:raise ValueError("call not allowed: interpolate")
+    result=d.compile_scenes(tmp_path,plan,{"provider":"deepseek"},fixture(),allow_generate=True,ask=ask,validator=validator)
+    assert result[0]["jsx"]==good and len(calls)==2
+
+
+def test_validator_allows_pure_calls_but_not_arbitrary_javascript():
+    import shutil
+    root=d.HERE/"mobile_remotion"
+    if not shutil.which("node") or not (root/"node_modules/@babel/parser").is_dir():
+        pytest.skip("local Remotion Node dependencies not installed")
+    d.validate_jsx("<div style={{top:Math.round(600+40*(1-enter)),opacity:Math.min(1,enter)}}>{text.toUpperCase()}</div>")
+    for expression in ("fetch(text)","Math.random()","Math['round'](frame)",
+                       "text.constructor(text)","Math.max(...text)","Math.round(fetch(text))"):
+        with pytest.raises(ValueError):
+            d.validate_jsx("<div style={{top:"+expression+"}}>{text}</div>")
+    with pytest.raises(ValueError):
+        d.validate_jsx("<div>{Math.round(frame)}</div>")
