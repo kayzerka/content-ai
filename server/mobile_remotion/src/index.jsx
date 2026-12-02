@@ -194,6 +194,7 @@ function Reels(props){
  const cue=look.captions.enabled?props.cues.find(c=>c.start<=frame/30&&frame/30<c.end):null;
  const titleDuplicate=!!cue&&normalizedText(cue.text)===normalizedText(title?.text);
  const signatureDuplicate=normalizedText(look.brand)===normalizedText(title?.text)||normalizedText(look.brand)===normalizedText(cue?.text);
+ const trackedDuplicate=normalizedText(manualLabel)===normalizedText(title?.text)||normalizedText(manualLabel)===normalizedText(cue?.text);
  return <div data-composition="1" style={{position:'absolute',inset:0,background:'#101018',overflow:'hidden',fontFamily:'Arial, sans-serif'}}>
  <AbsoluteFill style={{filter:blur?'blur('+blur+'px)':undefined,transform:'translateX('+pan+'px) scale('+(transitionScale+(pan?Math.abs(pan)/500:0))+')'}}>
  <Source zoom={zoom}/>
@@ -203,7 +204,7 @@ function Reels(props){
  {look.brand_enabled&&!signatureDuplicate&&<UnifiedText role="signature" text={look.brand} x={.5} y={look.brand_position} size={look.brand_size} look={look} lane={lane} frame={frame}/>}
  {graphic&&(!behind||foreground)&&<GeneratedGraphic event={graphic} look={look} frame={frame} box={behind?null:trackEvent?trackBox:null} behind={behind} lane={lane} face={face} motion={motion}/>}
  {graphic&&foreground&&<AbsoluteFill style={{zIndex:6,transform:'scale('+zoom+')'}}><Img src={staticFile(tracked.foreground)} style={{width:'100%',height:'100%',objectFit:'cover'}}/></AbsoluteFill>}
- {!event&&manualLabel&&trackBox&&<FittedGraphic lane={lane} face={face} preferred={{x:(trackBox[0]+trackBox[2]/2)*1080,y:trackBox[1]*1920}} frame={frame} sceneId="manual-tracked" maxHeight={400}><ManualTrackedLabel text={manualLabel} look={look} box={trackBox}/></FittedGraphic>}
+ {!event&&manualLabel&&!trackedDuplicate&&trackBox&&<FittedGraphic lane={lane} face={face} preferred={{x:(trackBox[0]+trackBox[2]/2)*1080,y:trackBox[1]*1920}} frame={frame} sceneId="manual-tracked" maxHeight={400}><ManualTrackedLabel text={manualLabel} look={look} box={trackBox}/></FittedGraphic>}
 
  </div>;
 }
