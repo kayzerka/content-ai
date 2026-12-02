@@ -72,6 +72,12 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 #storyList,#passages{max-height:55vh;overflow-y:auto;overscroll-behavior:contain}
 #directorSettings>details{margin:8px 0}
 #advancedToggle:focus-within{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+#reviewDialog{color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;width:min(94vw,560px);max-height:88dvh;overflow:auto}
+#reviewDialog::backdrop{background:#000b}
+#reviewCanvas{position:relative;width:min(100%,260px);aspect-ratio:9/16;margin:10px auto;background:#060a12;overflow:hidden;border-radius:12px}
+#reviewVideo{width:100%;height:100%;object-fit:cover}
+#reviewTitle{position:absolute;transform:translate(-50%,-50%);width:max-content;max-width:82%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.15;font-weight:700;text-align:center;padding:4px 6px;border-radius:5px;touch-action:none;cursor:grab;user-select:none;z-index:2}
+#reviewDialog h2{margin-bottom:4px}
 </style>
 </head>
 <body>
@@ -105,7 +111,8 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 </section>
 <section id="previewSection">
 <h2>3. Результат</h2>
-<button id="renderPreview" type="button" class="primary" disabled>▶ Тестове відео</button>
+<button id="renderPreview" type="button" class="primary" disabled>▶ Переглянути монтаж</button>
+<button id="editPreview" type="button" disabled>✎ Змінити тему, стиль, текст або ефекти</button>
 <video id="renderedPreview" controls playsinline preload="metadata" style="width:100%;max-height:60vh;border-radius:12px" hidden></video>
 <button id="export" class="primary" disabled>Готове відео · MP4</button>
 <a id="download" class="button primary" hidden>↓ Завантажити готове відео</a>
@@ -121,10 +128,26 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 <p class="hint">Для ручного трекінгу зупини відео, виділи рамкою руку або предмет. Трек завершується на склейці або при втраті об’єкта; підсумок дивись у тестовому рендері.</p></details>
 <p id="previewTip">Швидке прев’ю субтитрів та необов’язкового підпису. Для повної перевірки ефектів і звуку — тестовий рендер.</p>
 </div>
-<details class="advanced-only" id="storyPanel" hidden><summary>Розкадровка · графіка і звук</summary>
+<details id="storyPanel" hidden><summary>Розкадровка · графіка і звук</summary>
 <div class="advanced-only"><label>Правки до режисури та індивідуальних сцен<textarea id="sceneNotes" rows="3" maxlength="2000" placeholder="Наприклад, зроби візуальне порівняння, замість звичайного слова — графічну сцену"></textarea></label><p class="hint">Розкадровка будується автоматично. За бажанням уточни режисуру або перебудуй план.</p><button id="showStoryboard" type="button">Побудувати AI-розкадровку + звук</button></div><div id="storyList"></div></details>
 <details class="advanced-only" id="rememberPanel" hidden><summary>Запам’ятати правку для наступних відео</summary><textarea id="rememberRule" rows="2" maxlength="400" placeholder="Наприклад: не винось CTA на початок, якщо він потребує контексту"></textarea><button id="saveRule" type="button">Додати до постійних правил</button><p id="rememberStatus" role="status" class="hint"></p></details>
 <div id="resultInfo" class="hint" role="status"></div>
+<dialog id="reviewDialog">
+ <h2 id="reviewHeading">Правки до відео</h2>
+ <p class="hint" id="reviewHint">Переглянь вихідний кадр і перемісти текст пальцем. Ефекти видно у готовому прев’ю після застосування.</p>
+ <div class="grid"><div><label for="reviewStyle">Стиль монтажу</label><select id="reviewStyle"></select></div><div><label for="reviewTopic">Тема / мета</label><select id="reviewTopic"></select></div></div>
+ <label for="reviewPalette">Кольори</label><select id="reviewPalette"></select>
+ <label for="reviewGoal">Власне завдання / тема</label><textarea id="reviewGoal" rows="2" maxlength="1200"></textarea>
+ <label for="reviewNotes">Що змінити в ефектах?</label><textarea id="reviewNotes" rows="3" maxlength="2000" placeholder="Наприклад: прибери приціл, залиш чисту типографіку, не додавай зайві віджети"></textarea>
+ <label for="manualText">Текст на відео (не субтитри)</label><textarea id="manualText" rows="3" maxlength="400" placeholder="Введи заголовок або напис"></textarea>
+ <div id="reviewCanvas"><video id="reviewVideo" controls playsinline preload="metadata"></video><div id="reviewTitle" hidden></div></div>
+ <label for="manualX">Позиція по горизонталі</label><input id="manualX" type="range" min="0.12" max="0.88" step="0.01" value="0.5">
+ <label for="manualY">Позиція по вертикалі</label><input id="manualY" type="range" min="0.08" max="0.86" step="0.01" value="0.28">
+ <label for="manualSize">Розмір тексту</label><input id="manualSize" type="range" min="18" max="70" step="1" value="38">
+ <p class="hint" id="reviewError" role="status"></p>
+ <button id="applyReview" class="primary" type="button">Застосувати правки й оновити прев’ю</button>
+ <button id="closeReview" type="button">Закрити</button>
+</dialog>
 <details class="advanced-only" id="planPanel" hidden>
 <summary>Редагування фрагментів і тексту</summary>
 <p class="hint">Виправляй текст безпосередньо у фрагментах. Стрілками або вибором позиції змінюй порядок відео й звуку. Непотрібні фрагменти видаляй кнопкою. Залиши хоча б один фрагмент. Після правок застосуй монтаж.</p>
@@ -241,6 +264,6 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 </section>
 </main>
 <script id="builtinPresets" type="application/json">__MOBILE_BUILTIN_PRESETS__</script>
-<script src="/mobile-video.js?v=20261201-refresh-17"></script>
+<script src="/mobile-video.js?v=20261202-review-18"></script>
 </body>
 </html>
