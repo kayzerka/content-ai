@@ -92,3 +92,25 @@ def test_validator_allows_pure_calls_but_not_arbitrary_javascript():
             d.validate_jsx("<div style={{top:"+expression+"}}>{text}</div>")
     with pytest.raises(ValueError):
         d.validate_jsx("<div>{Math.round(frame)}</div>")
+
+
+def test_invalid_scene_is_omitted_from_preview_and_final_without_new_ai_calls(tmp_path):
+    plan={"events":[{"kind":"hook","scene_id":"scene-0000","text":"Тест","start_frame":0},
+                    {"kind":"accent","scene_id":"scene-0001","text":"Зміст","start_frame":90}]}
+    bad="<div>{fetch(text)}</div>"
+    good="<div style={{color:accent}}>{text}</div>"
+    calls=[];skipped=[]
+    def ask(provider,system,payload,**kwargs):
+        sid=payload["event"]["scene_id"]
+        calls.append(sid)
+        return {"jsx":bad if sid=="scene-0000" else good}
+    def validator(source):
+        if source==bad:raise ValueError("call not allowed: fetch")
+    first=d.compile_scenes(tmp_path,plan,{},fixture(),allow_generate=True,ask=ask,
+                           validator=validator,skipped=skipped)
+    assert calls==["scene-0000"]*3+["scene-0001"]
+    assert [e["scene_id"] for e in first]==["scene-0001"]
+    assert skipped==[{"scene_id":"scene-0000","start_frame":0,"reason":"call not allowed: fetch"}]
+    second=d.compile_scenes(tmp_path,plan,{},fixture(),allow_generate=False,ask=ask,
+                            validator=validator,skipped=skipped)
+    assert first==second and len(calls)==4
