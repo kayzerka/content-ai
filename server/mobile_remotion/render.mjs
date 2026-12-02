@@ -1,6 +1,6 @@
 import {bundle} from '@remotion/bundler';
 import {selectComposition,renderMedia} from '@remotion/renderer';
-import {readFile,mkdir} from 'node:fs/promises';
+import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -23,12 +23,18 @@ const serveUrl=await bundle({entryPoint:generated.entryPoint,publicDir:resolve(p
 send('select');
 const composition=await selectComposition({serveUrl,id:'MobileReels',inputProps,...options});
 let previous=-1,encoding=false;
+const layout=new Map();
 send('render');
 await renderMedia({serveUrl,composition,inputProps,codec:'h264',outputLocation:resolve(out),muted:true,
   scale:inputProps.preview ? 0.5 : 1,concurrency:1,overwrite:false,crf:20,pixelFormat:'yuv420p',
-  ...options,onProgress:p=>{
+  ...options,onBrowserLog:log=>{
+    const message=String(log.text||'');const marker='MOBILE_SCENE_LAYOUT ';
+    const at=message.indexOf(marker);if(at<0)return;
+    try{const row=JSON.parse(message.slice(at+marker.length));layout.set(row.scene_id+':'+row.frame,row);}catch{}
+  },onProgress:p=>{
     if(p.renderedFrames!==previous){previous=p.renderedFrames;send('frames',{done:p.renderedFrames,total:composition.durationInFrames});}
     if(p.renderedFrames>=composition.durationInFrames&&!encoding){encoding=true;send('encode');}
   }});
+await writeFile(resolve(dirname(jobPath),'scene-layout.json'),JSON.stringify([...layout.values()]));
 send('done');
 }finally{await generated.cleanup();}
