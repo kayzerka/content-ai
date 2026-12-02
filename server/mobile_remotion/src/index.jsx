@@ -40,6 +40,33 @@ function fitGraphicBounds(bounds,lanes,preferred,maxHeight=620){
  }).sort((a,b)=>b.score-a.score);
  return options[0]&&options[0].s>=.12?options[0]:null;
 }
+// Unlike text lanes, a face is a rectangle, not a full-width exclusion.
+function fitSceneBounds(bounds,lanes,face,preferred,maxHeight){
+ if(!bounds||bounds.w<=0||bounds.h<=0)return null;
+ const safe={left:64,right:1016,top:84,bottom:1685};
+ let regions=[safe];
+ const obstacles=lanes.filter(Boolean).map(l=>({left:safe.left,right:safe.right,top:l.top-22,bottom:l.bottom+22}));
+ if(face)obstacles.push({left:face[0]*1080-24,right:(face[0]+face[2])*1080+24,top:face[1]*1920-24,bottom:(face[1]+face[3])*1920+24});
+ for(const o of obstacles){
+  regions=regions.flatMap(r=>{
+   if(o.right<=r.left||o.left>=r.right||o.bottom<=r.top||o.top>=r.bottom)return [r];
+   return [
+    {...r,bottom:Math.min(r.bottom,o.top)},
+    {...r,top:Math.max(r.top,o.bottom)},
+    {...r,right:Math.min(r.right,o.left)},
+    {...r,left:Math.max(r.left,o.right)}
+   ].filter(q=>q.right-q.left>=96&&q.bottom-q.top>=96);
+  });
+ }
+ const options=regions.map(r=>{
+  const s=Math.min(1,(r.right-r.left)/bounds.w,(r.bottom-r.top)/bounds.h,maxHeight/bounds.h);
+  const w=bounds.w*s,h=bounds.h*s;
+  const x=clamp(preferred.x-w/2,r.left,r.right-w),y=clamp(preferred.y-h/2,r.top,r.bottom-h);
+  const distance=Math.hypot(x+w/2-preferred.x,y+h/2-preferred.y);
+  return {s,x,y,w,h,tx:x-bounds.x*s,ty:y-bounds.y*s,score:s-distance/4000};
+ }).filter(q=>q.s>=.12&&q.w>=64&&q.h>=28).sort((a,b)=>b.score-a.score);
+ return options[0]||null;
+}
 function paintedBounds(root,host){
  const rect=host.getBoundingClientRect(),scale=rect.width/1080;
  if(!scale)return null;
@@ -64,7 +91,7 @@ function paintedBounds(root,host){
 }
 function protectedLanes(host,lane,face){
  const rect=host.getBoundingClientRect(),scale=rect.width/1080;
- const lanes=[lane,face?{top:face[1]*1920,bottom:(face[1]+face[3])*1920}:null];
+ const lanes=[lane];
  if(scale)for(const n of host.closest('[data-composition]')?.querySelectorAll('[data-protected-overlay]')||[]){
   const r=n.getBoundingClientRect();
   if(r.height>0&&getComputedStyle(n).visibility!=='hidden')lanes.push({top:(r.top-rect.top)/scale,bottom:(r.bottom-rect.top)/scale});
@@ -80,8 +107,10 @@ function FittedGraphic({children,lane,face,preferred,frame,sceneId,maxHeight}){
   for(const n of node.querySelectorAll('svg'))n.style.overflow='visible';
   const bounds=paintedBounds(node,host.current);
   const point=preferred|| (bounds?{x:bounds.x+bounds.w/2,y:bounds.y+bounds.h/2}:{x:540,y:850});
-  const fit=fitGraphicBounds(bounds,protectedLanes(host.current,lane,face),point,maxHeight);
+  const fit=fitSceneBounds(bounds,protectedLanes(host.current,lane,face),face,point,maxHeight);
   if(fit){node.style.transform='translate('+fit.tx+'px,'+fit.ty+'px) scale('+fit.s+')';}else node.style.visibility='hidden';
+  // Emit layout evidence from the actual Chromium render, not the plan.
+  if(sceneId!=='manual-tracked')console.log('MOBILE_SCENE_LAYOUT '+JSON.stringify({scene_id:sceneId,frame,status:fit?'placed':bounds?'no_safe_region':'empty_bounds',box:fit?{x:fit.x,y:fit.y,w:fit.w,h:fit.h}:null}));
  },[frame,sceneId,lane,face,preferred,maxHeight]);
  return <div ref={host} style={{position:'absolute',inset:0,pointerEvents:'none',overflow:'visible',zIndex:5}}>
   <div ref={content} style={{position:'absolute',left:0,top:0,width:1080,height:1685,transformOrigin:'top left',overflow:'visible',visibility:'hidden'}}>{children}</div>
@@ -244,6 +273,7 @@ function Reels(props){
  const trackBox=box?[(box[0]-.5)*zoom+.5,(box[1]-.5)*zoom+.5,box[2]*zoom,box[3]*zoom]:null;
  const candidate=trackEvent||((tech==='hand_attached_graphic'||tech==='text_behind_person')?null:event);
  const graphic=candidate&&candidate.text_mode!=='caption_accent'?candidate:null;
+ useLayoutEffect(()=>{if(event&&event.text_mode!=='caption_accent'&&(!graphic||(behind&&!foreground)))console.log('MOBILE_SCENE_LAYOUT '+JSON.stringify({scene_id:event.scene_id,frame,status:'missing_tracking',box:null}));},[frame,event,graphic,behind,foreground]);
  const title=props.manual_text?.enabled===false?null:props.manual_text;
  const cue=look.captions.enabled?props.cues.find(c=>c.start<=frame/30&&frame/30<c.end):null;
  const titleDuplicate=!!cue&&normalizedText(cue.text)===normalizedText(title?.text);
