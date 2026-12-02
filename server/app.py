@@ -65,6 +65,8 @@ app.include_router(safety_calendar_router)
 app.include_router(funnels_router)
 app.include_router(telegram_safe_router)
 app.include_router(courses_router)
+from routes.personal_tasks_api_v1 import router as personal_tasks_router
+app.include_router(personal_tasks_router)
 # CRM GOOGLE CALENDAR CONFIRMATION V1
 from routes.crm_api_v1 import admin_auth, db_connect
 from crm_consultation_confirmation_registration_v1 import register_confirmation_routes
