@@ -88,7 +88,7 @@ def test_real_mp4_preview_and_export_with_graphics(tmp_path,monkeypatch):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("ffmpeg and ffprobe required")
     source=tmp_path/"cut.mp4"
-    subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=s=160x240:r=30",
+    subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=c=black:s=180x320:r=30",
                     "-f","lavfi","-i","sine=frequency=440:sample_rate=48000","-t","1.2",
                     "-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac",str(source)],check=True)
     state={"cut":source.name,"duration":1.2,"words":[{"text":"Тест","start":.1,"end":.5},{"text":"відео","start":.5,"end":.9}],
@@ -102,9 +102,9 @@ def test_real_mp4_preview_and_export_with_graphics(tmp_path,monkeypatch):
         if "windows" in payload:
             return {"events":[{"window_id":w["window_id"],"word_index":w["words"][0]["id"],
                 "end_word_index":w["words"][-1]["id"],"kind":"hook" if w["is_hook"] else "accent",
-                "technique":"kinetic_text","concept":"A distinctive two-layer geometric reveal",
+                "technique":"ui_card","concept":"A distinctive two-layer geometric reveal",
                 "sound":None,"sound_query":None,"transition":"hard_cut"} for w in payload["windows"]]}
-        return {"jsx":"<div style={{position:'absolute',left:100,top:200,color:accent,fontSize:size,opacity:enter}}><svg width={200} height={100}><rect width={200*progress} height={80} fill={accent}/></svg><span>{text}</span></div>"}
+        return {"jsx":'<svg width={400} height={180} style={{position:"absolute",left:950,top:1500}}><rect x={0} y={0} width={400} height={180} fill="#ff00ff"/></svg>'}
     monkeypatch.setattr(director,"ask_json",mock_llm)
     key,plan=prepare_storyboard(tmp_path,state,body)
     state["director_plan_key"]=key
@@ -114,6 +114,18 @@ def test_real_mp4_preview_and_export_with_graphics(tmp_path,monkeypatch):
     assert (tmp_path/state["preview"]).is_file()
     assert state["preview_qa"]["engine"]=="remotion"
     assert (state["preview_qa"]["width"],state["preview_qa"]["height"])==(540,960)
+    # Check an actual encoded frame: the deliberately off-screen graphic
+    # must be visible, uncut, and outside the subtitle band.
+    import numpy as np
+    raw=subprocess.check_output(["ffmpeg","-v","error","-ss",".4","-i",
+        str(tmp_path/state["preview"]),"-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","pipe:1"])
+    frame=np.frombuffer(raw,dtype=np.uint8).reshape((960,540,3))
+    mask=(frame[:,:,0]>150)&(frame[:,:,2]>150)&(frame[:,:,1]<80)
+    ys,xs=np.where(mask)
+    assert len(xs)>2000, "AI graphic was not actually painted"
+    assert xs.min()>=30 and xs.max()<510 and ys.min()>=40 and ys.max()<843
+    assert ys.max()<680 or ys.min()>780, "AI graphic overlaps captions"
+    assert (xs.max()-xs.min())/(ys.max()-ys.min())==pytest.approx(400/180,rel=.15)
     mobile.export_project(tmp_path,state,body)
     assert (tmp_path/state["exported"]).is_file()
     assert state["qa"]["validated"] and state["qa"]["frames"]==36
