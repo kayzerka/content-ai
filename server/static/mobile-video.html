@@ -272,8 +272,8 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 <label class="check"><input id="master" type="checkbox">Фінальне зведення −14 LUFS</label>
 <label class="check"><input id="wordHighlight" type="checkbox">Підсвічування вимовлених слів</label>
 <label for="rhythmSeconds">Ритм зуму, с (0 — лише склейки)</label><input id="rhythmSeconds" type="number" min="0" max="10" step=".1" value="0">
-<label class="check"><input id="graphics" type="checkbox">Акцентні слова, хук і графічні картки</label>
-<details><summary>Графічні прийоми стилю</summary><div id="techniqueControls"></div><p class="hint">Прийоми Remotion. Для тексту за об’єктом потрібен ручний трекінг; графіка на руці потребує виділення руки. Без надійної маски ефект за об’єктом пропускається.</p></details>
+<label class="check"><input id="graphics" type="checkbox">Додаткові індивідуальні AI-сцени, хук і графічні картки</label>
+<p class="hint">Базова анімація Remotion працює у всіх стилях, навіть якщо додаткові AI-сцени вимкнені. Вона не створює зайвого тексту.</p><details><summary>Графічні прийоми стилю</summary><div id="techniqueControls"></div><p class="hint">Прийоми Remotion. Для тексту за об’єктом потрібен ручний трекінг; графіка на руці потребує виділення руки. Без надійної маски ефект за об’єктом пропускається.</p></details>
 <h3 class="look-heading">Оформлення графічних акцентів</h3>
 <p class="hint">Палітра, контур та шрифт беруться з єдиного оформлення субтитрів. Колір вихідного відео не змінюється.</p><div hidden>
 <div class="grid"><div><label for="accentColor">Колір тексту графіки</label><input id="accentColor" type="color" value="#ffffff"></div><div><label for="accentBg">Колір карток і графічних панелей</label><input id="accentBg" type="color" value="#681f39"></div><div><label for="accentOutlineColor">Колір контуру графіки</label><input id="accentOutlineColor" type="color" value="#000000"></div><div><label for="accentFont">Шрифт графіки</label><select id="accentFont"><option value="sans">Без засічок</option><option value="serif">Із засічками</option></select></div></div>
@@ -298,6 +298,6 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 </section>
 </main>
 <script id="builtinPresets" type="application/json">__MOBILE_BUILTIN_PRESETS__</script>
-<script src="/mobile-video.js?v=20261202-caption-art-24"></script>
+<script src="/mobile-video.js?v=20261202-style-design-25"></script>
 </body>
 </html>
