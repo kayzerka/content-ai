@@ -67,7 +67,7 @@ function protectedLanes(host,lane,face){
  const lanes=[lane,face?{top:face[1]*1920,bottom:(face[1]+face[3])*1920}:null];
  if(scale)for(const n of host.closest('[data-composition]')?.querySelectorAll('[data-protected-overlay]')||[]){
   const r=n.getBoundingClientRect();
-  if(r.height>0)lanes.push({top:(r.top-rect.top)/scale,bottom:(r.bottom-rect.top)/scale});
+  if(r.height>0&&getComputedStyle(n).visibility!=='hidden')lanes.push({top:(r.top-rect.top)/scale,bottom:(r.bottom-rect.top)/scale});
  }
  return lanes.filter(Boolean);
 }
@@ -83,7 +83,7 @@ function FittedGraphic({children,lane,face,preferred,frame,sceneId,maxHeight}){
   const fit=fitGraphicBounds(bounds,protectedLanes(host.current,lane,face),point,maxHeight);
   if(fit){node.style.transform='translate('+fit.tx+'px,'+fit.ty+'px) scale('+fit.s+')';}else node.style.visibility='hidden';
  },[frame,sceneId,lane,face,preferred,maxHeight]);
- return <div ref={host} style={{position:'absolute',inset:0,pointerEvents:'none',overflow:'visible'}}>
+ return <div ref={host} style={{position:'absolute',inset:0,pointerEvents:'none',overflow:'visible',zIndex:5}}>
   <div ref={content} style={{position:'absolute',left:0,top:0,width:1080,height:1685,transformOrigin:'top left',overflow:'visible',visibility:'hidden'}}>{children}</div>
  </div>;
 }
@@ -99,8 +99,8 @@ function Caption({look,cues,words,frame,event,motion,manualTitle}){
  const label=c.uppercase?display.text.toUpperCase():display.text;
  const x=clamp(c.x??.5,.15,.85),max=Math.min(850,2*Math.min(x,1-x)*1080-48);
  const rel=accent?frame-event.start_frame:0,emphasis=accent?Math.sin(Math.PI*clamp(rel/Math.max(1,motion.enter_frames*2),0,1)):0;
- return <div data-protected-overlay="caption" style={{position:'absolute',zIndex:20,top:c.position*100+'%',left:x*100+'%',transform:'translate(-50%,-50%)',maxWidth:max+36,width:'max-content',boxSizing:'border-box',whiteSpace:'nowrap',padding:'8px 18px',borderRadius:13,background:rgba(c.background,c.opacity),fontFamily:family(c.font_family),fontSize:fit(label,c.size*2,max),fontWeight:accent?750:600,lineHeight:1.15,textAlign:'center',color:c.color,boxShadow:accent&&emphasis>0?'0 0 '+Math.round(emphasis*16)+'px '+rgba(c.color,.32):undefined,WebkitTextStroke:c.outline*2+'px '+c.background}}>
- {exact?units.map((w,i)=><React.Fragment key={i}>{i?' ':''}<span style={{opacity:look.word_highlight&&t<w.start ? .45 : 1,fontWeight:accent&&t>=w.start&&t<w.end?800:undefined,color:accent&&t>=w.start&&t<w.end?look.accent_color:undefined}}>{c.uppercase?w.text.toUpperCase():w.text}</span></React.Fragment>):label}
+ return <div data-protected-overlay="caption" style={{position:'absolute',zIndex:20,top:c.position*100+'%',left:x*100+'%',transform:'translate(-50%,-50%)',maxWidth:max+36,width:'max-content',boxSizing:'border-box',whiteSpace:'nowrap',padding:'8px 18px',borderRadius:13,background:rgba(c.background,c.opacity),fontFamily:family(c.font_family),fontSize:fit(label,c.size*2,max),fontWeight:600,lineHeight:1.15,textAlign:'center',color:c.color,boxShadow:accent&&emphasis>0?'0 0 '+Math.round(emphasis*12)+'px '+rgba(c.color,.24):undefined,WebkitTextStroke:c.outline*2+'px '+c.background}}>
+ {exact?units.map((w,i)=><React.Fragment key={i}>{i?' ':''}<span style={{opacity:look.word_highlight&&t<w.start ? .45 : 1,fontWeight:accent&&t>=w.start&&t<w.end?700:undefined,color:c.color}}>{c.uppercase?w.text.toUpperCase():w.text}</span></React.Fragment>):label}
  </div>;
 }
 function GeneratedGraphic({event,look,frame,box,behind=false,lane,face,motion}){
@@ -124,22 +124,48 @@ function ManualTrackedLabel({text,look,box}){
  if(!text||!box)return null;
  return <div style={{position:'absolute',left:clamp(box[0]+box[2]/2,.15,.85)*100+'%',
  top:clamp(box[1]-.06,.06,.85)*100+'%',transform:'translate(-50%,-50%)',maxWidth:'80%',
- background:look.accent_background,color:look.accent_color,padding:12,borderRadius:12,
- fontFamily:family(look.accent_font_family),fontSize:look.accent_size*2}}>{text}</div>;
+ background:rgba(look.captions.background,look.captions.opacity),color:look.captions.color,padding:'8px 18px',borderRadius:13,
+ fontFamily:family(look.captions.font_family),fontSize:look.captions.size*2,WebkitTextStroke:look.captions.outline*2+'px '+look.captions.background}}>{text}</div>;
 }
-function Signature({look}){
- if(!look.brand_enabled||!look.brand?.trim())return null;
- return <div data-protected-overlay="signature" style={{position:'absolute',top:look.brand_position*100+'%',left:'50%',transform:'translate(-50%,-50%)',maxWidth:'84%',padding:'12px 22px',borderRadius:14,background:rgba(look.brand_background,look.brand_opacity),color:look.brand_color,fontFamily:'Arial',fontSize:fit(look.brand,look.brand_size*2,840),textAlign:'center'}}>{look.brand}</div>;
+// Text roles share the caption theme and reserve space in priority order.
+// A title stays at the requested position unless a protected band requires a move.
+function textPlacement(bounds,lanes,preferred){
+ return fitGraphicBounds(bounds,lanes,preferred,620);
 }
-function ManualTitle({title,look}){
- if(!title?.text?.trim())return null;
- return <div data-protected-overlay="title" style={{position:'absolute',left:(title.x??.5)*100+'%',top:(title.y??.28)*100+'%',
- transform:'translate(-50%,-50%)',width:'max-content',maxWidth:'82%',whiteSpace:'pre-wrap',
- overflowWrap:'anywhere',textAlign:'center',lineHeight:1.15,fontWeight:700,
- fontFamily:family(look.accent_font_family),fontSize:(title.size??38)*2,
- color:look.accent_color,background:rgba(look.accent_background,look.accent_opacity),
- padding:'12px 20px',borderRadius:14}}>{title.text}</div>;
+function UnifiedText({role,text,x,y,size,look,lane,frame,uppercase=false}){
+ const host=useRef(null),node=useRef(null),c=look.captions;
+ useLayoutEffect(()=>{
+  if(!host.current||!node.current)return;
+  const n=node.current;
+  n.style.transform='none';n.style.visibility='visible';
+  const base=host.current.getBoundingClientRect(),r=n.getBoundingClientRect(),scale=base.width/1080;
+  if(!scale){n.style.visibility='hidden';return;}
+  const parent=host.current.closest('[data-composition]');
+  const reserved=[lane];
+  // Only higher-priority text may move this role. Graphics never move text.
+  if(role==='signature'){
+   const title=parent?.querySelector('[data-protected-overlay="title"]');
+   if(title&&getComputedStyle(title).visibility!=='hidden'){
+    const a=title.getBoundingClientRect();
+    reserved.push({top:(a.top-base.top)/scale,bottom:(a.bottom-base.top)/scale});
+   }
+  }
+  const fit=textPlacement({x:0,y:0,w:r.width/scale,h:r.height/scale},reserved,{x:x*1080,y:y*1920});
+  if(!fit){n.style.visibility='hidden';return;}
+  n.style.transform='translate('+fit.x+'px,'+fit.y+'px) scale('+fit.s+')';
+ },[role,text,x,y,size,c,lane,frame]);
+ if(!text?.trim())return null;
+ return <div ref={host} style={{position:'absolute',inset:0,pointerEvents:'none',zIndex:role==='title'?21:19}}>
+  <div ref={node} data-protected-overlay={role} style={{position:'absolute',left:0,top:0,transformOrigin:'top left',
+   width:'max-content',maxWidth:880,boxSizing:'border-box',overflowWrap:'anywhere',whiteSpace:'pre-wrap',
+   lineHeight:1.15,textAlign:'center',fontWeight:role==='title'?700:600,
+   fontFamily:family(c.font_family),fontSize:size*2,color:c.color,background:rgba(c.background,c.opacity),
+   WebkitTextStroke:c.outline*2+'px '+c.background,padding:'8px 18px',borderRadius:13,visibility:'hidden'}}>
+   {uppercase?text.toUpperCase():text}
+  </div>
+ </div>;
 }
+function normalizedText(text){return String(text||'').trim().replace(/\s+/g,' ').toLocaleLowerCase();}
 function Reels(props){
  const frame=useCurrentFrame(),look=props.look||defaultLook,lane=captionLane(look,props.cues),motion=props.motion||{motion:'reels',enter_frames:7,exit_frames:6};
  const faceSample=(props.frame_layout||[]).findLast(x=>x.frame<=frame),rawFace=faceSample?.face||null;
@@ -162,16 +188,21 @@ function Reels(props){
  const trackBox=box?[(box[0]-.5)*zoom+.5,(box[1]-.5)*zoom+.5,box[2]*zoom,box[3]*zoom]:null;
  const candidate=trackEvent||((tech==='hand_attached_graphic'||tech==='text_behind_person')?null:event);
  const graphic=candidate&&candidate.text_mode!=='caption_accent'?candidate:null;
+ const title=props.manual_text;
+ const cue=look.captions.enabled?props.cues.find(c=>c.start<=frame/30&&frame/30<c.end):null;
+ const titleDuplicate=!!cue&&normalizedText(cue.text)===normalizedText(title?.text);
+ const signatureDuplicate=normalizedText(look.brand)===normalizedText(title?.text)||normalizedText(look.brand)===normalizedText(cue?.text);
  return <div data-composition="1" style={{position:'absolute',inset:0,background:'#101018',overflow:'hidden',fontFamily:'Arial, sans-serif'}}>
  <AbsoluteFill style={{filter:blur?'blur('+blur+'px)':undefined,transform:'translateX('+pan+'px) scale('+(transitionScale+(pan?Math.abs(pan)/500:0))+')'}}>
  <Source zoom={zoom}/>
  </AbsoluteFill>
+ <Caption look={look} cues={props.cues} words={props.words} frame={frame} event={event} motion={motion} manualTitle={title}/>
+ {!titleDuplicate&&<UnifiedText role="title" text={title?.text} x={title?.x??.5} y={title?.y??.28} size={title?.size??38} look={look} lane={lane} frame={frame} uppercase={look.captions.uppercase}/>}
+ {look.brand_enabled&&!signatureDuplicate&&<UnifiedText role="signature" text={look.brand} x={.5} y={look.brand_position} size={look.brand_size} look={look} lane={lane} frame={frame}/>}
  {graphic&&(!behind||foreground)&&<GeneratedGraphic event={graphic} look={look} frame={frame} box={behind?null:trackEvent?trackBox:null} behind={behind} lane={lane} face={face} motion={motion}/>}
- {graphic&&foreground&&<AbsoluteFill style={{transform:'scale('+zoom+')'}}><Img src={staticFile(tracked.foreground)} style={{width:'100%',height:'100%',objectFit:'cover'}}/></AbsoluteFill>}
+ {graphic&&foreground&&<AbsoluteFill style={{zIndex:6,transform:'scale('+zoom+')'}}><Img src={staticFile(tracked.foreground)} style={{width:'100%',height:'100%',objectFit:'cover'}}/></AbsoluteFill>}
  {!event&&manualLabel&&trackBox&&<FittedGraphic lane={lane} face={face} preferred={{x:(trackBox[0]+trackBox[2]/2)*1080,y:trackBox[1]*1920}} frame={frame} sceneId="manual-tracked" maxHeight={400}><ManualTrackedLabel text={manualLabel} look={look} box={trackBox}/></FittedGraphic>}
- <Signature look={look}/>
- <ManualTitle title={props.manual_text} look={look}/>
- <Caption look={look} cues={props.cues} words={props.words} frame={frame} event={event} motion={motion} manualTitle={props.manual_text}/>
+
  </div>;
 }
 const defaults={frames:90,preview:false,look:defaultLook,cues:[],words:[],events:[],scenes:[],tracking:null};
