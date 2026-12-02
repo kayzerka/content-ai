@@ -508,8 +508,8 @@ function renderStoryboard(events){
   host.append(item);
  }
  if(!host.children.length)host.textContent="Немає запланованих ефектів.";
- for(const skipped of state.preview_qa?.skipped_scenes||[])host.append(el("p","Пропущено "+skipped.scene_id+": "+skipped.reason));
  else host.append(el("p","Це фактичні рішення AI для поточного монтажу. Для змін відкрий правки до відео."));
+ for(const skipped of state.preview_qa?.skipped_scenes||[])host.append(el("p","Пропущено "+skipped.scene_id+": "+skipped.reason));
 }
 function renderQA(q){
  const host=$("qaReport");host.hidden=!q;host.replaceChildren();if(!q)return;
