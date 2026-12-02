@@ -204,3 +204,36 @@ def test_actual_style_motion_profiles_differ():
     assert cinema[0]["scale_to"]>cinema[0]["scale_from"]
     assert social[0]["scale_to"]<social[0]["scale_from"]
     assert editorial_profile("cinematic-story")["sound_gap"]>editorial_profile("fast-social")["sound_gap"]
+
+
+def test_shared_theme_is_render_only_and_compiler_remaps_paints():
+    import json
+    import shutil
+    import subprocess
+    from mobile_video_standalone_v1 import Export, Look
+    state={"cut":"cut.mp4","duration":5.0,"words":[],"time_map":[]}
+    original=Export(look=Look(graphics=True),captions=[])
+    styled=original.model_copy(deep=True)
+    styled.look.captions.color="#00ffcc"
+    styled.look.captions.background="#152b49"
+    styled.look.captions.font_family="serif"
+    styled.look.captions.opacity=.8
+    styled.look.captions.outline=2
+    assert d.plan_key(state,original)==d.plan_key(state,styled)
+    assert d.brand_tokens(styled.look)["accent"]=="#00ffcc"
+    assert d.context(state,styled)["look"]["accent_background"]=="#152b49"
+    if not shutil.which("node") or not (d.HERE/"mobile_remotion"/"node_modules"/"@babel/parser").is_dir():
+        pytest.skip("local JSX compiler unavailable")
+    uri=(d.HERE/"mobile_remotion"/"validate-generated.mjs").as_uri()
+    script="import {themedSource,validate} from "+json.dumps(uri)+";"+r"""
+import assert from 'node:assert/strict';
+const source='<div style={{backgroundColor:"#ff0000",border:"2px solid red",fontFamily:"Comic Sans MS"}}><svg width={100} height={100}><rect width={100} height={100} fill="#ff00ff" stroke="#00ff00"/></svg></div>';
+validate(source,true);
+const normalized=themedSource(source);
+assert(normalized.includes('themePaint(("#ff0000"),"backgroundColor")'));
+assert(normalized.includes('themePaint(("#ff00ff"),"fill")'));
+assert(normalized.includes('themePaint(("#00ff00"),"stroke")'));
+assert(normalized.includes('fontFamily:font'));
+assert(normalized.includes('themeBorder(("2px solid red"))'));
+"""
+    subprocess.run(["node","--input-type=module","-e",script],check=True,capture_output=True,text=True)
