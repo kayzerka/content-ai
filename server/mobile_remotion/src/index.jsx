@@ -100,7 +100,7 @@ function Caption({look,cues,words,frame,event,motion,manualTitle}){
  const x=clamp(c.x??.5,.15,.85),max=Math.min(850,2*Math.min(x,1-x)*1080-48);
  const rel=accent?frame-event.start_frame:0,emphasis=accent?Math.sin(Math.PI*clamp(rel/Math.max(1,motion.enter_frames*2),0,1)):0;
  return <div data-protected-overlay="caption" style={{position:'absolute',zIndex:20,top:c.position*100+'%',left:x*100+'%',transform:'translate(-50%,-50%)',maxWidth:max+36,width:'max-content',boxSizing:'border-box',whiteSpace:'nowrap',padding:'8px 18px',borderRadius:13,background:rgba(c.background,c.opacity),fontFamily:family(c.font_family),fontSize:fit(label,c.size*2,max),fontWeight:accent?750:600,lineHeight:1.15,textAlign:'center',color:c.color,boxShadow:accent&&emphasis>0?'0 0 '+Math.round(emphasis*16)+'px '+rgba(c.color,.32):undefined,WebkitTextStroke:c.outline*2+'px '+c.background}}>
- {exact?units.map((w,i)=><React.Fragment key={i}>{i?' ':''}<span style={{opacity:look.word_highlight&&t<w.start?.45:1,fontWeight:accent&&t>=w.start&&t<w.end?800:undefined,color:accent&&t>=w.start&&t<w.end?look.accent_color:undefined}}>{c.uppercase?w.text.toUpperCase():w.text}</span></React.Fragment>):label}
+ {exact?units.map((w,i)=><React.Fragment key={i}>{i?' ':''}<span style={{opacity:look.word_highlight&&t<w.start ? .45 : 1,fontWeight:accent&&t>=w.start&&t<w.end?800:undefined,color:accent&&t>=w.start&&t<w.end?look.accent_color:undefined}}>{c.uppercase?w.text.toUpperCase():w.text}</span></React.Fragment>):label}
  </div>;
 }
 function GeneratedGraphic({event,look,frame,box,behind=false,lane,face,motion}){
