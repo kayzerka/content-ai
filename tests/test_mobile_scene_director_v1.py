@@ -40,3 +40,24 @@ def test_no_fallback_to_preset_when_llm_does_not_write_code(tmp_path):
     with pytest.raises(ValueError,match="React-сцену"):
         d.compile_scenes(tmp_path,plan,{"provider":"local"},fixture(),allow_generate=True,
             ask=lambda *a,**k:{"template":"ui_card"},validator=lambda x:None)
+
+
+def test_semantic_graphics_can_be_omitted_and_reticle_rejected():
+    words=[{"text":"Достаток","start":0.0}]
+    batch=d.windows_for(words,3,2)
+    row={"window_id":0,"word_index":0,"end_word_index":0,"kind":"hook",
+         "technique":"none","concept":"Clean footage is clearer",
+         "sound":None,"sound_query":None,"transition":"hard_cut"}
+    assert d.checked_events({"events":[row]},batch,words,["kinetic_text","none"],["hard_cut"],90)==[]
+    row.update(technique="kinetic_text",concept="A crosshair targeting HUD")
+    with pytest.raises(ValueError,match="targeting"):
+        d.checked_events({"events":[row]},batch,words,["kinetic_text","none"],["hard_cut"],90)
+
+
+def test_exact_ai_payload_is_retained_locally(tmp_path):
+    import json
+    call=d.audited_ask(tmp_path,"plan",lambda provider,system,payload,**opts:{"events":[]})
+    assert call("deepseek","system",{"goal":"Тема"},tokens=20)=={"events":[]}
+    entry=json.loads(next((tmp_path/"ai-requests").glob("plan-*.json")).read_text())
+    assert entry["payload"]=={"goal":"Тема"} and entry["response"]=={"events":[]}
+    assert entry["provider"]=="deepseek" and entry["options"]["tokens"]==20
