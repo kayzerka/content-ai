@@ -88,6 +88,8 @@ function FittedGraphic({children,lane,face,preferred,frame,sceneId,maxHeight}){
  </div>;
 }
 function Caption({look,cues,words,frame,event,motion,manualTitle}){
+ const ref=useRef(null);
+ useLayoutEffect(()=>{const n=ref.current;if(!n)return;let px=parseFloat(n.style.fontSize);while(n.scrollWidth>n.clientWidth+1&&px>4){px-=.5;n.style.fontSize=px+'px';}},[frame,look]);
  const c=look.captions,t=frame/30,cue=cues.find(x=>x.start<=t&&t<x.end);
  const accent=event?.text_mode==='caption_accent'&&event.text_source!=='user_title';
  // One text owner per frame: no second copy of the spoken phrase.
@@ -99,7 +101,7 @@ function Caption({look,cues,words,frame,event,motion,manualTitle}){
  const label=c.uppercase?display.text.toUpperCase():display.text;
  const x=clamp(c.x??.5,.15,.85),max=Math.min(850,2*Math.min(x,1-x)*1080-48);
  const rel=accent?frame-event.start_frame:0,emphasis=accent?Math.sin(Math.PI*clamp(rel/Math.max(1,motion.enter_frames*2),0,1)):0;
- return <div data-protected-overlay="caption" style={{position:'absolute',zIndex:20,top:c.position*100+'%',left:x*100+'%',transform:'translate(-50%,-50%)',maxWidth:max+36,width:'max-content',boxSizing:'border-box',whiteSpace:'nowrap',padding:'8px 18px',borderRadius:13,background:rgba(c.background,c.opacity),fontFamily:family(c.font_family),fontSize:fit(label,c.size*2,max),fontWeight:600,lineHeight:1.15,textAlign:'center',color:c.color,boxShadow:accent&&emphasis>0?'0 0 '+Math.round(emphasis*12)+'px '+rgba(c.color,.24):undefined,WebkitTextStroke:c.outline*2+'px '+c.background}}>
+ return <div ref={ref} data-protected-overlay="caption" style={{position:'absolute',zIndex:20,top:c.position*100+'%',left:x*100+'%',transform:'translate(-50%,-50%)',maxWidth:max+36,width:'max-content',boxSizing:'border-box',whiteSpace:'nowrap',padding:'8px 18px',borderRadius:13,background:rgba(c.background,c.opacity),fontFamily:family(c.font_family),fontSize:fit(label,c.size*2,max),fontWeight:600,lineHeight:1.15,textAlign:'center',color:c.color,boxShadow:accent&&emphasis>0?'0 0 '+Math.round(emphasis*12)+'px '+rgba(c.color,.24):undefined,WebkitTextStroke:c.outline*2+'px '+c.background}}>
  {exact?units.map((w,i)=><React.Fragment key={i}>{i?' ':''}<span style={{opacity:look.word_highlight&&t<w.start ? .45 : 1,fontWeight:accent&&t>=w.start&&t<w.end?700:undefined,color:c.color}}>{c.uppercase?w.text.toUpperCase():w.text}</span></React.Fragment>):label}
  </div>;
 }
@@ -114,7 +116,7 @@ function GeneratedGraphic({event,look,frame,box,behind=false,lane,face,motion}){
  const trackX=box?clamp((box[0]+box[2]/2)*1080,110,970):540;
  const trackY=box?clamp((box[1]>.12?box[1]-.06:box[1]+box[3]+.06)*1920,120,1640):(behind?825:570);
  return <FittedGraphic lane={lane} face={behind?null:face} preferred={box?{x:trackX,y:trackY}:null} frame={frame} sceneId={event.scene_id} maxHeight={motion.motion==='expert'?720:motion.motion==='cinema'?420:620}>
- <div style={{position:'absolute',left:0,top:0,width:1080,height:1685,overflow:'visible',opacity:exit}}>
+ <div style={{position:'absolute',left:0,top:0,width:1080,height:1685,overflow:'visible',opacity:exit,color:look.captions.color,fill:look.captions.color,fontFamily:family(look.captions.font_family)}}>
   <Scene {...words} text={text} frame={rel} progress={progress} enter={enter} exit={exit} pop={pop}
    duration={len} trackX={trackX} trackY={trackY}/>
  </div>
