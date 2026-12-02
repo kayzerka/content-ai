@@ -149,9 +149,14 @@ def migrate_caption_cache(folder,state,body,key,root):
     old=folder/"director"/old_key
     if not (old/"storyboard.json").is_file():
         return None
-    shutil.copytree(old,root,dirs_exist_ok=True)
-    plan=json.loads((root/"storyboard.json").read_text(encoding="utf-8"))
+    plan=json.loads((old/"storyboard.json").read_text(encoding="utf-8"))
+    if plan.get("key")!=old_key:
+        return None
+    # Publish storyboard.json last so a partial copy cannot look complete.
+    shutil.copytree(old,root,dirs_exist_ok=True,ignore=shutil.ignore_patterns("storyboard.json"))
     plan["key"]=key
+    if state.get("director_preview_key")==old_key:
+        plan["migrated_preview_skipped_scenes"]=(state.get("preview_qa") or {}).get("skipped_scenes") or []
     write_json(root/"storyboard.json",plan)
     return plan
 
