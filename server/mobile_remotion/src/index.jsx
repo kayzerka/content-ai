@@ -105,6 +105,31 @@ function CaptionArt({event,frame,motion}){
   </div>
  </div>;
 }
+// Core Remotion design does not depend on DeepSeek returning a graphic event.
+// The outer text box stays fixed for the collision solver. Animate only its
+// interior and a small border treatment; never duplicate the text.
+function styleDesignFrame(motion,frame,start,end){
+ const d=motion?.design||{kind:'split_rail',rise:14,scale:.12,stroke:5};
+ const len=Math.max(1,end-start),rel=clamp(frame-start,0,len);
+ const entry=clamp((rel+1)/Math.max(1,Math.min(motion?.enter_frames||7,len*.45)),0,1);
+ const eased=ease(entry),progress=clamp((rel+1)/len,0,1);
+ return {kind:d.kind,stroke:d.stroke,progress,reveal:eased,
+  y:(1-eased)*d.rise,scale:1-(1-eased)*d.scale,opacity:.65+.35*eased};
+}
+function StyleAccent({design,color}){
+ const {kind,stroke,progress,reveal}=design;
+ const base={stroke:color,strokeWidth:stroke,fill:'none',strokeLinecap:'round',vectorEffect:'non-scaling-stroke'};
+ return <svg aria-hidden="true" viewBox="0 0 1000 100" preserveAspectRatio="none" style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none',zIndex:0,opacity:.75,overflow:'hidden'}}>
+  {kind==='split_rail'&&<g><line {...base} x1={30} y1={94} x2={30+430*reveal} y2={94}/><line {...base} x1={970-430*reveal} y1={94} x2={970} y2={94}/></g>}
+  {kind==='sweep'&&<line {...base} x1={30} y1={94} x2={30+940*progress} y2={94}/>}
+  {kind==='snap'&&<g><line {...base} x1={25} y1={94} x2={25+950*reveal} y2={94}/><line {...base} x1={25} y1={8} x2={25+140*reveal} y2={8}/></g>}
+  {kind==='cinema'&&<g><line {...base} x1={50} y1={8} x2={50+900*reveal} y2={8}/><line {...base} x1={950-900*reveal} y1={94} x2={950} y2={94}/></g>}
+  {kind==='baseline'&&<line {...base} x1={80} y1={94} x2={80+840*reveal} y2={94}/>}
+  {kind==='brackets'&&<g><path {...base} d={'M '+(45+70*reveal)+' 8 H 35 V 35 M 35 65 V 94 H '+(45+70*reveal)}/><path {...base} d={'M '+(955-70*reveal)+' 8 H 965 V 35 M 965 65 V 94 H '+(955-70*reveal)}/></g>}
+  {kind==='centerline'&&<line {...base} x1={500-260*reveal} y1={94} x2={500+260*reveal} y2={94}/>}
+  {kind==='soft'&&<line {...base} opacity={.35+.65*reveal} x1={500-400*reveal} y1={94} x2={500+400*reveal} y2={94}/>}
+ </svg>;
+}
 function Caption({look,cues,words,frame,event,motion,manualTitle}){
  const ref=useRef(null);
  useLayoutEffect(()=>{const n=ref.current;if(!n)return;let px=parseFloat(n.style.fontSize);while(n.scrollWidth>n.clientWidth+1&&px>4){px-=.5;n.style.fontSize=px+'px';}},[frame,look]);
@@ -115,17 +140,18 @@ function Caption({look,cues,words,frame,event,motion,manualTitle}){
  const display=activeCue;
  if(!display)return null;
  const units=words.filter(w=>display.start<=w.start+1e-6&&w.end<=display.end+1e-6);
+ const design=styleDesignFrame(motion,frame,Math.round(display.start*30),Math.ceil(display.end*30));
  const exact=(look.word_highlight||accent)&&units.length&&units.map(w=>w.text).join(' ')===display.text;
  const label=c.uppercase?display.text.toUpperCase():display.text;
  const x=clamp(c.x??.5,.15,.85),max=Math.min(850,2*Math.min(x,1-x)*1080-48);
  const rel=accent?frame-event.start_frame:0,emphasis=accent?Math.sin(Math.PI*clamp(rel/Math.max(1,motion.enter_frames*2),0,1)):0;
  return <div ref={ref} data-protected-overlay="caption" style={{position:'absolute',zIndex:20,top:c.position*100+'%',left:x*100+'%',transform:'translate(-50%,-50%)',maxWidth:max+36,width:'max-content',boxSizing:'border-box',whiteSpace:'nowrap',padding:'8px 18px',borderRadius:13,background:rgba(c.background,c.opacity),fontFamily:family(c.font_family),fontSize:fit(label,c.size*2,max),fontWeight:600,lineHeight:1.15,textAlign:'center',color:c.color,boxShadow:accent&&emphasis>0?'0 0 '+Math.round(emphasis*12)+'px '+rgba(c.color,.24):undefined,WebkitTextStroke:c.outline*2+'px '+c.background}}>
- {accent&&<CaptionArt event={event} frame={frame} motion={motion}/>}
- <span style={{position:'relative',zIndex:1}}>
+ {accent&&generatedScenes[event.scene_id]?<CaptionArt event={event} frame={frame} motion={motion}/>:<StyleAccent design={design} color={c.color}/>}
+ <span style={{position:'relative',zIndex:1,display:'inline-block',transform:'translateY('+Math.min(4,design.y)+'px) scale('+design.scale+')',opacity:design.opacity,transformOrigin:'center center'}}>
  {exact?units.map((w,i)=>{
   const active=accent&&t>=w.start&&t<w.end;
   const phase=active?clamp((t-w.start)/Math.max(.05,w.end-w.start),0,1):0;
-  const rise=active?Math.sin(Math.PI*phase)*(motion.motion==='fast'?5:motion.motion==='reels'?3:1.5):0;
+  const rise=active?Math.sin(Math.PI*phase)*Math.min(7,(motion.design?.rise||8)*.35):0;
   return <React.Fragment key={i}>{i?' ':''}<span style={{display:'inline-block',transform:'translateY('+(-rise)+'px)',opacity:look.word_highlight&&t<w.start ? .45 : 1,fontWeight:active?700:undefined,color:c.color}}>{c.uppercase?w.text.toUpperCase():w.text}</span></React.Fragment>;
  }):label}
  </span>
@@ -160,8 +186,9 @@ function ManualTrackedLabel({text,look,box}){
 function textPlacement(bounds,lanes,preferred){
  return fitGraphicBounds(bounds,lanes,preferred,620);
 }
-function UnifiedText({role,text,x,y,size,look,lane,frame,uppercase=false}){
+function UnifiedText({role,text,x,y,size,look,lane,frame,motion,totalFrames,uppercase=false}){
  const host=useRef(null),node=useRef(null),c=look.captions;
+ const design=styleDesignFrame(motion,frame,0,totalFrames||90);
  useLayoutEffect(()=>{
   if(!host.current||!node.current)return;
   const n=node.current;
@@ -189,7 +216,8 @@ function UnifiedText({role,text,x,y,size,look,lane,frame,uppercase=false}){
    lineHeight:1.15,textAlign:'center',fontWeight:role==='title'?700:600,
    fontFamily:family(c.font_family),fontSize:size*2,color:c.color,background:rgba(c.background,c.opacity),
    WebkitTextStroke:c.outline*2+'px '+c.background,padding:'8px 18px',borderRadius:13,visibility:'hidden'}}>
-   {uppercase?text.toUpperCase():text}
+   {role==='title'&&<StyleAccent design={design} color={c.color}/>}
+   <span style={{position:'relative',display:'inline-block',transform:role==='title'?'translateY('+Math.min(4,design.y)+'px) scale('+design.scale+')':undefined,opacity:role==='title'?design.opacity:1}}>{uppercase?text.toUpperCase():text}</span>
   </div>
  </div>;
 }
@@ -226,7 +254,7 @@ function Reels(props){
  <Source zoom={zoom}/>
  </AbsoluteFill>
  <Caption look={look} cues={props.cues} words={props.words} frame={frame} event={event} motion={motion} manualTitle={title}/>
- {!titleDuplicate&&<UnifiedText role="title" text={title?.text} x={title?.x??.5} y={title?.y??.28} size={title?.size??38} look={look} lane={lane} frame={frame} uppercase={look.captions.uppercase}/>}
+ {!titleDuplicate&&<UnifiedText role="title" text={title?.text} x={title?.x??.5} y={title?.y??.28} size={title?.size??38} look={look} lane={lane} frame={frame} motion={motion} totalFrames={props.frames} uppercase={look.captions.uppercase}/>}
  {look.brand_enabled&&!signatureDuplicate&&<UnifiedText role="signature" text={look.brand} x={.5} y={look.brand_position} size={look.brand_size} look={look} lane={lane} frame={frame}/>}
  {graphic&&(!behind||foreground)&&<GeneratedGraphic event={graphic} look={look} frame={frame} box={behind?null:trackEvent?trackBox:null} behind={behind} lane={lane} face={face} motion={motion}/>}
  {graphic&&foreground&&<AbsoluteFill style={{zIndex:6,transform:'scale('+zoom+')'}}><Img src={staticFile(tracked.foreground)} style={{width:'100%',height:'100%',objectFit:'cover'}}/></AbsoluteFill>}
