@@ -158,7 +158,7 @@ def default_styles():
         dict(id="cinematic-story",description="М’які переходи, емоційні акценти, плавний рух.",
             **StyleInput(name="Кінематографічна історія",
                 guidance="Збережи хронологію, емоційні паузи та контекст; м’який рух і змістовна композиція, без хаотичних переходів.",
-                look=Look(zoom="subtle",master=True,graphics=True,sound_effects=True,word_highlight=True,rhythm_seconds=3.0,accent_interval=3.5,techniques=["kinetic_text","background_blur","collage","zoom_blur"]),strongest_first=False).model_dump()),
+                look=Look(zoom="subtle",master=True,graphics=True,sound_effects=True,word_highlight=True,rhythm_seconds=3.0,accent_interval=3.5,techniques=["kinetic_text","ui_card","zoom_blur"]),strongest_first=False).model_dump()),
         dict(id="expert-visual",description="Схеми, порівняння, короткі графічні картки.",
             **StyleInput(name="Експертний з графікою",
                 guidance="Збережи логіку аргументів. Картки, порівняння, схеми та ключові слова пояснюють зміст, без вигаданих даних.",
