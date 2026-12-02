@@ -237,7 +237,7 @@ def checked_events(raw,batch,words,graphics,transitions,total):
         start=at(words[a])
         # Effects follow the actual selected spoken phrase, not the whole window.
         spoken_end=max(start+1,math.ceil(float(words[b].get("end",words[b]["start"]+.3))*FPS-1e-6))
-        end=min(total,win["end_frame"],max(start+1,spoken_end+6))
+        end=min(total,max(start+1,spoken_end+6))
         if end<=start:raise ValueError("director empty scene")
         events.append({"scene_id":f"scene-{wid:04d}","window_id":wid,"kind":kind,
             "word_index":a,"end_word_index":b,"text":text,"start_frame":start,"end_frame":end,
@@ -258,6 +258,10 @@ def generate_plan(state,body,*,ask=None):
     allowed,transitions=allowed_techniques(body)
     from mobile_video_editorial_v1 import editorial_profile
     profile=editorial_profile(state.get("settings",{}).get("style_id",""))
+    # A single input is not a real split-screen or collage asset set.
+    allowed=[k for k in allowed if k not in ("split_screen","collage","background_blur")]
+    transitions=[k for k in transitions if k in profile["transitions"]]
+    if state.get("silent_source"):allowed=[k for k in allowed if k not in ("kinetic_text","cta_pill")]
     interval=max(profile["min_interval"],body.look.rhythm_seconds or body.look.accent_interval)
     if not words and state.get("silent_source"):
         title=getattr(getattr(body,"manual_text",None),"text","").strip()
@@ -287,7 +291,7 @@ def generate_plan(state,body,*,ask=None):
     finalized=[]
     for event in events:
         if finalized and event["start_frame"]-finalized[-1]["start_frame"]<round(profile["min_interval"]*FPS):continue
-        event["end_frame"]=min(event["end_frame"],event["start_frame"]+round(profile["max_effect_seconds"]*FPS))
+        event["end_frame"]=min(event["end_frame"],max(event["spoken_end_frame"],event["start_frame"]+round(profile["max_effect_seconds"]*FPS)))
         if finalized and event["start_frame"]<finalized[-1]["end_frame"]:
             finalized[-1]["end_frame"]=event["start_frame"]
         finalized.append(event)
@@ -432,7 +436,7 @@ def compile_scenes(root,plan,state,body,*,allow_generate,ask=None,validator=None
 def sound_for_render(root,duration,*,allowed_frames=None):
     plan=json.loads((root/"sound-plan.json").read_text(encoding="utf-8"))
     audit=[a for a in plan["audit"] if a["frame"]/FPS<duration and (allowed_frames is None or a["frame"] in allowed_frames)]
-    approved=[(str(a["selected"]["id"]),max(0,a["frame"]/FPS-(a["selected"]["peak_time"] if a["kind"]=="whoosh" else 0))) for a in audit if a.get("selected")]
+    approved=[(str(a["selected"]["id"]),max(0,a["frame"]/FPS-a["selected"]["peak_time"])) for a in audit if a.get("selected")]
     tracks=[]
     for t in plan["tracks"]:
         if allowed_frames is not None and not any(Path(t["path"]).stem==sid and abs(t.get("offset",0)-offset)<1e-6 for sid,offset in approved):continue
