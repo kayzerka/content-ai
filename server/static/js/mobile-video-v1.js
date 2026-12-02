@@ -133,7 +133,8 @@ function paintDirectorProgress(s){
   if(p.stage==="whisper_percent")detail="Whisper: "+d.percent+"% аудіо оброблено";
   else if(p.stage==="whisper_cache")detail="Розшифровку отримано з кешу";
   else if(p.stage==="whisper")detail="Whisper завантажує модель / розпізнає аудіо";
-  else if(p.stage==="rank_batch"||p.stage==="rank_batch_done"||p.stage==="deepseek_request")detail=(d.provider==="deepseek"?"DeepSeek":"Qwen")+" · "+(d.batch||"?")+" із "+(d.batches||"?")+" пакетів"+(p.stage==="rank_batch_done"?" завершено":"");
+  else if(p.stage==="deepseek_request"&&!d.batch)detail="DeepSeek · "+(d.model||"API")+" · очікуємо відповідь";
+  else if(p.stage==="rank_batch"||p.stage==="rank_batch_done"||p.stage==="deepseek_request")detail="DeepSeek · "+(d.batch||"?")+" із "+(d.batches||"?")+" пакетів"+(p.stage==="rank_batch_done"?" завершено":"");
   else if(p.stage==="cut_video_progress")detail="Кадри відео: "+d.done+" / "+d.total;
   else if(p.stage==="cut_audio_progress")detail="Звукові фрагменти: "+d.done+" / "+d.total;
   else if(p.stage==="render_frames")detail="Кадри графіки: "+d.done+" / "+d.total;
