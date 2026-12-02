@@ -3,7 +3,7 @@
 const $=id=>document.getElementById(id);
 let state={},draftPassages=[],draftCues=[],removedPassages=[],active=false,polling=false,dirtyPlan=false,videoKey="",seen="",localBusy=false;
 const running=s=>["normalize","analyze","cut","storyboard","export","preview"].includes(s);
-const labels={normalize:"Підготовка відео…",analyze:"Whisper + AI Director · аналіз і монтаж…",cut:"Оновлення монтажу…",storyboard:"Мовна модель · розкадровка та звук…",export:"Рендеринг MP4 на Mac…",preview:"Рендеринг тестового відео…"};
+const labels={normalize:"Підготовка відео…",analyze:"Whisper + AI Director · аналіз і монтаж…",cut:"Оновлення монтажу…",storyboard:"DeepSeek · розкадровка та звук…",export:"Рендеринг MP4 на Mac…",preview:"Рендеринг тестового відео…"};
 const status=(text,error=false)=>{$("status").textContent=text;$("status").classList.toggle("error",error);};
 const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
 const value=id=>$(id).value,num=id=>Number(value(id)),checked=id=>$(id).checked;
@@ -43,7 +43,7 @@ function syncQuick(){
 }
 function needsAnalysis(){
  if(!state.cut||!state.settings)return false;
- const s=settings();return Object.keys(s).some(k=>s[k]!==state.settings[k]);
+ const s=settings();return Object.keys(s).some(k=>k!=="mode"&&s[k]!==state.settings[k]);
 }
 $("quickTopic").onchange=()=>{
  const p=quickTopics.find(p=>p.id===value("quickTopic"));
@@ -61,7 +61,7 @@ function applyAutoDefaults(){
  const remembered=rememberedStyle(),saved=savedLook();
  selectedStyle=remembered?.id||AUTO_STYLE;
  const p=styles.find(p=>p.id===selectedStyle)||builtinPresets.styles.find(p=>p.id===AUTO_STYLE);
- restoreSettings({goal:lastGoal()||defaultGoal(),target_seconds:45,mode:"local",asr_mode:"turbo",tighten:remembered?.tighten??p?.tighten??true,strongest_first:remembered?.strongest_first??p?.strongest_first??true});
+ restoreSettings({goal:lastGoal()||defaultGoal(),target_seconds:45,mode:"deepseek",asr_mode:"turbo",tighten:remembered?.tighten??p?.tighten??true,strongest_first:remembered?.strongest_first??p?.strongest_first??true});
  if(p){
   const next=structuredClone(p.look);
   // Preserve user-selected colors and typography, never implicitly enable a signature.
@@ -77,17 +77,17 @@ function applyAutoDefaults(){
 $("advancedMode").onchange=()=>{document.body.classList.toggle("advanced-mode",checked("advancedMode"));paintOverlay();paintDirectorProgress(state);};
 let selectedStyle="",styles=[...builtinPresets.styles],styleLoading=false,styleSaving=false,methodSaving=false;
 const lookIds=["enabled","color","background","size","position","opacity","font","outline","uppercase","brandEnabled","brand","brandColor","brandBg","brandSize","brandPos","brandOpacity","zoom","master","graphics","accentColor","accentBg","accentOpacity","accentFont","accentOutlineColor","accentSize","accentInterval","soundEffects","wordHighlight","rhythmSeconds"];
-function settings(){return {goal:value("goal").trim(),target_seconds:num("target"),mode:value("model"),asr_mode:value("asr"),tighten:checked("tighten"),strongest_first:checked("strongest"),style_id:selectedStyle};}
+function settings(){return {goal:value("goal").trim(),target_seconds:num("target"),mode:"deepseek",asr_mode:value("asr"),tighten:checked("tighten"),strongest_first:checked("strongest"),style_id:selectedStyle};}
 function look(){return {captions:{enabled:checked("enabled"),color:value("color"),background:value("background"),size:num("size"),position:num("position"),opacity:num("opacity"),font_family:value("font"),outline:num("outline"),uppercase:checked("uppercase")},brand_enabled:checked("brandEnabled"),brand:value("brand"),brand_color:value("brandColor"),brand_background:value("brandBg"),brand_size:num("brandSize"),brand_position:num("brandPos"),brand_opacity:num("brandOpacity"),zoom:value("zoom"),master:checked("master"),graphics:checked("graphics"),accent_color:value("accentColor"),accent_background:value("accentBg"),accent_opacity:num("accentOpacity"),accent_font_family:value("accentFont"),accent_outline_color:value("accentOutlineColor"),accent_size:num("accentSize"),accent_interval:num("accentInterval"),sound_effects:checked("soundEffects"),word_highlight:checked("wordHighlight"),rhythm_seconds:num("rhythmSeconds"),techniques:[...techniqueInputs].filter(([k,n])=>n.checked).map(([k])=>k)};}
 function set(id,v){if(v===undefined)return;const n=$(id);if(n.type==="checkbox")n.checked=!!v;else n.value=v;}
-function restoreSettings(s){for(const [id,k] of [["goal","goal"],["target","target_seconds"],["model","mode"],["asr","asr_mode"],["tighten","tighten"],["strongest","strongest_first"]])set(id,s?.[k]);}
+function restoreSettings(s){for(const [id,k] of [["goal","goal"],["target","target_seconds"],["model","mode"],["asr","asr_mode"],["tighten","tighten"],["strongest","strongest_first"]])set(id,k==="mode"?"deepseek":s?.[k]);}
 function restoreLook(v){if(v){set("brandEnabled",v.brand_enabled??false);set("accentBg",v.accent_background??v.brand_background??"#681f39");set("accentOpacity",v.accent_opacity??220/255);set("accentFont",v.accent_font_family??v.captions?.font_family??"sans");set("accentOutlineColor",v.accent_outline_color??"#000000");}if(v)for(const [k,n] of techniqueInputs)n.checked=(v.techniques||[]).includes(k);for(const k of ["enabled","color","background","size","position","opacity","outline","uppercase"])set(k,v?.captions?.[k]);set("font",v?.captions?.font_family);for(const [id,k] of [["brand","brand"],["brandColor","brand_color"],["brandBg","brand_background"],["brandSize","brand_size"],["brandPos","brand_position"],["brandOpacity","brand_opacity"],["zoom","zoom"],["master","master"],["graphics","graphics"],["accentColor","accent_color"],["accentSize","accent_size"],["accentInterval","accent_interval"],["soundEffects","sound_effects"],["wordHighlight","word_highlight"],["rhythmSeconds","rhythm_seconds"]])set(id,v?.[k]);}
 function store(){try{localStorage.setItem("mobile-video-last-style",JSON.stringify({id:selectedStyle,tighten:checked("tighten"),strongest_first:checked("strongest")}));localStorage.setItem("mobile-video-last-goal",value("goal"));localStorage.setItem("mobile-video-look",JSON.stringify(look()));if(state.id)localStorage.setItem("mobile-video-draft:"+state.id,JSON.stringify({settings:settings(),look:look(),cut:state.cut||null,passages:draftPassages,cues:draftCues,removedPassages,dirtyPlan,tracking:tracking(),scene_notes:value("sceneNotes")}));}catch{}}
 function savedLook(){try{return JSON.parse(localStorage.getItem("mobile-video-look")||"null");}catch{return null;}}
 function lastGoal(){try{return localStorage.getItem("mobile-video-last-goal");}catch{return null;}}
 function readDraft(){try{return JSON.parse(localStorage.getItem("mobile-video-draft:"+state.id)||"null");}catch{return null;}}
 function invalidate(){ $("export").hidden=false;$("download").hidden=true;$("renderedPreview").hidden=true;$("qaReport").hidden=true;$("qualityPanel").hidden=true;$("creditsLink").hidden=true;$("storyList").replaceChildren();controls(); }
-const phaseNames={source_asr:"Whisper · розпізнавання мовлення",visual:"Аналіз кадрів",rank:"AI Director · відбір реплік",cut_video:"Нарізка відео",cut_audio:"Монтаж звуку",assemble:"Збірка відео та звуку",cut_asr:"Whisper · синхронізація субтитрів",corrections:"Застосування виправлень",scene_plan:"Мовна модель · індивідуальна розкадровка",scene_code:"Мовна модель · написання React-сцен",earshot_select:"Earshot · відбір записів",earshot_review:"Earshot · перевірка міксу",prepare_frames:"Підготовка кадрів",render_graphics:"Remotion · рендеринг сцен",encode:"Кодування MP4",master:"Фінальне зведення звуку",quality:"Контроль якості"};
+const phaseNames={source_asr:"Whisper · розпізнавання мовлення",visual:"Аналіз кадрів",rank:"AI Director · відбір реплік",cut_video:"Нарізка відео",cut_audio:"Монтаж звуку",assemble:"Збірка відео та звуку",cut_asr:"Whisper · синхронізація субтитрів",corrections:"Застосування виправлень",scene_plan:"DeepSeek · індивідуальна розкадровка",scene_code:"DeepSeek · написання React-сцен",earshot_select:"Earshot · відбір записів",earshot_review:"Earshot · перевірка міксу",prepare_frames:"Підготовка кадрів",render_graphics:"Remotion · рендеринг сцен",encode:"Кодування MP4",master:"Фінальне зведення звуку",quality:"Контроль якості"};
 const pipelines={analyze:["source_asr","visual","rank","cut_video","cut_audio","assemble","cut_asr","corrections"],cut:["cut_video","cut_audio","assemble","cut_asr","corrections"],storyboard:["scene_plan","earshot_select"],preview:["scene_code","prepare_frames","render_graphics","encode","quality"],export:["scene_code","prepare_frames","render_graphics","encode","master","quality","earshot_review"]};
 let progressDisconnected=false;
 function timeLabel(seconds){
@@ -137,7 +137,7 @@ function paintDirectorProgress(s){
   else if(p.stage==="cut_video_progress")detail="Кадри відео: "+d.done+" / "+d.total;
   else if(p.stage==="cut_audio_progress")detail="Звукові фрагменти: "+d.done+" / "+d.total;
   else if(p.stage==="render_frames")detail="Кадри графіки: "+d.done+" / "+d.total;
-  else if(p.stage==="provider_failed")detail="Поточна AI-модель не відповіла; перевіряємо доступний резервний режим.";
+  else if(p.stage==="provider_failed")detail="DeepSeek не відповів або повернув некоректний результат.";
  }
  $("directorDetail").textContent=detail;
  const stages=$("directorStages");stages.replaceChildren();
@@ -549,7 +549,7 @@ function renderPlan(){
    order.append(up,down,position);
    const suggestion=el("div");suggestion.className="proof";
    proof.onclick=async()=>{if(localBusy||running(state.stage))return;const before=text.value.trim();if(!before)return;localBusy=true;controls();suggestion.textContent="Перевірка…";try{
-     const r=await request("proofread",{text:before,provider:value("model")==="deepseek"?"deepseek":"local"});
+     const r=await request("proofread",{text:before,provider:"deepseek"});
      suggestion.replaceChildren(el("p",r.text));if(r.text!==before){const accept=el("button","Прийняти виправлення");accept.onclick=()=>{p.text=r.text;text.value=r.text;suggestion.replaceChildren();planChanged();};suggestion.append(accept);}
    }catch(e){suggestion.textContent=e.message;}finally{localBusy=false;controls();}};
    const remove=el("button","Видалити фрагмент");remove.type="button";remove.className="fragment-delete";
