@@ -218,3 +218,52 @@ def test_folder_reference_evidence_is_style_specific_and_read_only(tmp_path):
     from mobile_scene_director_v1 import context
     body=mobile.Export(look=mobile.Look(graphics=True),captions=[])
     assert context({"reference_design":design_context(rows,{"id":"fast-social"})},body)["reference_design"][0]["reference_id"]==key
+
+
+def test_caption_art_render_and_hidden_manual_title(tmp_path,monkeypatch):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg and ffprobe required")
+    import numpy as np
+    import mobile_scene_director_v1 as director
+    source=tmp_path/"cut.mp4"
+    subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=c=black:s=180x320:r=30",
+                    "-f","lavfi","-i","sine=frequency=440:sample_rate=48000","-t","1.2",
+                    "-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac",str(source)],check=True)
+    state={"cut":source.name,"duration":1.2,"words":[{"text":"Тест","start":.1,"end":.5},
+           {"text":"відео","start":.5,"end":.9}],"time_map":[{"output_start_frame":0,"output_end_frame":36}]}
+    body=mobile.Export(look=mobile.Look(graphics=True,word_highlight=False,
+                       captions=mobile.CaptionStyle(color="#00ffcc",background="#152b49",opacity=1,size=32)),
+                       captions=[CaptionCue(start=.1,end=.9,text="Тест відео")],
+                       manual_text=mobile.ManualText(text="Зайвий заголовок",enabled=False))
+    calls=[]
+    def mock_llm(provider,system,payload,**kwargs):
+        calls.append("plan" if "windows" in payload else "jsx")
+        if "windows" in payload:
+            return {"events":[{"window_id":w["window_id"],"word_index":w["words"][0]["id"],
+                "end_word_index":w["words"][-1]["id"],"kind":"hook" if w["is_hook"] else "accent",
+                "technique":"kinetic_text","concept":"A progressive underline following the phrase",
+                "sound":None,"sound_query":None,"transition":"hard_cut"} for w in payload["windows"]]}
+        assert "SPECIAL CAPTION ART CONTRACT" in system
+        return {"jsx":'<svg width={800} height={120}><rect x={20} y={105} width={760*enter} height={10} fill={accent}/></svg>'}
+    monkeypatch.setattr(director,"ask_json",mock_llm)
+    key,plan=director.prepare_storyboard(tmp_path,state,body)
+    state["director_plan_key"]=key
+    shown=body.model_copy(deep=True)
+    shown.manual_text.enabled=True
+    assert director.plan_key(state,shown)==key
+    mobile.export_project(tmp_path,state,body,preview=True)
+    assert calls==["plan","jsx"]
+    assert state["preview_qa"]["caption_art_scenes"]==1
+    assert state["preview_request"]["manual_text"]["enabled"] is False
+    raw=subprocess.check_output(["ffmpeg","-v","error","-ss","0.4","-i",
+        str(tmp_path/state["preview"]),"-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","pipe:1"])
+    frame=np.frombuffer(raw,dtype=np.uint8).reshape((960,540,3))
+    # Nothing outside the single caption zone: the manual title is hidden.
+    nonblack=np.max(frame,axis=2)>45
+    ys,xs=np.where(nonblack)
+    assert len(ys)>100
+    center=round(body.look.captions.position*960)
+    assert ys.min()>center-70 and ys.max()<center+70
+    # The generated underline is a continuous horizontal accent, unlike glyphs.
+    accent=(frame[:,:,0]<65)&(frame[:,:,1]>100)&(frame[:,:,2]>90)
+    assert np.max(accent.sum(axis=1))>55
