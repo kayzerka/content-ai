@@ -198,6 +198,10 @@ def test_real_mp4_preview_and_export_with_graphics(tmp_path,monkeypatch):
     row=state["scene_edit_catalog"][0]
     assert row.get("thumbnail"), f"Scene capture failed: {row.get('thumbnail_warning', 'no warning')}; report: {(tmp_path/state['preview']).with_suffix('.capture.json')}"
     assert row["thumbnail_box"]["w"]>100
+    layout=state["preview_qa"]["scene_layout"]["scenes"][0]
+    assert layout["thumbnail_method"]=="dual_matte"
+    for axis in ("x","y","w","h"):
+        assert abs(row["thumbnail_box"][axis]-layout["sample_box"][axis])<20
     with Image.open(tmp_path/row["thumbnail"]) as art:
         assert art.mode=="RGBA"
         assert art.getchannel("A").getextrema()[1]>100
@@ -337,3 +341,28 @@ def test_each_style_renders_visible_design_even_without_ai_scenes(tmp_path,monke
     color=(late[:,:,0]<85)&(late[:,:,1]>100)&(late[:,:,2]>90)
     ys,xs=np.where(color)
     assert len(ys)>100 and ys.min()>center-70 and ys.max()<center+70
+
+
+def test_dual_matte_recovers_actual_rgba_and_rejects_empty_artwork():
+    from PIL import Image
+    import numpy as np
+    from mobile_remotion_v1 import recover_artwork_alpha
+    original=Image.new("RGBA",(64,64))
+    original.paste((12,200,80,255),(8,8,24,24))
+    original.paste((200,50,100,128),(28,8,48,24))
+    original.paste((0,0,0,255),(8,28,24,48))
+    original.paste((255,255,255,255),(28,28,48,48))
+    black=Image.alpha_composite(Image.new("RGBA",original.size,"black"),original)
+    white=Image.alpha_composite(Image.new("RGBA",original.size,"white"),original)
+    result=recover_artwork_alpha(black,white)
+    assert result.getchannel("A").getextrema()==(0,255)
+    assert result.getbbox()==original.getbbox()
+    expected=np.asarray(original,dtype=np.int16)
+    actual=np.asarray(result,dtype=np.int16)
+    assert np.abs(expected-actual).max()<=2
+    with pytest.raises(ValueError,match="absent"):
+        recover_artwork_alpha(Image.new("RGBA",(64,64),"black"),Image.new("RGBA",(64,64),"white"))
+    with pytest.raises(ValueError,match="not opaque"):
+        recover_artwork_alpha(Image.new("RGBA",(64,64)),white)
+    with pytest.raises(ValueError,match="backgrounds"):
+        recover_artwork_alpha(white,black)
