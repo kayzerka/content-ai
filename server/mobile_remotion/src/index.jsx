@@ -41,7 +41,7 @@ function fitGraphicBounds(bounds,lanes,preferred,maxHeight=620){
  return options[0]&&options[0].s>=.12?options[0]:null;
 }
 // Unlike text lanes, a face is a rectangle, not a full-width exclusion.
-function fitSceneBounds(bounds,lanes,face,preferred,maxHeight){
+function fitSceneBounds(bounds,lanes,face,preferred,maxHeight,maxScale=1,manual=false){
  if(!bounds||bounds.w<=0||bounds.h<=0)return null;
  const safe={left:64,right:1016,top:84,bottom:1685};
  let regions=[safe];
@@ -59,11 +59,11 @@ function fitSceneBounds(bounds,lanes,face,preferred,maxHeight){
   });
  }
  const options=regions.map(r=>{
-  const s=Math.min(1,(r.right-r.left)/bounds.w,(r.bottom-r.top)/bounds.h,maxHeight/bounds.h);
+  const s=Math.min(maxScale,(r.right-r.left)/bounds.w,(r.bottom-r.top)/bounds.h,maxHeight/bounds.h);
   const w=bounds.w*s,h=bounds.h*s;
   const x=clamp(preferred.x-w/2,r.left,r.right-w),y=clamp(preferred.y-h/2,r.top,r.bottom-h);
   const distance=Math.hypot(x+w/2-preferred.x,y+h/2-preferred.y);
-  return {s,x,y,w,h,tx:x-bounds.x*s,ty:y-bounds.y*s,score:s-distance/4000};
+  return {s,x,y,w,h,tx:x-bounds.x*s,ty:y-bounds.y*s,score:manual?s-distance/500:s-distance/4000};
  }).filter(q=>q.s>=.12&&q.w>=64&&q.h>=28).sort((a,b)=>b.score-a.score);
  return options[0]||null;
 }
@@ -103,7 +103,7 @@ function protectedLanes(host,lane,face){
  }
  return lanes.filter(Boolean);
 }
-function FittedGraphic({children,lane,face,preferred,frame,sceneId,maxHeight}){
+function FittedGraphic({children,lane,face,preferred,frame,sceneId,maxHeight,edit}){
  const host=useRef(null),content=useRef(null);
  useLayoutEffect(()=>{
   if(!host.current||!content.current)return;
@@ -112,13 +112,17 @@ function FittedGraphic({children,lane,face,preferred,frame,sceneId,maxHeight}){
   for(const n of node.querySelectorAll('svg'))n.style.overflow='visible';
   const bounds=paintedBounds(node,host.current);
   const point=preferred|| (bounds?{x:bounds.x+bounds.w/2,y:bounds.y+bounds.h/2}:{x:540,y:850});
-  const fit=fitSceneBounds(bounds,protectedLanes(host.current,lane,face),face,point,maxHeight);
+  const manual=edit?.x!=null||edit?.y!=null;
+  if(edit?.x!=null)point.x=edit.x*1080;
+  if(edit?.y!=null)point.y=edit.y*1920;
+  const scale=edit?.scale??1;
+  const fit=(edit?.opacity??1)>0?fitSceneBounds(bounds,protectedLanes(host.current,lane,face),face,point,maxHeight*scale,scale,manual):null;
   if(fit){node.style.transform='translate('+fit.tx+'px,'+fit.ty+'px) scale('+fit.s+')';}else node.style.visibility='hidden';
   // Emit layout evidence from the actual Chromium render, not the plan.
-  if(sceneId!=='manual-tracked')console.log('MOBILE_SCENE_LAYOUT '+JSON.stringify({scene_id:sceneId,frame,status:fit?'placed':bounds?'no_safe_region':'empty_bounds',box:fit?{x:fit.x,y:fit.y,w:fit.w,h:fit.h}:null}));
- },[frame,sceneId,lane,face,preferred,maxHeight]);
+  if(sceneId!=='manual-tracked')console.log('MOBILE_SCENE_LAYOUT '+JSON.stringify({scene_id:sceneId,frame,status:fit?'placed':edit?.opacity===0?'disabled_opacity':bounds?'no_safe_region':'empty_bounds',box:fit?{x:fit.x,y:fit.y,w:fit.w,h:fit.h}:null}));
+ },[frame,sceneId,lane,face,preferred,maxHeight,edit]);
  return <div ref={host} style={{position:'absolute',inset:0,pointerEvents:'none',overflow:'visible',zIndex:5}}>
-  <div ref={content} style={{position:'absolute',left:0,top:0,width:1080,height:1685,transformOrigin:'top left',overflow:'visible',visibility:'hidden'}}>{children}</div>
+  <div ref={content} style={{position:'absolute',left:0,top:0,width:1080,height:1685,transformOrigin:'top left',overflow:'visible',visibility:'hidden',opacity:edit?.opacity??1}}>{children}</div>
  </div>;
 }
 // Actual model-authored JSX lives in the same measured caption box.
@@ -127,13 +131,14 @@ function CaptionArt({event,frame,motion}){
  const host=useRef(null),art=useRef(null),Scene=generatedScenes[event.scene_id];
  useLayoutEffect(()=>{
   if(!host.current||!art.current)return;
-  art.current.style.transform='scale('+host.current.clientWidth/800+','+host.current.clientHeight/120+')';
+  const s=Math.min(1,event.scene_edit?.scale??1);
+  art.current.style.transform='scale('+host.current.clientWidth/800*s+','+host.current.clientHeight/120*s+')';
  },[frame,event,Scene]);
  if(!Scene)return null;
  const rel=frame-event.start_frame,len=Math.max(1,event.end_frame-event.start_frame);
  const progress=clamp(rel/len,0,1),enter=ease(clamp((rel+1)/Math.min(motion.enter_frames,Math.max(1,len/2)),0,1)),exit=ease(clamp((len-rel)/Math.min(motion.exit_frames,Math.max(1,len/2)),0,1));
  const pop=.96+.04*enter;
- return <div ref={host} aria-hidden="true" style={{position:'absolute',inset:0,borderRadius:'inherit',overflow:'hidden',pointerEvents:'none',opacity:.65,zIndex:0}}>
+ return <div ref={host} aria-hidden="true" style={{position:'absolute',inset:0,borderRadius:'inherit',overflow:'hidden',pointerEvents:'none',opacity:.65*(event.scene_edit?.opacity??1),zIndex:0}}>
   <div ref={art} style={{position:'absolute',left:0,top:0,width:800,height:120,transformOrigin:'top left'}}>
    <Scene text="" word1="" word2="" word3="" word4="" word5="" word6="" word7="" word8="" frame={rel} progress={progress} enter={enter} exit={exit} pop={pop} duration={len} trackX={400} trackY={60}/>
   </div>
@@ -201,7 +206,7 @@ function GeneratedGraphic({event,look,frame,box,behind=false,lane,face,motion}){
  for(let i=0;i<8;i++)words['word'+(i+1)]=parts[i]||'';
  const trackX=box?clamp((box[0]+box[2]/2)*1080,110,970):540;
  const trackY=box?clamp((box[1]>.12?box[1]-.06:box[1]+box[3]+.06)*1920,120,1640):(behind?825:570);
- return <FittedGraphic lane={lane} face={behind?null:face} preferred={box?{x:trackX,y:trackY}:null} frame={frame} sceneId={event.scene_id} maxHeight={motion.motion==='expert'?720:motion.motion==='cinema'?420:620}>
+ return <FittedGraphic lane={lane} face={behind?null:face} preferred={box?{x:trackX,y:trackY}:null} frame={frame} sceneId={event.scene_id} edit={event.scene_edit} maxHeight={motion.motion==='expert'?720:motion.motion==='cinema'?420:620}>
  <div style={{position:'absolute',left:0,top:0,width:1080,height:1685,overflow:'visible',opacity:exit,color:look.captions.color,fill:look.captions.color,fontFamily:family(look.captions.font_family)}}>
   <Scene {...words} text={text} frame={rel} progress={progress} enter={enter} exit={exit} pop={pop}
    duration={len} trackX={trackX} trackY={trackY}/>
@@ -262,7 +267,9 @@ function Reels(props){
  const scene=anchor(props.scenes,frame);
  const zoom=scene?scene.scale_from+(scene.scale_to-scene.scale_from)*ease(clamp((frame-scene.start_frame)/scene.ramp_frames,0,1)):1;
  const face=rawFace?[(rawFace[0]-.5)*zoom+.5,(rawFace[1]-.5)*zoom+.5,rawFace[2]*zoom,rawFace[3]*zoom]:null;
- const event=look.graphics?anchor(props.events.filter(e=>e.kind!=='cut'),frame):null;
+ const event=look.graphics?anchor(props.events.filter(e=>e.kind!=='cut'&&e.text_mode!=='caption_accent'),frame):null;
+ const captionEvent=look.graphics?anchor(props.events.filter(e=>e.kind!=='cut'&&e.text_mode==='caption_accent'),frame):null;
+ const capture=props.capture_scene||null;
  const transition=look.graphics?anchor(props.events.filter(e=>e.kind==='cut'),frame):null;
  const tech=event?.technique;
  const transitionT=transition?clamp((frame-transition.start_frame)/Math.max(1,transition.end_frame-transition.start_frame),0,1):1;
@@ -289,17 +296,18 @@ function Reels(props){
  // No manufactured graphics or words for a deliberately text-free video.
  // A neutral entrance treatment still participates in the selected style.
  const openingShade=hasText?0:(1-opening.reveal)*(motion.motion==='fast' ? .24 : motion.motion==='reels' ? .18 : .12);
- return <div data-composition="1" style={{position:'absolute',inset:0,background:'#101018',overflow:'hidden',fontFamily:'Arial, sans-serif'}}>
- <AbsoluteFill style={{filter:blur?'blur('+blur+'px)':undefined,transform:'translateX('+pan+'px) scale('+(transitionScale+(pan?Math.abs(pan)/500:0))+')'}}>
+ return <div data-composition="1" style={{position:'absolute',inset:0,background:capture?'transparent':'#101018',overflow:'hidden',fontFamily:'Arial, sans-serif'}}>
+ {capture&&<style>{'[data-protected-overlay]{opacity:0!important}'}</style>}
+ {!capture&&<AbsoluteFill style={{filter:blur?'blur('+blur+'px)':undefined,transform:'translateX('+pan+'px) scale('+(transitionScale+(pan?Math.abs(pan)/500:0))+')'}}>
  <Source zoom={zoom}/>
  {openingShade>0&&<AbsoluteFill style={{pointerEvents:'none',background:'rgba(0,0,0,'+openingShade+')'}}/>}
- </AbsoluteFill>
- <Caption look={look} cues={props.cues} words={props.words} frame={frame} event={event} motion={motion} manualTitle={title}/>
+ </AbsoluteFill>}
+ <Caption look={look} cues={props.cues} words={props.words} frame={frame} event={captionEvent} motion={motion} manualTitle={title}/>
  {!titleDuplicate&&<UnifiedText role="title" text={title?.text} x={title?.x??.5} y={title?.y??.28} size={title?.size??38} look={look} lane={lane} frame={frame} motion={motion} totalFrames={props.frames} uppercase={look.captions.uppercase}/>}
  {look.brand_enabled&&!signatureDuplicate&&<UnifiedText role="signature" text={look.brand} x={.5} y={look.brand_position} size={look.brand_size} look={look} lane={lane} frame={frame}/>}
- {graphic&&(!behind||foreground)&&<GeneratedGraphic event={graphic} look={look} frame={frame} box={behind?null:trackEvent?trackBox:null} behind={behind} lane={lane} face={face} motion={motion}/>}
- {graphic&&foreground&&<AbsoluteFill style={{zIndex:6,transform:'scale('+zoom+')'}}><Img src={staticFile(tracked.foreground)} style={{width:'100%',height:'100%',objectFit:'cover'}}/></AbsoluteFill>}
- {!event&&manualLabel&&!trackedDuplicate&&trackBox&&<FittedGraphic lane={lane} face={face} preferred={{x:(trackBox[0]+trackBox[2]/2)*1080,y:trackBox[1]*1920}} frame={frame} sceneId="manual-tracked" maxHeight={400}><ManualTrackedLabel text={manualLabel} look={look} box={trackBox}/></FittedGraphic>}
+ {graphic&&(!capture||capture===graphic.scene_id)&&(!behind||foreground)&&<GeneratedGraphic event={graphic} look={look} frame={frame} box={behind?null:trackEvent?trackBox:null} behind={behind} lane={lane} face={face} motion={motion}/>}
+ {!capture&&graphic&&foreground&&<AbsoluteFill style={{zIndex:6,transform:'scale('+zoom+')'}}><Img src={staticFile(tracked.foreground)} style={{width:'100%',height:'100%',objectFit:'cover'}}/></AbsoluteFill>}
+ {!capture&&!event&&manualLabel&&!trackedDuplicate&&trackBox&&<FittedGraphic lane={lane} face={face} preferred={{x:(trackBox[0]+trackBox[2]/2)*1080,y:trackBox[1]*1920}} frame={frame} sceneId="manual-tracked" maxHeight={400}><ManualTrackedLabel text={manualLabel} look={look} box={trackBox}/></FittedGraphic>}
 
  </div>;
 }
