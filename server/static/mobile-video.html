@@ -172,8 +172,8 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
  </div>
  <div id="reviewCanvas"><video id="reviewVideo" controls playsinline preload="metadata"></video><div id="reviewCaptionZone" hidden></div><div id="reviewTitle" hidden></div><div id="reviewCaption" hidden></div></div>
  <div id="reviewManualFields">
- <label for="manualX">Позиція по горизонталі</label><input id="manualX" type="range" min="0.12" max="0.88" step="0.01" value="0.5">
- <label for="manualY">Позиція по вертикалі</label><input id="manualY" type="range" min="0.08" max="0.86" step="0.01" value="0.28">
+ <label for="manualX">Позиція по горизонталі</label><input id="manualX" type="range" min="0.12" max="0.88" step="0.001" value="0.5">
+ <label for="manualY">Позиція по вертикалі</label><input id="manualY" type="range" min="0.08" max="0.86" step="0.001" value="0.28">
  <label for="manualSize">Розмір тексту</label><input id="manualSize" type="range" min="18" max="70" step="1" value="38">
  </div>
  <div id="reviewSubtitleControls">
@@ -183,8 +183,8 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
   <label for="reviewCapPreset">Стиль субтитрів</label><select id="reviewCapPreset"><option value="custom">Власний</option><option value="clean">Мінімалістичний · без підкладки</option><option value="solid">Контрастний · з підкладкою</option><option value="outline">З контуром</option><option value="karaoke">Підсвічування слів</option><option value="serif">Елегантний · із засічками</option></select>
   <div class="grid"><div><label for="reviewCapColor">Колір тексту</label><input id="reviewCapColor" type="color" value="#ffffff"></div><div><label for="reviewCapBg">Колір підкладки</label><input id="reviewCapBg" type="color" value="#000000"></div></div>
   <label for="reviewCapSize">Розмір</label><input id="reviewCapSize" type="range" min="14" max="50" value="24">
-  <label for="reviewCapX">Горизонтальна позиція</label><input id="reviewCapX" type="range" min=".15" max=".85" step=".01" value=".5">
-  <label for="reviewCapY">Вертикальна позиція</label><input id="reviewCapY" type="range" min=".12" max=".86" step=".01" value=".76">
+  <label for="reviewCapX">Горизонтальна позиція</label><input id="reviewCapX" type="range" min=".15" max=".85" step=".001" value=".5">
+  <label for="reviewCapY">Вертикальна позиція</label><input id="reviewCapY" type="range" min=".12" max=".86" step=".001" value=".76">
   <div class="grid"><button type="button" id="reviewCapTop">Вгорі</button><button type="button" id="reviewCapMiddle">Посередині</button><button type="button" id="reviewCapBottom">Внизу</button><button type="button" id="reviewCapCenter">По центру X</button></div>
   <label for="reviewCapOpacity">Прозорість підкладки</label><input id="reviewCapOpacity" type="range" min="0" max="1" step=".005" value=".765">
   <div class="grid"><div><label for="reviewCapFont">Шрифт</label><select id="reviewCapFont"><option value="sans">Без засічок</option><option value="serif">Із засічками</option></select></div><div><label for="reviewCapOutline">Контур</label><input id="reviewCapOutline" type="number" min="0" max="4" value="0"></div></div>
@@ -303,8 +303,8 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 <label class="check"><input id="enabled" type="checkbox" checked>Показувати субтитри</label>
 <div class="grid"><div><label>Колір тексту</label><input id="color" type="color" value="#ffffff"></div><div><label>Колір підкладки</label><input id="background" type="color" value="#000000"></div></div>
 <label>Розмір титрів</label><input id="size" type="range" min="14" max="50" value="24">
-<label>Позиція титрів по горизонталі</label><input id="captionX" type="range" min=".15" max=".85" step=".01" value=".5">
-<label>Позиція титрів по вертикалі</label><input id="position" type="range" min=".12" max=".86" step=".01" value=".76">
+<label>Позиція титрів по горизонталі</label><input id="captionX" type="range" min=".15" max=".85" step=".001" value=".5">
+<label>Позиція титрів по вертикалі</label><input id="position" type="range" min=".12" max=".86" step=".001" value=".76">
 <label>Прозорість підкладки</label><input id="opacity" type="range" min="0" max="1" step=".005" value=".765">
 <div class="grid"><div><label>Шрифт</label><select id="font"><option value="sans">Без засічок</option><option value="serif">Із засічками</option></select></div><div><label>Контур</label><input id="outline" type="number" min="0" max="4" value="0"></div></div>
 <label class="check"><input id="uppercase" type="checkbox">Великі літери</label>
