@@ -147,7 +147,7 @@ export function validate(source,visualOnly=false,options={}){
  walk(tree);
  if(visualOnly)assertVisualOnly(tree);
  const facts=inspectScene(tree,options.wordCount??8);
- if(options.textRequired&&!facts.textNodes)fail('kinetic text must display actual selected transcript text');
+ if(options.textRequired&&!facts.textNodes)fail('text-bearing scene must display actual selected transcript text');
  if(options.animated&&!facts.animated)fail('scene must use frame-driven animation in its visual attributes');
  return true;
 }
@@ -196,7 +196,7 @@ export async function makeEntry(inputProps){
    if(event.kind==='cut'||!inputProps.look.graphics||(event.text_mode==='caption_accent'&&!event.jsx))continue;
    if(!/^scene-\d{4}$/.test(event.scene_id||'')||ids.has(event.scene_id))fail('missing or duplicate generated scene ID');
    ids.add(event.scene_id);validate(event.jsx,['visual_only','caption_accent'].includes(event.text_mode),{
-    textRequired:event.text_mode==='kinetic_text',
+    textRequired:event.text_mode==='kinetic_text'||(event.text_mode==='semantic_graphic'&&event.technique==='ui_card'),
     animated:['kinetic_text','semantic_graphic'].includes(event.text_mode),
     wordCount:event.text?.trim().split(/\s+/).length||8});
    components.push(JSON.stringify(event.scene_id)+': ({text,word1,word2,word3,word4,word5,word6,word7,word8,frame,progress,enter,exit,pop,duration,trackX,trackY}) => {\nconst {accent,background,font,size,opacity,outline}=BRAND;\nreturn (\n'+themedSource(event.jsx)+'\n);\n}');
