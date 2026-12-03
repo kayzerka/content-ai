@@ -10,10 +10,10 @@ const status=(text,error=false)=>{$("status").textContent=text;$("status").class
 const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
 const value=id=>$(id).value,num=id=>Number(value(id)),checked=id=>$(id).checked;
 const media=(name,download=false)=>"/media/"+state.id+"/"+name+(download?"?download=true":"");
-const techniqueNames={kinetic_text:"Кінетичний текст",ui_card:"UI-картка",split_screen:"Split screen",zoom_blur:"Перехід із розмиттям",background_blur:"Розмитий фон + відеовставка",progress_check:"Галочка / прогрес",cta_pill:"Пілюля",whip_pan:"Whip-pan",text_behind_person:"Текст за людиною",collage:"Колаж",hand_attached_graphic:"Графіка на руці"};
+const techniqueNames={kinetic_text:"Кінетичний текст · окремий напис",ui_card:"Інфографіка · UI-картка",split_screen:"Split screen",zoom_blur:"Перехід із розмиттям",background_blur:"Розмитий фон + відеовставка",progress_check:"Галочка / прогрес",cta_pill:"Пілюля",whip_pan:"Whip-pan",text_behind_person:"Текст за людиною",collage:"Колаж",hand_attached_graphic:"Графіка на руці"};
 const renderable=["kinetic_text","ui_card","split_screen","zoom_blur","background_blur","progress_check","cta_pill","whip_pan","collage","text_behind_person","hand_attached_graphic"];
 const techniqueInputs=new Map();
-for(const k of renderable){const l=el("label");l.className="check";const box=el("input");box.type="checkbox";l.append(box,el("span",techniqueNames[k]));$("techniqueControls").append(l);techniqueInputs.set(k,box);box.onchange=()=>{store();invalidate();};}
+for(const k of renderable){const l=el("label");l.className="check";const box=el("input");box.type="checkbox";l.append(box,el("span",techniqueNames[k]));$("techniqueControls").append(l);techniqueInputs.set(k,box);box.onchange=()=>{if(box.checked)set("graphics",true);store();invalidate();};}
 let trackingBox=null,trackingStart=0,trackingAvailable=null,drag=null;
 function tracking(){return {mode:value("trackingMode"),box:value("trackingMode")==="object"?trackingBox:null,start_frame:trackingStart,label:value("trackLabel").trim(),placement:value("trackingMode")==="object"?value("trackPlacement"):"adjacent"};}
 function restoreTracking(t){set("trackingMode",t?.mode||"none");set("trackLabel",t?.label||"");set("trackPlacement",t?.placement||"adjacent");$("trackPlacementRow").hidden=value("trackingMode")!=="object";trackingBox=t?.box||null;trackingStart=t?.start_frame||0;$("trackPicker").hidden=true;$("selectTrack").hidden=value("trackingMode")!=="object";$("trackingStatus").textContent=trackingBox?"Об’єкт вибрано · "+(trackingStart/30).toFixed(2)+" с":"";}
@@ -159,7 +159,7 @@ function controls(){
  $("applyCut").disabled=busy||!draftPassages.length||!dirtyPlan;
  $("export").disabled=busy||stale||!state.cut||dirtyPlan||!validTracking()||!previewCurrent();
  $("trackingMode").disabled=busy;$("selectTrack").disabled=busy||!state.cut;$("trackLabel").disabled=busy;
- $("retryPreview").hidden=!state.cut;$("retryPreview").textContent=state.preview_render_version!==14?"↻ Перебудувати ефекти нового монтажу":"↻ Оновити лише прев’ю";$("retryPreview").disabled=busy||stale||dirtyPlan||!validTracking();
+ $("retryPreview").hidden=!state.cut;$("retryPreview").textContent=state.preview_render_version!==15?"↻ Перебудувати ефекти нового монтажу":"↻ Оновити лише прев’ю";$("retryPreview").disabled=busy||stale||dirtyPlan||!validTracking();
  $("removeTitle").hidden=!state.cut||!manualDraft.enabled||!manualDraft.text.trim();$("removeTitle").disabled=busy||stale||dirtyPlan||!validTracking();
  $("renderPreview").disabled=busy||!state.preview;$("editPreview").disabled=busy||!state.source_duration;$("editSubtitles").disabled=busy||!state.cut;$("editEffects").disabled=busy||stale||dirtyPlan||!state.preview;$("applyReview").disabled=busy;$("showStoryboard").disabled=busy||stale||!state.cut||dirtyPlan;
  for(const id of ["addRefs","saveRefStyle","addSound","findSounds","importRefUrls","scanReferenceFolder"])$(id).disabled=busy;
@@ -450,7 +450,7 @@ $("soundFile").onchange=async()=>{
 };
 function directorBody(){const edits=sceneEditPlan===state.director_plan_key?sceneDraft:{};return {look:look(),captions:draftCues,tracking:tracking(),scene_notes:value("sceneNotes"),manual_text:manualDraft,scene_edits:edits,scene_edit_plan:Object.keys(edits).length?sceneEditPlan:null,signature_layout:signatureDraft};}
 function canonical(v){if(Array.isArray(v))return v.map(canonical);if(v&&typeof v==="object")return Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])]));return v;}
-function previewCurrent(){return state.preview_render_version===14&&!!state.preview&&!!state.preview_request&&JSON.stringify(canonical(state.preview_request))===JSON.stringify(canonical(directorBody()));}
+function previewCurrent(){return state.preview_render_version===15&&!!state.preview&&!!state.preview_request&&JSON.stringify(canonical(state.preview_request))===JSON.stringify(canonical(directorBody()));}
 function copySelect(from,to){const target=$(to);target.replaceChildren(...Array.from($(from).children,n=>n.cloneNode(true)));target.value=value(from);}
 function reviewText(){return {text:value("manualText").trim(),enabled:checked("manualEnabled"),x:num("manualX"),y:num("manualY"),size:num("manualSize")};}
 function paintReviewTitle(){
@@ -703,7 +703,7 @@ function loadEffectControls(seek=true){
  }else if(e){
   const edit=effectEdit(e),center=effectCenter(e);if(!caption){set("sceneX",center.x);set("sceneY",center.y);}
   set("sceneEnabled",edit.enabled);set("sceneScale",edit.scale);set("sceneOpacity",edit.opacity);updateSceneTiming();
-  $("sceneConcept").textContent=(techniqueNames[e.technique]||e.technique)+" · "+(e.text||"")+(e.concept?"\n"+e.concept:"");
+  $("sceneConcept").textContent=(techniqueNames[e.technique]||e.technique)+" · "+(e.text||"")+(e.concept?"\n"+e.concept:"")+(e.animation_plan?"\nКомпозиція: "+e.animation_plan.visual+"\nПоява: "+e.animation_plan.enter+"\nРух: "+e.animation_plan.motion+"\nЗникнення: "+e.animation_plan.exit+"\nСенс: "+e.animation_plan.reason:"");
   if(seek)sceneFrameIndex=cap(sceneFrame(e),0,totalSceneFrames()-1);
  }
  $("sceneError").textContent="";scenePlayback=false;if(seek)showSceneCanvas();else paintEffect();
@@ -810,6 +810,7 @@ function renderStoryboard(events){
   const item=el("div");item.className="passage";
   item.append(el("p",(e.start_frame/30).toFixed(2)+" с · "+(techniqueNames[e.technique]||e.technique||e.kind)+" · "+(e.text||"Склейка")));
   if(e.concept)item.append(el("p",e.concept));
+  if(e.animation_plan){const p=e.animation_plan;for(const [key,label] of [["source_phrase","Фраза"],["visual","Композиція"],["enter","Поява"],["motion","Рух"],["exit","Зникнення"],["reason","Зв’язок із темою"]])if(p[key])item.append(el("p",label+": "+p[key]));}
   if(e.kind!=="cut"&&state.preview&&effectCatalog().some(row=>row.scene_id===e.scene_id)){const b=el("button","Редагувати цей ефект");b.type="button";b.onclick=()=>openEffects(e.scene_id);item.append(b);}
   if(e.sound&&look().sound_effects)item.append(el("small",e.selected_sound?"Earshot · "+e.selected_sound.name+" · "+e.selected_sound.license:"Звук не пройшов відбір: "+(e.sound_query||e.sound)));
   host.append(item);
