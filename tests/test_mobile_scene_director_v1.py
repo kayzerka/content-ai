@@ -338,14 +338,15 @@ assert(fit.y+fit.h<=lane.top-22+1e-6);
 
 
 def test_scene_instance_edits_are_render_only_and_keep_original_plan():
-    from mobile_video_standalone_v1 import Export, Look, SceneEdit
+    from mobile_video_standalone_v1 import Export, Look, SceneEdit, SignatureLayout
     from copy import deepcopy
     state={"cut":"cut.mp4","duration":5.0,"words":[],"time_map":[]}
     original=Export(look=Look(graphics=True),captions=[])
     key=d.plan_key(state,original)
     edited=original.model_copy(deep=True)
     edited.scene_edit_plan=key
-    edited.scene_edits={"scene-0000":SceneEdit(x=.3,y=.25,scale=.65,opacity=.8,start_frame=10,end_frame=50),
+    edited.signature_layout=SignatureLayout(x=.72,y=.64,size=30)
+    edited.scene_edits={"scene-0000":SceneEdit(x=.3,y=.25,scale=.65,opacity=.8,start_frame=10,end_frame=50,enter_frames=8,exit_frames=12),
                         "scene-0002":SceneEdit(enabled=False)}
     assert d.plan_key(state,edited)==key
     events=[{"kind":"hook","scene_id":"scene-0000","text_mode":"visual_only","start_frame":0,"end_frame":40,
@@ -358,6 +359,9 @@ def test_scene_instance_edits_are_render_only_and_keep_original_plan():
     assert [r["scene_id"] for r in result]==["scene-0000","scene-0001"]
     assert result[0]["jsx"]=="original" and result[0]["sound"] is None
     assert result[0]["scene_edit"]["x"]==.3 and result[0]["start_frame"]==10
+    assert result[0]["scene_edit"]["enter_frames"]==8 and result[0]["scene_edit"]["exit_frames"]==12
+    with pytest.raises(ValueError,match="Тривалість появи"):
+        d.apply_scene_edits(events,{"scene-0000":SceneEdit(enter_frames=25,exit_frames=25)},150)
     assert len(d.apply_scene_edits(events,{},150))==3
     with pytest.raises(ValueError,match="перекриваються"):
         d.apply_scene_edits(events,{"scene-0000":SceneEdit(end_frame=80)},150)
@@ -365,3 +369,33 @@ def test_scene_instance_edits_are_render_only_and_keep_original_plan():
         d.apply_scene_edits(events,{"scene-0000":SceneEdit(start_frame=60,end_frame=50)},150)
     with pytest.raises(ValueError,match="субтитр"):
         d.apply_scene_edits(events,{"scene-0001":SceneEdit(x=.3)},150)
+
+
+def test_remotion_scene_envelope_respects_manual_frame_timing():
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("Node.js is not installed")
+    source=(d.HERE/"mobile_remotion"/"src"/"index.jsx").read_text()
+    helper="function sceneEnvelope"+source.split("function sceneEnvelope",1)[1].split("function CaptionArt",1)[0]
+    script="const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));const ease=t=>t*t*(3-2*t);"+helper+"""
+const assert=require('node:assert/strict');
+const motion={enter_frames:7,exit_frames:6};
+const event={start_frame:10,end_frame:70,scene_edit:{enter_frames:15,exit_frames:12}};
+const first=sceneEnvelope(event,10,motion),middle=sceneEnvelope(event,40,motion),last=sceneEnvelope(event,69,motion);
+assert(first.alpha<.1&&middle.alpha===1&&last.alpha<.1);
+assert(sceneEnvelope(event,24,motion).enter===1);
+assert(sceneEnvelope(event,58,motion).exit===1);
+assert(sceneEnvelope(event,59,motion).exit<1);
+assert(first.enterFrames===15&&last.exitFrames===12);
+const instant={...event,scene_edit:{enter_frames:0,exit_frames:0}};
+assert(sceneEnvelope(instant,10,motion).alpha===1&&sceneEnvelope(instant,69,motion).alpha===1);
+for(let len=1;len<=90;len++){
+ const e={start_frame:0,end_frame:len,scene_edit:{enter_frames:90,exit_frames:90}};
+ for(let f=0;f<len;f++){
+  const p=sceneEnvelope(e,f,motion);
+  assert(p.enterFrames+p.exitFrames<=len&&Number.isFinite(p.alpha)&&p.alpha>=0&&p.alpha<=1);
+ }
+}
+"""
+    subprocess.run(["node","-e",script],check=True,capture_output=True,text=True)
