@@ -297,7 +297,7 @@ function Reels(props){
  // A neutral entrance treatment still participates in the selected style.
  const openingShade=hasText?0:(1-opening.reveal)*(motion.motion==='fast' ? .24 : motion.motion==='reels' ? .18 : .12);
  return <div data-composition="1" style={{position:'absolute',inset:0,background:capture?'transparent':'#101018',overflow:'hidden',fontFamily:'Arial, sans-serif'}}>
- {capture&&<style>{'[data-protected-overlay]{opacity:0!important}'}</style>}
+ {capture&&<style>{'html,body,#root{background:transparent!important}[data-protected-overlay]{opacity:0!important}'}</style>}
  {!capture&&<AbsoluteFill style={{filter:blur?'blur('+blur+'px)':undefined,transform:'translateX('+pan+'px) scale('+(transitionScale+(pan?Math.abs(pan)/500:0))+')'}}>
  <Source zoom={zoom}/>
  {openingShade>0&&<AbsoluteFill style={{pointerEvents:'none',background:'rgba(0,0,0,'+openingShade+')'}}/>}
@@ -311,5 +311,10 @@ function Reels(props){
 
  </div>;
 }
-const defaults={frames:90,preview:false,look:defaultLook,cues:[],words:[],events:[],scenes:[],tracking:null};
-registerRoot(()=> <Composition id="MobileReels" component={Reels} durationInFrames={90} width={1080} height={1920} fps={30} defaultProps={defaults} calculateMetadata={({props})=>({durationInFrames:props.frames})}/>);
+const defaults={frames:90,preview:false,look:defaultLook,cues:[],words:[],events:[],scenes:[],tracking:null,capture_scene:null};
+const sharedComposition={component:Reels,durationInFrames:90,width:1080,height:1920,fps:30,defaultProps:defaults,
+ calculateMetadata:({props})=>({durationInFrames:props.frames})};
+registerRoot(()=> <>
+ <Composition id="MobileReels" {...sharedComposition}/>
+ <Composition id="MobileSceneArtwork" {...sharedComposition}/>
+</>);
