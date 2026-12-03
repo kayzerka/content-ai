@@ -196,7 +196,7 @@ def test_real_mp4_preview_and_export_with_graphics(tmp_path,monkeypatch):
     # A real transparent editing asset, not a crop containing the video.
     from PIL import Image
     row=state["scene_edit_catalog"][0]
-    assert row.get("thumbnail"), state["preview_qa"]["scene_layout"]
+    assert row.get("thumbnail"), f"Scene capture failed: {row.get('thumbnail_warning', 'no warning')}; report: {(tmp_path/state['preview']).with_suffix('.capture.json')}"
     assert row["thumbnail_box"]["w"]>100
     with Image.open(tmp_path/row["thumbnail"]) as art:
         assert art.mode=="RGBA"
