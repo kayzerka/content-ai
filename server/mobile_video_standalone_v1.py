@@ -300,6 +300,7 @@ class AutoAnalyze(BaseModel):
     look: Look = Field(default_factory=auto_look)
     manual_text: ManualText = Field(default_factory=ManualText)
     scene_notes: str = Field(default="",max_length=2000)
+    signature_layout: SignatureLayout | None = None
 
 class Proofread(BaseModel):
     text: str = Field(min_length=1, max_length=6000)
@@ -1138,7 +1139,7 @@ def create_app(owner, public_host, storage=None):
                 if working.get("needs_text"):
                     return
                 render_body=Export(look=automatic.look,captions=working["captions"],
-                                   scene_notes=automatic.scene_notes,manual_text=automatic.manual_text)
+                                   scene_notes=automatic.scene_notes,manual_text=automatic.manual_text,signature_layout=automatic.signature_layout)
                 # The montage action owns the entire pipeline, including preview.
                 try:
                     if automatic.look.graphics or automatic.look.sound_effects:
