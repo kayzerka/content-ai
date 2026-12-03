@@ -497,9 +497,15 @@ def test_mobile_scene_editor_controls_and_private_artwork(tmp_path):
     html=(SERVER/"static/mobile-video.html").read_text()
     for field in ("editEffects","sceneDialog","sceneSelect","sceneCanvas","sceneArt",
                   "sceneBox","sceneX","sceneY","sceneScale","sceneOpacity","sceneStart",
-                  "sceneEnd","sceneEnabled","sceneApply","sceneReset"):
+                  "sceneEnd","sceneEnabled","sceneApply","sceneReset",
+                  "sceneTitleExample","sceneCaptionExample","sceneSignatureExample",
+                  "scenePlayhead","sceneStartSlider","sceneEndSlider","sceneEnter","sceneExit",
+                  "sceneTextSize","sceneTextFont"):
         assert 'id="'+field+'"' in html
-    assert '$("sceneBox").onpointermove' in js
+    assert 'bindLayerDrag("sceneBox"' in js
+    assert 'Object.entries(textLayerNodes))bindLayerDrag(node,()=>id)' in js
+    assert "n.setPointerCapture(e.pointerId)" in js
+    assert '$("sceneEnter").oninput' in js and '$("sceneExit").oninput' in js
     handler=js.split('$("sceneApply").onclick=()=>{',1)[1].split("\n};",1)[0]
     assert 'operation("auto-preview",directorBody())' in handler and "startMontage()" not in handler
     project="a"*32
