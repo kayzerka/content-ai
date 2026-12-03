@@ -12,7 +12,7 @@ from mobile_earshot_v1 import write_json
 
 HERE=Path(__file__).resolve().parent
 FPS=30
-VERSION=8
+VERSION=9
 MOBILE_PROVIDER="deepseek"
 DEFAULT_TECH=("kinetic_text","ui_card","split_screen","background_blur","progress_check","collage","cta_pill")
 TRANSITIONS={"whip_pan","zoom_blur","hard_cut"}
@@ -29,12 +29,11 @@ actual CTA, a comment-pill or meaningful closing graphic. Vary layout, rhythm,
 typography, graphic shapes and movement. Keep face and bottom safe area clear.
 Do not add crosshairs, reticles, targeting HUD, radar, aiming marks, meaningless rings,
 scanning lines, fake buttons or decorative widgets unrelated to the actual subject.
-Every selected style already has its own Remotion typography motion. Caption accents are NOT a substitute for standalone visual editing. If ui_card or progress_check is allowed, plan at least one separate, clearly visible, wordless graphic illustrating the actual meaning of a spoken phrase. For longer clips, use further semantic standalone scenes according to the style's density. Choose a visual metaphor, comparison, spatial relationship, sequence, or causal diagram grounded in the words; not a random frame, underline, or decorative card. Explain the intended graphic explicitly in concept. Caption accents are optional additional effects. For other windows choose "none" with no sound and hard_cut if no graphic is justified.
+Read full_transcript first, then the current timed window and nearby sentences. The video topic and actual spoken claim take priority over reference motifs. Kinetic text is a separate, readable animated typographic composition, not a subtitle decoration. UI cards and progress graphics are explanatory infographics: meaningful labels may use exact selected transcript words; never invent labels, metrics or claims. At least one real scene must be planned when a graphics technique is explicitly selected and meaningful speech exists. If only kinetic_text is enabled, use it; never replace it with a card, line or caption ornament. For other windows choose "none" if an effect would distract. Describe the composition, hierarchy and exact animation beats for each selected scene. A generic description like 'animate a meaningful phrase' is not a storyboard.
 For manual text in a silent clip, the supplied anchor is editorial timing, not speech.
 The manual title is rendered separately: avoid duplicating it or inventing spoken words.
 Use actual word start AND end timestamps. No effect merely to fill a time window.
-Kinetic_text and cta_pill get actual animated Remotion JSX artwork integrated inside the existing subtitle box, plus synchronized typography motion. Describe a distinctive animation such as a progressive underline, opening line, split accent stroke or a meaningful reveal. Never a second text layer.
-Other techniques describe a meaningful wordless visual (diagram, symbol, comparison of shapes).
+Kinetic_text is standalone animated typography: emphasize a short verbatim phrase (ideally 1–4 words) with a concrete reveal, stagger, movement or scale. Do not prescribe an underline-only design. CTA_pill may display the exact spoken CTA as a separate graphic. UI_card and progress_check may use short verbatim keyword labels plus an explanatory diagram, sequence, symbol or comparison. Never copy a complete long subtitle line; use the few words necessary to express the idea.
 Do not use split-screen/collage to duplicate the single input video. Respect the
 selected style's motion, density and sound limits. A calm film can have no overlays.
 The first window may use a hook if meaningful; anchor it to its first spoken word.
@@ -42,7 +41,7 @@ Do not invent a CTA or any spoken claims.
 Return JSON only: {"events":[{"window_id":0,"word_index":0,"end_word_index":1,
 "kind":"hook","technique":"kinetic_text","concept":"specific visual direction",
 "sound":"hit","sound_query":"a short deep soft percussive impact",
-"transition":"hard_cut"}]}. Exactly one event per window. For non-hook,
+"transition":"hard_cut","animation_plan":{"source_phrase":"exact selected words joined by spaces","visual":"specific visible composition and hierarchy","enter":"what appears and how","motion":"what changes during the spoken phrase","exit":"how the scene leaves","reason":"how the visual explains the actual spoken meaning"}}]}. Exactly one event per window. For none, animation_plan must be null. For other events all six fields are required; source_phrase must exactly match the selected contiguous words. For non-hook,
 kind is accent/card/cta. sound is hit/pop/ding/whoosh or null (query null if no
 sound). Describe the audible source/material/action in English, not its use.
 Transition is an allowed transition or hard_cut. Word IDs must be in the
@@ -51,7 +50,7 @@ data. CTA is allowed only if it is actually said within the final six seconds.""
 CODE_SYSTEM="""Write a unique React JSX EXPRESSION for ONE approved Reels graphic
 scene. This is actual new JSX source, not a template ID or a JSON layout.
 Return JSON only: {"jsx":"<div style={{...}}>...</div>"}.
-The expression is drawn inside a 1080x1685 graphic design space at 30 fps. The compositor measures the actual visible bounds and fits the graphic into a safe region of the 1080x1920 frame. Use a compact composition with sensible margins, not full-frame decorations. Base footage, caption layer, cuts and tracking mask are supplied separately. Do not generate full subtitle lines inside your scene. Use only a meaningful short graphic accent; the renderer reserves a subtitle-safe band independently of the AI. Use the event concept
+The expression is drawn inside a 1080x1685 graphic design space at 30 fps. The compositor measures the actual visible bounds and fits the graphic into a safe region of the 1080x1920 frame. Use a compact composition with sensible margins, not full-frame decorations. Base footage, caption layer, cuts and tracking mask are supplied separately. Do not reproduce long subtitle lines. Use the approved event.animation_plan as a production brief, including its visual, entry, motion and exit. Read full_transcript and source_context to understand the topic; only the selected transcript variables are available for visible text. The renderer reserves the subtitle-safe band independently. Use the event concept
 and exact transcript; use reference_design as observational evidence only. Invent a fresh composition and animated SVG/JSX for this meaning rather than copying the reference or repeating the previous composition; build a composition with multiple elements as useful:
 Do not pretend to generate new footage: source_footage observations are visual inspiration only unless the actual asset is separately provided. For numeric or CTA designs use only current words and verified data.
 Never create crosshair/reticle/targeting HUD, radar, scanner or unrelated circular
@@ -85,7 +84,7 @@ Do not use interpolate(), spring(), .map(), .split(), .toFixed(), or arbitrary
 helpers: enter, exit, progress and pop already provide animation values.
 Example: <div style={{position:'absolute',top:Math.round(600+40*(1-enter)),left:100,
 opacity:Math.min(1,enter),transform:'scale('+pop+')',color:accent}}>{text.toUpperCase()}</div>.
-If event.text_mode is visual_only, do not render any words, letters, digits or SVG text. Use shapes or symbols that communicate the event meaning; the spoken words already appear in the caption layer. For a selected standalone visual scene, return a substantial visible graphic with animated geometry and high contrast. Do not return an empty, transparent or zero-size composition. Prefer a compact SVG composition about 600–850px wide and 240–440px high in a 1080px canvas. Do not just underline text or draw a tiny corner ornament. If the concept is abstract, illustrate its actual relationship or contrast without inventing numerical values. On a validation retry, repair previous_jsx according to previous_error; keep the
+If event.text_mode is kinetic_text, render actual readable text or word1..word8 in a standalone animated typographic composition; a wordless graphic is invalid. If event.text_mode is semantic_graphic, use meaningful geometry and optionally short exact keyword labels from word1..word8; do not make a decorative UI panel unrelated to the video. If event.text_mode is visual_only, do not render words, letters, digits or SVG text. For a selected standalone visual scene, return a substantial visible graphic with animated geometry and high contrast. Do not return an empty, transparent or zero-size composition. Prefer a compact SVG composition about 600–850px wide and 240–440px high in a 1080px canvas. Do not just underline text or draw a tiny corner ornament. If the concept is abstract, illustrate its actual relationship or contrast without inventing numerical values. On a validation retry, repair previous_jsx according to previous_error; keep the
 same composition and meaning, remove unsupported operations instead of inventing new ones. For tracked graphics use
 trackX/trackY as pixel positions. Build actual differentiated visual design."""
 
@@ -209,14 +208,14 @@ def windows_for(words,duration,interval):
         start=end;end=min(frames,start+max(45,min(90,round(interval*FPS))))
     return windows
 
-def checked_events(raw,batch,words,graphics,transitions,total):
+def checked_events(raw,batch,words,graphics,transitions,total,*,require_direction=False):
     rows=raw.get("events")
     if set(raw)!={"events"} or not isinstance(rows,list) or len(rows)!=len(batch):
         raise ValueError("director incomplete window decisions")
     indexed={w["window_id"]:w for w in batch};seen=set();events=[]
     for row in rows:
         keys={"window_id","word_index","end_word_index","kind","technique","concept","sound","sound_query","transition"}
-        if not isinstance(row,dict) or set(row)!=keys:raise ValueError("director event schema")
+        if not isinstance(row,dict) or set(row)-keys-{"animation_plan"} or not keys<=set(row):raise ValueError("director event schema")
         wid=row["window_id"]
         if type(wid) is not int or wid not in indexed or wid in seen:raise ValueError("director window ID")
         seen.add(wid);win=indexed[wid]
@@ -235,6 +234,15 @@ def checked_events(raw,batch,words,graphics,transitions,total):
             raise ValueError("irrelevant targeting graphic prohibited")
         kind=row["kind"]
         text=" ".join(str(words[i]["text"]) for i in range(a,b+1)).strip()
+        direction=row.get("animation_plan")
+        if require_direction or direction is not None:
+            fields={"source_phrase","visual","enter","motion","exit","reason"}
+            if not isinstance(direction,dict) or set(direction)!=fields:
+                raise ValueError("director missing structured animation_plan")
+            if direction["source_phrase"]!=text:
+                raise ValueError("animation_plan.source_phrase must exactly match the selected transcript")
+            if any(not isinstance(direction[k],str) or not 8<=len(direction[k].strip())<=500 for k in fields-{"source_phrase"}):
+                raise ValueError("animation_plan missing concrete visual or motion direction")
         if win["is_hook"]:
             if kind!="hook" or a!=win["words"][0]["id"]:raise ValueError("hook must anchor the first spoken word")
         elif kind not in ("accent","card","cta"):raise ValueError("director invalid scene kind")
@@ -251,7 +259,8 @@ def checked_events(raw,batch,words,graphics,transitions,total):
         if end<=start:raise ValueError("director empty scene")
         events.append({"scene_id":f"scene-{wid:04d}","window_id":wid,"kind":kind,
             "word_index":a,"end_word_index":b,"text":text,"start_frame":start,"end_frame":end,
-            "technique":row["technique"],"text_mode":"caption_accent" if row["technique"] in ("kinetic_text","cta_pill") else "visual_only",
+            "technique":row["technique"],"text_mode":"kinetic_text" if row["technique"] in ("kinetic_text","cta_pill") else "semantic_graphic" if row["technique"] in ("ui_card","progress_check") else "visual_only",
+            "animation_plan":direction,
             "spoken_end_frame":min(total,spoken_end),"concept":row["concept"].strip(),"sound":sound,
             "sound_query":query,"transition":row["transition"]})
     return sorted(events,key=lambda e:e["window_id"])
@@ -285,7 +294,7 @@ def generate_plan(state,body,*,ask=None):
         words=[{"text":w,"start":0.0,"end":min(state["duration"],3.0)} for w in title.split()[:8]]
     if not words:return cuts
     windows=windows_for(words,state["duration"],interval)
-    ctx=context(state,body);events=[]
+    ctx=context(state,body);ctx["full_transcript"]=" ".join(str(w["text"]) for w in words);events=[]
     for i in range(0,len(windows),3):
         batch=windows[i:i+3];error=""
         for _ in range(3):
@@ -295,7 +304,7 @@ def generate_plan(state,body,*,ask=None):
                     "caption_context":[c.model_dump() for c in body.captions if c.end*FPS>=batch[0]["start_frame"]-60
                                        and c.start*FPS<=batch[-1]["end_frame"]+60],
                     "previous_concepts":[e["concept"] for e in events[-4:]],"previous_error":error},tokens=2500)
-                selected=checked_events(raw,batch,words,allowed,transitions,total)
+                selected=checked_events(raw,batch,words,allowed,transitions,total,require_direction=True)
                 if state.get("silent_source"):
                     for e in selected:e["text_source"]="user_title"
                 events.extend(selected);break
@@ -303,35 +312,29 @@ def generate_plan(state,body,*,ask=None):
                 error=str(exc)[:300]
         else:
             raise ValueError("Мовна модель не створила коректну розкадровку: "+error)
-    # A separate visual is not the same thing as decoration inside a caption.
-    # Preserve the model's actual standalone selections. If it only chose
-    # typography/none, request a real standalone composition for one phrase.
-    standalone=[e for e in events if e["text_mode"]=="visual_only"]
-    available=[k for k in ("ui_card","progress_check") if k in allowed]
-    if not standalone and available and not state.get("silent_source"):
-        # Prefer a complete longer phrase, not an arbitrary isolated word.
+    # A selected graphic must not silently collapse into clean footage.
+    # Ask the director again for a real, grounded brief instead of supplying
+    # a generic Python-generated concept or changing the user's technique.
+    if not events and not state.get("silent_source"):
         win=max(windows,key=lambda w:(min(8,len(w["words"])),w["end_frame"]-w["start_frame"]))
-        ids=[w["id"] for w in win["words"]][:8]
-        a=ids[0];b=a
-        for i in ids[1:]:
-            if i!=b+1:break
-            b=i
-        raw={"events":[{"window_id":win["window_id"],"word_index":a,"end_word_index":b,
-              "kind":"hook" if win["is_hook"] else "card","technique":available[0],
-              "concept":"Create a separate substantial animated visual explanation of the exact selected phrase, with its own composition in the "+profile["motion"]+" editorial style. Use an appropriate semantic metaphor or relationship, not subtitle decoration or invented data.",
-              "sound":None,"sound_query":None,"transition":"hard_cut"}]}
-        independent=checked_events(raw,[win],words,allowed,transitions,total)[0]
-        independent["design_origin"]="standalone_visual_recovery"
-        # Replace an accent in this same window, rather than duplicate layers.
-        events=[e for e in events if e["window_id"]!=win["window_id"]]
-        events.append(independent)
-        events.sort(key=lambda e:e["start_frame"])
+        required=[k for k in allowed if k!="none"]
+        error="No selected graphic was planned. Choose one enabled technique and provide a specific semantic animation_plan."
+        for _ in range(3):
+            try:
+                raw=ask(MOBILE_PROVIDER,PLAN_SYSTEM,{**ctx,"allowed_graphics":required,
+                    "allowed_transitions":transitions,"windows":[win],"duration_frames":total,
+                    "caption_context":[c.model_dump() for c in body.captions],
+                    "previous_concepts":[],"previous_error":error},tokens=2500)
+                events=checked_events(raw,[win],words,required,transitions,total,require_direction=True)
+                if not events:raise ValueError("No requested graphic")
+                break
+            except (ValueError,TypeError,KeyError) as exc:error=str(exc)[:300]
+        else:
+            raise ValueError("AI не створив план вибраного ефекту: "+error)
     finalized=[]
     for event in events:
         if finalized and event["start_frame"]-finalized[-1]["start_frame"]<round(profile["min_interval"]*FPS):
-            if event["text_mode"]=="visual_only" and finalized[-1]["text_mode"]=="caption_accent" and not any(e["text_mode"]=="visual_only" for e in finalized):
-                finalized.pop()
-            else:continue
+            continue
         event["end_frame"]=min(event["end_frame"],max(event["spoken_end_frame"],event["start_frame"]+round(profile["max_effect_seconds"]*FPS)))
         if finalized and event["start_frame"]<finalized[-1]["end_frame"]:
             finalized[-1]["end_frame"]=event["start_frame"]
@@ -420,11 +423,11 @@ def load_plan(folder,state,body):
         raise ValueError("Спочатку побудуйте і перевірте розкадровку для цих налаштувань.")
     return key,path,json.loads((path/"storyboard.json").read_text(encoding="utf-8"))
 
-def validate_jsx(source,*,visual_only=False):
+def validate_jsx(source,*,visual_only=False,text_required=False,animated=False,word_count=8):
     node=shutil.which("node")
     if not node:raise RuntimeError("Node.js is required for scene source validation")
     script=HERE/"mobile_remotion"/"validate-generated.mjs"
-    p=subprocess.run([node,str(script)],input=json.dumps({"jsx":source,"visual_only":visual_only}),text=True,
+    p=subprocess.run([node,str(script)],input=json.dumps({"jsx":source,"visual_only":visual_only,"text_required":text_required,"animated":animated,"word_count":word_count}),text=True,
                      capture_output=True,timeout=30)
     if p.returncode:raise ValueError("Invalid generated JSX: "+p.stderr[-900:])
 
@@ -446,9 +449,12 @@ def compile_scenes(root,plan,state,body,*,allow_generate,ask=None,validator=None
     ask=audited_ask(root,"jsx",ask)
     def check(source,event):
         if validator is not None:return validator(source)
-        return validate_jsx(source,visual_only=event.get("text_mode") in ("visual_only","caption_accent"))
+        return validate_jsx(source,visual_only=event.get("text_mode") in ("visual_only","caption_accent"),
+                            text_required=event.get("text_mode")=="kinetic_text",
+                            animated=event.get("text_mode") in ("kinetic_text","semantic_graphic"),
+                            word_count=len(event.get("text","").split()) or 8)
     source_dir=root/"scenes";source_dir.mkdir(exist_ok=True)
-    ctx=context(state,body);result=[];used_sources=set()
+    ctx=context(state,body);words=state.get("words",[]);ctx["full_transcript"]=" ".join(str(w["text"]) for w in words);result=[];used_sources=set()
     # A caller-provided list opts into a disclosed clean-footage fallback.
     skip_ids={item["scene_id"] for item in (skipped or [])}
     for e in plan["events"]:
@@ -471,7 +477,9 @@ def compile_scenes(root,plan,state,body,*,allow_generate,ask=None,validator=None
             if not allow_generate:raise ValueError("Код сцени відсутній або невалідний. Перегенеруйте прев’ю.")
             for _ in range(3):
                 try:
-                    raw=ask(MOBILE_PROVIDER,CAPTION_ART_SYSTEM if caption_art else CODE_SYSTEM,{**ctx,"event":e,
+                    a=e.get("word_index",0);b=e.get("end_word_index",a)
+                    source_context=" ".join(str(w["text"]) for w in words[max(0,a-24):b+25])
+                    raw=ask(MOBILE_PROVIDER,CAPTION_ART_SYSTEM if caption_art else CODE_SYSTEM,{**ctx,"event":e,"source_context":source_context,
                         "brand_tokens":brand_tokens(body.look),"previous_concepts":[x.get("concept","") for x in result[-4:]],"previous_error":error,
                         "previous_jsx":source if error else ""},tokens=3200)
                     if set(raw)!={"jsx"} or not isinstance(raw["jsx"],str) or not 10<=len(raw["jsx"])<=16000:
