@@ -136,7 +136,7 @@ function sceneEnvelope(event,frame,motion){
  if(a+b>len){const ratio=len/(a+b);a=Math.floor(a*ratio);b=len-a;}
  const enter=a===0?1:ease(clamp((rel+1)/a,0,1));
  const exit=b===0?1:ease(clamp((len-rel)/b,0,1));
- return {len,rel,progress:clamp(rel/len,0,1),enter,exit,alpha:enter*exit};
+ return {len,rel,progress:clamp(rel/len,0,1),enter,exit,alpha:enter*exit,enterFrames:a,exitFrames:b};
 }
 function CaptionArt({event,frame,motion}){
  const host=useRef(null),art=useRef(null),Scene=generatedScenes[event.scene_id];
@@ -209,8 +209,8 @@ function Caption({look,cues,words,frame,event,motion,manualTitle}){
 function GeneratedGraphic({event,look,frame,box,behind=false,lane,face,motion,captureFit}){
  const Scene=generatedScenes[event.scene_id];
  if(!Scene)throw Error('Missing model-generated React scene: '+event.scene_id);
- const {rel,len,progress,enter,exit,alpha}=sceneEnvelope(event,frame,motion);
- const pop=motion.motion==='fast'||motion.motion==='reels'?spring({frame:rel,fps:30,config:{damping:16,stiffness:220,mass:.65},durationInFrames:10}):.96+.04*enter;
+ const {rel,len,progress,enter,exit,alpha,enterFrames}=sceneEnvelope(event,frame,motion);
+ const pop=enterFrames===0?1:motion.motion==='fast'||motion.motion==='reels'?spring({frame:rel,fps:30,config:{damping:16,stiffness:220,mass:.65},durationInFrames:event.scene_edit?.enter_frames==null?10:Math.max(1,enterFrames)}):.96+.04*enter;
  const text=event.text||'',parts=text.split(/\s+/),words={};
  for(let i=0;i<8;i++)words['word'+(i+1)]=parts[i]||'';
  const trackX=box?clamp((box[0]+box[2]/2)*1080,110,970):540;
