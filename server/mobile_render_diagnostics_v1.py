@@ -1,4 +1,5 @@
-"""Print local current-project Remotion diagnostics, without API keys or transcript."""
+"""Print local render diagnostics; --plan includes selected spoken phrases and AI direction."""
+import sys
 import json
 import os
 from pathlib import Path
@@ -24,9 +25,12 @@ print(json.dumps({
     "graphics_enabled":look.get("graphics"),"preview":preview,
     "word_count":len(state.get("words",[])),
     "plan_key":state.get("director_plan_key"),
-    "event_counts":{"standalone_jsx":sum(bool(e.get("jsx")) and e.get("text_mode")!="caption_accent" for e in events),
+    "selected_techniques":look.get("techniques"),
+    "event_counts":{"kinetic_text":sum(bool(e.get("jsx")) and e.get("text_mode")=="kinetic_text" for e in events),
+                    "infographics":sum(bool(e.get("jsx")) and e.get("text_mode")=="semantic_graphic" for e in events),
+                    "standalone_jsx":sum(bool(e.get("jsx")) and e.get("text_mode")!="caption_accent" for e in events),
                     "caption_jsx":sum(bool(e.get("jsx")) and e.get("text_mode")=="caption_accent" for e in events)},
     "layout":qa.get("scene_layout"),"skipped":qa.get("skipped_scenes"),
     "warning":qa.get("graphics_warning"),"director_warning":state.get("director_warning"),
-    "events":[{k:e.get(k) for k in ("scene_id","technique","text_mode","start_frame","end_frame","design_origin")} for e in events],
+    "events":[{k:e.get(k) for k in ("scene_id","technique","text_mode","start_frame","end_frame","design_origin") + (("text","concept","animation_plan","jsx") if "--plan" in sys.argv else ())} for e in events],
 },ensure_ascii=False,indent=2))
