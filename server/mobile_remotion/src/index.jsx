@@ -103,10 +103,10 @@ function protectedLanes(host,lane,face){
  }
  return lanes.filter(Boolean);
 }
-function FittedGraphic({children,lane,face,preferred,frame,sceneId,maxHeight,edit}){
+function FittedGraphic({children,lane,face,preferred,frame,sceneId,maxHeight,edit,captureFit}){
  const host=useRef(null),content=useRef(null);
  useLayoutEffect(()=>{
-  if(!host.current||!content.current)return;
+  if(captureFit||!host.current||!content.current)return;
   const node=content.current;
   node.style.transform='none';node.style.visibility='visible';
   for(const n of node.querySelectorAll('svg'))n.style.overflow='visible';
@@ -119,10 +119,10 @@ function FittedGraphic({children,lane,face,preferred,frame,sceneId,maxHeight,edi
   const fit=(edit?.opacity??1)>0?fitSceneBounds(bounds,protectedLanes(host.current,lane,face),face,point,maxHeight*scale,scale,manual):null;
   if(fit){node.style.transform='translate('+fit.tx+'px,'+fit.ty+'px) scale('+fit.s+')';}else node.style.visibility='hidden';
   // Emit layout evidence from the actual Chromium render, not the plan.
-  if(sceneId!=='manual-tracked')console.log('MOBILE_SCENE_LAYOUT '+JSON.stringify({scene_id:sceneId,frame,status:fit?'placed':edit?.opacity===0?'disabled_opacity':bounds?'no_safe_region':'empty_bounds',box:fit?{x:fit.x,y:fit.y,w:fit.w,h:fit.h}:null}));
- },[frame,sceneId,lane,face,preferred,maxHeight,edit]);
+  if(sceneId!=='manual-tracked')console.log('MOBILE_SCENE_LAYOUT '+JSON.stringify({scene_id:sceneId,frame,status:fit?'placed':edit?.opacity===0?'disabled_opacity':bounds?'no_safe_region':'empty_bounds',box:fit?{x:fit.x,y:fit.y,w:fit.w,h:fit.h}:null,transform:fit?{tx:fit.tx,ty:fit.ty,s:fit.s}:null}));
+ },[frame,sceneId,lane,face,preferred,maxHeight,edit,captureFit]);
  return <div ref={host} style={{position:'absolute',inset:0,pointerEvents:'none',overflow:'visible',zIndex:5}}>
-  <div ref={content} style={{position:'absolute',left:0,top:0,width:1080,height:1685,transformOrigin:'top left',overflow:'visible',visibility:'hidden',opacity:edit?.opacity??1}}>{children}</div>
+  <div ref={content} style={{position:'absolute',left:0,top:0,width:1080,height:1685,transformOrigin:'top left',overflow:'visible',visibility:captureFit?'visible':'hidden',transform:captureFit?'translate('+captureFit.tx+'px,'+captureFit.ty+'px) scale('+captureFit.s+')':undefined,opacity:edit?.opacity??1}}>{children}</div>
  </div>;
 }
 // Actual model-authored JSX lives in the same measured caption box.
@@ -196,7 +196,7 @@ function Caption({look,cues,words,frame,event,motion,manualTitle}){
  </span>
  </div>;
 }
-function GeneratedGraphic({event,look,frame,box,behind=false,lane,face,motion}){
+function GeneratedGraphic({event,look,frame,box,behind=false,lane,face,motion,captureFit}){
  const Scene=generatedScenes[event.scene_id];
  if(!Scene)throw Error('Missing model-generated React scene: '+event.scene_id);
  const rel=frame-event.start_frame,len=Math.max(1,event.end_frame-event.start_frame);
@@ -206,7 +206,7 @@ function GeneratedGraphic({event,look,frame,box,behind=false,lane,face,motion}){
  for(let i=0;i<8;i++)words['word'+(i+1)]=parts[i]||'';
  const trackX=box?clamp((box[0]+box[2]/2)*1080,110,970):540;
  const trackY=box?clamp((box[1]>.12?box[1]-.06:box[1]+box[3]+.06)*1920,120,1640):(behind?825:570);
- return <FittedGraphic lane={lane} face={behind?null:face} preferred={box?{x:trackX,y:trackY}:null} frame={frame} sceneId={event.scene_id} edit={event.scene_edit} maxHeight={motion.motion==='expert'?720:motion.motion==='cinema'?420:620}>
+ return <FittedGraphic lane={lane} face={behind?null:face} preferred={box?{x:trackX,y:trackY}:null} frame={frame} sceneId={event.scene_id} edit={event.scene_edit} captureFit={captureFit} maxHeight={motion.motion==='expert'?720:motion.motion==='cinema'?420:620}>
  <div style={{position:'absolute',left:0,top:0,width:1080,height:1685,overflow:'visible',opacity:exit,color:look.captions.color,fill:look.captions.color,fontFamily:family(look.captions.font_family)}}>
   <Scene {...words} text={text} frame={rel} progress={progress} enter={enter} exit={exit} pop={pop}
    duration={len} trackX={trackX} trackY={trackY}/>
@@ -262,14 +262,15 @@ function UnifiedText({role,text,x,y,size,look,lane,frame,motion,totalFrames,uppe
 }
 function normalizedText(text){return String(text||'').trim().replace(/\s+/g,' ').toLocaleLowerCase();}
 function Reels(props){
- const frame=useCurrentFrame(),look=props.look||defaultLook,lane=captionLane(look,props.cues),motion=props.motion||{motion:'reels',enter_frames:7,exit_frames:6};
+ const localFrame=useCurrentFrame(),artwork=props.capture_artwork||null;
+ const frame=artwork?artwork.frame:localFrame,look=props.look||defaultLook,lane=captionLane(look,props.cues),motion=props.motion||{motion:'reels',enter_frames:7,exit_frames:6};
  const faceSample=(props.frame_layout||[]).findLast(x=>x.frame<=frame),rawFace=faceSample?.face||null;
  const scene=anchor(props.scenes,frame);
  const zoom=scene?scene.scale_from+(scene.scale_to-scene.scale_from)*ease(clamp((frame-scene.start_frame)/scene.ramp_frames,0,1)):1;
  const face=rawFace?[(rawFace[0]-.5)*zoom+.5,(rawFace[1]-.5)*zoom+.5,rawFace[2]*zoom,rawFace[3]*zoom]:null;
  const event=look.graphics?anchor(props.events.filter(e=>e.kind!=='cut'&&e.text_mode!=='caption_accent'),frame):null;
  const captionEvent=look.graphics?anchor(props.events.filter(e=>e.kind!=='cut'&&e.text_mode==='caption_accent'),frame):null;
- const capture=props.capture_scene||null;
+ const capture=artwork?.scene_id||null;
  const transition=look.graphics?anchor(props.events.filter(e=>e.kind==='cut'),frame):null;
  const tech=event?.technique;
  const transitionT=transition?clamp((frame-transition.start_frame)/Math.max(1,transition.end_frame-transition.start_frame),0,1):1;
@@ -296,8 +297,17 @@ function Reels(props){
  // No manufactured graphics or words for a deliberately text-free video.
  // A neutral entrance treatment still participates in the selected style.
  const openingShade=hasText?0:(1-opening.reveal)*(motion.motion==='fast' ? .24 : motion.motion==='reels' ? .18 : .12);
- return <div data-composition="1" style={{position:'absolute',inset:0,background:capture?'transparent':'#101018',overflow:'hidden',fontFamily:'Arial, sans-serif'}}>
- {capture&&<style>{'html,body,#root{background:transparent!important}[data-protected-overlay]{opacity:0!important}'}</style>}
+ // Artwork uses the exact transform observed in the video, at a frozen
+ // source frame. Only the matte changes between local frames 0 and 1.
+ // Do not mount hidden text, the source video, or a fresh layout solver.
+ if(artwork){
+  if(!graphic||graphic.scene_id!==capture)throw Error('Artwork scene missing at source frame '+frame+': '+capture);
+  return <div data-composition="1" style={{position:'absolute',inset:0,background:localFrame===0?'#000000':'#ffffff',overflow:'hidden'}}>
+   <style>{'svg{overflow:visible!important}'}</style>
+   <GeneratedGraphic event={graphic} look={look} frame={frame} box={behind?null:trackEvent?trackBox:null} behind={behind} lane={lane} face={face} motion={motion} captureFit={artwork.transform}/>
+  </div>;
+ }
+ return <div data-composition="1" style={{position:'absolute',inset:0,background:'#101018',overflow:'hidden',fontFamily:'Arial, sans-serif'}}>
  {!capture&&<AbsoluteFill style={{filter:blur?'blur('+blur+'px)':undefined,transform:'translateX('+pan+'px) scale('+(transitionScale+(pan?Math.abs(pan)/500:0))+')'}}>
  <Source zoom={zoom}/>
  {openingShade>0&&<AbsoluteFill style={{pointerEvents:'none',background:'rgba(0,0,0,'+openingShade+')'}}/>}
@@ -311,10 +321,10 @@ function Reels(props){
 
  </div>;
 }
-const defaults={frames:90,preview:false,look:defaultLook,cues:[],words:[],events:[],scenes:[],tracking:null,capture_scene:null};
+const defaults={frames:90,preview:false,look:defaultLook,cues:[],words:[],events:[],scenes:[],tracking:null,capture_artwork:null};
 const sharedComposition={component:Reels,durationInFrames:90,width:1080,height:1920,fps:30,defaultProps:defaults,
  calculateMetadata:({props})=>({durationInFrames:props.frames})};
 registerRoot(()=> <>
  <Composition id="MobileReels" {...sharedComposition}/>
- <Composition id="MobileSceneArtwork" {...sharedComposition}/>
+ <Composition id="MobileSceneArtwork" {...sharedComposition} durationInFrames={2} calculateMetadata={()=>({durationInFrames:2})}/>
 </>);
