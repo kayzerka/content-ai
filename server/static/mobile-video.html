@@ -91,7 +91,10 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 #sceneBox{position:absolute;transform:translate(-50%,-50%);border:1.5px dashed #c4b5fd;touch-action:none;user-select:none;cursor:grab;z-index:3;min-width:16px;min-height:12px}
 #sceneArt{width:100%;height:100%;object-fit:contain;display:block;pointer-events:none}
 #sceneCaptionGuide{position:absolute;left:0;right:0;background:#a78bfa15;border-block:1px dashed #b5a2ff;pointer-events:none;z-index:2}
-#sceneCaptionExample{position:absolute;transform:translate(-50%,-50%);width:max-content;max-width:90%;white-space:nowrap;pointer-events:none;text-align:center;border-radius:4px;line-height:1.15;z-index:2}
+.scene-text-layer{position:absolute;transform:translate(-50%,-50%);width:max-content;max-width:88%;white-space:pre-wrap;overflow-wrap:anywhere;text-align:center;border-radius:4px;line-height:1.15;z-index:4;touch-action:none;cursor:grab;user-select:none;outline:1px dashed transparent}
+.scene-text-layer.selected{outline-color:#c4b5fd}#sceneTitleExample{z-index:5}#sceneSignatureExample{z-index:4}#sceneCaptionExample{white-space:nowrap}
+#sceneCanvas{width:min(100%,300px,28dvh);min-width:min(100%,180px)}
+#sceneBox{border-color:transparent}#sceneBox.selected{border-color:#c4b5fd}#sceneBox.missing{border-color:#fca5a5}
 #sceneMode{font-size:13px;text-align:center}
 #sceneConcept{overflow-wrap:anywhere;white-space:pre-wrap}
 </style>
@@ -133,7 +136,7 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 <button id="editPreview" type="button" disabled>✎ Змінити тему, стиль, текст або ефекти</button>
 <button id="removeTitle" type="button" hidden>× Прибрати заголовок з відео</button>
 <button id="editSubtitles" type="button" disabled>✎ Єдиний стиль · субтитри та ефекти</button>
-<button id="editEffects" type="button" disabled>✎ Редагувати графіку Remotion</button>
+<button id="editEffects" type="button" disabled>✎ Переміщати текст і ефекти у прев’ю</button>
 <video id="renderedPreview" controls playsinline preload="metadata" style="width:100%;max-height:60vh;border-radius:12px" hidden></video>
 <button id="export" class="primary" disabled>Готове відео · MP4</button>
 <button id="saveGallery" class="primary" type="button" hidden>↓ Зберегти відео у Фото</button>
@@ -193,25 +196,37 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
  <button id="closeReview" type="button">Закрити</button>
 </dialog>
 <dialog id="sceneDialog">
- <h2>Редагування графіки Remotion</h2>
- <label for="sceneSelect">Вибери ефект на таймлайні</label><select id="sceneSelect"></select>
+ <h2>Редагування шарів відео</h2>
+ <label for="sceneSelect">Вибери шар або торкнися його на кадрі</label><select id="sceneSelect"></select>
  <p id="sceneConcept" class="hint"></p>
  <div id="sceneCanvas"><video id="sceneVideo" playsinline preload="metadata"></video>
-   <div id="sceneCaptionGuide" hidden></div><div id="sceneCaptionExample" hidden></div>
+   <div id="sceneCaptionGuide" hidden></div><div id="sceneCaptionExample" class="scene-text-layer" hidden></div><div id="sceneTitleExample" class="scene-text-layer" hidden></div><div id="sceneSignatureExample" class="scene-text-layer" hidden></div>
    <div id="sceneBox" hidden><img id="sceneArt" alt="" hidden draggable="false"></div>
  </div>
  <p id="sceneMode" class="hint"></p>
+ <label for="scenePlayhead">Кадр для редагування · <span id="scenePlayheadLabel">0,00 с</span></label><input id="scenePlayhead" type="range" min="0" max="1" step="1" value="0">
  <button id="scenePlay" type="button">▶ Переглянути готову анімацію</button>
- <label class="check"><input id="sceneEnabled" type="checkbox" checked>Показувати цей AI-ефект</label>
+ <div id="sceneTextControls" hidden>
+ <label for="sceneTextSize">Розмір шрифту</label><input id="sceneTextSize" type="range" min="14" max="70" step="1" value="24">
+ <label for="sceneTextFont">Єдиний шрифт</label><select id="sceneTextFont"><option value="sans">Без засічок</option><option value="serif">Із засічками</option></select>
+ <label for="sceneTextValue">Текст заголовка або підпису</label><input id="sceneTextValue" maxlength="400"><label class="check"><input id="sceneTextEnabled" type="checkbox" checked>Показувати цей текст</label>
+ </div>
  <div id="scenePositionFields">
   <label for="sceneX">Позиція X</label><input id="sceneX" type="range" min=".06" max=".94" step=".01" value=".5">
   <label for="sceneY">Позиція Y</label><input id="sceneY" type="range" min=".05" max=".88" step=".01" value=".4">
-  <label for="sceneScale">Масштаб · <span id="sceneScaleLabel">100%</span></label><input id="sceneScale" type="range" min=".25" max="2" step=".05" value="1">
+  <div id="sceneScaleField"><label for="sceneScale">Масштаб · <span id="sceneScaleLabel">100%</span></label><input id="sceneScale" type="range" min=".25" max="2" step=".01" value="1"></div>
  </div>
- <p id="sceneCaptionNotice" class="hint" hidden>Ця анімація належить до субтитрів. Її розміщення змінюється в «Єдиному стилі». Можна вимкнути саме AI-оформлення, не видаляючи субтитри.</p>
+ <div id="sceneEffectControls"><label class="check"><input id="sceneEnabled" type="checkbox" checked>Показувати цей AI-ефект</label>
+ <p id="sceneCaptionNotice" class="hint" hidden>Анімація прив’язана до субтитрів: перетягуй самі субтитри на кадрі.</p>
  <label for="sceneOpacity">Непрозорість · <span id="sceneOpacityLabel">100%</span></label><input id="sceneOpacity" type="range" min="0" max="1" step=".05" value="1">
  <div class="grid"><div><label for="sceneStart">Початок, с</label><input id="sceneStart" type="number" min="0" step=".01"></div><div><label for="sceneEnd">Кінець, с</label><input id="sceneEnd" type="number" min=".03" step=".01"></div></div>
- <p class="hint">Якщо змінити початок, старий звуковий акцент цього ефекту вимикається, щоб він не звучав невчасно. Кольори графіки спільні із субтитрами. Рендерер збереже безпечні відступи від тексту й обличчя.</p>
+ <label for="sceneStartSlider">Початок ефекту · <span id="sceneStartLabel"></span></label><input id="sceneStartSlider" type="range" min="0" max="1" step="1">
+ <label for="sceneEndSlider">Кінець ефекту · <span id="sceneEndLabel"></span></label><input id="sceneEndSlider" type="range" min="1" max="2" step="1">
+ <label for="sceneEnter">Тривалість появи · <span id="sceneEnterLabel"></span></label><input id="sceneEnter" type="range" min="0" max="30" step="1">
+ <label for="sceneExit">Тривалість зникнення · <span id="sceneExitLabel"></span></label><input id="sceneExit" type="range" min="0" max="30" step="1">
+ <button id="sceneAutoFades" type="button">Автоматична тривалість появи/зникнення</button>
+ <p class="hint">Слайдери працюють із точністю до одного кадру (30 FPS). Після зміни початку старий звуковий акцент вимикається.</p></div>
+ <p class="hint">Перетягуй шари пальцем, слайдери X/Y — точне налаштування. Рендерер збереже безпечні відступи від тексту й обличчя.</p>
  <button id="sceneReset" type="button">↶ Скинути правки цього ефекту</button>
  <p id="sceneError" class="hint" role="status"></p>
  <button id="sceneApply" class="primary" type="button">Застосувати й оновити прев’ю</button>
@@ -334,6 +349,6 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 </section>
 </main>
 <script id="builtinPresets" type="application/json">__MOBILE_BUILTIN_PRESETS__</script>
-<script src="/mobile-video.js?v=20261203-matte-artwork-29"></script>
+<script src="/mobile-video.js?v=20261203-layer-timing-30"></script>
 </body>
 </html>
