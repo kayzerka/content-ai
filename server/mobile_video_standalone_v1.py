@@ -253,6 +253,17 @@ class ManualText(BaseModel):
     size: int = Field(default=38, ge=18, le=70)
 
 
+class SceneEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    enabled: bool = True
+    x: float | None = Field(default=None,ge=.06,le=.94)
+    y: float | None = Field(default=None,ge=.05,le=.88)
+    scale: float = Field(default=1,ge=.25,le=2)
+    opacity: float = Field(default=1,ge=0,le=1)
+    start_frame: int | None = Field(default=None,ge=0,le=5400)
+    end_frame: int | None = Field(default=None,ge=1,le=5400)
+
+
 class Export(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tracking: Tracking = Field(default_factory=Tracking)
@@ -260,6 +271,8 @@ class Export(BaseModel):
     captions: list[CaptionCue] = Field(max_length=2000)
     manual_text: ManualText = Field(default_factory=ManualText)
     scene_notes: str = Field(default="",max_length=2000)
+    scene_edit_plan: str | None = Field(default=None,pattern=r"^[a-f0-9]{32}$")
+    scene_edits: dict[str,SceneEdit] = Field(default_factory=dict,max_length=200)
 
 
 AUTO_STYLE_ID = "gladkova-reels-v1"
@@ -437,8 +450,8 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
     style_id=state.get("settings",{}).get("style_id","")
     motion=editorial_profile(style_id)
     scenes = rhythm_scenes(state["time_map"],look.zoom,look.rhythm_seconds,style_id)
-    from mobile_scene_director_v1 import load_plan,compile_scenes,sound_for_render,plan_quality
-    events=[];key=None;skipped=[]
+    from mobile_scene_director_v1 import load_plan,compile_scenes,sound_for_render,plan_quality,apply_scene_edits
+    events=[];key=None;skipped=[];catalog=[]
     tracks=[{"path":source,"start":0,"length":duration,"fade_in":0,"fade_out":0,"volume":1}]
     credits=[];missing=[];sound_audit=[];audible_events=[]
     if look.graphics or look.sound_effects:
@@ -446,13 +459,19 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
         if not preview and state.get("director_preview_key")!=key:
             raise ValueError("Спочатку погодьте розкадровку і перегляньте тестове відео з цими налаштуваннями.")
         full_events=plan["events"]
+        if body.scene_edits and body.scene_edit_plan!=key:
+            raise ValueError("Розкадровка змінилася. Відкрий редактор ефектів нового прев’ю.")
+        valid_ids={e.get("scene_id") for e in full_events if e["kind"]!="cut"}
+        if set(body.scene_edits)-valid_ids:
+            raise ValueError("Невідомий ефект у правках.")
         if look.graphics:
             report("mobile_phase",phase="scene_code")
             skipped=list(plan.get("migrated_preview_skipped_scenes") or [])
             if state.get("director_preview_key")==key:
                 skipped=list((state.get("preview_qa") or {}).get("skipped_scenes") or [])
             full_events=compile_scenes(plan_dir,plan,state,body,allow_generate=preview,skipped=skipped)
-        events=[e for e in full_events if e["start_frame"]<round(duration*30)]
+        catalog=[{k:v for k,v in e.items() if k!="jsx"} for e in full_events if e["kind"]!="cut"]
+        events=apply_scene_edits([e for e in full_events if e["start_frame"]<round(duration*30)],body.scene_edits,round(duration*30))
         if look.sound_effects:
             audible_events=[e for e in events if e.get("sound") and (look.graphics or e["kind"]=="cut") and (e.get("text_mode")!="caption_accent" or look.captions.enabled)]
             extra,credits,missing,sound_audit=sound_for_render(plan_dir,duration,allowed_frames={e["start_frame"] for e in audible_events})
@@ -474,7 +493,7 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
         qa["generated_scenes"]=sum(bool(e.get("jsx")) for e in events)
         qa["caption_accents"]=sum(e.get("text_mode")=="caption_accent" for e in events)
         qa["motion_profile"]=motion
-        qa["design_system"]="unified_subtitle_theme_v10"
+        qa["design_system"]="unified_subtitle_theme_v11"
         qa["style_design"]=motion["design"]["kind"]
         qa["style_caption_cues"]=len(body.captions) if look.captions.enabled else 0
         qa["style_title_enabled"]=bool(body.manual_text.enabled and body.manual_text.text.strip())
@@ -510,7 +529,28 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
         output.unlink(missing_ok=True)
         raise
     if preview:
-        state.update(director_storyboard=[{k:v for k,v in e.items() if k!="jsx"} for e in events] if key else [],exported=None,qa=None,credits=[],captions=[c.model_dump() for c in body.captions],tracking=body.tracking.model_dump(),preview=output.name,preview_missing_sounds=missing,preview_tracking=qa.get("tracking"),preview_qa=qa,preview_render_version=10,director_preview_key=key,preview_request=body.model_dump(),manual_text=body.manual_text.model_dump(),look=look.model_dump(),director_scene_notes=body.scene_notes)
+        # Keep hidden instances editable. Reuse earlier stills of the same
+        # immutable plan when a scene was disabled in this render.
+        old_catalog=state.get("scene_edit_catalog",[]) if state.get("scene_edit_catalog_plan")==key else []
+        old_by_id={e["scene_id"]:e for e in old_catalog}
+        layout_by_id={e["scene_id"]:e for e in qa.get("scene_layout",{}).get("scenes",[])}
+        for e in catalog:
+            sid=e["scene_id"]
+            previous=old_by_id.get(sid,{})
+            info=layout_by_id.get(sid,{})
+            if info.get("thumbnail"):
+                e["thumbnail"]=info["thumbnail"]
+                e["thumbnail_box"]=info["thumbnail_box"]
+                e["thumbnail_frame"]=info["sample_frame"]
+                e["thumbnail_scale"]=body.scene_edits[sid].scale if sid in body.scene_edits else 1
+                e["thumbnail_opacity"]=body.scene_edits[sid].opacity if sid in body.scene_edits else 1
+            else:
+                for k in ("thumbnail","thumbnail_box","thumbnail_frame","thumbnail_scale","thumbnail_opacity"):
+                    if k in previous:e[k]=previous[k]
+            if info.get("sample_box"):e["sample_box"]=info["sample_box"]
+            elif previous.get("sample_box"):e["sample_box"]=previous["sample_box"]
+        state.update(scene_edit_catalog=catalog,scene_edit_catalog_plan=key)
+        state.update(director_storyboard=[{k:v for k,v in e.items() if k!="jsx"} for e in events] if key else [],exported=None,qa=None,credits=[],captions=[c.model_dump() for c in body.captions],tracking=body.tracking.model_dump(),preview=output.name,preview_missing_sounds=missing,preview_tracking=qa.get("tracking"),preview_qa=qa,preview_render_version=11,director_preview_key=key,preview_request=body.model_dump(),manual_text=body.manual_text.model_dump(),look=look.model_dump(),director_scene_notes=body.scene_notes)
     else:
         state.update(exported=output.name,look=look.model_dump(),captions=[c.model_dump() for c in body.captions],qa=qa,credits=credits,storyboard=[{k:v for k,v in e.items() if k!="jsx"} for e in events],tracking=body.tracking.model_dump())
         (folder/(output.stem+"-credits.txt")).write_text("\n".join(f"{s['name']} — {s['author']} — {s['license']} — {s['url']}" for s in credits),encoding="utf-8")
@@ -1089,7 +1129,7 @@ def create_app(owner, public_host, storage=None):
                         build_storyboard(folder,working,render_body)
                     export_project(folder,working,render_body,sounds=read_sounds(),sound_root=sounds_dir,preview=True)
                     working["preview_request"]=render_body.model_dump()
-                    working["preview_render_version"]=10
+                    working["preview_render_version"]=11
                 except Exception as exc:
                     LOG.exception("automatic preview failed after cut")
                     working.update(director_warning=str(exc)[:800])
@@ -1130,7 +1170,7 @@ def create_app(owner, public_host, storage=None):
         folder,data=load()
         if not data or not data.get("cut"):
             raise HTTPException(422,"Спочатку виконайте монтаж")
-        if data.get("preview_request") is not None and (data["preview_request"]!=body.model_dump() or data.get("preview_render_version")!=10):
+        if data.get("preview_request") is not None and (data["preview_request"]!=body.model_dump() or data.get("preview_render_version")!=11):
             raise HTTPException(422,"Спочатку застосуйте зміни та перегляньте оновлене відео.")
         if body.look.graphics or body.look.sound_effects:
             from mobile_scene_director_v1 import plan_key
@@ -1145,7 +1185,7 @@ def create_app(owner, public_host, storage=None):
     def preview(body:Export):
         folder,data=load()
         if not data or not data.get("cut"):raise HTTPException(422,"Спочатку виконайте монтаж.")
-        if data.get("stage")=="ready" and data.get("preview_render_version")==10 and data.get("preview_request")==body.model_dump() and data.get("preview") and (folder/data["preview"]).is_file():
+        if data.get("stage")=="ready" and data.get("preview_render_version")==11 and data.get("preview_request")==body.model_dump() and data.get("preview") and (folder/data["preview"]).is_file():
             return {"stage":"ready","reused":True}
         if body.look.graphics or body.look.sound_effects:
             from mobile_scene_director_v1 import plan_key
@@ -1161,16 +1201,20 @@ def create_app(owner, public_host, storage=None):
         validate_captions(body.captions,data["duration"])
         if data.get("silent_source") and body.manual_text.enabled and not body.manual_text.text.strip():
             raise HTTPException(422,"Введіть текст для відео без мовлення.")
-        if data.get("stage")=="ready" and data.get("preview_render_version")==10 and data.get("preview_request")==body.model_dump() and data.get("preview") and (folder/data["preview"]).is_file():
+        if data.get("stage")=="ready" and data.get("preview_render_version")==11 and data.get("preview_request")==body.model_dump() and data.get("preview") and (folder/data["preview"]).is_file():
             return {"stage":"ready","reused":True}
         def work(working):
             from mobile_scene_director_v1 import plan_key
+            render_body=body
             if (body.look.graphics or body.look.sound_effects) and working.get("director_plan_key")!=plan_key(working,body):
                 build_storyboard(folder,working,body)
+                # Scene identifiers are local to a plan. Never apply old edits
+                # to a different generated composition.
+                render_body=body.model_copy(update={"scene_edits":{},"scene_edit_plan":None})
             working["director_warning"]=None
-            export_project(folder,working,body,sounds=read_sounds(),sound_root=sounds_dir,preview=True)
-            working.update(preview_request=body.model_dump(),preview_render_version=10,manual_text=body.manual_text.model_dump(),
-                           look=body.look.model_dump(),director_scene_notes=body.scene_notes)
+            export_project(folder,working,render_body,sounds=read_sounds(),sound_root=sounds_dir,preview=True)
+            working.update(preview_request=render_body.model_dump(),preview_render_version=11,manual_text=render_body.manual_text.model_dump(),
+                           look=render_body.look.model_dump(),director_scene_notes=render_body.scene_notes)
         return job("preview",folder,dict(data,auto_director=True),work)
 
     @app.get("/api/mobile/credits")
@@ -1180,6 +1224,14 @@ def create_app(owner, public_host, storage=None):
         path=folder/(Path(data["exported"]).stem+"-credits.txt")
         if not path.is_file():raise HTTPException(404)
         return FileResponse(path,filename="credits.txt",media_type="text/plain")
+
+    @app.get("/scene-image/{project}/{name}")
+    def scene_image(project:str,name:str):
+        if not re.fullmatch(ID,project) or not re.fullmatch(r"preview-[a-f0-9]{32}-scene-\d{4}\.png",name):
+            raise HTTPException(404)
+        path=root/project/name
+        if not path.is_file():raise HTTPException(404)
+        return FileResponse(path,media_type="image/png")
 
     @app.get("/media/{project}/{name}")
     def media(project:str,name:str,download:bool=False):
