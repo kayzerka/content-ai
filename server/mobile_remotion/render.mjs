@@ -1,6 +1,6 @@
 import {bundle} from '@remotion/bundler';
-import {selectComposition,renderMedia,renderStill} from '@remotion/renderer';
-import {readFile,mkdir,writeFile} from 'node:fs/promises';
+import {selectComposition,renderMedia,renderFrames} from '@remotion/renderer';
+import {readFile,mkdir,writeFile,readdir,copyFile} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -50,15 +50,31 @@ if(inputProps.preview){
    rows.sort((a,b)=>a.frame-b.frame);
    const sample=rows[Math.floor(rows.length/2)];
    try{
-     // Remotion 4 renders composition.props (resolved by selectComposition),
-     // NOT just the inputProps argument passed to renderStill. Reusing the
-     // video composition here left the source video in the supposedly
-     // transparent PNG. Resolve the isolated scene props independently.
+     // Render one PNG using the same frame renderer as renderMedia.
+     // Resolve the capture props before rendering, and keep it separate
+     // from the already completed H.264 composition.
      const captureProps={...inputProps,capture_scene:id};
-     const captureComposition=await selectComposition({serveUrl,id:'MobileReels',inputProps:captureProps,...options});
+     const captureComposition=await selectComposition({serveUrl,id:'MobileSceneArtwork',inputProps:captureProps,...options});
      if(captureComposition.props?.capture_scene!==id)throw Error('capture_scene not resolved into composition.props');
-     await renderStill({serveUrl,composition:captureComposition,inputProps:captureProps,frame:sample.frame,
-       imageFormat:'png',output:resolve(dirname(jobPath),id+'.png'),scale:.5,...options});
+     const outputDir=resolve(dirname(jobPath),'artwork-'+id);
+     await mkdir(outputDir,{recursive:true});
+     let observedPlacement=false;
+     await renderFrames({serveUrl,composition:captureComposition,inputProps:captureProps,
+       frameRange:[sample.frame,sample.frame],imageFormat:'png',outputDir,
+       concurrency:1,muted:true,scale:.5,...options,onStart:()=>{},onFrameUpdate:()=>{},
+       onBrowserLog:log=>{
+         const message=String(log.text||''),marker='MOBILE_SCENE_LAYOUT ';
+         const at=message.indexOf(marker);
+         if(at<0)return;
+         try{
+           const row=JSON.parse(message.slice(at+marker.length));
+           if(row.scene_id===id&&row.frame===sample.frame&&row.status==='placed')observedPlacement=true;
+         }catch{}
+       }});
+     const files=(await readdir(outputDir)).filter(name=>name.endsWith('.png'));
+     if(files.length!==1)throw Error('Expected exactly one scene PNG, found '+files.length);
+     await copyFile(resolve(outputDir,files[0]),resolve(dirname(jobPath),id+'.png'));
+     if(!observedPlacement)send('thumbnail_layout_warning',{scene_id:id,reason:'No placement browser log from capture'});
      thumbnails.push({scene_id:id,frame:sample.frame});
    }catch(error){
      const reason=String(error).slice(0,600);
