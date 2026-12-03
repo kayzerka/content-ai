@@ -1065,7 +1065,42 @@ $("renderPreview").onclick=()=>{
 for(const id of settingIds)$(id).addEventListener("input",()=>{syncQuick();store();if(state.cut)invalidate();else controls();});
 for(const id of lookIds)$(id).addEventListener("input",()=>{syncQuick();store();invalidate();paintOverlay();});
 for(const event of ["timeupdate","seeked","loadeddata"])$("video").addEventListener(event,paintOverlay);
-window.addEventListener("resize",()=>{paintOverlay();if($("reviewDialog").open){paintReviewTitle();paintReviewCaption();}});
+// Expand the existing editor instead of the video element. Native video
+// fullscreen on iPhone would hide the draggable HTML artwork and text.
+function installExpandedPreview(dialog,button,canvas,repaint){
+ let savedScroll=0;
+ function refreshLayout(){
+  if(!dialog.open)return;
+  requestAnimationFrame(()=>{if(dialog.open)repaint();});
+ }
+ function setExpanded(expanded,restoreFocus=true){
+  if(expanded&&!dialog.open)return;
+  const wasExpanded=dialog.classList.contains("editor-expanded");
+  if(expanded===wasExpanded)return;
+  if(expanded)savedScroll=dialog.scrollTop;
+  dialog.classList.toggle("editor-expanded",expanded);
+  button.setAttribute("aria-pressed",String(expanded));
+  button.textContent=expanded?"⤡ Згорнути прев’ю":"⛶ На весь екран";
+  if(expanded)dialog.scrollTop=0;
+  else if(dialog.open)dialog.scrollTop=savedScroll;
+  if(restoreFocus&&dialog.open)button.focus({preventScroll:true});
+  refreshLayout();
+ }
+ button.addEventListener("click",()=>setExpanded(!dialog.classList.contains("editor-expanded")));
+ dialog.addEventListener("cancel",event=>{
+  if(dialog.classList.contains("editor-expanded")){event.preventDefault();setExpanded(false);}
+ });
+ dialog.addEventListener("close",()=>setExpanded(false,false));
+ if(typeof ResizeObserver==="function"){
+  const observer=new ResizeObserver(()=>refreshLayout());
+  observer.observe(canvas);
+ }
+ window.addEventListener("resize",refreshLayout);
+ window.visualViewport?.addEventListener("resize",refreshLayout);
+}
+installExpandedPreview($("sceneDialog"),$("sceneFullscreen"),$("sceneCanvas"),paintEffect);
+installExpandedPreview($("reviewDialog"),$("reviewFullscreen"),$("reviewCanvas"),paintReviewCaption);
+window.addEventListener("resize",paintOverlay);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden){void refresh();void refreshLinkJob();}});
 window.addEventListener("online",()=>{void refresh();void loadPrompts();void loadStyles();});
 applyAutoDefaults();renderStyles();renderPrompts();
