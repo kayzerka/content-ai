@@ -542,6 +542,7 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
             sid=e["scene_id"]
             previous=old_by_id.get(sid,{})
             info=layout_by_id.get(sid,{})
+            if info.get("thumbnail_warning"):e["thumbnail_warning"]=info["thumbnail_warning"]
             if info.get("thumbnail"):
                 e["thumbnail"]=info["thumbnail"]
                 e["thumbnail_box"]=info["thumbnail_box"]
