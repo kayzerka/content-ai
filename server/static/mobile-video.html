@@ -97,6 +97,34 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 #sceneBox{border-color:transparent}#sceneBox.selected{border-color:#c4b5fd}#sceneBox.missing{border-color:#fca5a5}
 #sceneMode{font-size:13px;text-align:center}
 #sceneConcept{overflow-wrap:anywhere;white-space:pre-wrap}
+/* Keep the actual draggable DOM, not a native full-screen video that would
+   discard the editing overlays on iOS. Both dialogs share this layout. */
+.editor-preview-toolbar{display:flex;justify-content:center;flex:none}
+.editor-preview-toolbar button{width:auto;min-width:44px;margin:6px 0;padding:8px 14px}
+.editor-preview-timeline{flex:none}
+#sceneDialog.editor-expanded,#reviewDialog.editor-expanded{
+ position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;
+ max-width:none;max-height:none;margin:0;border:0;border-radius:0;
+ padding:max(4px,env(safe-area-inset-top)) max(4px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(4px,env(safe-area-inset-left));
+ background:#060a12;overflow:hidden;overscroll-behavior:contain
+}
+#sceneDialog.editor-expanded>:not(#scenePreviewStage),#reviewDialog.editor-expanded>:not(#reviewPreviewStage){display:none!important}
+.editor-expanded .editor-preview-stage{width:100%;height:100%;display:flex;flex-direction:column;min-width:0;min-height:0;gap:4px}
+.editor-expanded .editor-preview-toolbar{justify-content:flex-end}
+.editor-expanded .editor-preview-toolbar button{margin:0;min-height:44px}
+.editor-expanded .editor-canvas-area{flex:1;min-width:0;min-height:0;display:grid;place-items:center;overflow:hidden;container-type:size}
+#sceneDialog.editor-expanded #sceneCanvas,#reviewDialog.editor-expanded #reviewCanvas{
+ position:relative;top:auto;margin:0;min-width:0;max-width:100%;
+ width:min(100%,calc((100vh - 132px)*.5625));
+ width:min(100%,calc((100dvh - 132px)*.5625));
+ height:auto;aspect-ratio:9/16;border-radius:0;box-shadow:none
+}
+@supports(width:1cqh){
+ #sceneDialog.editor-expanded #sceneCanvas,#reviewDialog.editor-expanded #reviewCanvas{width:min(100%,56.25cqh)}
+}
+.editor-expanded .editor-preview-timeline{padding:0 6px 2px}
+.editor-expanded .editor-preview-timeline label{margin:0;font-size:12px}
+.editor-expanded .editor-preview-timeline input{display:block;margin:4px 0 0;min-height:26px}
 </style>
 </head>
 <body>
@@ -170,7 +198,10 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
  <label for="manualText">Текст на відео (не субтитри)</label><textarea id="manualText" rows="3" maxlength="400" placeholder="Введи заголовок або напис"></textarea>
  <button id="clearTitle" type="button">× Без заголовка</button>
  </div>
- <div id="reviewCanvas"><video id="reviewVideo" controls playsinline preload="metadata"></video><div id="reviewCaptionZone" hidden></div><div id="reviewTitle" hidden></div><div id="reviewCaption" hidden></div></div>
+ <div class="editor-preview-stage" id="reviewPreviewStage">
+ <div class="editor-preview-toolbar"><button id="reviewFullscreen" type="button" aria-pressed="false" aria-controls="reviewCanvas">⛶ На весь екран</button></div>
+ <div class="editor-canvas-area"><div id="reviewCanvas"><video id="reviewVideo" controls playsinline preload="metadata"></video><div id="reviewCaptionZone" hidden></div><div id="reviewTitle" hidden></div><div id="reviewCaption" hidden></div></div></div>
+ </div>
  <div id="reviewManualFields">
  <label for="manualX">Позиція по горизонталі</label><input id="manualX" type="range" min="0.12" max="0.88" step="0.001" value="0.5">
  <label for="manualY">Позиція по вертикалі</label><input id="manualY" type="range" min="0.08" max="0.86" step="0.001" value="0.28">
@@ -199,12 +230,15 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
  <h2>Редагування шарів відео</h2>
  <label for="sceneSelect">Вибери шар або торкнися його на кадрі</label><select id="sceneSelect"></select>
  <p id="sceneConcept" class="hint"></p>
- <div id="sceneCanvas"><video id="sceneVideo" playsinline preload="metadata"></video>
+ <div class="editor-preview-stage" id="scenePreviewStage">
+ <div class="editor-preview-toolbar"><button id="sceneFullscreen" type="button" aria-pressed="false" aria-controls="sceneCanvas">⛶ На весь екран</button></div>
+ <div class="editor-canvas-area"><div id="sceneCanvas"><video id="sceneVideo" playsinline preload="metadata"></video>
    <div id="sceneCaptionGuide" hidden></div><div id="sceneCaptionExample" class="scene-text-layer" hidden></div><div id="sceneTitleExample" class="scene-text-layer" hidden></div><div id="sceneSignatureExample" class="scene-text-layer" hidden></div>
    <div id="sceneBox" hidden><img id="sceneArt" alt="" hidden draggable="false"></div>
+ </div></div>
+ <div class="editor-preview-timeline"><label for="scenePlayhead">Кадр · <span id="scenePlayheadLabel">0,00 с</span></label><input id="scenePlayhead" type="range" min="0" max="1" step="1" value="0"></div>
  </div>
  <p id="sceneMode" class="hint"></p>
- <label for="scenePlayhead">Кадр для редагування · <span id="scenePlayheadLabel">0,00 с</span></label><input id="scenePlayhead" type="range" min="0" max="1" step="1" value="0">
  <button id="scenePlay" type="button">▶ Переглянути готову анімацію</button>
  <div id="sceneTextControls" hidden>
  <label for="sceneTextSize">Розмір шрифту</label><input id="sceneTextSize" type="range" min="14" max="70" step="1" value="24">
@@ -349,6 +383,6 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 </section>
 </main>
 <script id="builtinPresets" type="application/json">__MOBILE_BUILTIN_PRESETS__</script>
-<script src="/mobile-video.js?v=20261203-layer-timing-30"></script>
+<script src="/mobile-video.js?v=20261203-fullscreen-preview-31"></script>
 </body>
 </html>
