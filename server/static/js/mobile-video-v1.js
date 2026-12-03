@@ -699,7 +699,7 @@ function loadEffectControls(seek=true){
   $("sceneTextSize").min=range[0];$("sceneTextSize").max=range[1];set("sceneTextSize",item.size);set("sceneTextFont",layerWorking.captions.font_family);
   set("sceneTextEnabled",item.enabled);set("sceneTextValue",id==="caption"?"":item.text);$("sceneTextValue").disabled=id==="caption";$("sceneTextValue").maxLength=id==="signature"?80:400;
   $("sceneConcept").textContent=id==="caption"?"Позиція всіх субтитрів. Текст реплік редагується окремо.":textLayerNames[id];
-  if(seek&&id==="caption"&&draftCues.length&&!item.text)sceneFrameIndex=cap(Math.round(draftCues[0].start*30),0,totalSceneFrames()-1);
+  if(seek&&id==="caption"&&draftCues.length&&!item.text)sceneFrameIndex=cap(Math.ceil(draftCues[0].start*30),0,totalSceneFrames()-1);
  }else if(e){
   const edit=effectEdit(e),center=effectCenter(e);if(!caption){set("sceneX",center.x);set("sceneY",center.y);}
   set("sceneEnabled",edit.enabled);set("sceneScale",edit.scale);set("sceneOpacity",edit.opacity);updateSceneTiming();
@@ -717,7 +717,7 @@ function openEffects(id){
  const select=$("sceneSelect");select.replaceChildren();
  for(const [key,name] of Object.entries(textLayerNames)){const option=el("option",name);option.value=key;select.append(option);}
  for(const e of sceneRows){const [start,end]=effectInterval(e),option=el("option",(start/30).toFixed(2)+"–"+(end/30).toFixed(2)+" с · "+(techniqueNames[e.technique]||e.technique)+(effectEdit(e).enabled?"":" (вимкнено)"));option.value=e.scene_id;select.append(option);}
- if(sceneRows.some(e=>e.scene_id===id)||isTextLayer(id))set("sceneSelect",id);
+ if(id&&(sceneRows.some(e=>e.scene_id===id)||isTextLayer(id)))set("sceneSelect",id);
  else if(sceneRows.some(e=>e.text_mode!=="caption_accent"))set("sceneSelect",sceneRows.find(e=>e.text_mode!=="caption_accent").scene_id);
  else set("sceneSelect","caption");
  $("scenePlayhead").max=totalSceneFrames()-1;
