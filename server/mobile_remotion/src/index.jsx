@@ -127,6 +127,17 @@ function FittedGraphic({children,lane,face,preferred,frame,sceneId,maxHeight,edi
 }
 // Actual model-authored JSX lives in the same measured caption box.
 // It can animate its border or ornament but cannot create another text node.
+// A user's fade sliders are measured in actual frames and affect both
+// AI-supplied animation variables and the visible outer layer.
+function sceneEnvelope(event,frame,motion){
+ const len=Math.max(1,event.end_frame-event.start_frame),rel=frame-event.start_frame;
+ const duration=(key,fallback)=>event.scene_edit?.[key]??Math.min(fallback,Math.max(1,Math.floor(len/2)));
+ let a=duration('enter_frames',motion.enter_frames),b=duration('exit_frames',motion.exit_frames);
+ if(a+b>len){const ratio=len/(a+b);a=Math.floor(a*ratio);b=len-a;}
+ const enter=a===0?1:ease(clamp((rel+1)/a,0,1));
+ const exit=b===0?1:ease(clamp((len-rel)/b,0,1));
+ return {len,rel,progress:clamp(rel/len,0,1),enter,exit,alpha:enter*exit};
+}
 function CaptionArt({event,frame,motion}){
  const host=useRef(null),art=useRef(null),Scene=generatedScenes[event.scene_id];
  useLayoutEffect(()=>{
@@ -135,10 +146,9 @@ function CaptionArt({event,frame,motion}){
   art.current.style.transform='scale('+host.current.clientWidth/800*s+','+host.current.clientHeight/120*s+')';
  },[frame,event,Scene]);
  if(!Scene)return null;
- const rel=frame-event.start_frame,len=Math.max(1,event.end_frame-event.start_frame);
- const progress=clamp(rel/len,0,1),enter=ease(clamp((rel+1)/Math.min(motion.enter_frames,Math.max(1,len/2)),0,1)),exit=ease(clamp((len-rel)/Math.min(motion.exit_frames,Math.max(1,len/2)),0,1));
+ const {rel,len,progress,enter,exit,alpha}=sceneEnvelope(event,frame,motion);
  const pop=.96+.04*enter;
- return <div ref={host} aria-hidden="true" style={{position:'absolute',inset:0,borderRadius:'inherit',overflow:'hidden',pointerEvents:'none',opacity:.65*(event.scene_edit?.opacity??1),zIndex:0}}>
+ return <div ref={host} aria-hidden="true" style={{position:'absolute',inset:0,borderRadius:'inherit',overflow:'hidden',pointerEvents:'none',opacity:.65*(event.scene_edit?.opacity??1)*alpha,zIndex:0}}>
   <div ref={art} style={{position:'absolute',left:0,top:0,width:800,height:120,transformOrigin:'top left'}}>
    <Scene text="" word1="" word2="" word3="" word4="" word5="" word6="" word7="" word8="" frame={rel} progress={progress} enter={enter} exit={exit} pop={pop} duration={len} trackX={400} trackY={60}/>
   </div>
@@ -199,15 +209,14 @@ function Caption({look,cues,words,frame,event,motion,manualTitle}){
 function GeneratedGraphic({event,look,frame,box,behind=false,lane,face,motion,captureFit}){
  const Scene=generatedScenes[event.scene_id];
  if(!Scene)throw Error('Missing model-generated React scene: '+event.scene_id);
- const rel=frame-event.start_frame,len=Math.max(1,event.end_frame-event.start_frame);
- const progress=clamp(rel/len,0,1),enter=ease(clamp((rel+1)/Math.min(motion.enter_frames,Math.max(1,len/2)),0,1)),exit=ease(clamp((len-rel)/Math.min(motion.exit_frames,Math.max(1,len/2)),0,1));
+ const {rel,len,progress,enter,exit,alpha}=sceneEnvelope(event,frame,motion);
  const pop=motion.motion==='fast'||motion.motion==='reels'?spring({frame:rel,fps:30,config:{damping:16,stiffness:220,mass:.65},durationInFrames:10}):.96+.04*enter;
  const text=event.text||'',parts=text.split(/\s+/),words={};
  for(let i=0;i<8;i++)words['word'+(i+1)]=parts[i]||'';
  const trackX=box?clamp((box[0]+box[2]/2)*1080,110,970):540;
  const trackY=box?clamp((box[1]>.12?box[1]-.06:box[1]+box[3]+.06)*1920,120,1640):(behind?825:570);
  return <FittedGraphic lane={lane} face={behind?null:face} preferred={box?{x:trackX,y:trackY}:null} frame={frame} sceneId={event.scene_id} edit={event.scene_edit} captureFit={captureFit} maxHeight={motion.motion==='expert'?720:motion.motion==='cinema'?420:620}>
- <div style={{position:'absolute',left:0,top:0,width:1080,height:1685,overflow:'visible',opacity:exit,color:look.captions.color,fill:look.captions.color,fontFamily:family(look.captions.font_family)}}>
+ <div style={{position:'absolute',left:0,top:0,width:1080,height:1685,overflow:'visible',opacity:alpha,color:look.captions.color,fill:look.captions.color,fontFamily:family(look.captions.font_family)}}>
   <Scene {...words} text={text} frame={rel} progress={progress} enter={enter} exit={exit} pop={pop}
    duration={len} trackX={trackX} trackY={trackY}/>
  </div>
@@ -314,7 +323,7 @@ function Reels(props){
  </AbsoluteFill>}
  <Caption look={look} cues={props.cues} words={props.words} frame={frame} event={captionEvent} motion={motion} manualTitle={title}/>
  {!titleDuplicate&&<UnifiedText role="title" text={title?.text} x={title?.x??.5} y={title?.y??.28} size={title?.size??38} look={look} lane={lane} frame={frame} motion={motion} totalFrames={props.frames} uppercase={look.captions.uppercase}/>}
- {look.brand_enabled&&!signatureDuplicate&&<UnifiedText role="signature" text={look.brand} x={.5} y={look.brand_position} size={look.brand_size} look={look} lane={lane} frame={frame}/>}
+ {look.brand_enabled&&!signatureDuplicate&&<UnifiedText role="signature" text={look.brand} x={props.signature_layout?.x??.5} y={props.signature_layout?.y??look.brand_position} size={props.signature_layout?.size??look.brand_size} look={look} lane={lane} frame={frame}/>}
  {graphic&&(!capture||capture===graphic.scene_id)&&(!behind||foreground)&&<GeneratedGraphic event={graphic} look={look} frame={frame} box={behind?null:trackEvent?trackBox:null} behind={behind} lane={lane} face={face} motion={motion}/>}
  {!capture&&graphic&&foreground&&<AbsoluteFill style={{zIndex:6,transform:'scale('+zoom+')'}}><Img src={staticFile(tracked.foreground)} style={{width:'100%',height:'100%',objectFit:'cover'}}/></AbsoluteFill>}
  {!capture&&!event&&manualLabel&&!trackedDuplicate&&trackBox&&<FittedGraphic lane={lane} face={face} preferred={{x:(trackBox[0]+trackBox[2]/2)*1080,y:trackBox[1]*1920}} frame={frame} sceneId="manual-tracked" maxHeight={400}><ManualTrackedLabel text={manualLabel} look={look} box={trackBox}/></FittedGraphic>}
