@@ -102,6 +102,7 @@ body:not(.advanced-mode) #renderedPreview{display:block;width:auto!important;max
 .editor-preview-toolbar{display:flex;justify-content:center;flex:none}
 .editor-preview-toolbar button{width:auto;min-width:44px;margin:6px 0;padding:8px 14px}
 .editor-preview-timeline{flex:none}
+#sceneDialog:not(.editor-expanded) #scenePreviewStage,#reviewDialog.subtitle-mode:not(.editor-expanded) #reviewPreviewStage{position:sticky;top:0;z-index:6;background:var(--card);padding-bottom:4px}
 #sceneDialog.editor-expanded,#reviewDialog.editor-expanded{
  position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;
  max-width:none;max-height:none;margin:0;border:0;border-radius:0;
