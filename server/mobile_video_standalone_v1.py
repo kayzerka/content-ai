@@ -262,6 +262,15 @@ class SceneEdit(BaseModel):
     opacity: float = Field(default=1,ge=0,le=1)
     start_frame: int | None = Field(default=None,ge=0,le=5400)
     end_frame: int | None = Field(default=None,ge=1,le=5400)
+    enter_frames: int | None = Field(default=None,ge=0,le=5400)
+    exit_frames: int | None = Field(default=None,ge=0,le=5400)
+
+
+class SignatureLayout(BaseModel):
+    model_config = ConfigDict(extra="forbid",allow_inf_nan=False)
+    x: float = Field(default=.5,ge=.12,le=.88)
+    y: float = Field(default=.10,ge=.05,le=.88)
+    size: int = Field(default=22,ge=14,le=50)
 
 
 class Export(BaseModel):
@@ -273,6 +282,7 @@ class Export(BaseModel):
     scene_notes: str = Field(default="",max_length=2000)
     scene_edit_plan: str | None = Field(default=None,pattern=r"^[a-f0-9]{32}$")
     scene_edits: dict[str,SceneEdit] = Field(default_factory=dict,max_length=200)
+    signature_layout: SignatureLayout | None = None
 
 
 AUTO_STYLE_ID = "gladkova-reels-v1"
@@ -479,7 +489,8 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
     try:
         tracking_qa=render(source,output,duration,look,body.captions,state.get("words",[]),events,scenes,
                            body.tracking,state["time_map"],tracks,preview=preview,manual_text=body.manual_text.model_dump(),
-                           motion=motion,frame_layout=state.get("frame_layout",[]))
+                           motion=motion,frame_layout=state.get("frame_layout",[]),
+                           signature_layout=body.signature_layout.model_dump() if body.signature_layout else None)
         if look.master and not preview:
             report("mobile_phase",phase="master")
             mastered=folder/("export-"+uuid4().hex+".mp4")
