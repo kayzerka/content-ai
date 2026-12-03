@@ -50,10 +50,21 @@ if(inputProps.preview){
    rows.sort((a,b)=>a.frame-b.frame);
    const sample=rows[Math.floor(rows.length/2)];
    try{
-     await renderStill({serveUrl,composition,inputProps:{...inputProps,capture_scene:id},frame:sample.frame,
+     // Remotion 4 renders composition.props (resolved by selectComposition),
+     // NOT just the inputProps argument passed to renderStill. Reusing the
+     // video composition here left the source video in the supposedly
+     // transparent PNG. Resolve the isolated scene props independently.
+     const captureProps={...inputProps,capture_scene:id};
+     const captureComposition=await selectComposition({serveUrl,id:'MobileReels',inputProps:captureProps,...options});
+     if(captureComposition.props?.capture_scene!==id)throw Error('capture_scene not resolved into composition.props');
+     await renderStill({serveUrl,composition:captureComposition,inputProps:captureProps,frame:sample.frame,
        imageFormat:'png',output:resolve(dirname(jobPath),id+'.png'),scale:.5,...options});
      thumbnails.push({scene_id:id,frame:sample.frame});
-   }catch(error){send('thumbnail_error',{scene_id:id,reason:String(error).slice(0,250)});}
+   }catch(error){
+     const reason=String(error).slice(0,600);
+     thumbnails.push({scene_id:id,frame:sample.frame,error:reason});
+     send('thumbnail_error',{scene_id:id,reason});
+   }
  }
  await writeFile(resolve(dirname(jobPath),'scene-thumbnails.json'),JSON.stringify(thumbnails));
 }
