@@ -211,6 +211,7 @@ def render(source,output,duration,look,cues,words,events,scenes,config,mapping,t
                     from PIL import Image
                     with Image.open(root/(e["scene_id"]+".png")) as png:
                         rgba=png.convert("RGBA")
+                        if rgba.size!=(540,960):raise ValueError("Unexpected artwork dimensions: "+str(rgba.size))
                         alpha=rgba.getchannel("A")
                         bounds=alpha.getbbox()
                         if bounds and alpha.getextrema()[0]==0:
@@ -225,6 +226,10 @@ def render(source,output,duration,look,cues,words,events,scenes,config,mapping,t
             elif preview and placed:
                 row["thumbnail_warning"]="Remotion did not return a scene PNG"
             summary.append(row)
+        if preview:
+            capture_report=output.with_suffix(".capture.json")
+            capture_report.write_text(json.dumps({"captures":list(thumbnails.values()),"scenes":summary},ensure_ascii=False,indent=2))
+            capture_report.chmod(0o600)
         qa=dict(qa or {})
         qa["scene_layout"]={"observed":bool(layout),"standalone_scenes":len(independent),
             "placed_scenes":sum(row["placed_frames"]>0 for row in summary),"scenes":summary}
