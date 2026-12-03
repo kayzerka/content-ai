@@ -490,3 +490,30 @@ def test_subtitle_preview_controls_are_independent():
     branch=js.split('classList.contains("subtitle-mode")',1)[1].split("const title=reviewText()",1)[0]
     assert 'operation("auto-preview",directorBody())' in branch
     assert "startMontage()" not in branch
+
+
+def test_mobile_scene_editor_controls_and_private_artwork(tmp_path):
+    js=(SERVER/"static/js/mobile-video-v1.js").read_text()
+    html=(SERVER/"static/mobile-video.html").read_text()
+    for field in ("editEffects","sceneDialog","sceneSelect","sceneCanvas","sceneArt",
+                  "sceneBox","sceneX","sceneY","sceneScale","sceneOpacity","sceneStart",
+                  "sceneEnd","sceneEnabled","sceneApply","sceneReset"):
+        assert 'id="'+field+'"' in html
+    assert '$("sceneBox").onpointermove' in js
+    handler=js.split('$("sceneApply").onclick=()=>{',1)[1].split("\n};",1)[0]
+    assert 'operation("auto-preview",directorBody())' in handler and "startMontage()" not in handler
+    project="a"*32
+    name="preview-"+"b"*32+"-scene-0000.png"
+    (tmp_path/project).mkdir()
+    (tmp_path/project/name).write_bytes(b"test-artwork")
+    async def run():
+        app=mobile.create_app(OWNER,HOST,tmp_path)
+        transport=httpx.ASGITransport(app=app,client=("127.0.0.1",50000))
+        async with httpx.AsyncClient(transport=transport,base_url="https://"+HOST) as c:
+            url="/scene-image/"+project+"/"+name
+            assert (await c.get(url)).status_code==403
+            response=await c.get(url,headers=AUTH)
+            assert response.status_code==200 and response.content==b"test-artwork"
+            assert response.headers["content-type"]=="image/png"
+            assert (await c.get("/scene-image/"+project+"/state.json",headers=AUTH)).status_code==404
+    asyncio.run(run())
