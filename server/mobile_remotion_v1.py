@@ -104,7 +104,7 @@ def tracked_frames(source,public,frames,config,mapping,events):
                 box=tracker.update(picture,i)
                 if box is None:continue
                 entry={"box":box}
-                event=next((e for e in events if e["start_frame"]<=i<e["end_frame"] and e["kind"]!="cut"),None)
+                event=next((e for e in events if e["start_frame"]<=i<e["end_frame"] and e["kind"]!="cut" and e.get("text_mode")!="caption_accent"),None)
                 needs_mask=config.placement=="behind" or (event and event.get("technique")=="text_behind_person")
                 if needs_mask:
                     fg=foreground_layer(picture,box)
@@ -191,14 +191,35 @@ def render(source,output,duration,look,cues,words,events,scenes,config,mapping,t
         report_file.write_text(json.dumps(layout,ensure_ascii=False,indent=2))
         report_file.chmod(0o600)
         independent=[e for e in events if e.get("jsx") and e.get("text_mode")!="caption_accent" and e["kind"]!="cut"]
+        thumbnails_file=root/"scene-thumbnails.json"
+        thumbnails={r["scene_id"]:r for r in json.loads(thumbnails_file.read_text())} if thumbnails_file.is_file() else {}
         summary=[]
         for e in independent:
             rows=[r for r in layout if r["scene_id"]==e["scene_id"]]
             placed=[r for r in rows if r["status"]=="placed"]
-            summary.append({"scene_id":e["scene_id"],"start_frame":e["start_frame"],
+            sample=placed[len(placed)//2] if placed else None
+            row={"scene_id":e["scene_id"],"start_frame":e["start_frame"],
                 "end_frame":e["end_frame"],"placed_frames":len(placed),
                 "observed_frames":len(rows),"reasons":sorted({r["status"] for r in rows if r["status"]!="placed"}),
-                "sample_box":placed[len(placed)//2]["box"] if placed else None})
+                "sample_box":sample["box"] if sample else None,
+                "sample_frame":sample["frame"] if sample else None}
+            if e["scene_id"] in thumbnails:
+                try:
+                    from PIL import Image
+                    with Image.open(root/(e["scene_id"]+".png")) as png:
+                        rgba=png.convert("RGBA")
+                        alpha=rgba.getchannel("A")
+                        bounds=alpha.getbbox()
+                        if bounds and alpha.getextrema()[0]==0:
+                            name=output.stem+"-"+e["scene_id"]+".png"
+                            rgba.crop(bounds).save(output.parent/name)
+                            (output.parent/name).chmod(0o600)
+                            row.update(thumbnail=name,
+                                thumbnail_box={"x":bounds[0]*2,"y":bounds[1]*2,"w":(bounds[2]-bounds[0])*2,"h":(bounds[3]-bounds[1])*2},
+                                sample_frame=thumbnails[e["scene_id"]]["frame"])
+                        else:row["thumbnail_warning"]="No transparent artwork"
+                except (OSError,ValueError) as exc:row["thumbnail_warning"]=str(exc)[:200]
+            summary.append(row)
         qa=dict(qa or {})
         qa["scene_layout"]={"observed":bool(layout),"standalone_scenes":len(independent),
             "placed_scenes":sum(row["placed_frames"]>0 for row in summary),"scenes":summary}
