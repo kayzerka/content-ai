@@ -118,6 +118,8 @@ def snapshot(state,body,*,request=None,version=VERSION):
     import copy
     request=copy.deepcopy(body.model_dump() if request is None else request)
     # Caption appearance and independent title positioning are renderer-only.
+    request.pop("scene_edits",None)
+    request.pop("scene_edit_plan",None)
     manual=request.pop("manual_text",{})
     request["manual_text"]=manual.get("text","")
     if version>=5:
@@ -493,6 +495,37 @@ def compile_scenes(root,plan,state,body,*,allow_generate,ask=None,validator=None
         event["jsx"]=source
         result.append(event)
     return result
+
+def apply_scene_edits(events,edits,total_frames):
+    """Edit existing scene instances, never their generated JSX or plan cache."""
+    result=[]
+    for original in events:
+        event=dict(original)
+        edit=edits.get(event.get("scene_id"))
+        if edit is not None and event["kind"]!="cut":
+            if not edit.enabled:
+                continue
+            start=event["start_frame"] if edit.start_frame is None else edit.start_frame
+            end=event["end_frame"] if edit.end_frame is None else edit.end_frame
+            if not 0<=start<end<=total_frames:
+                raise ValueError("Некоректний час ефекту "+event["scene_id"])
+            if event.get("text_mode")=="caption_accent" and any(v is not None for v in (edit.x,edit.y)):
+                raise ValueError("Позиція оформлення субтитрів змінюється разом із субтитрами.")
+            if start!=event["start_frame"]:
+                # The original sound was approved for a particular transient.
+                # Do not let it play at the wrong time after a manual move.
+                event.update(sound=None,sound_query=None,selected_sound=None)
+            event.update(start_frame=start,end_frame=end,scene_edit=edit.model_dump())
+        result.append(event)
+    for mode in ("caption_accent","independent"):
+        lane=sorted([e for e in result if e["kind"]!="cut" and
+            ("caption_accent" if e.get("text_mode")=="caption_accent" else "independent")==mode],
+            key=lambda e:e["start_frame"])
+        for a,b in zip(lane,lane[1:]):
+            if a["end_frame"]>b["start_frame"]:
+                raise ValueError("Ефекти "+a["scene_id"]+" і "+b["scene_id"]+" перекриваються. Зміни час або вимкни один.")
+    return sorted(result,key=lambda e:(e["start_frame"],e["kind"]=="cut"))
+
 
 def sound_for_render(root,duration,*,allowed_frames=None):
     plan=json.loads((root/"sound-plan.json").read_text(encoding="utf-8"))
