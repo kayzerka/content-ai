@@ -523,3 +523,50 @@ def test_mobile_scene_editor_controls_and_private_artwork(tmp_path):
             assert response.headers["content-type"]=="image/png"
             assert (await c.get("/scene-image/"+project+"/state.json",headers=AUTH)).status_code==404
     asyncio.run(run())
+
+
+def test_fullscreen_editor_keeps_live_layers_and_restores_dialog():
+    import shutil
+    import subprocess
+    js=(SERVER/"static/js/mobile-video-v1.js").read_text()
+    html=(SERVER/"static/mobile-video.html").read_text()
+    for prefix in ("scene","review"):
+        for suffix in ("Fullscreen","PreviewStage","Canvas"):
+            assert 'id="'+prefix+suffix+'"' in html
+        assert 'installExpandedPreview($("'+prefix+'Dialog")' in js
+    assert "height:100dvh" in html and "56.25cqh" in html
+    assert "env(safe-area-inset-bottom)" in html
+    if not shutil.which("node"):
+        pytest.skip("Node.js is not installed")
+    helper="function installExpandedPreview"+js.split("function installExpandedPreview",1)[1].split('installExpandedPreview($("sceneDialog")',1)[0]
+    script="""
+const assert=require('node:assert/strict');
+const window={addEventListener(){},visualViewport:{addEventListener(){}}};
+const requestAnimationFrame=f=>f();
+let repaintCount=0,focusCount=0;
+function element(){
+ const listeners={},classes=new Set();
+ return {open:true,scrollTop:213,listeners,
+ classList:{contains:k=>classes.has(k),toggle:(k,v)=>v?classes.add(k):classes.delete(k)},
+ addEventListener:(k,f)=>listeners[k]=f,
+ setAttribute(k,v){this[k]=v;},focus(){focusCount++;}};
+}
+"""+helper+"""
+const dialog=element(),button=element(),canvas=element();
+const draft={x:.25,y:.75,frame:98};canvas.draft=draft;
+installExpandedPreview(dialog,button,canvas,()=>repaintCount++);
+button.listeners.click();
+assert(dialog.classList.contains('editor-expanded')&&dialog.scrollTop===0);
+assert(button['aria-pressed']==='true'&&canvas.draft===draft);
+button.listeners.click();
+assert(!dialog.classList.contains('editor-expanded')&&dialog.scrollTop===213);
+assert(button['aria-pressed']==='false'&&canvas.draft===draft);
+button.listeners.click();
+let prevented=false;
+dialog.listeners.cancel({preventDefault(){prevented=true;}});
+assert(prevented&&dialog.open&&!dialog.classList.contains('editor-expanded'));
+button.listeners.click();dialog.open=false;dialog.listeners.close();
+assert(!dialog.classList.contains('editor-expanded')&&button['aria-pressed']==='false');
+assert(repaintCount>=5&&focusCount>=5);
+"""
+    subprocess.run(["node","-e",script],check=True,capture_output=True,text=True)
