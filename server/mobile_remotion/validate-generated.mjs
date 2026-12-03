@@ -109,12 +109,46 @@ function assertVisualOnly(n){
   if(Array.isArray(v))v.forEach(assertVisualOnly);else if(v&&typeof v==='object')assertVisualOnly(v);
  }
 }
-export function validate(source,visualOnly=false){
+// Validate the semantic layer contract as well as JavaScript safety.
+// Only actual visible child expressions count as typography, not a
+// transcript variable used as a style attribute or a comment.
+function inspectScene(tree,wordCount){
+ let textNodes=0,animated=false;
+ function visit(n,inText=false){
+  if(!n||typeof n!=='object')return;
+  if(n.type==='Identifier'){
+   if(inText&&/^(text|word[1-8])$/.test(n.name)){
+    if(n.name!=='text'&&Number(n.name.slice(4))>wordCount)fail('visible keyword outside selected phrase: '+n.name);
+    textNodes++;
+   }
+   if(!inText&&/^(frame|progress|enter|exit|pop)$/.test(n.name))animated=true;
+  }
+  if(n.type==='JSXExpressionContainer'){visit(n.expression,inText);return;}
+  if(n.type==='JSXElement'||n.type==='JSXFragment'){
+   for(const a of n.openingElement?.attributes||[])visit(a.value,false);
+   for(const child of n.children||[])visit(child,true);
+   return;
+  }
+  if(inText&&n.type==='ConditionalExpression'){visit(n.test,false);visit(n.consequent,true);visit(n.alternate,true);return;}
+  if(inText&&n.type==='LogicalExpression'){visit(n.left,false);visit(n.right,true);return;}
+  for(const [k,v] of Object.entries(n)){
+   if(['loc','start','end','extra'].includes(k))continue;
+   if(Array.isArray(v))v.forEach(x=>visit(x,inText));
+   else if(v&&typeof v==='object')visit(v,inText);
+  }
+ }
+ visit(tree);
+ return {textNodes,animated};
+}
+export function validate(source,visualOnly=false,options={}){
  if(typeof source!=='string'||source.length<10||source.length>16000)fail('invalid source length');
  const tree=parseExpression(source,{plugins:['jsx']});
  if(!['JSXElement','JSXFragment'].includes(tree.type))fail('expected JSX root');
  walk(tree);
  if(visualOnly)assertVisualOnly(tree);
+ const facts=inspectScene(tree,options.wordCount??8);
+ if(options.textRequired&&!facts.textNodes)fail('kinetic text must display actual selected transcript text');
+ if(options.animated&&!facts.animated)fail('scene must use frame-driven animation in its visual attributes');
  return true;
 }
 // The generated source controls geometry and animation, never a competing palette.
@@ -161,7 +195,10 @@ export async function makeEntry(inputProps){
   for(const event of inputProps.events||[]){
    if(event.kind==='cut'||!inputProps.look.graphics||(event.text_mode==='caption_accent'&&!event.jsx))continue;
    if(!/^scene-\d{4}$/.test(event.scene_id||'')||ids.has(event.scene_id))fail('missing or duplicate generated scene ID');
-   ids.add(event.scene_id);validate(event.jsx,['visual_only','caption_accent'].includes(event.text_mode));
+   ids.add(event.scene_id);validate(event.jsx,['visual_only','caption_accent'].includes(event.text_mode),{
+    textRequired:event.text_mode==='kinetic_text',
+    animated:['kinetic_text','semantic_graphic'].includes(event.text_mode),
+    wordCount:event.text?.trim().split(/\s+/).length||8});
    components.push(JSON.stringify(event.scene_id)+': ({text,word1,word2,word3,word4,word5,word6,word7,word8,frame,progress,enter,exit,pop,duration,trackX,trackY}) => {\nconst {accent,background,font,size,opacity,outline}=BRAND;\nreturn (\n'+themedSource(event.jsx)+'\n);\n}');
    delete event.jsx;
   }
@@ -192,6 +229,6 @@ function themeBorder(value){
  }catch(e){await rm(work,{recursive:true,force:true});throw e;}
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- try{const input=JSON.parse(readFileSync(0,'utf8'));validate(input.jsx,!!input.visual_only);console.log('valid JSX');}
+ try{const input=JSON.parse(readFileSync(0,'utf8'));validate(input.jsx,!!input.visual_only,{textRequired:!!input.text_required,animated:!!input.animated,wordCount:input.word_count??8});console.log('valid JSX');}
  catch(e){console.error(e.message);process.exitCode=1;}
 }
