@@ -509,7 +509,11 @@ def export_project(folder, state, body, *, sounds=(), sound_root=None, preview=F
             layout=tracking_qa.pop("scene_layout",None)
             if layout is not None:qa["scene_layout"]=layout
             if tracking_qa:qa["tracking"]=tracking_qa
-        if look.graphics and state.get("words") and not qa.get("scene_layout",{}).get("placed_scenes"):
+        independent_catalog=[e for e in catalog if e.get("text_mode")!="caption_accent"]
+        manually_hidden={sid for sid,edit in body.scene_edits.items() if not edit.enabled or edit.opacity==0}
+        qa["manually_hidden_scenes"]=sorted(manually_hidden)
+        intentionally_hidden=bool(independent_catalog) and all(e["scene_id"] in manually_hidden for e in independent_catalog)
+        if look.graphics and state.get("words") and not intentionally_hidden and not qa.get("scene_layout",{}).get("placed_scenes"):
             qa["graphics_warning"]="Окремі AI-композиції не підтверджені на кадрах. Перевірте розкадровку та діагностику Remotion."
         if not preview:
             from marketing_director_storyboard_v1 import measurement
