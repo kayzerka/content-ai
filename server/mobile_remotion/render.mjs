@@ -1,5 +1,5 @@
 import {bundle} from '@remotion/bundler';
-import {selectComposition,renderMedia} from '@remotion/renderer';
+import {selectComposition,renderMedia,renderStill} from '@remotion/renderer';
 import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {resolve,dirname} from 'node:path';
@@ -36,5 +36,26 @@ await renderMedia({serveUrl,composition,inputProps,codec:'h264',outputLocation:r
     if(p.renderedFrames>=composition.durationInFrames&&!encoding){encoding=true;send('encode');}
   }});
 await writeFile(resolve(dirname(jobPath),'scene-layout.json'),JSON.stringify([...layout.values()]));
+// Capture a representative transparent frame from the real generated scene.
+// This is an editing asset, not a second AI request or a substitute render.
+if(inputProps.preview){
+ const byScene=new Map();
+ for(const row of layout.values())if(row.status==='placed'){
+   if(!byScene.has(row.scene_id))byScene.set(row.scene_id,[]);
+   byScene.get(row.scene_id).push(row);
+ }
+ const thumbnails=[];
+ for(const [id,rows] of byScene){
+   if(!/^scene-\d{4}$/.test(id))continue;
+   rows.sort((a,b)=>a.frame-b.frame);
+   const sample=rows[Math.floor(rows.length/2)];
+   try{
+     await renderStill({serveUrl,composition,inputProps:{...inputProps,capture_scene:id},frame:sample.frame,
+       imageFormat:'png',output:resolve(dirname(jobPath),id+'.png'),scale:.5,...options});
+     thumbnails.push({scene_id:id,frame:sample.frame});
+   }catch(error){send('thumbnail_error',{scene_id:id,reason:String(error).slice(0,250)});}
+ }
+ await writeFile(resolve(dirname(jobPath),'scene-thumbnails.json'),JSON.stringify(thumbnails));
+}
 send('done');
 }finally{await generated.cleanup();}
