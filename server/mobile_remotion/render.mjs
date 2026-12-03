@@ -50,32 +50,26 @@ if(inputProps.preview){
    rows.sort((a,b)=>a.frame-b.frame);
    const sample=rows[Math.floor(rows.length/2)];
    try{
-     // Render one PNG using the same frame renderer as renderMedia.
-     // Resolve the capture props before rendering, and keep it separate
-     // from the already completed H.264 composition.
-     const captureProps={...inputProps,capture_scene:id};
+     // Freeze the source frame and the fitted transform from the actual MP4.
+     // Render the same artwork over black and white in a two-frame sequence.
+     // Recover alpha from those opaque mattes in Python, avoiding Chrome's
+     // transparent screenshot path and a second asynchronous layout pass.
+     if(!sample.transform||!['tx','ty','s'].every(k=>Number.isFinite(sample.transform[k]))||sample.transform.s<=0)
+       throw Error('Missing fitted artwork transform');
+     const captureProps={...inputProps,capture_artwork:{scene_id:id,frame:sample.frame,transform:sample.transform}};
      const captureComposition=await selectComposition({serveUrl,id:'MobileSceneArtwork',inputProps:captureProps,...options});
-     if(captureComposition.props?.capture_scene!==id)throw Error('capture_scene not resolved into composition.props');
+     if(captureComposition.props?.capture_artwork?.scene_id!==id||captureComposition.durationInFrames!==2)
+       throw Error('Artwork composition did not resolve capture props');
      const outputDir=resolve(dirname(jobPath),'artwork-'+id);
      await mkdir(outputDir,{recursive:true});
-     let observedPlacement=false;
      await renderFrames({serveUrl,composition:captureComposition,inputProps:captureProps,
-       frameRange:[sample.frame,sample.frame],imageFormat:'png',outputDir,
-       concurrency:1,muted:true,scale:.5,...options,onStart:()=>{},onFrameUpdate:()=>{},
-       onBrowserLog:log=>{
-         const message=String(log.text||''),marker='MOBILE_SCENE_LAYOUT ';
-         const at=message.indexOf(marker);
-         if(at<0)return;
-         try{
-           const row=JSON.parse(message.slice(at+marker.length));
-           if(row.scene_id===id&&row.frame===sample.frame&&row.status==='placed')observedPlacement=true;
-         }catch{}
-       }});
-     const files=(await readdir(outputDir)).filter(name=>name.endsWith('.png'));
-     if(files.length!==1)throw Error('Expected exactly one scene PNG, found '+files.length);
-     await copyFile(resolve(outputDir,files[0]),resolve(dirname(jobPath),id+'.png'));
-     if(!observedPlacement)send('thumbnail_layout_warning',{scene_id:id,reason:'No placement browser log from capture'});
-     thumbnails.push({scene_id:id,frame:sample.frame});
+       frameRange:[0,1],imageFormat:'png',outputDir,
+       concurrency:1,muted:true,scale:.5,...options,onStart:()=>{},onFrameUpdate:()=>{}});
+     const files=(await readdir(outputDir)).filter(name=>name.endsWith('.png')).sort();
+     if(files.length!==2)throw Error('Expected two artwork mattes, found '+files.length);
+     await copyFile(resolve(outputDir,files[0]),resolve(dirname(jobPath),id+'-black.png'));
+     await copyFile(resolve(outputDir,files[1]),resolve(dirname(jobPath),id+'-white.png'));
+     thumbnails.push({scene_id:id,frame:sample.frame,method:'dual_matte',transform:sample.transform,box:sample.box});
    }catch(error){
      const reason=String(error).slice(0,600);
      thumbnails.push({scene_id:id,frame:sample.frame,error:reason});
