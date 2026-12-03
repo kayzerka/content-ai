@@ -171,7 +171,7 @@ assert.equal(captionLane({captions:{enabled:true}},[]),null);
     subprocess.run([node,"-e",script],check=True,capture_output=True,text=True)
 
 
-def test_phrase_clock_and_caption_accent_uses_wordless_jsx(tmp_path):
+def test_phrase_clock_and_kinetic_text_uses_independent_typography(tmp_path):
     words=[{"text":"Перше","start":.1,"end":.4},{"text":"слово","start":.4,"end":.6}]
     batch=d.windows_for(words,8,2)
     raw={"events":[{"window_id":0,"word_index":0,"end_word_index":1,"kind":"hook",
@@ -179,12 +179,13 @@ def test_phrase_clock_and_caption_accent_uses_wordless_jsx(tmp_path):
                   "sound":None,"sound_query":None,"transition":"hard_cut"}]}
     event=d.checked_events(raw,batch,words,["kinetic_text"],["hard_cut"],240)[0]
     assert event["start_frame"]==3 and event["spoken_end_frame"]==18 and event["end_frame"]==24
-    assert event["text_mode"]=="caption_accent"
+    assert event["text_mode"]=="kinetic_text"
     plan={"events":[event]}
     calls=[]
-    source='<svg width={800} height={120}><rect x={20} y={108} width={760*progress} height={5} fill={accent}/></svg>'
+    source='<div style={{position:"absolute",left:180,top:460,fontSize:104,color:accent,opacity:enter,transform:"scale("+pop+")"}}>{text}</div>'
     def ask(provider,system,payload,**kwargs):
-        assert "SPECIAL CAPTION ART CONTRACT" in system
+        assert "standalone animated typographic composition" in system
+        assert "SPECIAL CAPTION ART CONTRACT" not in system
         calls.append(payload["event"]["scene_id"])
         return {"jsx":source}
     compiled=d.compile_scenes(tmp_path,plan,{},fixture(),allow_generate=True,ask=ask,
@@ -278,23 +279,44 @@ for(const p of Object.values(profiles)){
     subprocess.run(["node","-e",script],check=True,capture_output=True,text=True)
 
 
-def test_empty_ai_visual_plan_requests_independent_semantic_graphic():
+def animation_brief(w, *, end=None):
+    selected=w["words"] if end is None else w["words"][:end]
+    phrase=" ".join(x["text"] for x in selected)
+    return {"source_phrase":phrase,
+            "visual":"Large readable words in two levels of typographic hierarchy",
+            "enter":"Reveal the selected words at their spoken anchor",
+            "motion":"Move each selected word upward with a controlled scale",
+            "exit":"Fade the composition at the end of the phrase",
+            "reason":"The emphasis makes the selected important phrase memorable"}
+
+
+def test_empty_ai_visual_plan_is_replanned_by_ai_not_generic_python():
     from marketing_ai_video_v1 import CaptionCue
     from mobile_video_standalone_v1 import Export, Look
     state={"cut":"cut.mp4","duration":3.0,"words":[{"text":"Важлива","start":.1,"end":.4},
            {"text":"фраза","start":.4,"end":.8}],"time_map":[{"output_start_frame":0,"output_end_frame":90}],
            "settings":{"style_id":"expert-natural"}}
-    body=Export(look=Look(graphics=True,techniques=["kinetic_text","ui_card"]),
+    body=Export(look=Look(graphics=True,techniques=["kinetic_text"]),
         captions=[CaptionCue(start=.1,end=.8,text="Важлива фраза")])
-    def none(provider,system,payload,**kwargs):
+    calls=[]
+    def plan(provider,system,payload,**kwargs):
+        calls.append(payload)
+        assert payload["full_transcript"]=="Важлива фраза"
+        if len(calls)==1:
+            technique="none"
+        else:
+            assert payload["allowed_graphics"]==["kinetic_text"]
+            technique="kinetic_text"
         return {"events":[{"window_id":w["window_id"],"word_index":w["words"][0]["id"],
-            "end_word_index":w["words"][0]["id"],"kind":"hook" if w["is_hook"] else "accent",
-            "technique":"none","concept":"No standalone illustration needed",
+            "end_word_index":w["words"][-1]["id"],"kind":"hook" if w["is_hook"] else "accent",
+            "technique":technique,"concept":"Specific readable animated phrase",
+            "animation_plan":animation_brief(w) if technique!="none" else None,
             "sound":None,"sound_query":None,"transition":"hard_cut"} for w in payload["windows"]]}
-    events=d.generate_plan(state,body,ask=none)
-    assert len(events)==1
-    assert events[0]["text"]=="Важлива фраза" and events[0]["text_mode"]=="visual_only"
-    assert events[0]["design_origin"]=="standalone_visual_recovery" and events[0]["sound"] is None
+    events=d.generate_plan(state,body,ask=plan)
+    assert len(calls)==2 and len(events)==1
+    assert events[0]["text"]=="Важлива фраза" and events[0]["text_mode"]=="kinetic_text"
+    assert events[0]["animation_plan"]["source_phrase"]=="Важлива фраза"
+    assert events[0].get("design_origin") is None
 
 
 @pytest.mark.parametrize("style_id",["gladkova-reels-v1","reels-dynamic","fast-social","cinematic-story",
@@ -309,14 +331,46 @@ def test_named_style_does_not_reduce_ai_to_caption_art(style_id):
     state={"cut":"cut.mp4","duration":3.0,"words":[{"text":"Важлива","start":.1,"end":.4},
            {"text":"фраза","start":.4,"end":.8}],"time_map":[{"output_start_frame":0,"output_end_frame":90}],
            "settings":{"style_id":style_id}}
-    def caption_only(provider,system,payload,**kwargs):
+    def plan(provider,system,payload,**kwargs):
         return {"events":[{"window_id":w["window_id"],"word_index":w["words"][0]["id"],
             "end_word_index":w["words"][-1]["id"],"kind":"hook" if w["is_hook"] else "accent",
-            "technique":"kinetic_text","concept":"Animate the existing caption",
+            "technique":"kinetic_text","concept":"Reveal the important phrase as animated readable text",
+            "animation_plan":animation_brief(w),
             "sound":None,"sound_query":None,"transition":"hard_cut"} for w in payload["windows"]]}
-    events=d.generate_plan(state,body,ask=caption_only)
-    assert any(e.get("text_mode")=="visual_only" for e in events)
+    events=d.generate_plan(state,body,ask=plan)
+    assert any(e.get("text_mode")=="kinetic_text" for e in events)
     assert all(e.get("text")=="Важлива фраза" for e in events if e["kind"]!="cut")
+
+
+def test_animation_brief_rejects_invented_phrase_and_missing_direction():
+    words=[{"text":"Фінансовий","start":.1,"end":.4},{"text":"ресурс","start":.4,"end":.8}]
+    batch=d.windows_for(words,3,2)
+    row={"window_id":0,"word_index":0,"end_word_index":1,"kind":"hook",
+         "technique":"kinetic_text","concept":"Reveal the financial resource phrase",
+         "sound":None,"sound_query":None,"transition":"hard_cut"}
+    with pytest.raises(ValueError,match="animation_plan"):
+        d.checked_events({"events":[row]},batch,words,["kinetic_text"],["hard_cut"],90,require_direction=True)
+    row["animation_plan"]=animation_brief(batch[0])
+    row["animation_plan"]["source_phrase"]="Мільйон євро"
+    with pytest.raises(ValueError,match="exactly match"):
+        d.checked_events({"events":[row]},batch,words,["kinetic_text"],["hard_cut"],90,require_direction=True)
+    row["animation_plan"]=animation_brief(batch[0])
+    e=d.checked_events({"events":[row]},batch,words,["kinetic_text"],["hard_cut"],90,require_direction=True)[0]
+    assert e["animation_plan"]["source_phrase"]=="Фінансовий ресурс"
+
+
+def test_kinetic_validator_requires_actual_words_and_animated_attributes():
+    import shutil
+    root=d.HERE/"mobile_remotion"
+    if not shutil.which("node") or not (root/"node_modules/@babel/parser").is_dir():
+        pytest.skip("local JSX validator unavailable")
+    d.validate_jsx('<div style={{fontSize:90,opacity:enter}}>{word1}</div>',text_required=True,animated=True,word_count=2)
+    with pytest.raises(ValueError,match="display actual"):
+        d.validate_jsx('<svg width={500} height={300}><rect width={400*progress} height={200} fill={accent}/></svg>',text_required=True,animated=True)
+    with pytest.raises(ValueError,match="frame-driven"):
+        d.validate_jsx('<div style={{fontSize:90}}>{word1}</div>',text_required=True,animated=True)
+    with pytest.raises(ValueError,match="outside selected"):
+        d.validate_jsx('<div style={{opacity:enter}}>{word8}</div>',text_required=True,animated=True,word_count=2)
 
 
 def test_face_only_blocks_its_rectangle_not_whole_frame():
