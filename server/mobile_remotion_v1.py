@@ -203,7 +203,10 @@ def render(source,output,duration,look,cues,words,events,scenes,config,mapping,t
                 "observed_frames":len(rows),"reasons":sorted({r["status"] for r in rows if r["status"]!="placed"}),
                 "sample_box":sample["box"] if sample else None,
                 "sample_frame":sample["frame"] if sample else None}
-            if e["scene_id"] in thumbnails:
+            capture=thumbnails.get(e["scene_id"])
+            if capture and capture.get("error"):
+                row["thumbnail_warning"]=capture["error"]
+            elif capture:
                 try:
                     from PIL import Image
                     with Image.open(root/(e["scene_id"]+".png")) as png:
@@ -217,8 +220,10 @@ def render(source,output,duration,look,cues,words,events,scenes,config,mapping,t
                             row.update(thumbnail=name,
                                 thumbnail_box={"x":bounds[0]*2,"y":bounds[1]*2,"w":(bounds[2]-bounds[0])*2,"h":(bounds[3]-bounds[1])*2},
                                 sample_frame=thumbnails[e["scene_id"]]["frame"])
-                        else:row["thumbnail_warning"]="No transparent artwork"
+                        else:row["thumbnail_warning"]="PNG has no transparent artwork: alpha="+str(alpha.getextrema())
                 except (OSError,ValueError) as exc:row["thumbnail_warning"]=str(exc)[:200]
+            elif preview and placed:
+                row["thumbnail_warning"]="Remotion did not return a scene PNG"
             summary.append(row)
         qa=dict(qa or {})
         qa["scene_layout"]={"observed":bool(layout),"standalone_scenes":len(independent),
