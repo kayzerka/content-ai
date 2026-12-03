@@ -335,3 +335,33 @@ assert(fit.x+fit.w<=.25*1080-24+1e-6||fit.x>=(.25+.5)*1080+24-1e-6);
 assert(fit.y+fit.h<=lane.top-22+1e-6);
 """
     subprocess.run(["node","-e",script],check=True,capture_output=True,text=True)
+
+
+def test_scene_instance_edits_are_render_only_and_keep_original_plan():
+    from mobile_video_standalone_v1 import Export, Look, SceneEdit
+    from copy import deepcopy
+    state={"cut":"cut.mp4","duration":5.0,"words":[],"time_map":[]}
+    original=Export(look=Look(graphics=True),captions=[])
+    key=d.plan_key(state,original)
+    edited=original.model_copy(deep=True)
+    edited.scene_edit_plan=key
+    edited.scene_edits={"scene-0000":SceneEdit(x=.3,y=.25,scale=.65,opacity=.8,start_frame=10,end_frame=50),
+                        "scene-0002":SceneEdit(enabled=False)}
+    assert d.plan_key(state,edited)==key
+    events=[{"kind":"hook","scene_id":"scene-0000","text_mode":"visual_only","start_frame":0,"end_frame":40,
+             "sound":"hit","sound_query":"hit","jsx":"original"},
+            {"kind":"accent","scene_id":"scene-0001","text_mode":"caption_accent","start_frame":30,"end_frame":60},
+            {"kind":"accent","scene_id":"scene-0002","text_mode":"visual_only","start_frame":60,"end_frame":90}]
+    before=deepcopy(events)
+    result=d.apply_scene_edits(events,edited.scene_edits,150)
+    assert events==before
+    assert [r["scene_id"] for r in result]==["scene-0000","scene-0001"]
+    assert result[0]["jsx"]=="original" and result[0]["sound"] is None
+    assert result[0]["scene_edit"]["x"]==.3 and result[0]["start_frame"]==10
+    assert len(d.apply_scene_edits(events,{},150))==3
+    with pytest.raises(ValueError,match="перекриваються"):
+        d.apply_scene_edits(events,{"scene-0000":SceneEdit(end_frame=80)},150)
+    with pytest.raises(ValueError,match="Некоректний час"):
+        d.apply_scene_edits(events,{"scene-0000":SceneEdit(start_frame=60,end_frame=50)},150)
+    with pytest.raises(ValueError,match="субтитр"):
+        d.apply_scene_edits(events,{"scene-0001":SceneEdit(x=.3)},150)
