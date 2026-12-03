@@ -192,13 +192,43 @@ def test_real_mp4_preview_and_export_with_graphics(tmp_path,monkeypatch):
     bands=_assert_separate_backplates(frame,round(body.look.captions.position*960))
     for top,bottom in bands:
         assert ys.max()<top-5 or ys.min()>bottom+5, f"AI graphic overlaps text band {(top,bottom)}"
-    assert state["preview_qa"]["design_system"]=="unified_subtitle_theme_v10"
-    mobile.export_project(tmp_path,state,body)
+    assert state["preview_qa"]["design_system"]=="unified_subtitle_theme_v11"
+    # A real transparent editing asset, not a crop containing the video.
+    from PIL import Image
+    row=state["scene_edit_catalog"][0]
+    assert row["thumbnail"] and row["thumbnail_box"]["w"]>100
+    with Image.open(tmp_path/row["thumbnail"]) as art:
+        assert art.mode=="RGBA"
+        assert art.getchannel("A").getextrema()[1]>100
+    original_box=state["preview_qa"]["scene_layout"]["scenes"][0]["sample_box"]
+    original_source=(tmp_path/"director"/key/"scenes"/"scene-0000.jsx").read_text()
+    edited=body.model_copy(deep=True)
+    edited.scene_edit_plan=key
+    edited.scene_edits={"scene-0000":mobile.SceneEdit(x=.30,y=.24,scale=.65,opacity=.90)}
+    assert director.plan_key(state,edited)==key
+    monkeypatch.setattr(director,"ask_json",lambda *a,**k:pytest.fail("editing an existing scene must not call AI"))
+    mobile.export_project(tmp_path,state,edited,preview=True)
+    moved=state["preview_qa"]["scene_layout"]["scenes"][0]["sample_box"]
+    assert abs(moved["x"]+moved["w"]/2-.30*1080)<35
+    assert abs(moved["y"]+moved["h"]/2-.24*1920)<35
+    assert moved["w"]<original_box["w"]*.8
+    raw=subprocess.check_output(["ffmpeg","-v","error","-ss","0.4","-i",
+        str(tmp_path/state["preview"]),"-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","pipe:1"])
+    frame=np.frombuffer(raw,dtype=np.uint8).reshape((960,540,3))
+    # Assert colour pixels actually exist at the user's new location.
+    top=int(moved["y"]/2);left=int(moved["x"]/2)
+    region=frame[top:top+int(moved["h"]/2),left:left+int(moved["w"]/2)]
+    assert ((region[:,:,0]<65)&(region[:,:,1]>150)&(region[:,:,2]>120)).sum()>1000
+    assert (tmp_path/"director"/key/"scenes"/"scene-0000.jsx").read_text()==original_source
+    assert state["preview_request"]["scene_edits"]["scene-0000"]["x"]==.30
+    mobile.export_project(tmp_path,state,edited)
     assert (tmp_path/state["exported"]).is_file()
     assert state["qa"]["validated"] and state["qa"]["frames"]==36
     assert state["qa"]["engine"]=="remotion"
     assert state["qa"]["graphic_events"]>=1
     assert state["storyboard"][0]["kind"]=="hook"
+    assert state["storyboard"][0]["scene_edit"]["x"]==.30
+    assert state["qa"]["scene_layout"]["placed_scenes"]==1
 
 def test_folder_reference_evidence_is_style_specific_and_read_only(tmp_path):
     from mobile_reference_library_v1 import inbox_files,file_identity,design_context
@@ -293,7 +323,7 @@ def test_each_style_renders_visible_design_even_without_ai_scenes(tmp_path,monke
     qa=state["preview_qa"]
     assert qa["generated_scenes"]==0 and qa["style_caption_cues"]==1
     assert qa["style_design"]==editorial.editorial_profile(style_id)["design"]["kind"]
-    assert qa["engine"]=="remotion" and qa["design_system"]=="unified_subtitle_theme_v10"
+    assert qa["engine"]=="remotion" and qa["design_system"]=="unified_subtitle_theme_v11"
     def frame_at(t):
         raw=subprocess.check_output(["ffmpeg","-v","error","-ss",str(t),"-i",str(tmp_path/state["preview"]),
             "-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","pipe:1"])
