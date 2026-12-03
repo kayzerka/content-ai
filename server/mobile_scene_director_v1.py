@@ -120,6 +120,7 @@ def snapshot(state,body,*,request=None,version=VERSION):
     # Caption appearance and independent title positioning are renderer-only.
     request.pop("scene_edits",None)
     request.pop("scene_edit_plan",None)
+    request.pop("signature_layout",None)
     manual=request.pop("manual_text",{})
     request["manual_text"]=manual.get("text","")
     if version>=5:
@@ -509,6 +510,8 @@ def apply_scene_edits(events,edits,total_frames):
             end=event["end_frame"] if edit.end_frame is None else edit.end_frame
             if not 0<=start<end<=total_frames:
                 raise ValueError("Некоректний час ефекту "+event["scene_id"])
+            if (edit.enter_frames or 0)+(edit.exit_frames or 0)>end-start:
+                raise ValueError("Тривалість появи та зникнення більша за тривалість ефекту "+event["scene_id"])
             if event.get("text_mode")=="caption_accent" and any(v is not None for v in (edit.x,edit.y)):
                 raise ValueError("Позиція оформлення субтитрів змінюється разом із субтитрами.")
             if start!=event["start_frame"]:
