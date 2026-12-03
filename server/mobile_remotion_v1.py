@@ -168,6 +168,37 @@ def render_node(job,public,output):
                 proc.wait()
 
 
+def recover_artwork_alpha(black,white):
+    """Recover straight RGBA from two lossless renders of the same frozen scene.
+
+    For a foreground F and opacity a, B=a*F and W=a*F+(1-a)*255.
+    Unlike a transparent Chromium screenshot, both inputs are opaque.
+    """
+    from PIL import Image
+    import numpy as np
+    if black.size!=white.size:
+        raise ValueError("Artwork matte dimensions differ")
+    b=np.asarray(black.convert("RGBA"),dtype=np.int16)
+    w=np.asarray(white.convert("RGBA"),dtype=np.int16)
+    if np.min(b[:,:,3])!=255 or np.min(w[:,:,3])!=255:
+        raise ValueError("Artwork mattes are not opaque")
+    b=b[:,:,:3];w=w[:,:,:3]
+    # The outer safe margins are never occupied by the artwork.
+    for y,x in ((0,0),(0,-1),(-1,0),(-1,-1)):
+        if np.max(b[y,x])>2 or np.min(w[y,x])<253:
+            raise ValueError("Artwork matte backgrounds are not black/white")
+    delta=w-b
+    a=np.clip(255-np.median(delta,axis=2),0,255)
+    a=np.rint(a).astype(np.uint8)
+    a[a<=1]=0
+    a[a>=254]=255
+    rgb=np.clip(np.rint(b.astype(np.float32)*255/np.maximum(a[:,:,None],1)),0,255).astype(np.uint8)
+    rgb[a==0]=0
+    if not np.any(a>0):
+        raise ValueError("Artwork is absent from both matte renders")
+    return Image.fromarray(np.dstack((rgb,a)),mode="RGBA")
+
+
 def render(source,output,duration,look,cues,words,events,scenes,config,mapping,tracks,*,preview=False,manual_text=None,motion=None,frame_layout=None):
     frames=max(1,round(duration*30))
     report("mobile_phase",phase="prepare_frames")
@@ -203,14 +234,16 @@ def render(source,output,duration,look,cues,words,events,scenes,config,mapping,t
                 "observed_frames":len(rows),"reasons":sorted({r["status"] for r in rows if r["status"]!="placed"}),
                 "sample_box":sample["box"] if sample else None,
                 "sample_frame":sample["frame"] if sample else None}
+            if sample and sample.get("transform"):row["sample_transform"]=sample["transform"]
             capture=thumbnails.get(e["scene_id"])
             if capture and capture.get("error"):
                 row["thumbnail_warning"]=capture["error"]
             elif capture:
                 try:
                     from PIL import Image
-                    with Image.open(root/(e["scene_id"]+".png")) as png:
-                        rgba=png.convert("RGBA")
+                    sid=e["scene_id"]
+                    with Image.open(root/(sid+"-black.png")) as black, Image.open(root/(sid+"-white.png")) as white:
+                        rgba=recover_artwork_alpha(black,white)
                         if rgba.size!=(540,960):raise ValueError("Unexpected artwork dimensions: "+str(rgba.size))
                         alpha=rgba.getchannel("A")
                         bounds=alpha.getbbox()
@@ -220,8 +253,8 @@ def render(source,output,duration,look,cues,words,events,scenes,config,mapping,t
                             (output.parent/name).chmod(0o600)
                             row.update(thumbnail=name,
                                 thumbnail_box={"x":bounds[0]*2,"y":bounds[1]*2,"w":(bounds[2]-bounds[0])*2,"h":(bounds[3]-bounds[1])*2},
-                                sample_frame=thumbnails[e["scene_id"]]["frame"])
-                        else:row["thumbnail_warning"]="PNG has no transparent artwork: alpha="+str(alpha.getextrema())
+                                sample_frame=capture["frame"],thumbnail_method=capture["method"])
+                        else:row["thumbnail_warning"]="Recovered PNG has no transparent artwork: alpha="+str(alpha.getextrema())
                 except (OSError,ValueError) as exc:row["thumbnail_warning"]=str(exc)[:200]
             elif preview and placed:
                 row["thumbnail_warning"]="Remotion did not return a scene PNG"
