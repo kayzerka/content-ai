@@ -29,7 +29,7 @@ actual CTA, a comment-pill or meaningful closing graphic. Vary layout, rhythm,
 typography, graphic shapes and movement. Keep face and bottom safe area clear.
 Do not add crosshairs, reticles, targeting HUD, radar, aiming marks, meaningless rings,
 scanning lines, fake buttons or decorative widgets unrelated to the actual subject.
-Read full_transcript first, then the current timed window and nearby sentences. The video topic and actual spoken claim take priority over reference motifs. Kinetic text is a separate, readable animated typographic composition, not a subtitle decoration. UI cards and progress graphics are explanatory infographics: meaningful labels may use exact selected transcript words; never invent labels, metrics or claims. At least one real scene must be planned when a graphics technique is explicitly selected and meaningful speech exists. If only kinetic_text is enabled, use it; never replace it with a card, line or caption ornament. For other windows choose "none" if an effect would distract. Describe the composition, hierarchy and exact animation beats for each selected scene. A generic description like 'animate a meaningful phrase' is not a storyboard.
+Read full_transcript first, then the current timed window and nearby sentences. The video topic and actual spoken claim take priority over reference motifs. Kinetic text is a separate, readable animated typographic composition, not a subtitle decoration. UI cards are labelled explanatory infographics: use at least one exact selected transcript keyword as a visible label. Progress graphics may use meaningful verbatim labels; never invent labels, metrics or claims. At least one real scene must be planned when a graphics technique is explicitly selected and meaningful speech exists. If only kinetic_text is enabled, use it; never replace it with a card, line or caption ornament. For other windows choose "none" if an effect would distract. Describe the composition, hierarchy and exact animation beats for each selected scene. A generic description like 'animate a meaningful phrase' is not a storyboard.
 For manual text in a silent clip, the supplied anchor is editorial timing, not speech.
 The manual title is rendered separately: avoid duplicating it or inventing spoken words.
 Use actual word start AND end timestamps. No effect merely to fill a time window.
@@ -84,7 +84,7 @@ Do not use interpolate(), spring(), .map(), .split(), .toFixed(), or arbitrary
 helpers: enter, exit, progress and pop already provide animation values.
 Example: <div style={{position:'absolute',top:Math.round(600+40*(1-enter)),left:100,
 opacity:Math.min(1,enter),transform:'scale('+pop+')',color:accent}}>{text.toUpperCase()}</div>.
-If event.text_mode is kinetic_text, render actual readable text or word1..word8 in a standalone animated typographic composition; a wordless graphic is invalid. If event.text_mode is semantic_graphic, use meaningful geometry and optionally short exact keyword labels from word1..word8; do not make a decorative UI panel unrelated to the video. If event.text_mode is visual_only, do not render words, letters, digits or SVG text. For a selected standalone visual scene, return a substantial visible graphic with animated geometry and high contrast. Do not return an empty, transparent or zero-size composition. Prefer a compact SVG composition about 600–850px wide and 240–440px high in a 1080px canvas. Do not just underline text or draw a tiny corner ornament. If the concept is abstract, illustrate its actual relationship or contrast without inventing numerical values. On a validation retry, repair previous_jsx according to previous_error; keep the
+If event.text_mode is kinetic_text, render actual readable text or word1..word8 in a standalone animated typographic composition; a wordless graphic is invalid. If event.text_mode is semantic_graphic, use meaningful geometry. For ui_card, at least one readable exact keyword label from word1..word8 is mandatory; for progress_check, labels are optional. Do not make a decorative UI panel unrelated to the video. If event.text_mode is visual_only, do not render words, letters, digits or SVG text. For semantic graphics, return a substantial visible graphic with animated geometry and high contrast, preferably a compact SVG/JSX composition about 600–850px wide and 240–440px high. For kinetic typography, use large readable lettering and a motion design suited to the words, not necessarily an SVG or card. Do not return an empty, transparent or zero-size composition. Do not just underline text or draw a tiny corner ornament. If the concept is abstract, illustrate its actual relationship or contrast without inventing numerical values. On a validation retry, repair previous_jsx according to previous_error; keep the
 same composition and meaning, remove unsupported operations instead of inventing new ones. For tracked graphics use
 trackX/trackY as pixel positions. Build actual differentiated visual design."""
 
@@ -243,6 +243,8 @@ def checked_events(raw,batch,words,graphics,transitions,total,*,require_directio
                 raise ValueError("animation_plan.source_phrase must exactly match the selected transcript")
             if any(not isinstance(direction[k],str) or not 8<=len(direction[k].strip())<=500 for k in fields-{"source_phrase"}):
                 raise ValueError("animation_plan missing concrete visual or motion direction")
+            if any(re.search(r"crosshair|reticle|targeting hud|aiming sight|radar|приціл|прицел",direction[k],re.I) for k in ("visual","enter","motion","exit")):
+                raise ValueError("irrelevant targeting graphic prohibited in animation plan")
         if win["is_hook"]:
             if kind!="hook" or a!=win["words"][0]["id"]:raise ValueError("hook must anchor the first spoken word")
         elif kind not in ("accent","card","cta"):raise ValueError("director invalid scene kind")
@@ -450,7 +452,7 @@ def compile_scenes(root,plan,state,body,*,allow_generate,ask=None,validator=None
     def check(source,event):
         if validator is not None:return validator(source)
         return validate_jsx(source,visual_only=event.get("text_mode") in ("visual_only","caption_accent"),
-                            text_required=event.get("text_mode")=="kinetic_text",
+                            text_required=event.get("text_mode")=="kinetic_text" or event.get("technique")=="ui_card" and event.get("text_mode")=="semantic_graphic",
                             animated=event.get("text_mode") in ("kinetic_text","semantic_graphic"),
                             word_count=len(event.get("text","").split()) or 8)
     source_dir=root/"scenes";source_dir.mkdir(exist_ok=True)
