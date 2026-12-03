@@ -199,7 +199,7 @@ def recover_artwork_alpha(black,white):
     return Image.fromarray(np.dstack((rgb,a)),mode="RGBA")
 
 
-def render(source,output,duration,look,cues,words,events,scenes,config,mapping,tracks,*,preview=False,manual_text=None,motion=None,frame_layout=None):
+def render(source,output,duration,look,cues,words,events,scenes,config,mapping,tracks,*,preview=False,manual_text=None,motion=None,frame_layout=None,signature_layout=None):
     frames=max(1,round(duration*30))
     report("mobile_phase",phase="prepare_frames")
     with tempfile.TemporaryDirectory(prefix="remotion-",dir=output.parent) as temp:
@@ -208,7 +208,7 @@ def render(source,output,duration,look,cues,words,events,scenes,config,mapping,t
         tracking,qa=tracked_frames(source,public,frames,config,mapping,events)
         data={"frames":frames,"preview":preview,"look":look.model_dump(),"manual_text":manual_text or {},
               "cues":[c.model_dump() for c in cues],"words":words,"events":events,"scenes":scenes,"tracking":tracking,
-              "motion":motion,"frame_layout":frame_layout or []}
+              "motion":motion,"frame_layout":frame_layout or [],"signature_layout":signature_layout}
         job=root/"cues.json";job.write_text(json.dumps(data,ensure_ascii=False),encoding="utf-8")
         # Retain exact Remotion input locally after the temporary bundle is gone.
         audit=output.with_suffix(".remotion.json")
