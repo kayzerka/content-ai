@@ -158,14 +158,19 @@ def test_real_mp4_preview_and_export_with_graphics(tmp_path,monkeypatch):
         if "windows" in payload:
             return {"events":[{"window_id":w["window_id"],"word_index":w["words"][0]["id"],
                 "end_word_index":w["words"][-1]["id"],"kind":"hook" if w["is_hook"] else "accent",
-                "technique":"ui_card","concept":"A distinctive two-layer geometric reveal",
+                "technique":"ui_card","concept":"A labelled explanatory graphic revealing the first word",
+                "animation_plan":{"source_phrase":" ".join(x["text"] for x in w["words"]),
+                    "visual":"A contrasting panel with the selected first word as a label",
+                    "enter":"Reveal the panel at the first spoken word","motion":"Animate panel opacity with the entry clock",
+                    "exit":"Fade out the graphic as the phrase ends","reason":"Make the test video phrase explicit with its spoken keyword"},
                 "sound":None,"sound_query":None,"transition":"hard_cut"} for w in payload["windows"]]}
-        return {"jsx":'<svg width={400} height={180} style={{position:"absolute",left:950,top:1500}}><rect x={0} y={0} width={400} height={180} fill="#ff00ff"/></svg>'}
+        return {"jsx":'<svg width={400} height={180} style={{position:"absolute",left:950,top:1500,opacity:enter}}><rect x={0} y={0} width={400} height={180} fill="#ff00ff"/><text x={200} y={105} textAnchor="middle" fontSize={42} fill={background}>{word1}</text></svg>'}
     monkeypatch.setattr(director,"ask_json",mock_llm)
     key,plan=prepare_storyboard(tmp_path,state,body)
     state["director_plan_key"]=key
     mobile.export_project(tmp_path,state,body,preview=True)
     assert state["preview_qa"]["generated_scenes"]==1
+    assert state["preview_qa"]["infographic_scenes"]==1
     assert state["preview_qa"]["scene_layout"]["placed_scenes"]==1
     assert (tmp_path/"director"/key/"scenes"/"scene-0000.jsx").is_file()
     assert (tmp_path/state["preview"]).is_file()
@@ -187,6 +192,9 @@ def test_real_mp4_preview_and_export_with_graphics(tmp_path,monkeypatch):
     assert xs.min()>=30 and xs.max()<510 and ys.min()>=40 and ys.max()<843
     assert ys.max()<680 or ys.min()>780, "AI graphic overlaps captions"
     assert (xs.max()-xs.min())/(ys.max()-ys.min())==pytest.approx(400/180,rel=.15)
+    inside=frame[ys.min()+5:ys.max()-5,xs.min()+5:xs.max()-5]
+    label_pixels=(inside[:,:,0]<65)&(inside[:,:,1]<100)&(inside[:,:,2]>35)&(inside[:,:,2]<130)
+    assert label_pixels.sum()>20, "Verbatim infographic label missing inside the rendered card"
     # The title was intentionally placed directly on the caption. In the
     # encoded frame their common blue backplates must occupy separate bands.
     bands=_assert_separate_backplates(frame,round(body.look.captions.position*960))
@@ -256,7 +264,7 @@ def test_folder_reference_evidence_is_style_specific_and_read_only(tmp_path):
     assert context({"reference_design":design_context(rows,{"id":"fast-social"})},body)["reference_design"][0]["reference_id"]==key
 
 
-def test_caption_art_render_and_hidden_manual_title(tmp_path,monkeypatch):
+def test_kinetic_text_render_and_hidden_manual_title(tmp_path,monkeypatch):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("ffmpeg and ffprobe required")
     import numpy as np
@@ -277,10 +285,16 @@ def test_caption_art_render_and_hidden_manual_title(tmp_path,monkeypatch):
         if "windows" in payload:
             return {"events":[{"window_id":w["window_id"],"word_index":w["words"][0]["id"],
                 "end_word_index":w["words"][-1]["id"],"kind":"hook" if w["is_hook"] else "accent",
-                "technique":"kinetic_text","concept":"A progressive underline following the phrase",
+                "technique":"kinetic_text","concept":"Two large words enter separately and form the spoken phrase",
+                "animation_plan":{"source_phrase":" ".join(x["text"] for x in w["words"]),
+                    "visual":"Large standalone readable typography without a filled card",
+                    "enter":"Reveal the words by movement from below","motion":"Lift the text during the first spoken phrase",
+                    "exit":"Fade the phrase before its scene ends","reason":"Emphasize the exact words without inventing a headline"},
                 "sound":None,"sound_query":None,"transition":"hard_cut"} for w in payload["windows"]]}
-        assert "SPECIAL CAPTION ART CONTRACT" in system
-        return {"jsx":'<svg width={800} height={120}><rect x={20} y={105} width={760*enter} height={10} fill={accent}/></svg>'}
+        assert "SPECIAL CAPTION ART CONTRACT" not in system
+        assert payload["full_transcript"]=="Тест відео"
+        assert payload["event"]["animation_plan"]["source_phrase"]=="Тест відео"
+        return {"jsx":'<div style={{position:"absolute",left:180,top:490,fontSize:104,fontWeight:700,color:accent,opacity:enter,transform:"translateY("+((1-enter)*40)+"px)"}}>{text}</div>'}
     monkeypatch.setattr(director,"ask_json",mock_llm)
     key,plan=director.prepare_storyboard(tmp_path,state,body)
     state["director_plan_key"]=key
@@ -289,20 +303,31 @@ def test_caption_art_render_and_hidden_manual_title(tmp_path,monkeypatch):
     assert director.plan_key(state,shown)==key
     mobile.export_project(tmp_path,state,body,preview=True)
     assert calls==["plan","jsx"]
-    assert state["preview_qa"]["caption_art_scenes"]==1
+    assert state["preview_qa"]["caption_art_scenes"]==0
+    assert state["preview_qa"]["kinetic_text_scenes"]==1
+    assert state["preview_qa"]["scene_layout"]["placed_scenes"]==1
+    assert state["scene_edit_catalog"][0]["thumbnail"]
     assert state["preview_request"]["manual_text"]["enabled"] is False
     raw=subprocess.check_output(["ffmpeg","-v","error","-ss","0.4","-i",
         str(tmp_path/state["preview"]),"-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","pipe:1"])
     frame=np.frombuffer(raw,dtype=np.uint8).reshape((960,540,3))
-    # Nothing outside the single caption zone: the manual title is hidden.
-    nonblack=np.max(frame,axis=2)>45
-    ys,xs=np.where(nonblack)
-    assert len(ys)>100
+    # Separate actual typography must exist outside the caption lane.
+    # No colored box or underline: the mock JSX draws only glyphs.
     center=round(body.look.captions.position*960)
-    assert ys.min()>center-70 and ys.max()<center+70
-    # The generated underline is a continuous horizontal accent, unlike glyphs.
     accent=(frame[:,:,0]<65)&(frame[:,:,1]>100)&(frame[:,:,2]>90)
-    assert np.max(accent.sum(axis=1))>55
+    graphic=state["preview_qa"]["scene_layout"]["scenes"][0]["sample_box"]
+    x,y,w,h=[int(graphic[k]/2) for k in ("x","y","w","h")]
+    assert y+h<center-50 or y>center+50
+    assert accent[y:y+h,x:x+w].sum()>200
+    assert accent[center-50:center+50].sum()>100
+    # The same selected kinetic effect is visible with captions turned off.
+    hidden=body.model_copy(deep=True)
+    hidden.look.captions.enabled=False
+    assert director.plan_key(state,hidden)==key
+    mobile.export_project(tmp_path,state,hidden,preview=True)
+    assert calls==["plan","jsx"]
+    assert state["preview_qa"]["kinetic_text_scenes"]==1
+    assert state["preview_qa"]["scene_layout"]["placed_scenes"]==1
 
 
 @pytest.mark.parametrize("style_id",[p["id"] for p in mobile.default_styles()])
