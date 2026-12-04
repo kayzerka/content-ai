@@ -75,7 +75,14 @@ def candidates(db,account):
             live.append(dict(media_id=media,timestamp=None,provenance="verified_story_reply",**details))
         else:
             next(x for x in live if x["media_id"]==media).update(details)
+    from marketing_meta_bridge_v1 import safe_story_url
     for item in live:
+        if not item.get("media_url"):
+            urls=db.execute("""SELECT source_story_url FROM marketing_event_v1
+                WHERE platform='instagram' AND account_id=? AND external_post_id=?
+                AND source_story_url IS NOT NULL ORDER BY source_event_at DESC LIMIT 20""",
+                (account,item["media_id"])).fetchall()
+            item["archive_preview_url"]=next((url for row in urls if (url:=safe_story_url(row[0]))),None)
         item["already_linked"]=bool(db.execute("""SELECT 1 FROM marketing_publication_attempt_v1
             WHERE account_id=? AND external_id=? AND finished_at IS NOT NULL""",(account,item["media_id"])).fetchone())
     return {"account_id":account,"items":live,"warning":warning}
@@ -106,8 +113,18 @@ def story_details(db, account, media_id):
         result.append(dict(actor_id=actor,text=text,received_at=stamp,**(contacts.get(actor) or {})))
     total=db.execute("""SELECT COUNT(*) FROM marketing_event_v1 WHERE platform='instagram'
         AND account_id=? AND external_post_id=? AND event_type='message'""",(account,media_id)).fetchone()[0]
+    grouped={}
+    for reply in result:
+        actor=reply["actor_id"]
+        if not actor:
+            continue
+        group=grouped.setdefault(actor,{"actor_id":actor,"display_name":reply.get("display_name"),
+            "contact_id":reply.get("contact_id"),"fire_count":0,"replies":[]})
+        group["replies"].append({"text":reply["text"],"received_at":reply["received_at"]})
+        if (reply["text"] or "").strip()=="🔥":
+            group["fire_count"]+=1
     return {"media_id":media_id,"preview_url":url,"replies":result,"total_replies":total,
-            "original_text":None,"truncated":total>len(result)}
+            "responders":list(grouped.values()),"original_text":None,"truncated":total>len(result)}
 
 
 def attach(db,cid,tid,body,account,record):
