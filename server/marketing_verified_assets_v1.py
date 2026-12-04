@@ -4,6 +4,7 @@ from urllib.parse import urlsplit
 from marketing_media_links_v1 import schema as reference_schema
 from marketing_campaign_content_v1 import get
 from marketing_campaign_core_v1 import read, now
+from stories_sales_method_v1 import rolling, task_locked
 
 def schema(db):
     reference_schema(db)
@@ -26,7 +27,7 @@ def register_verified(db,cid,tid,revision,asset_id,studio_job_id,kind,url,sha256
         db.execute("BEGIN IMMEDIATE")
         c=read(db,cid)
         t=get(db,cid,tid)
-        if c["product_stale"] or c["status"]!="REVIEW_REQUIRED" or t["status"]!="REVIEW_REQUIRED" or t["revision"]!=revision:
+        if c["product_stale"] or (c["status"]!="REVIEW_REQUIRED" and not rolling(c)) or (rolling(c) and task_locked(db,tid)) or t.get("existing_story") or t["status"]!="REVIEW_REQUIRED" or t["revision"]!=revision:
             raise ValueError("asset_revision_or_state_conflict")
         ref=db.execute("""SELECT 1 FROM marketing_media_reference_v1
           WHERE content_id=? AND revision=? AND asset_id=? AND studio_job_id=? AND kind=?""",
