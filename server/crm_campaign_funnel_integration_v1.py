@@ -24,6 +24,9 @@ class StageFunnelInput(BaseModel):
     contact_ids: list[str] = Field(min_length=1, max_length=1000)
     expected_updated_at: str
     confirm: bool = False
+    stories_test_campaign_id: str | None = None
+    stories_test_actor_id: str | None = None
+    stories_test_media_id: str | None = None
 
 
 def _load_campaign(crm_db, cid):
@@ -1253,11 +1256,26 @@ def register(router, auth, connect):
                     raise HTTPException(422,"Потрібна збережена адаптивна Instagram-воронка.")
                 from marketing_funnel_bridge_v1 import schema as bridge_schema
                 bridge_schema(crm_db)
-                for contact_id in body.contact_ids:
-                    if not crm_db.execute("""SELECT 1 FROM marketing_funnel_candidate_v1 x
-                        JOIN marketing_campaign_v1 m ON m.id=x.campaign_id
-                        WHERE x.crm_campaign_id=? AND x.contact_id=? AND m.status='ACTIVE' AND x.stage='REQUEST_READY'""",(cid,contact_id)).fetchone():
-                        raise HTTPException(409,"Немає підтвердженої реакції цього контакту на пропозицію кампанії.")
+                if body.stories_test_campaign_id:
+                    if len(body.contact_ids)!=1 or not body.stories_test_actor_id or not body.stories_test_media_id:
+                        raise HTTPException(422,"single_verified_test_recipient_required")
+                    from marketing_funnel_bridge_v1 import verified_test_request
+                    evidence=verified_test_request(crm_db,body.stories_test_campaign_id,
+                        body.stories_test_actor_id,body.stories_test_media_id)
+                    if evidence["crm_campaign_id"]!=cid or not crm_db.execute("""SELECT 1
+                        FROM marketing_funnel_candidate_v1 x JOIN crm_identities i ON i.contact_id=x.contact_id
+                        WHERE x.campaign_id=? AND x.crm_campaign_id=? AND x.contact_id=? AND x.event_id=?
+                        AND x.stage='REQUEST_READY' AND lower(i.platform) LIKE 'instagram%' AND i.external_id=?""",
+                        (body.stories_test_campaign_id,cid,body.contact_ids[0],evidence["id"],body.stories_test_actor_id)).fetchone():
+                        raise HTTPException(409,"test_recipient_evidence_mismatch")
+                else:
+                    for contact_id in body.contact_ids:
+                        if not crm_db.execute("""SELECT 1 FROM marketing_funnel_candidate_v1 x
+                            JOIN marketing_campaign_v1 m ON m.id=x.campaign_id
+                            WHERE x.crm_campaign_id=? AND x.contact_id=? AND m.status='ACTIVE' AND x.stage='REQUEST_READY'""",(cid,contact_id)).fetchone():
+                            raise HTTPException(409,"Немає підтвердженої реакції цього контакту на пропозицію кампанії.")
+            elif body.stories_test_campaign_id:
+                raise HTTPException(422,"stories_method_required")
             # Explicit operator-selected single-contact Instagram adaptive test.
             # The transport identity and allowlist are still verified below.
             if not (adaptive_graph is not None and body.channel == "instagram" and len(body.contact_ids) == 1):
