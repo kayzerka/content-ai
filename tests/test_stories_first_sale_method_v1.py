@@ -187,3 +187,31 @@ def test_import_not_limited_to_lecture_campaign(store):
         record={"media_id":"888","timestamp":stamp,"provenance":"instagram_active_story"}
         result=importer.attach(db,"mp","t0",importer.AttachStory(media_id="888",revision=0,confirm=True),"123",record)
         assert result["status"]=="PUBLISHED"
+
+def test_four_day_quality_gate_is_scoped_to_stories():
+    plan = [{"day": d["day"], "stage": d["stage"], "text": "Approved editorial guidance"}
+            for d in method.DAYS]
+    payload = {"editorial_plan": plan}
+    generic = lambda payload, product: ["missing_seven_day_plan", "other_policy_issue"]
+    assert method.campaign_quality_issues(payload, {}, generic, method.KEY) == ["other_policy_issue"]
+    assert method.campaign_quality_issues(payload, {}, generic) == ["missing_seven_day_plan", "other_policy_issue"]
+    assert method.campaign_quality_issues(payload, {}, generic, "other") == ["missing_seven_day_plan", "other_policy_issue"]
+    assert method.campaign_quality_issues(payload, {}, lambda p, x: ["missing_seven_day_plan"], method.KEY) == []
+
+
+@pytest.mark.parametrize("plan", [None, [], [{"day": 0, "stage": "intrigue", "text": "x"}]])
+def test_four_day_gate_rejects_missing_or_incomplete_plan(plan):
+    issues = method.campaign_quality_issues({"editorial_plan": plan}, {},
+              lambda p, x: ["missing_seven_day_plan"], method.KEY)
+    assert "missing_seven_day_plan" in issues
+    assert "invalid_stories_four_day_plan" in issues
+
+
+def test_four_day_gate_rejects_wrong_stage_or_empty_text():
+    plan = [{"day": d["day"], "stage": d["stage"], "text": "Guidance"} for d in method.DAYS]
+    assert method.validate_editorial_plan(plan) == []
+    plan[1]["stage"] = "close"
+    assert method.validate_editorial_plan(plan) == ["invalid_stories_four_day_plan"]
+    plan[1]["stage"] = "offer"
+    plan[1]["text"] = " "
+    assert method.validate_editorial_plan(plan) == ["invalid_stories_four_day_plan"]
