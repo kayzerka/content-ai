@@ -402,6 +402,7 @@ def test_gallery_returns_archived_verified_permalink(store,monkeypatch):
         items=importer.candidates(db,"123")["items"]
         assert items[0]["permalink"]=="https://www.instagram.com/stories/testuser/123456/"
 
+@pytest.mark.parametrize("store",[1],indirect=True)
 def test_fire_interest_enrolls_once_and_waits_for_verified_offer(store,monkeypatch):
     from marketing_funnel_bridge_v1 import enroll_interest, waiting_contacts, collect, candidates
     import crm_instagram_outbox_v1 as outbox
@@ -433,12 +434,9 @@ def test_fire_interest_enrolls_once_and_waits_for_verified_offer(store,monkeypat
         # A separate verified day-one offer response promotes the same contact.
         brief=json.loads(db.execute("SELECT brief_json FROM marketing_content_v1 WHERE id='t1'").fetchone()[0])
         assert brief["campaign_day"]==1
-        # The fixture starts today; shift only the test card's date so attachment is not in the future.
-        brief["date"]=draft.start_date.isoformat()
-        db.execute("UPDATE marketing_content_v1 SET brief_json=? WHERE id='t1'",(json.dumps(brief),))
-        db.commit()
+        day_one=datetime.combine(draft.start_date+timedelta(days=1),datetime.min.time(),ZONE).isoformat()
         importer.attach(db,"mp","t1",importer.AttachStory(media_id="457",revision=0,confirm=True),
-            "123",{"media_id":"457","timestamp":stamp,"provenance":"instagram_active_story"})
+            "123",{"media_id":"457","timestamp":day_one,"provenance":"instagram_active_story"})
         request=ingest_verified(db,platform="instagram",account_id="123",event_key="message:request",
             external_post_id="457",event_type="message",actor_id="789",comment_text="+")
         rows=collect(db,"mp")
