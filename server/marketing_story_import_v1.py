@@ -385,6 +385,95 @@ def bind_story_referral(db,cid,account,media,body):
     return {"ref":body.ref,"media_id":media,"expires_utc":expires.isoformat(),"outbound":False}
 
 
+class ManualStickerImport(BaseModel):
+    usernames: list[str] = Field(min_length=1,max_length=100)
+    confirm: bool = False
+
+
+def manual_sticker_schema(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS marketing_manual_sticker_v1 (
+        id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL, crm_campaign_id TEXT NOT NULL,
+        account_id TEXT NOT NULL, media_id TEXT NOT NULL, username TEXT NOT NULL,
+        created_at TEXT NOT NULL, UNIQUE(account_id,media_id,username))""")
+
+
+def manual_sticker_contacts(db,cid,media=None):
+    """Operator-confirmed sticker leads, never represented as signed Meta events."""
+    manual_sticker_schema(db)
+    tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    result=[]
+    sql="SELECT * FROM marketing_manual_sticker_v1 WHERE campaign_id=?"
+    params=[cid]
+    if media is not None:
+        sql+=" AND media_id=?"
+        params.append(media)
+    for row in db.execute(sql+" ORDER BY created_at,username",params).fetchall():
+        item=dict(row)
+        ids=[]
+        if {"crm_contacts","crm_identities"}<=tables:
+            ids=db.execute("""SELECT DISTINCT c.id,c.display_name,i.external_id FROM crm_contacts c
+                JOIN crm_identities i ON i.contact_id=c.id
+                WHERE lower(i.platform) LIKE 'instagram%'
+                AND lower(ltrim(trim(c.display_name),'@'))=?""",(row["username"],)).fetchall()
+        verified=[r for r in ids if str(r[2]).isdigit()]
+        match=verified[0] if len(ids)==len(verified)==1 else None
+        item.update(contact_id=match[0] if match else None,display_name=match[1] if match else None,
+                    actor_id=match[2] if match else None,stage="MANUAL_CONTACT_REQUIRED" if match else "IDENTITY_REVIEW_REQUIRED")
+        if match and "marketing_funnel_candidate_v1" in tables:
+            candidate=db.execute("""SELECT stage FROM marketing_funnel_candidate_v1
+                WHERE campaign_id=? AND crm_campaign_id=? AND contact_id=?""",(cid,row["crm_campaign_id"],match[0])).fetchone()
+            if candidate and candidate[0]=="REQUEST_READY":
+                item["stage"]="REQUEST_READY"
+        result.append(item)
+    return result
+
+
+def import_manual_stickers(db,cid,account,media,body):
+    from marketing_funnel_bridge_v1 import schema as funnel_schema
+    import_schema(db)
+    funnel_schema(db)
+    manual_sticker_schema(db)
+    if not body.confirm:
+        raise HTTPException(422,"Підтвердьте, що це саме реакції на наліпку плюсик, не перегляди або лайки.")
+    names=sorted({str(u).strip().lstrip("@").lower() for u in body.usernames})
+    if any(not re.fullmatch(r"[a-z0-9._]{1,30}",u) for u in names):
+        raise HTTPException(422,"Вкажіть точні Instagram usernames без посилань.")
+    db.commit()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        c=read(db,cid)
+        draft=c["draft"]
+        if draft.get("sales_algorithm")!="stories_first_sale_4d_v1" or c["status"] not in IMPORT_STATES or c["product_stale"]:
+            raise HTTPException(409,"stories_campaign_not_available")
+        row=db.execute("""SELECT c.brief_json FROM marketing_imported_story_v1 i
+            JOIN marketing_publication_v1 p ON p.id=i.publication_id
+            JOIN marketing_content_v1 c ON c.id=p.content_id
+            WHERE p.campaign_id=? AND p.status='PUBLISHED' AND i.account_id=? AND i.media_id=?""",(cid,account,media)).fetchone()
+        if not row or json.loads(row[0]).get("campaign_day") not in (1,2,3):
+            raise HTTPException(422,"Оберіть опубліковану Stories пропозиції дня 1–3.")
+        target=draft.get("crm_campaign_id")
+        if not db.execute("SELECT 1 FROM marketing_funnel_mapping_v1 WHERE campaign_id=? AND crm_campaign_id=? AND product_id=?",
+            (cid,target,draft["product_ids"][0])).fetchone():
+            raise HTTPException(409,"stories_funnel_mapping_missing")
+        added=0
+        for username in names:
+            added+=db.execute("""INSERT OR IGNORE INTO marketing_manual_sticker_v1
+                VALUES(?,?,?,?,?,?,?)""",(uuid4().hex,cid,target,account,media,username,now())).rowcount
+        # A sticker click does not open the API messaging window. Never synthesize
+        # a Meta event, recipient ID, consent, or send-ready candidate.
+        items=manual_sticker_contacts(db,cid,media)
+        for item in items:
+            if not item["contact_id"]:
+                continue
+            db.execute("""INSERT INTO marketing_funnel_candidate_v1
+                (event_id,campaign_id,crm_campaign_id,contact_id,created_at,stage)
+                VALUES(?,?,?,?,?,'MANUAL_CONTACT_REQUIRED')
+                ON CONFLICT(campaign_id,crm_campaign_id,contact_id) DO UPDATE SET stage='MANUAL_CONTACT_REQUIRED'
+                WHERE marketing_funnel_candidate_v1.stage='WAITING_FOR_REQUEST'""",
+                ("manual-sticker:"+item["id"],cid,target,item["contact_id"],now()))
+        return {"added":added,"items":manual_sticker_contacts(db,cid,media),"outbound":False}
+
+
 def published_day(db,cid,date_key,account):
     """Return only already-linked publications of the selected campaign day."""
     from marketing_meta_bridge_v1 import safe_story_url,referral_schema
@@ -424,6 +513,7 @@ def published_day(db,cid,date_key,account):
         binding=db.execute("SELECT ref,expires_utc FROM marketing_story_referral_v1 WHERE account_id=? AND media_id=?",(account,media)).fetchone()
         items.append(dict(media_id=media,content_id=row["content_id"],published_at=row["scheduled_utc"],
             referral=dict(binding) if binding else None,campaign_day=brief.get("campaign_day"),
+            manual_stickers=manual_sticker_contacts(db,cid,media),
             index=index,media_type=active.get("media_type") or saved.get("media_type") or brief.get("imported_media_type"),
             media_url=safe_story_url(active.get("media_url")) or safe_story_url(saved.get("media_url")) or details["preview_url"],
             thumbnail_url=safe_story_url(active.get("thumbnail_url")) or safe_story_url(saved.get("thumbnail_url")),
@@ -434,6 +524,12 @@ def published_day(db,cid,date_key,account):
 
 
 def register(router,auth,connect):
+    @router.post("/marketing/v1/campaigns/{cid}/existing-stories/{media_id}/manual-stickers",dependencies=[Depends(auth)])
+    def manual_stickers(cid:str,media_id:str,body:ManualStickerImport):
+        db=connect()
+        try: return import_manual_stickers(db,cid,account_config(),media_id,body)
+        finally: db.close()
+
     @router.put("/marketing/v1/campaigns/{cid}/existing-stories/{media_id}/referral",dependencies=[Depends(auth)])
     def bind_referral(cid:str,media_id:str,body:StoryReferralBinding):
         db=connect()
