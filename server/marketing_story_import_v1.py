@@ -35,6 +35,47 @@ def account_config():
     return account
 
 
+def instagram_permalink(value):
+    from urllib.parse import urlsplit
+    if not isinstance(value,str):
+        return None
+    try:
+        p=urlsplit(value)
+        if (p.scheme=="https" and p.hostname in ("instagram.com","www.instagram.com")
+            and not p.username and not p.password and p.port in (None,443)
+            and re.fullmatch(r"/stories/[A-Za-z0-9._]+/[0-9]+/?",p.path)):
+            return p._replace(query="",fragment="").geturl()
+    except ValueError:
+        pass
+    return None
+
+
+def resolve_story(db,account,media_id):
+    from marketing_meta_bridge_v1 import gateway_get, safe_story_url
+    import_schema(db)
+    rows=db.execute("""SELECT event_key FROM marketing_event_v1 WHERE platform='instagram'
+        AND account_id=? AND external_post_id=? AND event_type='message'
+        ORDER BY source_event_at DESC LIMIT 3""",(account,media_id)).fetchall()
+    mid=next((r[0][8:] for r in rows if r[0].startswith("message:") and re.fullmatch(r"[A-Za-z0-9_:.=+-]{1,512}",r[0][8:])), "")
+    if not rows:
+        live,_=active_stories(account)
+        if not any(x["media_id"]==media_id for x in live):
+            raise HTTPException(404,"Stories не знайдено для цього акаунта.")
+    try:
+        data=gateway_get("/api/meta-queue/instagram-story-detail",{"media_id":media_id,"message_id":mid})
+    except HTTPException as exc:
+        return {"ok":False,"reason":str(exc.detail)}
+    if not data.get("ok"):
+        return {"ok":False,"reason":data.get("reason","STORY_MEDIA_UNAVAILABLE")}
+    if str(data.get("account_id"))!=account or str(data.get("media_id"))!=media_id:
+        return {"ok":False,"reason":"STORY_ID_MISMATCH"}
+    return {"ok":True,"media_id":media_id,"media_type":data.get("media_type"),
+        "media_url":safe_story_url(data.get("media_url")),
+        "thumbnail_url":safe_story_url(data.get("thumbnail_url")),
+        "permalink":instagram_permalink(data.get("permalink")),
+        "timestamp":data.get("timestamp"),"original_text":data.get("caption")}
+
+
 def active_stories(account):
     from marketing_meta_bridge_v1 import gateway_get
     try:
@@ -52,6 +93,8 @@ def active_stories(account):
             continue
         rows.append({"media_id":ident,"timestamp":item["timestamp"],
                      "media_type":item.get("media_type"),"media_url":item.get("media_url"),
+                     "thumbnail_url":item.get("thumbnail_url"),"permalink":instagram_permalink(item.get("permalink")),
+                     "original_text":item.get("caption"),
                      "provenance":"instagram_active_story"})
     return rows,None
 
@@ -191,6 +234,17 @@ def register(router,auth,connect):
                 raise HTTPException(422,"Кампанія не містить Instagram.")
             account=account_config()
             return candidates(db,account)
+        finally: db.close()
+
+    @router.get("/marketing/v1/campaigns/{cid}/existing-stories/{media_id}/resolve",dependencies=[Depends(auth)])
+    def resolve(cid:str,media_id:str):
+        if not re.fullmatch(r"[0-9]{1,100}",media_id):
+            raise HTTPException(422,"Некоректний media ID.")
+        db=connect()
+        try:
+            if "instagram" not in read(db,cid)["draft"].get("platforms",[]):
+                raise HTTPException(422,"Кампанія не містить Instagram.")
+            return resolve_story(db,account_config(),media_id)
         finally: db.close()
 
     @router.get("/marketing/v1/campaigns/{cid}/existing-stories/{media_id}/details",dependencies=[Depends(auth)])
