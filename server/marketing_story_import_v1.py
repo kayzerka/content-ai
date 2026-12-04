@@ -2,7 +2,8 @@
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from contextlib import nullcontext
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 from fastapi import Depends, HTTPException
@@ -18,6 +19,18 @@ class AttachStory(BaseModel):
     revision: int = Field(ge=0)
     local_time: datetime | None = None
     actual_text: str = Field(default="",max_length=20000)
+    confirm: bool = False
+
+class StorytellingItem(BaseModel):
+    media_id: str = Field(pattern=r"^[0-9]+$",max_length=100)
+    content_id: str | None = None
+    revision: int | None = Field(default=None,ge=0)
+    local_time: datetime | None = None
+    actual_text: str = Field(default="",max_length=20000)
+
+class AttachStorytelling(BaseModel):
+    date: date
+    items: list[StorytellingItem] = Field(min_length=1,max_length=100)
     confirm: bool = False
 
 def import_schema(db):
@@ -176,12 +189,13 @@ def story_details(db, account, media_id):
             "responders":list(grouped.values()),"original_text":None,"truncated":total>len(result)}
 
 
-def attach(db,cid,tid,body,account,record):
+def attach(db,cid,tid,body,account,record,*,in_batch=False):
     import_schema(db)
     if not body.confirm or not record or record["media_id"]!=body.media_id:
         raise HTTPException(422,"Потрібне підтвердження та перевірений Instagram media ID.")
-    with db:
-        db.execute("BEGIN IMMEDIATE")
+    with (nullcontext() if in_batch else db):
+        if not in_batch:
+            db.execute("BEGIN IMMEDIATE")
         c=read(db,cid)
         t=get(db,cid,tid)
         if t["brief"].get("platform")!="instagram" or str(t["brief"].get("format","")).strip().casefold() not in STORY_FORMATS:
@@ -230,6 +244,78 @@ def attach(db,cid,tid,body,account,record):
             (c["status"] if c["status"] in ("SCHEDULED","ACTIVE","PAUSED") else ("REVIEW_REQUIRED" if remaining else "READY"),now(),cid))
         return {"publication_id":pid,"status":"PUBLISHED","already_linked":False}
 
+def attach_storytelling(db,cid,body,account,records):
+    """Import an explicitly selected sequence in one transaction, without reposts.
+    Additional actual-only frames never change the approved AI plan or planned counts.
+    """
+    import stories_sales_method_v1 as stories
+    import_schema(db)
+    if not body.confirm or len({i.media_id for i in body.items})!=len(body.items):
+        raise HTTPException(422,"Підтвердьте вибір; кожна Stories має бути у списку лише один раз.")
+    targets=[i.content_id for i in body.items if i.content_id]
+    if len(set(targets))!=len(targets):
+        raise HTTPException(422,"Кожну планову картку можна використати лише один раз.")
+    db.commit()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        c=read(db,cid)
+        draft=c["draft"]
+        if (draft.get("sales_algorithm")!=stories.KEY or c["status"] not in IMPORT_STATES
+            or c["product_stale"]):
+            raise HTTPException(409,"stories_campaign_not_available")
+        day=(body.date-date.fromisoformat(draft["start_date"])).days
+        if not 0<=day<4:
+            raise HTTPException(422,"Дата поза межами кампанії.")
+        all_rows=db.execute("SELECT id,plan_revision,item_index,brief_json FROM marketing_content_v1 WHERE campaign_id=?",(cid,)).fetchall()
+        same_day=[r for r in all_rows if json.loads(r["brief_json"]).get("date")==body.date.isoformat()]
+        if not same_day:
+            raise HTTPException(409,"Спочатку створіть завдання з контент-плану на цей день.")
+        plan_revision=max(r["plan_revision"] for r in same_day)
+        next_index=max(r["item_index"] for r in all_rows if r["plan_revision"]==plan_revision)+1
+        next_story=max((int(json.loads(r["brief_json"]).get("story_index") or 0) for r in same_day),default=0)+1
+        result=[]
+        for item in body.items:
+            existing=db.execute("""SELECT i.content_id,p.campaign_id,c.brief_json,i.publication_id
+                FROM marketing_imported_story_v1 i JOIN marketing_publication_v1 p ON p.id=i.publication_id
+                JOIN marketing_content_v1 c ON c.id=i.content_id
+                WHERE i.account_id=? AND i.media_id=?""",(account,item.media_id)).fetchone()
+            if existing:
+                if (existing["campaign_id"]!=cid or json.loads(existing["brief_json"]).get("date")!=body.date.isoformat()
+                    or (item.content_id and item.content_id!=existing["content_id"])):
+                    raise HTTPException(409,"Stories уже прив’язана до іншої картки, дати або кампанії.")
+                result.append(dict(media_id=item.media_id,content_id=existing["content_id"],
+                    publication_id=existing["publication_id"],already_linked=True,status="PUBLISHED"))
+                continue
+            record=records.get(item.media_id)
+            if not record or record.get("media_id")!=item.media_id:
+                raise HTTPException(422,"Render не підтвердив Stories "+item.media_id)
+            if item.content_id:
+                task=get(db,cid,item.content_id)
+                if (task["brief"].get("date")!=body.date.isoformat()
+                    or task["brief"].get("product_id")!=draft["product_ids"][0]
+                    or item.revision is None):
+                    raise HTTPException(422,"Планова картка не відповідає даті або продукту.")
+                tid=item.content_id
+                revision=item.revision
+            else:
+                tid=uuid4().hex
+                revision=0
+                kind=record.get("media_type")
+                brief={"date":body.date.isoformat(),"platform":"instagram","product_id":draft["product_ids"][0],
+                    "format":"story","topic":"Опублікована Stories — додатковий кадр","hook":"","cta":"",
+                    "campaign_day":day,"stage":stories.DAYS[day]["stage"],"story_index":next_story,
+                    "actual_only":True,"imported_media_type":kind}
+                db.execute("INSERT INTO marketing_content_v1 VALUES(?,?,?,?,?,?,?)",
+                    (tid,cid,plan_revision,next_index,json.dumps(brief,ensure_ascii=False),0,"DRAFT"))
+                next_index+=1
+                next_story+=1
+            linked=attach(db,cid,tid,AttachStory(media_id=item.media_id,revision=revision,
+                local_time=item.local_time,actual_text=item.actual_text,confirm=True),account,record,in_batch=True)
+            result.append(dict(linked,media_id=item.media_id,content_id=tid))
+        return {"items":result,"imported":sum(not r["already_linked"] for r in result),
+            "already_linked":sum(r["already_linked"] for r in result),"outbound":False}
+
+
 def register(router,auth,connect):
     @router.get("/marketing/v1/campaigns/{cid}/existing-stories",dependencies=[Depends(auth)])
     def listing(cid:str):
@@ -272,6 +358,19 @@ def register(router,auth,connect):
             if "instagram" not in read(db,cid)["draft"].get("platforms",[]):
                 raise HTTPException(422,"Кампанія не містить Instagram.")
             result=replay(db,manual=True)
+            result["reconciled_events"]=reconcile_unmatched(db)
+            from marketing_funnel_bridge_v1 import enroll_interest
+            result["interest"]=enroll_interest(db,cid)
+            return result
+        finally: db.close()
+
+    @router.post("/marketing/v1/campaigns/{cid}/existing-stories/attach-day",dependencies=[Depends(auth)])
+    def attach_day(cid:str,body:AttachStorytelling):
+        db=connect()
+        try:
+            account=account_config()
+            records={x["media_id"]:x for x in candidates(db,account)["items"]}
+            result=attach_storytelling(db,cid,body,account,records)
             result["reconciled_events"]=reconcile_unmatched(db)
             from marketing_funnel_bridge_v1 import enroll_interest
             result["interest"]=enroll_interest(db,cid)
