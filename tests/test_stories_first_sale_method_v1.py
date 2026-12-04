@@ -618,3 +618,42 @@ def test_published_day_gallery_restores_previews_and_exact_contact_stages(store,
         assert day[1]["responders"][0]["funnel_stage"]=="IDENTITY_REVIEW_REQUIRED"
         assert not importer.published_day(db,"mp",draft.start_date.isoformat(),"999")["items"]
         assert not importer.published_day(db,"mp",(draft.start_date+timedelta(days=1)).isoformat(),"123")["items"]
+
+@pytest.mark.parametrize("store",[1],indirect=True)
+def test_referral_bound_to_offer_exact_id_and_deduplicated(store,monkeypatch):
+    import marketing_meta_bridge_v1 as bridge
+    from marketing_funnel_bridge_v1 import collect
+    import crm_instagram_outbox_v1 as outbox
+    connect,draft,_=store
+    day=draft.start_date+timedelta(days=1)
+    stamp=datetime.combine(day,datetime.min.time(),ZONE)
+    click=stamp+timedelta(seconds=1)
+    monkeypatch.setattr(outbox,"_eligible",lambda actor: actor=="789")
+    monkeypatch.setenv("IG_USER_ID","123")
+    monkeypatch.delenv("MARKETING_META_ACCOUNT_IDS",raising=False)
+    event={"sender":{"id":"789"},"recipient":{"id":"123"},"timestamp":int(click.timestamp()*1000),
+           "referral":{"ref":"horary_story_day1","source":"SHORTLINK","type":"OPEN_THREAD"}}
+    payload={"object":"instagram","entry":[{"id":"123","changes":[{"field":"messaging_referral","value":event}]}]}
+    with connect() as db:
+        importer.attach(db,"mp","t1",importer.AttachStory(media_id="456",revision=0,confirm=True),"123",
+                        {"media_id":"456","timestamp":stamp.isoformat(),"provenance":"instagram_active_story"})
+        assert list(bridge.referral_events(db,payload,{"123"}))==[]
+        importer.bind_story_referral(db,"mp","123","456",importer.StoryReferralBinding(ref="horary_story_day1",expires_on=day+timedelta(days=3)))
+        assert len(list(bridge.referral_events(db,payload,{"123"})))==1
+        for wrong in [dict(event,recipient={"id":"999"}),dict(event,timestamp=233445667),
+                      dict(event,referral=dict(event["referral"],ref="this_is_a_sample_ref_param"))]:
+            assert list(bridge.referral_events(db,{"object":"instagram","entry":[{"id":"123","messaging":[wrong]}]},{"123"}))==[]
+        monkeypatch.setattr(bridge,"history_batch",lambda after_id,limit: {"events":[{"id":10,"payload":payload},{"id":11,"payload":payload}] if not after_id else [],"has_more":False})
+        assert bridge.replay(db,manual=True)["referrals"]==2
+        assert db.execute("SELECT COUNT(*) FROM marketing_event_v1 WHERE event_type='referral' AND external_post_id='456'").fetchone()[0]==1
+        assert importer.story_details(db,"123","456")["responders"][0]["replies"][0]["text"].startswith("➕")
+        db.execute("ALTER TABLE crm_marketing_campaign_drafts_v3 ADD COLUMN updated_at TEXT DEFAULT 'rev'")
+        db.execute("CREATE TABLE crm_contacts(id TEXT PRIMARY KEY,display_name TEXT)")
+        db.execute("CREATE TABLE crm_identities(platform TEXT,external_id TEXT,contact_id TEXT)")
+        db.execute("INSERT INTO crm_contacts VALUES('contact-1','Name')")
+        db.execute("INSERT INTO crm_identities VALUES('instagram','789','contact-1')")
+        db.execute("UPDATE marketing_campaign_v1 SET status='ACTIVE' WHERE id='mp'")
+        db.commit()
+        assert len(collect(db,"mp"))==1
+        assert len(collect(db,"mp"))==1
+        assert db.execute("SELECT stage FROM marketing_funnel_candidate_v1").fetchone()[0]=="REQUEST_READY"
