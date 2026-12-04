@@ -814,10 +814,10 @@ async function renderTab(){syncCampaignActions();
          hint.textContent="Render: перевірка оригіналу…";
          try{
            const result=await api(p+"/existing-stories/"+encodeURIComponent(x.media_id)+"/resolve");
-           if(result.ok){const changes=Object.fromEntries(Object.entries(result).filter(([k,v])=>v!==null&&v!==undefined&&k!=="ok"));Object.assign(x,changes);resolvedStories.set(x.media_id,changes);hint.textContent="";}
+           if(result.ok){const changes=Object.fromEntries(Object.entries(result).filter(([k,v])=>v!==null&&v!==undefined&&!["ok","timestamp"].includes(k)));Object.assign(x,changes);resolvedStories.set(x.media_id,changes);hint.textContent="";}
            else hint.textContent="Оригінал: "+(result.reason||"недоступний");
          }catch(e){hint.textContent="Render: "+e.message;}
-         if(generation===galleryVersion)draw();
+         if(generation===galleryVersion){draw();if(items.value===x.media_id&&(x.media_url||x.thumbnail_url))renderPreview(x.media_url||x.thumbnail_url,x.media_url?x.media_type:"IMAGE");}
        }
        const refresh=node("button","Перевірити оригінал через Render");refresh.type="button";refresh.onclick=()=>void resolve(true);
        card.append(frame,node("strong","🔥 "+(x.fire_count??0)+" людей · "+(x.event_count??0)+" відповідей"),node("p",when));
@@ -854,7 +854,7 @@ async function renderTab(){syncCampaignActions();
      try{
        const detail=await api(p+"/existing-stories/"+encodeURIComponent(x.media_id)+"/details");
        if(seq!==request)return;
-       if(!x.media_url&&!x.archive_preview_url)renderPreview(detail.preview_url,null);
+       if(!x.media_url&&!x.thumbnail_url&&!x.archive_preview_url)renderPreview(detail.preview_url,null);
        replies.replaceChildren(node("h4","Фактичні відповіді: "+detail.total_replies));
        if(x.original_text||detail.original_text)replies.append(node("p","Оригінальний текст: "+(x.original_text||detail.original_text)));
        else replies.append(node("p","Оригінальний текст Meta не надала. Повідомлення нижче — відповіді клієнтів, а не текст Stories."));
@@ -872,7 +872,7 @@ async function renderTab(){syncCampaignActions();
        replies.append(node("h4","Інші відповіді"));
        for(const person of people.filter(person=>!person.fire_count))personRow(person);
        if(detail.truncated)replies.append(node("p","Показано останні "+detail.replies.length+" відповідей."));
-     }catch(e){if(seq===request){if(!x.media_url)renderPreview(null);replies.replaceChildren(node("p","Не вдалося завантажити відповіді: "+e.message));}}
+     }catch(e){if(seq===request){if(!x.media_url&&!x.thumbnail_url&&!x.archive_preview_url)renderPreview(null);replies.replaceChildren(node("p","Не вдалося завантажити відповіді: "+e.message));}}
    }
    items.onchange=showSelected;dateFilter.onchange=loadItems;all.onchange=loadItems;fire.onchange=loadItems;verified.onchange=updateSubmit;
    submit.onclick=async()=>{if(!items.value||!verified.checked)return;if(!local.disabled&&!local.value){err.textContent="Вкажіть фактичний час архівної Stories.";return;}submit.disabled=true;try{const result=await api(p+"/content/"+t.id+"/attach-existing-story","POST",{media_id:items.value,revision:t.revision,local_time:local.disabled?null:local.value,actual_text:actual.value,confirm:true});dlg.close();await refreshCurrent();await renderTab();status("Прив’язано. Реакцій зіставлено: "+result.reconciled_events);}catch(e){err.textContent=e.message;}finally{updateSubmit();}};
