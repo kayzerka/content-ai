@@ -44,12 +44,12 @@ def test_graph_waits_for_request_and_consent_and_no_invented_timers():
     with pytest.raises(HTTPException):method.direct_graph({"opening":"missing other stages"})
 
 @pytest.fixture
-def store(tmp_path,monkeypatch):
+def store(tmp_path,monkeypatch,request):
     file=tmp_path/"crm.sqlite"
     def connect():
         db=sqlite3.connect(file);db.row_factory=sqlite3.Row;return db
     monkeypatch.setattr(core,"load_product_knowledge",lambda db,pid:{"id":pid,"name":"Хорар — 3 питання"})
-    start=datetime.now(ZONE).date()
+    start=datetime.now(ZONE).date()-timedelta(days=getattr(request,'param',0))
     draft=core.Draft(title="Хорар",product_ids=["p"],audience="Аудиторія",goal="Покупка",
                      start_date=start,days=4,platforms=["instagram"],sales_algorithm=method.KEY,
                      crm_campaign_id="crm",story_counts=[1,2,4,3])
@@ -153,24 +153,37 @@ def test_story_reaction_roles(event_type,day,text,expected):
     assert method.story_reaction_role({"campaign_day":day},event_type,text)==expected
 
 
+@pytest.mark.parametrize("store",[1,2,3],indirect=True)
 def test_import_any_day_and_replace_unclaimed_schedule(store):
-    connect,draft,_=store
+    connect,draft,plan=store
     with connect() as db:
-        # A manually published second-day Story belonging to an already active campaign.
-        stamp=datetime.combine(draft.start_date,datetime.min.time(),ZONE).isoformat()
-        brief=content.get(db,"mp","t1")["brief"]
-        brief["date"]=draft.start_date.isoformat()
-        db.execute("UPDATE marketing_content_v1 SET brief_json=?,revision=1,status='APPROVED' WHERE id='t1'",(json.dumps(brief),))
-        db.execute("INSERT INTO marketing_content_version_v1 VALUES('t1',1,'approved',?)",(core.now(),))
+        today=datetime.now(ZONE).date()
+        index=next(i for i,brief in enumerate(plan) if brief["date"]==today.isoformat())
+        tid=f"t{index}"
+        stamp=datetime.combine(today,datetime.min.time(),ZONE).isoformat()
+        db.execute("UPDATE marketing_content_v1 SET revision=1,status='APPROVED' WHERE id=?",(tid,))
+        db.execute("INSERT INTO marketing_content_version_v1 VALUES(?,1,'approved',?)",(tid,core.now()))
         db.execute("UPDATE marketing_campaign_v1 SET status='ACTIVE' WHERE id='mp'")
-        db.execute("INSERT INTO marketing_publication_v1 VALUES('slot','mp','t1',1,'instagram',?,'SCHEDULED',?)",(stamp,core.now()))
+        db.execute("INSERT INTO marketing_publication_v1 VALUES('slot','mp',?,1,'instagram',?,'SCHEDULED',?)",(tid,stamp,core.now()))
         db.commit()
         body=importer.AttachStory(media_id="999",revision=1,confirm=True)
         record={"media_id":"999","timestamp":stamp,"provenance":"instagram_active_story"}
-        result=importer.attach(db,"mp","t1",body,"123",record)
+        result=importer.attach(db,"mp",tid,body,"123",record)
         assert result["publication_id"]=="slot"
         assert core.read(db,"mp")["status"]=="ACTIVE"
-        assert db.execute("SELECT COUNT(*) FROM marketing_publication_v1 WHERE content_id='t1'").fetchone()[0]==1
+        assert db.execute("SELECT COUNT(*) FROM marketing_publication_v1 WHERE content_id=?",(tid,)).fetchone()[0]==1
         assert db.execute("SELECT status FROM marketing_publication_v1 WHERE id='slot'").fetchone()[0]=="PUBLISHED"
         with pytest.raises(HTTPException):
             importer.attach(db,"mp","t0",importer.AttachStory(media_id="999",revision=0,confirm=True),"123",record)
+
+def test_import_not_limited_to_lecture_campaign(store):
+    connect,draft,_=store
+    with connect() as db:
+        generic=draft.model_copy(update={"sales_algorithm":None,"crm_campaign_id":None,"story_counts":None})
+        db.execute("UPDATE marketing_campaign_v1 SET draft_json=?,product_digest=? WHERE id='mp'",
+                   (generic.model_dump_json(),core.digest(core.facts(db,generic))))
+        db.commit()
+        stamp=datetime.combine(draft.start_date,datetime.min.time(),ZONE).isoformat()
+        record={"media_id":"888","timestamp":stamp,"provenance":"instagram_active_story"}
+        result=importer.attach(db,"mp","t0",importer.AttachStory(media_id="888",revision=0,confirm=True),"123",record)
+        assert result["status"]=="PUBLISHED"
