@@ -1,0 +1,169 @@
+"""Link an existing Instagram Story to the actual editorial item (no repost)."""
+import json
+import os
+import re
+from datetime import datetime, timezone
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+from fastapi import Depends, HTTPException
+from pydantic import BaseModel, Field
+from marketing_campaign_core_v1 import read, now
+from marketing_campaign_content_v1 import get
+from marketing_campaign_events_v1 import schema, reconcile_unmatched
+STORY_FORMATS={"story","stories","сторіс"}
+IMPORT_STATES={"PLAN_READY","REVIEW_REQUIRED","READY","SCHEDULED","ACTIVE","PAUSED"}
+
+class AttachStory(BaseModel):
+    media_id: str = Field(pattern=r"^[0-9]+$",max_length=100)
+    revision: int = Field(ge=0)
+    local_time: datetime | None = None
+    actual_text: str = Field(default="",max_length=20000)
+    confirm: bool = False
+
+def import_schema(db):
+    schema(db)
+    db.execute("""CREATE TABLE IF NOT EXISTS marketing_imported_story_v1 (
+        publication_id TEXT PRIMARY KEY, content_id TEXT NOT NULL UNIQUE,
+        account_id TEXT NOT NULL, media_id TEXT NOT NULL,
+        provenance TEXT NOT NULL, imported_at TEXT NOT NULL,
+        UNIQUE(account_id,media_id))""")
+
+def account_config():
+    account=os.getenv("IG_USER_ID","").strip()
+    token=os.getenv("IG_ACCESS_TOKEN","").strip()
+    if not re.fullmatch(r"[0-9]+",account):
+        raise HTTPException(503,"Instagram акаунт не налаштований.")
+    return account,token
+
+def active_stories(account,token):
+    if not token:
+        return [],"IG_ACCESS_TOKEN не налаштований."
+    import requests
+    try:
+        # Same provider and version as the existing Instagram publication transport.
+        r=requests.get("https://graph.facebook.com/v25.0/"+account+"/stories",
+            params={"fields":"id,media_type,timestamp,media_url","limit":100},
+            headers={"Authorization":"Bearer "+token},timeout=20)
+        payload=r.json()
+        if not r.ok or "error" in payload:
+            return [],"Meta не повернула список активних Stories."
+        rows=[]
+        for item in payload.get("data",[]):
+            ident=str(item.get("id",""))
+            if not ident.isdigit() or not item.get("timestamp"):
+                continue
+            rows.append({"media_id":ident,"timestamp":item["timestamp"],
+                         "media_type":item.get("media_type"),"media_url":item.get("media_url"),
+                         "provenance":"instagram_active_story"})
+        return rows,None
+    except Exception:
+        return [],"Не вдалося отримати активні Stories з Meta."
+
+def candidates(db,account,token):
+    import_schema(db)
+    live,warning=active_stories(account,token)
+    ids={x["media_id"] for x in live}
+    # These messages were already verified by the signed Meta replay adapter.
+    # An inbound timestamp is not the time of publication.
+    historical=db.execute("""SELECT external_post_id,COUNT(*) AS event_count
+        FROM marketing_event_v1 WHERE platform='instagram' AND account_id=?
+        AND event_type='message' AND length(external_post_id)>0
+        GROUP BY external_post_id""",(account,)).fetchall()
+    for media,count in historical:
+        if str(media).isdigit() and media not in ids:
+            live.append({"media_id":media,"timestamp":None,"event_count":count,"provenance":"verified_story_reply"})
+    for item in live:
+        item["already_linked"]=bool(db.execute("""SELECT 1 FROM marketing_publication_attempt_v1
+            WHERE account_id=? AND external_id=? AND finished_at IS NOT NULL""",(account,item["media_id"])).fetchone())
+    return {"account_id":account,"items":live,"warning":warning}
+
+def attach(db,cid,tid,body,account,record):
+    import_schema(db)
+    if not body.confirm or not record or record["media_id"]!=body.media_id:
+        raise HTTPException(422,"Потрібне підтвердження та перевірений Instagram media ID.")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        c=read(db,cid)
+        t=get(db,cid,tid)
+        if t["brief"].get("platform")!="instagram" or str(t["brief"].get("format","")).strip().casefold() not in STORY_FORMATS:
+            raise HTTPException(422,"Імпорт призначено для карток Instagram Stories.")
+        existing=db.execute("SELECT publication_id,account_id,media_id FROM marketing_imported_story_v1 WHERE content_id=?",(tid,)).fetchone()
+        if existing:
+            if tuple(existing[1:])!=(account,body.media_id):
+                raise HTTPException(409,"Іншу Stories вже прив’язано.")
+            return {"publication_id":existing[0],"status":"PUBLISHED","already_linked":True}
+        if c["product_stale"] or c["status"] not in IMPORT_STATES or t["revision"]!=body.revision:
+            raise HTTPException(409,"revision_state_or_product_conflict")
+        if db.execute("""SELECT 1 FROM marketing_publication_attempt_v1 WHERE account_id=? AND external_id=?""",(account,body.media_id)).fetchone():
+            raise HTTPException(409,"Ця Stories вже належить публікації.")
+        prior=db.execute("SELECT id,status,content_revision FROM marketing_publication_v1 WHERE content_id=?",(tid,)).fetchall()
+        if prior and (len(prior)!=1 or prior[0]["status"]!="SCHEDULED" or prior[0]["content_revision"]!=t["revision"] or db.execute("SELECT 1 FROM marketing_publication_attempt_v1 WHERE publication_id=?",(prior[0]["id"],)).fetchone()):
+            raise HTTPException(409,"Ця картка вже опублікована або передана воркеру. Повторна прив’язка неможлива.")
+        zone=ZoneInfo(c["draft"]["timezone"])
+        if record.get("timestamp"):
+            stamp=datetime.fromisoformat(record["timestamp"].replace("Z","+00:00"))
+            if stamp.tzinfo is None:
+                raise HTTPException(422,"Meta не підтвердила часовий пояс.")
+        elif record["provenance"]=="verified_story_reply" and body.local_time and body.local_time.tzinfo is None:
+            from marketing_campaign_schedule_v1 import utc_slot
+            stamp=utc_slot(body.local_time,c["draft"]["timezone"])
+        else:
+            raise HTTPException(422,"Для архівної Stories вкажіть фактичний час публікації.")
+        if stamp.astimezone(zone).date().isoformat()!=t["brief"]["date"] or stamp>datetime.now(timezone.utc):
+            raise HTTPException(422,"Дата публікації не відповідає даті цієї картки або ще не настала.")
+        stamp=stamp.astimezone(timezone.utc).isoformat()
+        rev=t["revision"]+1
+        db.execute("INSERT INTO marketing_content_version_v1 VALUES(?,?,?,?)",(tid,rev,body.actual_text.strip(),now()))
+        db.execute("UPDATE marketing_content_v1 SET revision=?,status='APPROVED' WHERE id=?",(rev,tid))
+        if prior:
+            pid=prior[0]["id"]
+            db.execute("UPDATE marketing_publication_v1 SET content_revision=?,scheduled_utc=?,status='PUBLISHED' WHERE id=? AND status='SCHEDULED'",(rev,stamp,pid))
+        else:
+            pid=uuid4().hex
+            db.execute("INSERT INTO marketing_publication_v1 VALUES(?,?,?,?,?,?,?,?)",(pid,cid,tid,rev,"instagram",stamp,"PUBLISHED",now()))
+        # This is an imported confirmation, not an outbound worker claim.
+        db.execute("""INSERT INTO marketing_publication_attempt_v1
+            (publication_id,token,claimed_at,lease_until,external_id,finished_at,account_id)
+            VALUES(?,?,?,?,?,?,?)""",(pid,"import-"+uuid4().hex,stamp,stamp,body.media_id,stamp,account))
+        db.execute("INSERT INTO marketing_imported_story_v1 VALUES(?,?,?,?,?,?)",(pid,tid,account,body.media_id,record["provenance"],now()))
+        remaining=db.execute("SELECT COUNT(*) FROM marketing_content_v1 WHERE campaign_id=? AND status!='APPROVED'",(cid,)).fetchone()[0]
+        db.execute("UPDATE marketing_campaign_v1 SET status=?,revision=revision+1,updated_at=? WHERE id=?",
+            (c["status"] if c["status"] in ("SCHEDULED","ACTIVE","PAUSED") else ("REVIEW_REQUIRED" if remaining else "READY"),now(),cid))
+        return {"publication_id":pid,"status":"PUBLISHED","already_linked":False}
+
+def register(router,auth,connect):
+    @router.get("/marketing/v1/campaigns/{cid}/existing-stories",dependencies=[Depends(auth)])
+    def listing(cid:str):
+        db=connect()
+        try:
+            c=read(db,cid)
+            if "instagram" not in c["draft"].get("platforms",[]):
+                raise HTTPException(422,"Кампанія не містить Instagram.")
+            account,token=account_config()
+            return candidates(db,account,token)
+        finally: db.close()
+
+    @router.post("/marketing/v1/campaigns/{cid}/existing-stories/sync",dependencies=[Depends(auth)])
+    def sync_archive(cid:str):
+        from marketing_meta_bridge_v1 import replay
+        db=connect()
+        try:
+            if "instagram" not in read(db,cid)["draft"].get("platforms",[]):
+                raise HTTPException(422,"Кампанія не містить Instagram.")
+            result=replay(db)
+            result["reconciled_events"]=reconcile_unmatched(db)
+            return result
+        finally: db.close()
+
+    @router.post("/marketing/v1/campaigns/{cid}/content/{tid}/attach-existing-story",dependencies=[Depends(auth)])
+    def link(cid:str,tid:str,body:AttachStory):
+        db=connect()
+        try:
+            account,token=account_config()
+            items=candidates(db,account,token)["items"]
+            row=next((x for x in items if x["media_id"]==body.media_id),None)
+            result=attach(db,cid,tid,body,account,row)
+            result["reconciled_events"]=reconcile_unmatched(db)
+            result["outbound"]=False
+            return result
+        finally: db.close()
