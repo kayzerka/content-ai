@@ -215,3 +215,68 @@ def test_four_day_gate_rejects_wrong_stage_or_empty_text():
     plan[1]["stage"] = "offer"
     plan[1]["text"] = " "
     assert method.validate_editorial_plan(plan) == ["invalid_stories_four_day_plan"]
+
+def test_render_archive_replay_and_fire_candidates(store, monkeypatch):
+    import marketing_meta_bridge_v1 as bridge
+    connect,draft,_=store
+    monkeypatch.delenv("MARKETING_META_BRIDGE_ENABLED",raising=False)
+    monkeypatch.delenv("MARKETING_META_ACCOUNT_IDS",raising=False)
+    monkeypatch.setenv("IG_USER_ID","123")
+    pages=[]
+    def gateway(path,params=None):
+        pages.append((path,params))
+        if path.endswith("/instagram-stories"):
+            raise HTTPException(502,"Render gateway HTTP 404")
+        assert path=="/api/meta-queue/history"
+        if params["after_id"]==0:
+            return {"events":[{"id":10,"payload":{"object":"instagram","entry":[
+                {"id":"123","messaging":[
+                    {"sender":{"id":"789"},"recipient":{"id":"123"},"timestamp":1796310000000,
+                     "message":{"mid":"m1","text":"🔥","reply_to":{"story":{"id":"456"}}}},
+                    {"sender":{"id":"789"},"recipient":{"id":"123"},"timestamp":1796310000000,
+                     "message":{"mid":"m2","text":"🔥","reply_to":{"story":{"id":"456"}}}},
+                    {"sender":{"id":"888"},"recipient":{"id":"123"},"timestamp":1796310000000,
+                     "message":{"mid":"m3","text":"🔥"}},
+                    {"sender":{"id":"888"},"recipient":{"id":"123"},"timestamp":1796310000000,
+                     "message":{"mid":"m4","text":"🔥","reply_to":{"story":{"id":"456"}}}},
+                ]},
+                {"id":"999","messaging":[{"sender":{"id":"777"},"recipient":{"id":"999"},
+                  "message":{"mid":"wrong","text":"🔥","reply_to":{"story":{"id":"456"}}}}]}
+            ]}}],"has_more":True}
+        return {"events":[],"has_more":False}
+    monkeypatch.setattr(bridge,"gateway_get",gateway)
+    with connect() as db:
+        assert bridge.replay(db)["enabled"] is False
+        result=bridge.replay(db,manual=True)
+        assert result["story_replies"]==3 and result["scanned"]==1 and result["after_id"]==10
+        assert bridge.replay(db,manual=True)["scanned"]==0
+        items=importer.candidates(db,"123")["items"]
+        assert len(items)==1 and items[0]["media_id"]=="456"
+        assert items[0]["fire_count"]==2 and items[0]["event_count"]==3
+        assert items[0]["first_reply_at"] is not None
+        stamp=datetime.combine(draft.start_date,datetime.min.time(),ZONE).replace(tzinfo=None)
+        result=importer.attach(db,"mp","t0",importer.AttachStory(media_id="456",revision=0,local_time=stamp,confirm=True),"123",items[0])
+        assert result["status"]=="PUBLISHED"
+        assert reconcile_unmatched(db)==3
+        assert reconcile_unmatched(db)==0
+        assert db.execute("SELECT COUNT(DISTINCT actor_id) FROM marketing_event_v1 WHERE campaign_id='mp'").fetchone()[0]==2
+    assert all(path.startswith("/api/meta-queue/") for path,_ in pages)
+
+
+def test_render_active_stories_reject_account_mismatch(monkeypatch):
+    import marketing_meta_bridge_v1 as bridge
+    monkeypatch.setattr(bridge,"gateway_get",lambda path: {
+        "ok":True,"account_id":"999","data":[{"id":"456","timestamp":"2026-12-04T12:00:00Z"}]})
+    assert importer.active_stories("123")[0]==[]
+
+
+def test_render_active_stories_uses_gateway(monkeypatch):
+    import marketing_meta_bridge_v1 as bridge
+    calls=[]
+    def get(path):
+        calls.append(path)
+        return {"ok":True,"account_id":"123","data":[{"id":"456","timestamp":"2026-12-04T12:00:00Z","media_type":"IMAGE"}]}
+    monkeypatch.setattr(bridge,"gateway_get",get)
+    rows,warning=importer.active_stories("123")
+    assert warning is None and rows[0]["media_id"]=="456"
+    assert calls==["/api/meta-queue/instagram-stories"]
