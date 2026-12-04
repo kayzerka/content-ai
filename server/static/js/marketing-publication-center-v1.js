@@ -756,6 +756,22 @@ async function renderTab(){syncCampaignActions();
          settings.append(node("p","Код реферальної заявки"),code,node("p","Офер діє до (включно)"),expires,btn("Зберегти тригер ➕",async()=>{if(!/^[A-Za-z0-9_-]{1,100}$/.test(code.value)||!expires.value){msg.textContent="Вкажіть коректний код і дату завершення.";return;}const result=await api(p+"/existing-stories/"+encodeURIComponent(item.media_id)+"/referral","PUT",{ref:code.value,expires_on:expires.value});msg.textContent="Прив’язано: "+result.ref+" · синхронізуйте реакції.";await load();}),msg);
          card.append(settings);
        }
+       if(lecture&&[1,2,3].includes(item.campaign_day)){
+         const manual=node("details","");manual.append(node("summary","➕ Реакції на наліпку · "+(item.manual_stickers||[]).length));
+         const input=node("textarea","");input.rows=4;input.style.width="100%";input.placeholder="@username — кожен з нового рядка";
+         const confirm=node("input","");confirm.type="checkbox";
+         const label=node("label"," Це саме люди з розділу «Реакції на наліпку ➕» в Instagram.");label.prepend(confirm);
+         const info=node("p","Вручну внесені заявки не є повідомленнями Direct. Для початку діалогу використовуйте Instagram; бот продовжить після підтвердженої відповіді та чинних дозволів.");
+         manual.append(input,label,btn("Зарахувати у воронку",async()=>{if(!confirm.checked){info.textContent="Підтвердьте джерело заявок.";return;}const usernames=input.value.split(/[\\s,;]+/).filter(Boolean);if(!usernames.length){info.textContent="Вкажіть usernames.";return;}const result=await api(p+"/existing-stories/"+encodeURIComponent(item.media_id)+"/manual-stickers","POST",{usernames,confirm:true});progress.textContent="Наліпка ➕: нових записів "+result.added+" · усього "+result.items.length+" · повідомлення не надсилалися.";await load();}),info);
+         for(const lead of item.manual_stickers||[]){
+           const row=node("div","");row.style.cssText="border-top:1px solid #ddd;padding:8px 0";
+           const a=node("a","@"+lead.username);a.href="https://www.instagram.com/"+encodeURIComponent(lead.username)+"/";a.target="_blank";a.rel="noopener noreferrer";
+           row.append(a,node("p",lead.stage==="REQUEST_READY"?"Є підтверджена заявка Direct · кандидат на погодження":lead.contact_id?"Можливий збіг CRM · почати діалог вручну":"Потрібне зіставлення CRM · почати діалог вручну"));
+           manual.append(row);
+         }
+         if((item.manual_stickers||[]).length)manual.open=true;
+         card.append(manual);
+       }
        const people=node("details","");people.append(node("summary","Реакції та статуси контактів ("+item.people_count+")"));
        if(!item.responders.length)people.append(node("p","Підтверджених реакцій ще немає."));
        for(const person of item.responders){
@@ -5364,6 +5380,21 @@ async function renderTab(){syncCampaignActions();
      else {directProgress.textContent+=" · натисніть ще раз для продовження";status("Direct: є наступні діалоги; продовжіть цією ж кнопкою.");}
    }),directProgress);
    showRecords(config.waiting||[],["display_name","contact_id","actor_id","stage","source_event_at"]);
+   panel.append(node("h4","➕ Заявки з наліпок · ручний імпорт"));
+   const manualGroups=new Map();
+   for(const lead of config.manual_stickers||[]){
+     const previous=manualGroups.get(lead.username);
+     if(previous){previous.frames.push(lead.media_id);if(lead.stage==="REQUEST_READY")previous.stage=lead.stage;}
+     else manualGroups.set(lead.username,{...lead,frames:[lead.media_id]});
+   }
+   if(!manualGroups.size)panel.append(node("p","Ручних заявок ще немає."));
+   for(const lead of manualGroups.values()){
+     const row=node("div","");row.style.cssText="border:1px solid #ddd;padding:10px;margin:6px 0";
+     const a=node("a","@"+lead.username);a.href="https://www.instagram.com/"+encodeURIComponent(lead.username)+"/";a.target="_blank";a.rel="noopener noreferrer";
+     row.append(a,node("p",(lead.stage==="REQUEST_READY"?"Кандидат Direct на погодження":lead.contact_id?"Можливий збіг CRM · ручний діалог":"Потрібне зіставлення CRM · ручний діалог")+" · кадрів "+lead.frames.length));
+     panel.append(row);
+   }
+
  }
  panel.append(node("h4","Кандидати на погодження"));
  showRecords(config.candidates.map(c=>({...c,funnel:funnelName(c.crm_campaign_id)})),["contact_id","funnel","created_at"]);
