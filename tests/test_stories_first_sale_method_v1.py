@@ -490,3 +490,67 @@ def test_direct_recovery_imports_missing_reaction_idempotently(store,monkeypatch
         assert recover_direct_page(db,"mp")["enrolled"]==0
         assert db.execute("SELECT COUNT(*) FROM marketing_event_v1").fetchone()[0]==1
         assert db.execute("SELECT stage FROM marketing_funnel_candidate_v1").fetchone()[0]=="WAITING_FOR_REQUEST"
+
+@pytest.mark.parametrize("store",[1],indirect=True)
+def test_storytelling_import_multiple_frames_same_day_and_idempotent(store):
+    connect,draft,_=store
+    with connect() as db:
+        stamp=datetime.combine(draft.start_date,datetime.min.time(),ZONE)
+        records={str(n):{"media_id":str(n),"timestamp":(stamp+timedelta(minutes=i)).isoformat(),
+                         "provenance":"instagram_active_story","media_type":kind}
+                 for i,(n,kind) in enumerate([(456,"IMAGE"),(457,"VIDEO"),(458,"IMAGE")])}
+        body=importer.AttachStorytelling(date=draft.start_date,confirm=True,items=[
+            {"media_id":"456","content_id":"t0","revision":0,"actual_text":"Інтрига"},
+            {"media_id":"457","actual_text":"Відео"},
+            {"media_id":"458","actual_text":"Фото"}])
+        for i,mid in enumerate(records):
+            ingest_verified(db,platform="instagram",account_id="123",event_key=f"message:batch{i}",
+                external_post_id=mid,event_type="message",actor_id="789",comment_text="🔥")
+        result=importer.attach_storytelling(db,"mp",body,"123",records)
+        assert result["imported"]==3 and result["outbound"] is False
+        assert reconcile_unmatched(db)==3
+        assert db.execute("SELECT COUNT(*) FROM marketing_publication_v1 WHERE status='PUBLISHED'").fetchone()[0]==3
+        tasks=[content.get(db,"mp",x["content_id"]) for x in result["items"]]
+        assert [x["brief"]["story_index"] for x in tasks]==[1,2,3]
+        assert all(x["brief"]["campaign_day"]==0 for x in tasks)
+        assert not tasks[0]["brief"].get("actual_only")
+        assert [x["brief"]["imported_media_type"] for x in tasks[1:]]==["VIDEO","IMAGE"]
+        assert all(x["existing_story"] for x in tasks)
+        assert core.read(db,"mp")["draft"]["story_counts"]==[1,2,4,3]
+        assert importer.attach_storytelling(db,"mp",body,"123",{})["already_linked"]==3
+        assert db.execute("SELECT COUNT(*) FROM marketing_imported_story_v1").fetchone()[0]==3
+        from marketing_funnel_bridge_v1 import interested_contacts
+        contacts=interested_contacts(db,"mp")
+        assert len(contacts)==1 and contacts[0]["reaction_count"]==3
+
+
+@pytest.mark.parametrize("store",[1],indirect=True)
+def test_storytelling_rolls_back_all_frames_if_one_has_wrong_date(store):
+    connect,draft,_=store
+    with connect() as db:
+        stamp=datetime.combine(draft.start_date,datetime.min.time(),ZONE)
+        records={"456":{"media_id":"456","timestamp":stamp.isoformat(),"provenance":"instagram_active_story"},
+                 "457":{"media_id":"457","timestamp":(stamp+timedelta(days=1)).isoformat(),
+                        "provenance":"instagram_active_story"}}
+        body=importer.AttachStorytelling(date=draft.start_date,confirm=True,items=[
+            {"media_id":"456","content_id":"t0","revision":0},{"media_id":"457"}])
+        original=core.read(db,"mp")
+        with pytest.raises(HTTPException):
+            importer.attach_storytelling(db,"mp",body,"123",records)
+        assert db.execute("SELECT COUNT(*) FROM marketing_publication_v1").fetchone()[0]==0
+        assert db.execute("SELECT COUNT(*) FROM marketing_imported_story_v1").fetchone()[0]==0
+        assert db.execute("SELECT COUNT(*) FROM marketing_content_v1").fetchone()[0]==10
+        assert core.read(db,"mp")["revision"]==original["revision"]
+        assert content.get(db,"mp","t0")["revision"]==0
+
+
+def test_storytelling_rejects_duplicate_media_or_plan_target(store):
+    connect,draft,_=store
+    with connect() as db:
+        for items in [[{"media_id":"456"},{"media_id":"456"}],
+                      [{"media_id":"456","content_id":"t0","revision":0},
+                       {"media_id":"457","content_id":"t0","revision":0}]]:
+            body=importer.AttachStorytelling(date=draft.start_date,confirm=True,items=items)
+            with pytest.raises(HTTPException):
+                importer.attach_storytelling(db,"mp",body,"123",{})
+        assert db.execute("SELECT COUNT(*) FROM marketing_imported_story_v1").fetchone()[0]==0
