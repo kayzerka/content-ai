@@ -273,6 +273,8 @@ def register(router,auth,connect):
                 raise HTTPException(422,"Кампанія не містить Instagram.")
             result=replay(db,manual=True)
             result["reconciled_events"]=reconcile_unmatched(db)
+            from marketing_funnel_bridge_v1 import enroll_interest
+            result["interest"]=enroll_interest(db,cid)
             return result
         finally: db.close()
 
@@ -285,6 +287,8 @@ def register(router,auth,connect):
             row=next((x for x in items if x["media_id"]==body.media_id),None)
             result=attach(db,cid,tid,body,account,row)
             result["reconciled_events"]=reconcile_unmatched(db)
+            from marketing_funnel_bridge_v1 import enroll_interest
+            result["interest"]=enroll_interest(db,cid)
             result["outbound"]=False
             return result
         finally: db.close()
