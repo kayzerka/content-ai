@@ -48,6 +48,20 @@ def safe_story_url(value):
         pass
     return None
 
+def safe_story_permalink(value):
+    import re
+    if not isinstance(value, str):
+        return None
+    try:
+        p = urlsplit(value)
+        if (p.scheme == "https" and p.hostname in ("instagram.com", "www.instagram.com")
+            and not p.username and not p.password and p.port in (None, 443)
+            and re.fullmatch(r"/stories/[A-Za-z0-9._]+/[0-9]+/?", p.path)):
+            return p._replace(query="", fragment="").geturl()
+    except ValueError:
+        pass
+    return None
+
 from marketing_campaign_events_v1 import ingest_verified, schema
 
 def normalize(payload, allowed_accounts):
@@ -69,7 +83,8 @@ def normalize(payload, allowed_accounts):
             yield dict(platform="instagram",account_id=account,event_key="message:"+mid,
                        external_post_id=media,event_type="message",actor_id=sender,
                        comment_text=message.get("text"), source_event_at=_timestamp(event.get("timestamp")),
-                       source_story_url=safe_story_url((message.get("reply_to") or {}).get("story", {}).get("url")))
+                       source_story_url=safe_story_url((message.get("reply_to") or {}).get("story", {}).get("url")),
+                       source_story_permalink=safe_story_permalink((message.get("reply_to") or {}).get("story", {}).get("url")))
         for change in entry.get("changes",[]):
             if change.get("field")!="comments":
                 continue
@@ -113,10 +128,11 @@ def replay(db, limit=100, *, manual=False):
         for event in normalize(row["payload"],accounts):
             stamp = event.pop("source_event_at", None)
             url = event.pop("source_story_url", None)
+            permalink = event.pop("source_story_permalink", None)
             saved = ingest_verified(db,**event)
-            if stamp or url:
+            if stamp or url or permalink:
                 with db:
-                    db.execute("UPDATE marketing_event_v1 SET source_event_at=COALESCE(source_event_at,?),source_story_url=COALESCE(?,source_story_url) WHERE id=?",(stamp,url,saved["id"]))
+                    db.execute("UPDATE marketing_event_v1 SET source_event_at=COALESCE(source_event_at,?),source_story_url=COALESCE(?,source_story_url),source_story_permalink=COALESCE(?,source_story_permalink) WHERE id=?",(stamp,url,permalink,saved["id"]))
             count += 1
             replies += int(event["event_type"] == "message")
         with db:
