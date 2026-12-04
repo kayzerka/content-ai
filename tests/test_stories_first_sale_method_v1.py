@@ -657,3 +657,39 @@ def test_referral_bound_to_offer_exact_id_and_deduplicated(store,monkeypatch):
         assert len(collect(db,"mp"))==1
         assert len(collect(db,"mp"))==1
         assert db.execute("SELECT stage FROM marketing_funnel_candidate_v1").fetchone()[0]=="REQUEST_READY"
+
+@pytest.mark.parametrize("store",[2],indirect=True)
+def test_manual_sticker_import_is_scoped_idempotent_and_never_fakes_webhook(store,monkeypatch):
+    from marketing_funnel_bridge_v1 import collect
+    import crm_instagram_outbox_v1 as outbox
+    connect,draft,_=store
+    day=draft.start_date+timedelta(days=1)
+    stamp=datetime.combine(day,datetime.min.time(),ZONE)
+    monkeypatch.setattr(outbox,"_eligible",lambda actor: actor=="789")
+    with connect() as db:
+        importer.attach(db,"mp","t1",importer.AttachStory(media_id="456",revision=0,confirm=True),"123",
+                        {"media_id":"456","timestamp":stamp.isoformat(),"provenance":"instagram_active_story"})
+        db.execute("ALTER TABLE crm_marketing_campaign_drafts_v3 ADD COLUMN updated_at TEXT DEFAULT 'rev'")
+        db.execute("CREATE TABLE crm_contacts(id TEXT PRIMARY KEY,display_name TEXT)")
+        db.execute("CREATE TABLE crm_identities(platform TEXT,external_id TEXT,contact_id TEXT)")
+        db.execute("INSERT INTO crm_contacts VALUES('contact-1','rolloboy_ai')")
+        db.execute("INSERT INTO crm_identities VALUES('instagram','789','contact-1')")
+        db.commit()
+        body=importer.ManualStickerImport(usernames=["@rolloboy_ai","ROLLOBOY_AI","unknown.user"],confirm=True)
+        assert importer.import_manual_stickers(db,"mp","123","456",body)["added"]==2
+        assert importer.import_manual_stickers(db,"mp","123","456",body)["added"]==0
+        assert db.execute("SELECT COUNT(*) FROM marketing_event_v1").fetchone()[0]==0
+        assert db.execute("SELECT stage FROM marketing_funnel_candidate_v1").fetchone()[0]=="MANUAL_CONTACT_REQUIRED"
+        assert {x["stage"] for x in importer.manual_sticker_contacts(db,"mp")}=={"MANUAL_CONTACT_REQUIRED","IDENTITY_REVIEW_REQUIRED"}
+        with pytest.raises(HTTPException):
+            importer.import_manual_stickers(db,"mp","999","456",body)
+        with pytest.raises(HTTPException):
+            importer.import_manual_stickers(db,"mp","123","456",importer.ManualStickerImport(usernames=["rolloboy_ai"]))
+        db.execute("UPDATE marketing_campaign_v1 SET status='ACTIVE' WHERE id='mp'")
+        db.commit()
+        assert collect(db,"mp")==[]
+        ingest_verified(db,platform="instagram",account_id="123",event_key="message:actual-plus",
+                        external_post_id="456",event_type="message",actor_id="789",comment_text="+")
+        assert len(collect(db,"mp"))==1
+        assert db.execute("SELECT COUNT(*) FROM marketing_funnel_candidate_v1").fetchone()[0]==1
+        assert next(x for x in importer.manual_sticker_contacts(db,"mp") if x["username"]=="rolloboy_ai")["stage"]=="REQUEST_READY"
