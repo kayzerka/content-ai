@@ -69,7 +69,8 @@ async function crmStageCandidate(candidate) {
   const url="/api/crm/marketing-wizard/v3/drafts/"+encodeURIComponent(candidate.crm_campaign_id)+"/stage-funnel";
   const options={method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","X-CRM-Local-Session":"1"},
     body:JSON.stringify({channel:"instagram",contact_ids:[candidate.contact_id],
-      expected_updated_at:candidate.expected_updated_at,confirm:true})};
+      expected_updated_at:candidate.expected_updated_at,confirm:true,
+      ...(candidate.stories_test_campaign_id?{stories_test_campaign_id:candidate.stories_test_campaign_id,stories_test_actor_id:candidate.actor_id,stories_test_media_id:candidate.media_id}:{})})};
   let response=await fetch(url,options);
   if(response.status===401){
     const session=await fetch("/api/crm/local-session",{method:"POST",credentials:"same-origin",headers:{"X-CRM-Local-Session":"1"}});
@@ -778,6 +779,14 @@ async function renderTab(){syncCampaignActions();
          const row=node("div","");row.style.cssText="padding:6px 0;border-top:1px solid #ddd";
          row.append(node("strong",person.display_name||"Instagram ID "+person.actor_id),node("p",labels[person.funnel_stage]||person.funnel_stage),node("small",person.contact_id?"CRM: "+person.contact_id:"CRM не зіставлено"));
          for(const reaction of person.replies)row.append(node("div",(reaction.text||"Без тексту")+(reaction.received_at?" · "+new Date(reaction.received_at).toLocaleString("uk-UA",{timeZone:current.draft.timezone}):"")));
+         if(lecture&&[1,2,3].includes(item.campaign_day)&&person.replies.some(r=>["+","➕"].includes(String(r.text||"").trim()))){
+           row.append(btn("Тест AI-воронки · тільки цей контакт",async()=>{
+             if(!window.confirm("Створити погодження тестового діалогу тільки для "+(person.display_name||person.actor_id)+"? Інші клієнти та розклад не запускаються."))return;
+             const candidate=await api(p+"/funnel-test-recipient","POST",{actor_id:String(person.actor_id),media_id:String(item.media_id),confirm:true});
+             await crmStageCandidate(candidate);
+             progress.textContent="Запит на запуск одного тестового контакту передано на погодження в Telegram. Кампанію публікацій не активовано.";
+           }));
+         }
          people.append(row);
        }
        if(item.truncated)people.append(node("p","Показано останні 200 відповідей; загальні лічильники враховують весь локальний архів."));
