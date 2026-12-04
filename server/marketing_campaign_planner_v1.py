@@ -53,6 +53,18 @@ def generate(context, kind):
         content_type="marketing_" + kind)
     if context.get("sales_method"):
         system += "\nОбов’язкова методика: " + json.dumps(context["sales_method"],ensure_ascii=False) + "\nВикористовуй sales_days та linked_crm_campaign як єдине джерело етапів, офера й кількості. Кожний день має рівно story_count окремих Stories; день 0 — одна. Дати й етапи не змінюй. Не вигадуй фактичні реакції. Не генеруй іншу незалежну стратегію. Для ще невідомих реакцій заплануй блок, який буде заповнений фактичними даними в AI-студії."
+    if kind == "strategy":
+        system += (
+            "\nФормат відповіді є обов’язковим незалежно від методики: рівно шість "
+            "верхньорівневих полів JSON positioning, audience, goal, pillars, approach, metrics. "
+            "Кожне поле — непорожній рядок українською, не масив і не об’єкт. "
+            "Не обгортай їх у strategy, report або інші ключі. "
+            "Якщо є прив’язана CRM-кампанія, перенеси її затверджену методику та офер "
+            "у ці шість полів; чотири етапи 0–3 опиши всередині approach як текст. "
+            "Не змінюй кількість Stories, дати чи офер і не вигадуй реакцій або відгуків."
+        )
+        if context.get("strategy_schema_errors"):
+            system += "\nПопередня відповідь порушила JSON-контракт. Виправ усі зазначені strategy_schema_errors і поверни повний об’єкт шести рядків."
     if context.get("brand_kit"):
         system += "\nДотримуйся фірмового стилю brand_kit: використовуй лише задані кольори у візуальних рекомендаціях та враховуй правила оформлення. Не додавай HEX-коди до клієнтського тексту."
     system += "\nОбов’язкові редакційні правила:\n" + "\n".join(editorial_requirements(context))
@@ -143,11 +155,38 @@ def validate_audit(value, requirements, strategy):
         clean.append({"index":i,"requirement":requirements[i],"passed":passed,"reason":reason,"field":field,"evidence":evidence})
     return sorted(clean,key=lambda r:r["index"])
 
+STRATEGY_KEYS = ("positioning","audience","goal","pillars","approach","metrics")
+
+
+def strategy_schema_errors(value):
+    if not isinstance(value, dict):
+        return ["root: expected object"]
+    errors = []
+    for key in STRATEGY_KEYS:
+        if key not in value:
+            errors.append(key + ": missing")
+        elif not isinstance(value[key], str):
+            errors.append(key + ": expected string, got " + type(value[key]).__name__)
+        elif not value[key].strip():
+            errors.append(key + ": empty")
+    return errors
+
+
 def validate_strategy(value):
-    keys = ("positioning","audience","goal","pillars","approach","metrics")
-    if not isinstance(value,dict) or any(not isinstance(value.get(k),str) or not value[k].strip() for k in keys):
-        raise HTTPException(502,"invalid_ai_strategy")
-    return {k:value[k] for k in keys}
+    errors = strategy_schema_errors(value)
+    if errors:
+        raise HTTPException(502, "invalid_ai_strategy: " + "; ".join(errors))
+    return {k:value[k] for k in STRATEGY_KEYS}
+
+
+def generate_valid_strategy(context):
+    """Retry a malformed AI schema once without discarding campaign constraints."""
+    value = generate(context, "strategy")
+    errors = strategy_schema_errors(value)
+    if errors:
+        retry_context = dict(context, strategy_schema_errors=errors)
+        value = generate(retry_context, "strategy")
+    return validate_strategy(value)
 
 def validate_plan(value, dates, products, platforms, max_items=None):
     items = value.get("items") if isinstance(value,dict) else None
@@ -242,11 +281,11 @@ def register(router, auth, connect):
         finally:
             db.close()
         if kind=="strategy":
-            payload = validate_strategy(generate(context,kind))
+            payload = generate_valid_strategy(context)
             reviews = audit_strategy(context,payload)
             if any(not r["passed"] for r in reviews):
                 correction = [{"requirement":r["requirement"],"reason":r["reason"]} for r in reviews if not r["passed"]]
-                payload = validate_strategy(generate(dict(context,previous_strategy=payload,required_corrections=correction),kind))
+                payload = generate_valid_strategy(dict(context,previous_strategy=payload,required_corrections=correction))
                 reviews = audit_strategy(context,payload)
             if any(not r["passed"] for r in reviews):
                 raise HTTPException(422,"Стратегія не пройшла аудит: " + "; ".join(r["requirement"]+" — "+r["reason"] for r in reviews if not r["passed"]))
