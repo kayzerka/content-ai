@@ -747,6 +747,15 @@ async function renderTab(){syncCampaignActions();
        card.append(node("strong","Кадр "+item.index+" із "+data.items.length),node("p",new Date(item.published_at).toLocaleString("uk-UA",{timeZone:current.draft.timezone})),frame,link);
        media(frame,item);renderLink(link,item);
        card.append(btn("Перевірити оригінал через Render",async()=>{const result=await api(p+"/existing-stories/"+encodeURIComponent(item.media_id)+"/resolve");if(!result.ok){message.textContent="Оригінал: "+result.reason;return;}for(const field of ["media_url","thumbnail_url","media_type","permalink"])if(result[field])item[field]=result[field];media(frame,item);renderLink(link,item);message.textContent="";}),message,node("p","🔥 "+item.fire_count+" людей · "+item.total_replies+" відповідей"));
+       if(lecture&&[1,2,3].includes(item.campaign_day)){
+         const settings=node("details","");settings.append(node("summary","➕ Тригер реферального посилання"));
+         const code=node("input","");code.type="text";code.placeholder="Код ref";code.value=item.referral?.ref||"";
+         const expires=node("input","");expires.type="date";if(item.referral?.expires_utc){const d=new Date(item.referral.expires_utc);d.setMilliseconds(d.getMilliseconds()-1);const parts=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:current.draft.timezone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(d).map(x=>[x.type,x.value]));expires.value=parts.year+"-"+parts.month+"-"+parts.day;}
+         code.readOnly=!!item.referral;
+         const msg=node("p",item.referral?"Прив’язано: "+item.referral.ref:"Вкажіть ref з посилання ig.me, яке використовується в стікері «Посилання».");
+         settings.append(node("p","Код реферальної заявки"),code,node("p","Офер діє до (включно)"),expires,btn("Зберегти тригер ➕",async()=>{if(!/^[A-Za-z0-9_-]{1,100}$/.test(code.value)||!expires.value){msg.textContent="Вкажіть коректний код і дату завершення.";return;}const result=await api(p+"/existing-stories/"+encodeURIComponent(item.media_id)+"/referral","PUT",{ref:code.value,expires_on:expires.value});msg.textContent="Прив’язано: "+result.ref+" · синхронізуйте реакції.";await load();}),msg);
+         card.append(settings);
+       }
        const people=node("details","");people.append(node("summary","Реакції та статуси контактів ("+item.people_count+")"));
        if(!item.responders.length)people.append(node("p","Підтверджених реакцій ще немає."));
        for(const person of item.responders){
