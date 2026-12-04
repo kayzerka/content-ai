@@ -77,6 +77,32 @@ def collect(db,cid,automatic=False):
                 (e["id"],cid,e["crm_campaign_id"],ids[0][0],now()))
         return candidates(db,cid)
 
+def interested_contacts(db,cid):
+    """Deduplicate verified day-zero fire replies; interest is not a purchase request."""
+    import json
+    from collections import defaultdict
+    grouped = defaultdict(list)
+    for row in db.execute("""SELECT e.actor_id,e.comment_text,e.source_event_at,co.brief_json
+        FROM marketing_event_v1 e
+        JOIN marketing_publication_v1 p ON p.id=e.publication_id
+        JOIN marketing_content_v1 co ON co.id=p.content_id
+        WHERE e.campaign_id=? AND e.platform='instagram'
+        AND e.status='ATTRIBUTED_REVIEW_REQUIRED' AND e.event_type='message'
+        AND e.actor_id IS NOT NULL""",(cid,)):
+        if (json.loads(row["brief_json"]).get("campaign_day")==0
+                and (row["comment_text"] or "").strip()=="🔥"):
+            grouped[row["actor_id"]].append(row["source_event_at"])
+    has_identities=bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='crm_identities'").fetchone())
+    result=[]
+    for actor,stamps in grouped.items():
+        ids=db.execute("""SELECT DISTINCT contact_id FROM crm_identities
+            WHERE lower(platform) LIKE 'instagram%' AND external_id=?""",(actor,)).fetchall() if has_identities else []
+        result.append({"actor_id":actor,"contact_id":ids[0][0] if len(ids)==1 else None,
+            "reaction_count":len(stamps),"last_reply_at":max((s for s in stamps if s),default=None),
+            "status":"INTEREST_ONLY" if len(ids)==1 else "IDENTITY_REVIEW_REQUIRED"})
+    return sorted(result,key=lambda r:r["actor_id"])
+
+
 def candidates(db,cid):
     return [dict(r) for r in db.execute("""SELECT x.*,d.updated_at AS expected_updated_at
       FROM marketing_funnel_candidate_v1 x JOIN crm_marketing_campaign_drafts_v3 d ON d.id=x.crm_campaign_id
@@ -95,7 +121,7 @@ def register(router,auth,connect):
                 f"SELECT id,product_id,channel,{title_expr} FROM crm_marketing_campaign_drafts_v3 WHERE channel IN ('instagram','all') ORDER BY title COLLATE NOCASE,id")]
             if not c["draft"]["all_products"]:
                 targets=[t for t in targets if t["product_id"] in c["draft"]["product_ids"]]
-            return {"targets":targets,"mappings":[dict(r) for r in db.execute("SELECT * FROM marketing_funnel_mapping_v1 WHERE campaign_id=?",(cid,))],"candidates":candidates(db,cid)}
+            return {"targets":targets,"mappings":[dict(r) for r in db.execute("SELECT * FROM marketing_funnel_mapping_v1 WHERE campaign_id=?",(cid,))],"candidates":candidates(db,cid),"interested":interested_contacts(db,cid) if c["draft"].get("sales_algorithm")==stories.KEY else []}
         finally: db.close()
 
     @router.put("/marketing/v1/campaigns/{cid}/funnel-mapping",dependencies=[Depends(auth)])
