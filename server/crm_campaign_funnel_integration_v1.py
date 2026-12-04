@@ -1256,7 +1256,7 @@ def register(router, auth, connect):
                 for contact_id in body.contact_ids:
                     if not crm_db.execute("""SELECT 1 FROM marketing_funnel_candidate_v1 x
                         JOIN marketing_campaign_v1 m ON m.id=x.campaign_id
-                        WHERE x.crm_campaign_id=? AND x.contact_id=? AND m.status='ACTIVE'""",(cid,contact_id)).fetchone():
+                        WHERE x.crm_campaign_id=? AND x.contact_id=? AND m.status='ACTIVE' AND x.stage='REQUEST_READY'""",(cid,contact_id)).fetchone():
                         raise HTTPException(409,"Немає підтвердженої реакції цього контакту на пропозицію кампанії.")
             # Explicit operator-selected single-contact Instagram adaptive test.
             # The transport identity and allowlist are still verified below.
