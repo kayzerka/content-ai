@@ -711,6 +711,71 @@ async function renderTab(){syncCampaignActions();
  const brand=tab===3?await api("/brand-kit"):null;
  const cards=node("div","");cards.style.cssText="display:block!important;visibility:visible!important;width:100%;min-width:0";
  let visibleTasks=tasks;
+ async function publishedStorytellingView(day,host){
+   const key=p+"/published-storytelling?"+new URLSearchParams({day});
+   const heading=node("h3","Опублікований сторітейл · "+studioDateLabel(day));
+   const progress=node("p",""), list=node("div","");
+   list.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:12px 0";
+   let cursor={after:"",offset:0};
+   const controls=node("div","");controls.style.cssText="display:flex;flex-wrap:wrap;gap:8px";
+   host.append(heading,controls,progress,list);
+   const labels={WAITING_FOR_REQUEST:"У воронці · очікує заявки",REQUEST_READY:"Кандидат на погодження",NOT_ENROLLED:"Ще не зараховано",IDENTITY_REVIEW_REQUIRED:"Потрібне зіставлення CRM"};
+   function media(frame,item){
+     frame.replaceChildren();
+     const missing=()=>frame.replaceChildren(node("p","Оригінальне медіа недоступне. Можна перевірити через Render."));
+     const url=item.thumbnail_url||item.media_url;
+     if(!url){missing();return;}
+     const video=()=>{const v=node("video","");v.controls=true;v.playsInline=true;v.preload="metadata";v.referrerPolicy="no-referrer";v.style.cssText="max-width:100%;max-height:300px";v.onerror=missing;frame.replaceChildren(v);v.src=item.media_url||url;};
+     if(item.media_type==="VIDEO"&&!item.thumbnail_url){video();return;}
+     const img=node("img","");img.alt="Опублікована Stories";img.loading="lazy";img.referrerPolicy="no-referrer";img.style.cssText="width:100%;max-height:300px;object-fit:contain;display:block";img.onerror=()=>{if(item.media_type==="IMAGE"||item.thumbnail_url)missing();else video();};frame.append(img);img.src=url;
+     if(item.media_type==="VIDEO"&&item.media_url){const play=node("button","Відтворити відео");play.type="button";play.onclick=video;frame.append(play);}
+   }
+   function renderLink(host,item){
+     host.replaceChildren();
+     if(!item.permalink){host.append(node("small","Meta не надала точного посилання"));return;}
+     const a=node("a","Відкрити оригінал в Instagram");a.href=item.permalink;a.target="_blank";a.rel="noopener noreferrer";host.append(a);
+   }
+   async function load(){
+     const data=await api(key);
+     list.replaceChildren();
+     heading.textContent="Опублікований сторітейл · "+studioDateLabel(day)+" · "+data.items.length+" кадрів";
+     if(data.warning)list.append(node("p",data.warning));
+     if(!data.items.length){list.append(node("p","На цю дату немає прив’язаних Stories."));return;}
+     for(const item of data.items){
+       const card=node("div","");card.style.cssText="border:1px solid #cbd5e1;border-radius:10px;padding:10px;min-width:0;overflow-wrap:anywhere";
+       const frame=node("div",""), link=node("div",""), message=node("p","");
+       card.append(node("strong","Кадр "+item.index+" із "+data.items.length),node("p",new Date(item.published_at).toLocaleString("uk-UA",{timeZone:current.draft.timezone})),frame,link);
+       media(frame,item);renderLink(link,item);
+       card.append(btn("Перевірити оригінал через Render",async()=>{const result=await api(p+"/existing-stories/"+encodeURIComponent(item.media_id)+"/resolve");if(!result.ok){message.textContent="Оригінал: "+result.reason;return;}for(const field of ["media_url","thumbnail_url","media_type","permalink"])if(result[field])item[field]=result[field];media(frame,item);renderLink(link,item);message.textContent="";}),message,node("p","🔥 "+item.fire_count+" людей · "+item.total_replies+" відповідей"));
+       const people=node("details","");people.append(node("summary","Реакції та статуси контактів ("+item.people_count+")"));
+       if(!item.responders.length)people.append(node("p","Підтверджених реакцій ще немає."));
+       for(const person of item.responders){
+         const row=node("div","");row.style.cssText="padding:6px 0;border-top:1px solid #ddd";
+         row.append(node("strong",person.display_name||"Instagram ID "+person.actor_id),node("p",labels[person.funnel_stage]||person.funnel_stage),node("small",person.contact_id?"CRM: "+person.contact_id:"CRM не зіставлено"));
+         for(const reaction of person.replies)row.append(node("div",(reaction.text||"Без тексту")+(reaction.received_at?" · "+new Date(reaction.received_at).toLocaleString("uk-UA",{timeZone:current.draft.timezone}):"")));
+         people.append(row);
+       }
+       if(item.truncated)people.append(node("p","Показано останні 200 відповідей; загальні лічильники враховують весь локальний архів."));
+       card.append(people);list.append(card);
+     }
+   }
+   controls.append(btn("Оновити прев’ю та реакції",load));
+   if(lecture){
+     controls.append(btn("Синхронізувати реакції з воронкою",async()=>{
+       let last,added=0,reconciled=0;
+       for(let i=0;i<10;i++){last=await api(p+"/funnel-interest/sync","POST");added+=last.enrolled||0;reconciled+=last.reconciled||0;if(!last.archive?.has_more)break;}
+       progress.textContent="Уся кампанія: нових зараховано "+added+" · очікують заявки "+(last?.waiting??0)+" · без CRM "+(last?.unresolved??0)+" · зіставлено реакцій "+reconciled+(last?.archive?.has_more?" · повторіть для решти архіву":"")+" · повідомлення не надсилалися.";
+       await load();
+     }),btn("Відновити реакції з Direct",async()=>{
+       let last,scanned=0,matched=0,added=0;
+       for(let i=0;i<10;i++){last=await api(p+"/funnel-interest/direct?"+new URLSearchParams({after:cursor.after,offset:String(cursor.offset)}),"POST");scanned+=last.scanned||0;matched+=last.matched||0;added+=last.enrolled||0;cursor={after:last.next_after,offset:last.next_offset};progress.textContent="Direct: перевірено "+scanned+" · збігів "+matched;if(!last.has_more){cursor={after:"",offset:0};break;}}
+       progress.textContent="Уся кампанія · Direct: перевірено "+scanned+" · збігів "+matched+" · нових зараховано "+added+" · очікують заявки "+(last?.waiting??0)+(last?.has_more?" · натисніть ще раз для продовження":"");
+       await load();
+     }));
+     if(current.status!=="ACTIVE")host.append(node("p","Вогники зараховуються як інтерес. Підготовка заявок до погодження потребує активної кампанії. Автоматичної розсилки немає."));
+   }
+   try{await load();}catch(e){progress.textContent="Не вдалося завантажити сторітейл: "+e.message;}
+ }
  async function openStoryImport(t,batchMode=false){
    let data=await api(p+"/existing-stories");const dlg=node("dialog","");dlg.style.cssText="width:min(92vw,850px);max-height:88vh;overflow:auto;padding:20px;box-sizing:border-box";
    const zone=current.draft.timezone, dayOf=stamp=>{if(!stamp||!Number.isFinite(Date.parse(stamp)))return "";const parts=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date(stamp)).map(p=>[p.type,p.value]));return parts.year+"-"+parts.month+"-"+parts.day;};
@@ -929,7 +994,7 @@ async function renderTab(){syncCampaignActions();
  const f=studioFormat(t),access=studioMediaAccess(current,t);
  box.append(node("h4",tab===3?studioDateLabel(t.brief.date)+" · "+t.brief.topic:t.brief.date+" · "+t.brief.topic),node("p",tab===3?f.label+" · "+t.brief.platform+" · "+studioStatus(t.status)+" · версія "+t.revision:t.status+" · "+t.brief.platform+" · "+t.brief.format+" · версія "+t.revision));
  if(lecture)box.prepend(node("p","День "+t.brief.campaign_day+" · "+(t.existing_story?.storytelling_index?"Кадр "+t.existing_story.storytelling_index+" із "+t.existing_story.storytelling_count:"Планова Stories "+t.brief.story_index)));
- if(t.existing_story){box.append(node("p","✓ Вже опубліковано · Instagram media ID "+t.existing_story.media_id),node("p",(t.brief.actual_only?"Додатковий фактичний кадр (поза затвердженим планом)":"Планова картка")+" · "+({VIDEO:"Відео",IMAGE:"Фото"}[t.brief.imported_media_type]||"Тип медіа не підтверджено")+(t.existing_story.published_at?" · "+new Date(t.existing_story.published_at).toLocaleString("uk-UA",{timeZone:current.draft.timezone}):"")),node("p",t.text||""));cards.append(box);continue;}
+ if(t.existing_story){box.append(node("p","✓ Вже опубліковано · Instagram media ID "+t.existing_story.media_id),node("p",(t.brief.actual_only?"Додатковий фактичний кадр (поза затвердженим планом)":"Планова картка")+" · "+({VIDEO:"Відео",IMAGE:"Фото"}[t.brief.imported_media_type]||"Тип медіа не підтверджено")+(t.existing_story.published_at?" · "+new Date(t.existing_story.published_at).toLocaleString("uk-UA",{timeZone:current.draft.timezone}):"")),node("p",t.text||""));cards.append(box);if(tab===3&&!editorOnly)await publishedStorytellingView(t.brief.date,box);continue;}
  if(t.brief.platform==="instagram"&&["story","stories","сторіс"].includes(String(t.brief.format||"").trim().toLowerCase())&&["PLAN_READY","REVIEW_REQUIRED","READY","SCHEDULED","ACTIVE","PAUSED"].includes(current.status)){
   box.append(btn(lecture?"Прив’язати Stories / сторітейл за дату":"Прив’язати вже опубліковану Stories",()=>openStoryImport(t,lecture)));
  }
