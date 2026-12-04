@@ -20,6 +20,8 @@ def schema(db):
         db.execute("ALTER TABLE marketing_event_v1 ADD COLUMN source_event_at TEXT")
     if "source_story_url" not in {r[1] for r in db.execute("PRAGMA table_info(marketing_event_v1)")}:
         db.execute("ALTER TABLE marketing_event_v1 ADD COLUMN source_story_url TEXT")
+    if "source_story_permalink" not in {r[1] for r in db.execute("PRAGMA table_info(marketing_event_v1)")}:
+        db.execute("ALTER TABLE marketing_event_v1 ADD COLUMN source_story_permalink TEXT")
 
 def ingest_verified(db, *, platform, account_id, event_key, external_post_id,
                     event_type, actor_id=None, comment_text=None):
