@@ -693,3 +693,36 @@ def test_manual_sticker_import_is_scoped_idempotent_and_never_fakes_webhook(stor
         assert len(collect(db,"mp"))==1
         assert db.execute("SELECT COUNT(*) FROM marketing_funnel_candidate_v1").fetchone()[0]==1
         assert next(x for x in importer.manual_sticker_contacts(db,"mp") if x["username"]=="rolloboy_ai")["stage"]=="REQUEST_READY"
+
+@pytest.mark.parametrize("store",[1],indirect=True)
+def test_single_live_test_prepares_only_verified_recent_plus_without_activation(store,monkeypatch):
+    from marketing_funnel_bridge_v1 import prepare_single_test,TestRecipient
+    import crm_instagram_outbox_v1 as outbox
+    connect,draft,_=store
+    day=draft.start_date+timedelta(days=1)
+    stamp=datetime.combine(day,datetime.min.time(),ZONE)
+    monkeypatch.setattr(outbox,"_eligible",lambda actor: actor in ("789","888"))
+    with connect() as db:
+        importer.attach(db,"mp","t1",importer.AttachStory(media_id="456",revision=0,confirm=True),"123",
+                        {"media_id":"456","timestamp":stamp.isoformat(),"provenance":"instagram_active_story"})
+        db.execute("ALTER TABLE crm_marketing_campaign_drafts_v3 ADD COLUMN updated_at TEXT DEFAULT 'rev'")
+        db.execute("CREATE TABLE crm_contacts(id TEXT PRIMARY KEY,display_name TEXT)")
+        db.execute("CREATE TABLE crm_identities(platform TEXT,external_id TEXT,contact_id TEXT)")
+        for actor in ("789","888"):
+            db.execute("INSERT INTO crm_contacts VALUES(?,?)",(actor,actor))
+            db.execute("INSERT INTO crm_identities VALUES('instagram',?,?)",(actor,actor))
+        db.commit()
+        for actor in ("789","888"):
+            e=ingest_verified(db,platform="instagram",account_id="123",event_key="message:"+actor,
+                             external_post_id="456",event_type="message",actor_id=actor,comment_text="+")
+            db.execute("UPDATE marketing_event_v1 SET source_event_at=? WHERE id=?",(datetime.now(timezone.utc).isoformat(),e["id"]))
+        db.commit()
+        with pytest.raises(HTTPException):
+            prepare_single_test(db,"mp",TestRecipient(actor_id="789",media_id="456"))
+        with pytest.raises(HTTPException):
+            prepare_single_test(db,"mp",TestRecipient(actor_id="789",media_id="999",confirm=True))
+        before=core.read(db,"mp")["status"]
+        candidate=prepare_single_test(db,"mp",TestRecipient(actor_id="789",media_id="456",confirm=True))
+        assert candidate["contact_id"]=="789" and candidate["outbound"] is False
+        assert core.read(db,"mp")["status"]==before
+        assert db.execute("SELECT COUNT(*) FROM marketing_funnel_candidate_v1").fetchone()[0]==1
