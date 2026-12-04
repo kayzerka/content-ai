@@ -62,7 +62,7 @@ def collect(db,cid,automatic=False):
           LEFT JOIN marketing_content_v1 co ON co.id=p.content_id
           JOIN marketing_funnel_mapping_v1 m ON m.campaign_id=e.campaign_id AND m.product_id=e.product_id
           WHERE e.campaign_id=? AND e.platform='instagram'
-          AND (e.event_type='comment' OR (e.event_type='message' AND (length(trim(m.keyword))>0 OR ?=1)) OR (?=1 AND e.event_type IN ('reply','like')))
+          AND (e.event_type='comment' OR (e.event_type='message' AND (length(trim(m.keyword))>0 OR ?=1)) OR (?=1 AND e.event_type IN ('reply','like','referral')))
           AND e.status='ATTRIBUTED_REVIEW_REQUIRED' AND e.actor_id IS NOT NULL
           AND (?=0 OR m.auto_prepare=1)""",(cid,int(lecture),int(lecture),int(automatic))).fetchall():
             if lecture:
