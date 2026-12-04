@@ -126,6 +126,12 @@ def candidates(db,account):
                 AND source_story_url IS NOT NULL ORDER BY source_event_at DESC LIMIT 20""",
                 (account,item["media_id"])).fetchall()
             item["archive_preview_url"]=next((url for row in urls if (url:=safe_story_url(row[0]))),None)
+        if not item.get("permalink"):
+            links=db.execute("""SELECT source_story_permalink FROM marketing_event_v1
+                WHERE platform='instagram' AND account_id=? AND external_post_id=?
+                AND source_story_permalink IS NOT NULL ORDER BY source_event_at DESC LIMIT 20""",
+                (account,item["media_id"])).fetchall()
+            item["permalink"]=next((url for row in links if (url:=instagram_permalink(row[0]))),None)
         item["already_linked"]=bool(db.execute("""SELECT 1 FROM marketing_publication_attempt_v1
             WHERE account_id=? AND external_id=? AND finished_at IS NOT NULL""",(account,item["media_id"])).fetchone())
     return {"account_id":account,"items":live,"warning":warning}
