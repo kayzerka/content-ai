@@ -189,6 +189,25 @@ def story_details(db, account, media_id):
             "responders":list(grouped.values()),"original_text":None,"truncated":total>len(result)}
 
 
+def publication_stamp(record,local_time,zone,date_key):
+    """Use only the actual Meta timestamp or explicitly confirmed archive time."""
+    if record.get("timestamp"):
+        try:
+            stamp=datetime.fromisoformat(record["timestamp"].replace("Z","+00:00"))
+        except (ValueError,TypeError,AttributeError):
+            raise HTTPException(422,"Некоректний час публікації Meta.") from None
+        if stamp.tzinfo is None:
+            raise HTTPException(422,"Meta не підтвердила часовий пояс.")
+    elif record.get("provenance")=="verified_story_reply" and local_time and local_time.tzinfo is None:
+        from marketing_campaign_schedule_v1 import utc_slot
+        stamp=utc_slot(local_time,zone)
+    else:
+        raise HTTPException(422,"Для архівної Stories вкажіть фактичний час публікації.")
+    if stamp.astimezone(ZoneInfo(zone)).date().isoformat()!=date_key or stamp>datetime.now(timezone.utc):
+        raise HTTPException(422,"Дата публікації не відповідає даті цієї картки або ще не настала.")
+    return stamp.astimezone(timezone.utc)
+
+
 def attach(db,cid,tid,body,account,record,*,in_batch=False):
     import_schema(db)
     if not body.confirm or not record or record["media_id"]!=body.media_id:
@@ -212,19 +231,7 @@ def attach(db,cid,tid,body,account,record,*,in_batch=False):
         prior=db.execute("SELECT id,status,content_revision FROM marketing_publication_v1 WHERE content_id=?",(tid,)).fetchall()
         if prior and (len(prior)!=1 or prior[0]["status"]!="SCHEDULED" or prior[0]["content_revision"]!=t["revision"] or db.execute("SELECT 1 FROM marketing_publication_attempt_v1 WHERE publication_id=?",(prior[0]["id"],)).fetchone()):
             raise HTTPException(409,"Ця картка вже опублікована або передана воркеру. Повторна прив’язка неможлива.")
-        zone=ZoneInfo(c["draft"]["timezone"])
-        if record.get("timestamp"):
-            stamp=datetime.fromisoformat(record["timestamp"].replace("Z","+00:00"))
-            if stamp.tzinfo is None:
-                raise HTTPException(422,"Meta не підтвердила часовий пояс.")
-        elif record["provenance"]=="verified_story_reply" and body.local_time and body.local_time.tzinfo is None:
-            from marketing_campaign_schedule_v1 import utc_slot
-            stamp=utc_slot(body.local_time,c["draft"]["timezone"])
-        else:
-            raise HTTPException(422,"Для архівної Stories вкажіть фактичний час публікації.")
-        if stamp.astimezone(zone).date().isoformat()!=t["brief"]["date"] or stamp>datetime.now(timezone.utc):
-            raise HTTPException(422,"Дата публікації не відповідає даті цієї картки або ще не настала.")
-        stamp=stamp.astimezone(timezone.utc).isoformat()
+        stamp=publication_stamp(record,body.local_time,c["draft"]["timezone"],t["brief"]["date"]).isoformat()
         rev=t["revision"]+1
         db.execute("INSERT INTO marketing_content_version_v1 VALUES(?,?,?,?)",(tid,rev,body.actual_text.strip(),now()))
         brief=dict(t["brief"])
@@ -277,8 +284,20 @@ def attach_storytelling(db,cid,body,account,records):
         plan_revision=max(r["plan_revision"] for r in same_day)
         next_index=max(r["item_index"] for r in all_rows if r["plan_revision"]==plan_revision)+1
         next_story=max((int(json.loads(r["brief_json"]).get("story_index") or 0) for r in same_day),default=0)+1
+        def order_key(item):
+            previous=db.execute("""SELECT p.scheduled_utc FROM marketing_imported_story_v1 i
+                JOIN marketing_publication_v1 p ON p.id=i.publication_id
+                WHERE i.account_id=? AND i.media_id=?""",(account,item.media_id)).fetchone()
+            if previous:
+                stamp=datetime.fromisoformat(previous[0].replace("Z","+00:00"))
+            else:
+                record=records.get(item.media_id)
+                if not record or record.get("media_id")!=item.media_id:
+                    raise HTTPException(422,"Render не підтвердив Stories "+item.media_id)
+                stamp=publication_stamp(record,item.local_time,draft["timezone"],body.date.isoformat())
+            return stamp.astimezone(timezone.utc),item.media_id
         result=[]
-        for item in body.items:
+        for item in sorted(body.items,key=order_key):
             existing=db.execute("""SELECT i.content_id,p.campaign_id,c.brief_json,i.publication_id
                 FROM marketing_imported_story_v1 i JOIN marketing_publication_v1 p ON p.id=i.publication_id
                 JOIN marketing_content_v1 c ON c.id=i.content_id
