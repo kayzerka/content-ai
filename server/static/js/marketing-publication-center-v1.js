@@ -774,7 +774,7 @@ async function renderTab(){syncCampaignActions();
    function storyLink(url,label){const a=node("a",label);a.href=url;a.target="_blank";a.rel="noopener noreferrer";a.style.cssText="display:block;margin-top:8px;color:#1d4ed8;text-decoration:underline";return a;}
    function exactLink(value){try{const u=new URL(value);const parts=u.pathname.split("/").filter(Boolean);return u.protocol==="https:"&&["instagram.com","www.instagram.com"].includes(u.hostname)&&!u.username&&!u.password&&parts.length===3&&parts[0]==="stories"&&/^[A-Za-z0-9._]+$/.test(parts[1])&&/^[0-9]+$/.test(parts[2])?u.href:null;}catch{return null;}}
    const preview=node("div",""), replies=node("div",""), info=node("p","");preview.style.cssText="margin:10px 0";replies.style.cssText="max-height:260px;overflow:auto";
-   const local=node("input","");local.type="datetime-local";local.value=t.brief.date+"T";const actual=node("textarea","");actual.placeholder="Фактичний текст опублікованої Stories (не вигадувати)";actual.style.cssText="width:100%;min-height:75px";
+   const local=node("input","");local.type="datetime-local";local.value="";const actual=node("textarea","");actual.placeholder="Фактичний текст опублікованої Stories (не вигадувати)";actual.style.cssText="width:100%;min-height:75px";
    const verified=node("input","");verified.type="checkbox";const verifiedLabel=node("label"," Я перевірив(ла), що це саме потрібна Stories.");verifiedLabel.prepend(verified);
    const err=node("p",""), warning=node("p",data.warning||"");
    let request=0, syncing=false, selectedMedia="";
@@ -843,7 +843,7 @@ async function renderTab(){syncCampaignActions();
    async function showSelected(){
      const seq=++request,x=data.items.find(y=>y.media_id===items.value);
      for(const [id,card] of cardButtons){card.style.border=id===items.value?"2px solid #2563eb":"1px solid #d1d5db";card.setAttribute("aria-pressed",String(id===items.value));}
-     if(selectedMedia!==(x?.media_id||"")){selectedMedia=x?.media_id||"";actual.value="";local.value=t.brief.date+"T";}
+     if(selectedMedia!==(x?.media_id||"")){selectedMedia=x?.media_id||"";actual.value="";local.value="";}
      verified.checked=false;updateSubmit();local.disabled=!!x?.timestamp;
      preview.replaceChildren();replies.replaceChildren();info.textContent="";
      if(!x)return;
@@ -875,7 +875,7 @@ async function renderTab(){syncCampaignActions();
      }catch(e){if(seq===request){if(!x.media_url&&!x.thumbnail_url&&!x.archive_preview_url)renderPreview(null);replies.replaceChildren(node("p","Не вдалося завантажити відповіді: "+e.message));}}
    }
    items.onchange=showSelected;dateFilter.onchange=loadItems;all.onchange=loadItems;fire.onchange=loadItems;verified.onchange=updateSubmit;
-   submit.onclick=async()=>{if(!items.value||!verified.checked)return;if(!local.disabled&&!local.value){err.textContent="Вкажіть фактичний час архівної Stories.";return;}submit.disabled=true;try{const result=await api(p+"/content/"+t.id+"/attach-existing-story","POST",{media_id:items.value,revision:t.revision,local_time:local.disabled?null:local.value,actual_text:actual.value,confirm:true});dlg.close();await refreshCurrent();await renderTab();status("Прив’язано. Реакцій зіставлено: "+result.reconciled_events);}catch(e){err.textContent=e.message;}finally{updateSubmit();}};
+   submit.onclick=async()=>{if(!items.value||!verified.checked)return;if(!local.disabled&&!local.value){err.textContent="Вкажіть фактичний час архівної Stories.";return;}submit.disabled=true;try{const result=await api(p+"/content/"+t.id+"/attach-existing-story","POST",{media_id:items.value,revision:t.revision,local_time:local.disabled?null:local.value,actual_text:actual.value,confirm:true});dlg.close();await refreshCurrent();await renderTab();status("Прив’язано. Нових реакцій зіставлено: "+result.reconciled_events+" · очікують заявки: "+(result.interest?.waiting??0)+" · потребують CRM: "+(result.interest?.unresolved??0));}catch(e){err.textContent=e.message;}finally{updateSubmit();}};
    const sync=node("button","Синхронізувати архів Render");sync.type="button";sync.onclick=async()=>{sync.disabled=true;syncing=true;updateSubmit();try{let scanned=0,reactions=0,result;for(let i=0;i<10;i++){result=await api(p+"/existing-stories/sync","POST");scanned+=result.scanned||0;reactions+=result.story_replies||0;err.textContent="Render: переглянуто "+scanned+" · відповідей на Stories "+reactions;if(!result.has_more)break;}data=await api(p+"/existing-stories");warning.textContent=data.warning||"";loadItems();err.textContent+=" · доступно Stories: "+data.items.filter(x=>!x.already_linked).length+(result?.has_more?" · залишилися сторінки, повторіть синхронізацію":"");}catch(e){err.textContent=e.message;}finally{sync.disabled=false;syncing=false;updateSubmit();}};
    const close=node("button","Закрити");close.type="button";close.onclick=()=>dlg.close();dlg.addEventListener("close",()=>{request++;dlg.remove()});
    dlg.append(node("h3","Імпорт Stories — без повторної публікації"),node("p","Картка кампанії: "+t.brief.date+" · "+t.brief.topic),warning,sync,filters,summary,items,gallery,info,preview,replies,node("p","Фактичний час для архівної Stories"),local,actual,verifiedLabel,err,submit,close);document.body.append(dlg);dlg.showModal();loadItems();
@@ -5213,6 +5213,16 @@ async function renderTab(){syncCampaignActions();
  if(current.draft.sales_algorithm===STORIES_METHOD){
    panel.append(node("h4","🔥 Зацікавлені — день 0"),node("p","Унікальні підтверджені реакції на прив’язану Stories. Вогник означає інтерес, а не заявку на покупку. Контакти без однозначного CRM-зв’язку потребують перевірки."));
    showRecords(config.interested||[],["actor_id","contact_id","reaction_count","last_reply_at","status"]);
+   panel.append(btn("Синхронізувати 🔥 та зарахувати у воронку",async()=>{
+     let added=0,waiting=0,unresolved=0,last;
+     for(let i=0;i<10;i++){
+       last=await api(p+"/funnel-interest/sync","POST");
+       added+=last.enrolled||0;waiting=last.waiting||0;unresolved=last.unresolved||0;
+       if(!last.archive?.has_more)break;
+     }
+     await renderTab();status("Зараховано: "+added+" · очікують заявки: "+waiting+" · потребують зіставлення CRM: "+unresolved+(last?.archive?.has_more?" · повторіть для решти архіву":"")+" · повідомлення не надсилалися.");
+   }),node("h4","Воронка · очікування заявки (+)"),node("p","Контакти вже зараховані до цієї CRM-воронки. Відправлення не запускається, поки немає підтвердженої відповіді на пропозицію."));
+   showRecords(config.waiting||[],["display_name","contact_id","actor_id","stage","source_event_at"]);
  }
  panel.append(node("h4","Кандидати на погодження"));
  showRecords(config.candidates.map(c=>({...c,funnel:funnelName(c.crm_campaign_id)})),["contact_id","funnel","created_at"]);
