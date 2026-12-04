@@ -554,3 +554,30 @@ def test_storytelling_rejects_duplicate_media_or_plan_target(store):
             with pytest.raises(HTTPException):
                 importer.attach_storytelling(db,"mp",body,"123",{})
         assert db.execute("SELECT COUNT(*) FROM marketing_imported_story_v1").fetchone()[0]==0
+
+@pytest.mark.parametrize("store",[1],indirect=True)
+def test_storytelling_sequence_uses_actual_time_not_click_order(store):
+    connect,draft,_=store
+    with connect() as db:
+        stamp=datetime.combine(draft.start_date,datetime.min.time(),ZONE)
+        records={
+            "456":{"media_id":"456","timestamp":(stamp+timedelta(minutes=3)).isoformat(),
+                   "provenance":"instagram_active_story"},
+            "457":{"media_id":"457","timestamp":(stamp+timedelta(minutes=2)).astimezone(timezone.utc).isoformat(),
+                   "provenance":"instagram_active_story"},
+            "458":{"media_id":"458","timestamp":None,"provenance":"verified_story_reply"}}
+        body=importer.AttachStorytelling(date=draft.start_date,confirm=True,items=[
+            {"media_id":"456","content_id":"t0","revision":0},
+            {"media_id":"457"}])
+        result=importer.attach_storytelling(db,"mp",body,"123",records)
+        assert [x["media_id"] for x in result["items"]]==["457","456"]
+        early=importer.AttachStorytelling(date=draft.start_date,confirm=True,items=[
+            {"media_id":"458","local_time":(stamp+timedelta(minutes=1)).replace(tzinfo=None)}])
+        extra=importer.attach_storytelling(db,"mp",early,"123",records)
+        ids=[extra["items"][0]["content_id"]]+[x["content_id"] for x in result["items"]]
+        tasks=[content.get(db,"mp",tid) for tid in ids]
+        assert [t["existing_story"]["storytelling_index"] for t in tasks]==[1,2,3]
+        assert all(t["existing_story"]["storytelling_count"]==3 for t in tasks)
+        assert content.get(db,"mp","t0")["brief"]["story_index"]==1
+        assert core.read(db,"mp")["draft"]["story_counts"]==[1,2,4,3]
+        assert [x["media_id"] for x in importer.attach_storytelling(db,"mp",body,"123",{})["items"]]==["457","456"]
