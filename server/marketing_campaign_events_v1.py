@@ -96,8 +96,21 @@ def register(router,auth,connect):
         try:
             schema(db)
             read(db,cid)
-            return [dict(r) for r in db.execute("""SELECT id,platform,event_type,publication_id,
-                campaign_id,product_id,received_at,status FROM marketing_event_v1
-                WHERE campaign_id=? ORDER BY received_at DESC LIMIT 1000""",(cid,))]
+            from stories_sales_method_v1 import KEY, story_reaction_role
+            lecture=read(db,cid)["draft"].get("sales_algorithm")==KEY
+            result=[]
+            for row in db.execute("""SELECT e.id,e.platform,e.event_type,e.publication_id,
+                e.campaign_id,e.product_id,e.received_at,e.status,e.comment_text,c.brief_json
+                FROM marketing_event_v1 e LEFT JOIN marketing_publication_v1 p ON p.id=e.publication_id
+                LEFT JOIN marketing_content_v1 c ON c.id=p.content_id
+                WHERE e.campaign_id=? ORDER BY e.received_at DESC LIMIT 1000""",(cid,)):
+                item=dict(row)
+                brief=json.loads(item.pop("brief_json") or "{}")
+                text=item.pop("comment_text")
+                if lecture:
+                    item["campaign_day"]=brief.get("campaign_day")
+                    item["reaction_role"]=story_reaction_role(brief,item["event_type"],text)
+                result.append(item)
+            return result
         finally:
             db.close()
