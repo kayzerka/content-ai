@@ -19,6 +19,7 @@ const field=(name,node)=>{const w=E('label');w.style.cssText='display:grid;gap:6
 const form=()=>({
  title:E('input'),product:select([]),
  scenario:select([['first_sale','Перший продаж'],['nurture','Прогрів'],['cross_sell','Cross-sell'],['upsell','Upsell'],['downsell','Downsell'],['reactivation','Реактивація']]),
+ algorithm:select([['','Без підсценарію']]),offer:E('textarea'),
  audience:select([['warm','Тільки теплі'],['cold','Тільки холодні'],['all','Усі контакти CRM — холодні + теплі']]),
  interest:select([['','Без фільтра за інтересом']]),
  goal:select([['purchase','Покупка'],['booking','Запис'],['nurture','Прогрів'],['repeat_purchase','Повторна покупка']]),
@@ -30,7 +31,9 @@ const values=()=>({
  title:fields.title.value.trim(),product_id:fields.product.value,
  scenario:fields.scenario.value,audience:fields.audience.value,
  interest_product_id:fields.interest.value||null,
- goal:fields.goal.value,channel:fields.channel.value
+ goal:fields.goal.value,channel:fields.channel.value,
+ sales_algorithm:fields.scenario.value==='first_sale'?fields.algorithm.value||null:null,
+ sales_offer:fields.scenario.value==='first_sale'&&fields.algorithm.value?fields.offer.value.trim():''
 });
 // Modal shell shared by campaign creation and editing.
 let modalOverlay=null, modalContent=null;
@@ -67,6 +70,8 @@ const openEditor=async(id)=>{
     fields.title.value=d.title||'';
     fields.product.value=d.product_id||'';
     fields.scenario.value=d.scenario||'first_sale';
+    fields.algorithm.value=d.report?.sales_algorithm||'';fields.offer.value=d.report?.sales_offer||'';
+    fields.scenario.dispatchEvent(new Event('change'));
     fields.audience.value=d.audience||'cold';
     fields.goal.value=d.goal||'purchase';
     fields.channel.value=d.channel||'all';
@@ -102,6 +107,7 @@ const renderDraft=(d)=>{
  header.append(E('h3','✏️ Редактор кампанії — '+d.title));
  const close=btn('✕ Закрити редактор',()=>closeModal());header.append(close);
  dashboard.append(header,E('p','Статус: '+d.status+' · Продукт: '+d.product_id+' · Тільки чернетка, без автоматичних розсилок'));
+ if(d.report?.sales_method){dashboard.append(E('h4',d.report.sales_method.name),E('p',d.report.sales_offer||'Офер не введено'));for(const day of d.report.sales_method.days)dashboard.append(E('p','День '+day.day+' — '+day.title+': '+day.blocks.join(' ')));}
  // crm-v3-persist-audience-v1: the campaign's saved audience, not the local visual canvas.
  const audiencePicker=select([['cold','Тільки холодні'],['warm','Тільки теплі'],['all','Усі контакти CRM — холодні + теплі']]);
  audiencePicker.value=d.audience;
@@ -416,6 +422,9 @@ const init=()=>{
  [['Назва кампанії','title'],['Цільовий продукт','product'],['Сценарій','scenario'],
   ['Аудиторія','audience'],['Група за інтересом','interest'],['Мета','goal'],['Канали','channel']]
   .forEach(([name,key])=>grid.append(field(name,fields[key])));
+ const algorithmField=field('Алгоритм першого продажу',fields.algorithm),offerField=field('Офер і бонус (затверджені умови)',fields.offer);fields.offer.rows=3;
+ const syncAlgorithm=()=>{algorithmField.hidden=fields.scenario.value!=='first_sale';algorithmField.style.display=algorithmField.hidden?'none':'grid';offerField.hidden=algorithmField.hidden||!fields.algorithm.value;offerField.style.display=offerField.hidden?'none':'grid';};
+ fields.scenario.addEventListener('change',syncAlgorithm);fields.algorithm.addEventListener('change',syncAlgorithm);grid.append(algorithmField,offerField);syncAlgorithm();
  creationPanel.append(grid);
  status=E('p','Завантаження продуктів CRM…');status.style.cssText='color:#475569';
  const actions=E('div');actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin:12px 0';
@@ -438,6 +447,7 @@ const init=()=>{
  results=E('div');drafts=E('div');creationPanel.append(results);
  ensureModal();modalContent.append(root);
  api('/options').then(o=>{
+   fields.algorithm.replaceChildren(...[['','Без підсценарію'],...(o.sales_algorithms||[]).map(m=>[m.id,m.name])].map(([id,name])=>{const n=E('option',name);n.value=id;return n}));syncAlgorithm();
    fields.product.replaceChildren(...o.products.map(p=>{const n=E('option',p.name);n.value=p.id;return n}));
    fields.interest.append(...o.interest_groups.map(p=>{const n=E('option',p.name);n.value=p.id;return n}));
    const horary=o.products.find(p=>/хорар/i.test(p.name)&&/5/.test(p.name));
