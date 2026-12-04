@@ -217,6 +217,20 @@ def register(router,auth,connect):
                 return {"mapped":True,"outbound":False}
         finally: db.close()
 
+    @router.post("/marketing/v1/campaigns/{cid}/funnel-interest/direct",dependencies=[Depends(auth)])
+    def recover_direct(cid:str, after:str="", offset:int=0):
+        from marketing_meta_bridge_v1 import recover_direct_page
+        if offset<0 or offset>25 or len(after)>2048:
+            raise HTTPException(422,"invalid_direct_cursor")
+        db=connect()
+        try:
+            result=recover_direct_page(db,cid,after,offset)
+            c=read(db,cid)
+            if c["status"]=="ACTIVE" and not c["product_stale"]:
+                collect(db,cid)
+            return result
+        finally: db.close()
+
     @router.post("/marketing/v1/campaigns/{cid}/funnel-interest/sync",dependencies=[Depends(auth)])
     def sync_interest(cid:str):
         from marketing_meta_bridge_v1 import replay
