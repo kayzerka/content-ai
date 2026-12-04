@@ -388,7 +388,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 // The universal wizard owns its fields and its single Generate button below them.
 (()=>{
  const load=()=>{if(document.querySelector('script[data-crm-wizard-v3]'))return;
-  const s=document.createElement('script');s.src='/static/js/crm-campaign-wizard-v3.js?v=campaign-linked-technical-v14';
+  const s=document.createElement('script');s.src='/static/js/crm-campaign-wizard-v3.js?v=stories-scenario-optgroup-20261204-v2';
   s.dataset.crmWizardV3='1';document.head.append(s)};
  const open=()=>{load();let attempts=0;const wait=()=>{
   if(window.crmUniversalCampaignWizardV3Open)return window.crmUniversalCampaignWizardV3Open();
