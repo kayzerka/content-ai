@@ -30,48 +30,51 @@ def import_schema(db):
 
 def account_config():
     account=os.getenv("IG_USER_ID","").strip()
-    token=os.getenv("IG_ACCESS_TOKEN","").strip()
     if not re.fullmatch(r"[0-9]+",account):
         raise HTTPException(503,"Instagram акаунт не налаштований.")
-    return account,token
+    return account
 
-def active_stories(account,token):
-    if not token:
-        return [],"IG_ACCESS_TOKEN не налаштований."
-    import requests
+
+def active_stories(account):
+    from marketing_meta_bridge_v1 import gateway_get
     try:
-        # Same provider and version as the existing Instagram publication transport.
-        r=requests.get("https://graph.facebook.com/v25.0/"+account+"/stories",
-            params={"fields":"id,media_type,timestamp,media_url","limit":100},
-            headers={"Authorization":"Bearer "+token},timeout=20)
-        payload=r.json()
-        if not r.ok or "error" in payload:
-            return [],"Meta не повернула список активних Stories."
-        rows=[]
-        for item in payload.get("data",[]):
-            ident=str(item.get("id",""))
-            if not ident.isdigit() or not item.get("timestamp"):
-                continue
-            rows.append({"media_id":ident,"timestamp":item["timestamp"],
-                         "media_type":item.get("media_type"),"media_url":item.get("media_url"),
-                         "provenance":"instagram_active_story"})
-        return rows,None
-    except Exception:
-        return [],"Не вдалося отримати активні Stories з Meta."
+        payload = gateway_get("/api/meta-queue/instagram-stories")
+    except HTTPException as exc:
+        return [], str(exc.detail) + " · архів вебхуків доступний окремо."
+    if not payload.get("ok"):
+        return [], "Render не отримав активні Stories: " + str(payload.get("reason","META_API_ERROR")) + " / " + str(payload.get("code",""))
+    if str(payload.get("account_id")) != account:
+        return [], "Instagram акаунти Mac і Render не збігаються."
+    rows=[]
+    for item in payload.get("data",[]):
+        ident=str(item.get("id",""))
+        if not ident.isdigit() or not item.get("timestamp"):
+            continue
+        rows.append({"media_id":ident,"timestamp":item["timestamp"],
+                     "media_type":item.get("media_type"),"media_url":item.get("media_url"),
+                     "provenance":"instagram_active_story"})
+    return rows,None
 
-def candidates(db,account,token):
+def candidates(db,account):
     import_schema(db)
-    live,warning=active_stories(account,token)
+    live,warning=active_stories(account)
     ids={x["media_id"] for x in live}
     # These messages were already verified by the signed Meta replay adapter.
     # An inbound timestamp is not the time of publication.
-    historical=db.execute("""SELECT external_post_id,COUNT(*) AS event_count
+    historical=db.execute("""SELECT external_post_id,COUNT(*) AS event_count,
+        COUNT(DISTINCT CASE WHEN trim(comment_text)='🔥' THEN actor_id END) AS fire_count,
+        MIN(source_event_at) AS first_reply_at,MAX(source_event_at) AS last_reply_at
         FROM marketing_event_v1 WHERE platform='instagram' AND account_id=?
         AND event_type='message' AND length(external_post_id)>0
-        GROUP BY external_post_id""",(account,)).fetchall()
-    for media,count in historical:
-        if str(media).isdigit() and media not in ids:
-            live.append({"media_id":media,"timestamp":None,"event_count":count,"provenance":"verified_story_reply"})
+        GROUP BY external_post_id ORDER BY MAX(source_event_at) DESC""",(account,)).fetchall()
+    for media,count,fire_count,first,last in historical:
+        if not str(media).isdigit():
+            continue
+        details={"event_count":count,"fire_count":fire_count,"first_reply_at":first,"last_reply_at":last}
+        if media not in ids:
+            live.append(dict(media_id=media,timestamp=None,provenance="verified_story_reply",**details))
+        else:
+            next(x for x in live if x["media_id"]==media).update(details)
     for item in live:
         item["already_linked"]=bool(db.execute("""SELECT 1 FROM marketing_publication_attempt_v1
             WHERE account_id=? AND external_id=? AND finished_at IS NOT NULL""",(account,item["media_id"])).fetchone())
@@ -139,8 +142,8 @@ def register(router,auth,connect):
             c=read(db,cid)
             if "instagram" not in c["draft"].get("platforms",[]):
                 raise HTTPException(422,"Кампанія не містить Instagram.")
-            account,token=account_config()
-            return candidates(db,account,token)
+            account=account_config()
+            return candidates(db,account)
         finally: db.close()
 
     @router.post("/marketing/v1/campaigns/{cid}/existing-stories/sync",dependencies=[Depends(auth)])
@@ -150,7 +153,7 @@ def register(router,auth,connect):
         try:
             if "instagram" not in read(db,cid)["draft"].get("platforms",[]):
                 raise HTTPException(422,"Кампанія не містить Instagram.")
-            result=replay(db)
+            result=replay(db,manual=True)
             result["reconciled_events"]=reconcile_unmatched(db)
             return result
         finally: db.close()
@@ -159,8 +162,8 @@ def register(router,auth,connect):
     def link(cid:str,tid:str,body:AttachStory):
         db=connect()
         try:
-            account,token=account_config()
-            items=candidates(db,account,token)["items"]
+            account=account_config()
+            items=candidates(db,account)["items"]
             row=next((x for x in items if x["media_id"]==body.media_id),None)
             result=attach(db,cid,tid,body,account,row)
             result["reconciled_events"]=reconcile_unmatched(db)
