@@ -359,3 +359,45 @@ def test_story_gallery_groups_replies_per_story_and_person(store, monkeypatch):
         assert groups["888"]["fire_count"]==1
         assert len(groups["888"]["replies"])==2
         assert len(importer.story_details(db,"123","999")["responders"])==1
+
+def test_story_original_resolution_uses_render_and_exact_id(store, monkeypatch):
+    import marketing_meta_bridge_v1 as bridge
+    connect,draft,_=store
+    with connect() as db:
+        ingest_verified(db,platform="instagram",account_id="123",event_key="message:m1",
+            external_post_id="456",event_type="message",actor_id="789",comment_text="🔥")
+        calls=[]
+        def gateway(path,params=None):
+            calls.append((path,params))
+            return {"ok":True,"account_id":"123","media_id":"456","media_type":"VIDEO",
+                "media_url":"https://lookaside.fbsbx.com/ig_messaging_cdn/?asset_id=123",
+                "thumbnail_url":"https://scontent.cdninstagram.com/example.jpg",
+                "permalink":"https://www.instagram.com/stories/testuser/123456/?utm_source=x"}
+        monkeypatch.setattr(bridge,"gateway_get",gateway)
+        result=importer.resolve_story(db,"123","456")
+        assert result["ok"] and result["permalink"]=="https://www.instagram.com/stories/testuser/123456/"
+        assert result["media_url"].startswith("https://lookaside.fbsbx.com/")
+        assert calls==[("/api/meta-queue/instagram-story-detail",{"media_id":"456","message_id":"m1"})]
+        monkeypatch.setattr(bridge,"gateway_get",lambda *a,**k: {"ok":True,"account_id":"999","media_id":"456"})
+        assert importer.resolve_story(db,"123","456")["reason"]=="STORY_ID_MISMATCH"
+
+
+@pytest.mark.parametrize("value",["https://www.instagram.com/stories/testuser/",
+    "https://www.instagram.com/p/ABC/","https://instagram.com.evil.example/stories/user/123/",
+    "https://instagram.com/stories/user/123/extra","http://instagram.com/stories/user/123/"])
+def test_story_original_link_rejects_nonexact_url(value):
+    assert importer.instagram_permalink(value) is None
+
+
+def test_gallery_returns_archived_verified_permalink(store,monkeypatch):
+    import marketing_meta_bridge_v1 as bridge
+    connect,draft,_=store
+    monkeypatch.setattr(bridge,"gateway_get",lambda *a,**k: {"ok":False,"reason":"NOT_DEPLOYED"})
+    with connect() as db:
+        ingest_verified(db,platform="instagram",account_id="123",event_key="message:link",
+            external_post_id="456",event_type="message",actor_id="789",comment_text="🔥")
+        db.execute("UPDATE marketing_event_v1 SET source_story_permalink=? WHERE event_key='message:link'",
+            ("https://www.instagram.com/stories/testuser/123456/",))
+        db.commit()
+        items=importer.candidates(db,"123")["items"]
+        assert items[0]["permalink"]=="https://www.instagram.com/stories/testuser/123456/"
