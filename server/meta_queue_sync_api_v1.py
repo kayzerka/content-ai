@@ -245,7 +245,7 @@ def instagram_stories(authorization: str | None = Header(default=None)):
     if not token or not account.isdigit():
         return {"ok": False, "reason": "MISSING_CONFIGURATION"}
 
-    params = {"fields": "id,media_type,timestamp,media_url", "limit": 100}
+    params = {"fields": "id,media_type,timestamp,media_url,thumbnail_url,permalink,caption", "limit": 100}
     rows = []
     seen = set()
     for _ in range(10):
@@ -273,7 +273,7 @@ def instagram_stories(authorization: str | None = Header(default=None)):
             if not media_id.isdigit() or media_id in seen or not item.get("timestamp"):
                 continue
             seen.add(media_id)
-            rows.append({key: item.get(key) for key in ("id", "media_type", "timestamp", "media_url")})
+            rows.append({key: item.get(key) for key in ("id", "media_type", "timestamp", "media_url", "thumbnail_url", "permalink", "caption")})
         paging = result.get("paging") or {}
         if not paging.get("next"):
             return {"ok": True, "account_id": account, "data": rows}
@@ -282,3 +282,62 @@ def instagram_stories(authorization: str | None = Header(default=None)):
             return {"ok": False, "reason": "INVALID_META_CURSOR"}
         params["after"] = after
     return {"ok": False, "reason": "STORIES_PAGINATION_LIMIT"}
+
+
+@router.get("/instagram-story-detail")
+def instagram_story_detail(
+    media_id: str,
+    message_id: str = "",
+    authorization: str | None = Header(default=None),
+):
+    """Resolve an owned Story or an inbound reply to that exact Story, never a guessed permalink."""
+    authorize(authorization)
+    import re
+    import requests
+
+    if not re.fullmatch(r"[0-9]{1,100}", media_id):
+        raise HTTPException(422, "Invalid Story ID")
+    if message_id and not re.fullmatch(r"[A-Za-z0-9_:.=+-]{1,512}", message_id):
+        raise HTTPException(422, "Invalid message ID")
+    token = os.getenv("FB_PAGE_ACCESS_TOKEN", "").strip()
+    account = os.getenv("IG_USER_ID", "").strip()
+    page = os.getenv("FB_PAGE_ID", "").strip()
+    if not token or not account.isdigit():
+        return {"ok": False, "reason": "MISSING_CONFIGURATION"}
+
+    def fetch(ident, fields):
+        try:
+            response = requests.get("https://graph.facebook.com/v25.0/" + ident,
+                params={"fields": fields}, headers={"Authorization": "Bearer " + token},
+                timeout=12)
+            body = response.json()
+            if response.ok and isinstance(body, dict) and "error" not in body:
+                return body, None
+            error = body.get("error", {}) if isinstance(body, dict) else {}
+            return None, {"code": error.get("code"), "subcode": error.get("error_subcode")}
+        except (requests.RequestException, ValueError):
+            return None, {"reason": "META_REQUEST_FAILED"}
+
+    media, error = fetch(media_id, "id,owner,media_product_type,media_type,media_url,thumbnail_url,permalink,timestamp,caption")
+    if (media and str(media.get("id")) == media_id
+        and str((media.get("owner") or {}).get("id")) == account
+        and media.get("media_product_type") == "STORY"):
+        return {"ok": True, "account_id": account, "media_id": media_id,
+                "source": "owned_story", **{k: media.get(k) for k in
+                ("media_type", "media_url", "thumbnail_url", "permalink", "timestamp", "caption")}}
+    if message_id:
+        message, message_error = fetch(message_id, "id,from,to,story")
+        if message and str(message.get("id")) == message_id:
+            recipients = (message.get("to") or {}).get("data") or []
+            sender = str((message.get("from") or {}).get("id") or "")
+            owned = {account, page} - {""}
+            stories = message.get("story") or []
+            if isinstance(stories, dict):
+                stories = stories.get("data") or [stories]
+            if sender and sender not in owned and any(str(x.get("id")) in owned for x in recipients if isinstance(x,dict)):
+                for story in stories:
+                    if isinstance(story,dict) and str(story.get("id")) == media_id and isinstance(story.get("link"),str):
+                        return {"ok": True, "account_id": account, "media_id": media_id,
+                                "source": "verified_reply", "media_url": story["link"],
+                                "permalink": None}
+    return {"ok": False, "reason": "STORY_MEDIA_UNAVAILABLE", "meta_error": error}
