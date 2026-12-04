@@ -333,3 +333,29 @@ def test_story_preview_archive_backfills_without_duplicate_events(store, monkeyp
 def test_story_preview_rejects_untrusted_url(url):
     from marketing_meta_bridge_v1 import safe_story_url
     assert safe_story_url(url) is None
+
+def test_story_gallery_groups_replies_per_story_and_person(store, monkeypatch):
+    import marketing_meta_bridge_v1 as bridge
+    connect,draft,_=store
+    monkeypatch.setattr(bridge,"gateway_get",lambda path: {"ok":False,"reason":"NOT_DEPLOYED"})
+    with connect() as db:
+        for i,(media,actor,text) in enumerate([
+            ("456","789","🔥"),("456","789","🔥"),("456","888","🔥"),
+            ("456","888","Ціна?"),("999","789","🔥")]):
+            ingest_verified(db,platform="instagram",account_id="123",event_key=f"message:g{i}",
+                external_post_id=media,event_type="message",actor_id=actor,comment_text=text)
+        db.execute("UPDATE marketing_event_v1 SET source_story_url=? WHERE external_post_id='456'",
+            ("https://scontent.cdninstagram.com/example.jpg",))
+        db.commit()
+        gallery={row["media_id"]:row for row in importer.candidates(db,"123")["items"]}
+        assert gallery["456"]["fire_count"]==2
+        assert gallery["456"]["event_count"]==4
+        assert gallery["456"]["archive_preview_url"]=="https://scontent.cdninstagram.com/example.jpg"
+        assert gallery["999"]["fire_count"]==1
+        detail=importer.story_details(db,"123","456")
+        groups={person["actor_id"]:person for person in detail["responders"]}
+        assert set(groups)=={"789","888"}
+        assert groups["789"]["fire_count"]==2
+        assert groups["888"]["fire_count"]==1
+        assert len(groups["888"]["replies"])==2
+        assert len(importer.story_details(db,"123","999")["responders"])==1
