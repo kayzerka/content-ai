@@ -732,7 +732,7 @@ async function renderTab(){syncCampaignActions();
    const err=node("p",""), warning=node("p",data.warning||"");
    const picked=new Map();
    const pickedSummary=node("p","Обрано: 0");pickedSummary.style.cssText="font-weight:700;margin:4px 0";
-   const batchHelp=node("p","⌘ Command + клік (або Ctrl + клік) по кадрах: додати / зняти вибір. Звичайний клік також перемикає вибір. Посилання Instagram відкриває оригінал окремо.");
+   const batchHelp=node("p","⌘ Command + клік (або Ctrl + клік) по кадрах: додати / зняти вибір. Звичайний клік також перемикає вибір. Вільні планові картки заповнюються в порядку вибору; призначення можна змінити. Посилання Instagram відкриває оригінал окремо.");
    const planTargets=allTasks.filter(q=>q.brief.date===t.brief.date&&q.brief.platform==="instagram"&&["story","stories","сторіс"].includes(String(q.brief.format||"").trim().toLowerCase())&&!q.existing_story&&!q.publication_locked&&!q.brief.actual_only);
    const batchConfirm=node("input","");batchConfirm.type="checkbox";
    const batchLabel=node("label"," Підтверджую всі обрані кадри та їхню дату.");batchLabel.prepend(batchConfirm);
@@ -771,13 +771,17 @@ async function renderTab(){syncCampaignActions();
        fields.hidden=!toggle.checked;batchConfirm.checked=false;updateSubmit();
      }
      toggle.onchange=target.onchange=dt.onchange=copy.oninput=save;
+     function assignFreeTarget(){
+       const used=new Set([...picked.values()].filter(q=>q.media_id!==x.media_id).map(q=>q.content_id));
+       if(!target.value||used.has(target.value))target.value=planTargets.find(q=>!used.has(q.id))?.id||"";
+     }
      function flip(){
        if(syncing)return;
        toggle.checked=!picked.has(x.media_id);
-       if(toggle.checked&&!target.value){const used=new Set([...picked.values()].map(q=>q.content_id));const free=planTargets.find(q=>!used.has(q.id));if(free)target.value=free.id;}
+       if(toggle.checked)assignFreeTarget();
        save();
      }
-     toggle.onchange=()=>{if(toggle.checked&&!target.value){const used=new Set([...picked.values()].map(q=>q.content_id));const free=planTargets.find(q=>!used.has(q.id));if(free)target.value=free.id;}save();};
+     toggle.onchange=()=>{if(syncing){toggle.checked=picked.has(x.media_id);return;}if(toggle.checked)assignFreeTarget();save();};
      fields.append(node("label","Призначення"),target,node("label",x.timestamp?"Час підтверджено Meta":"Фактичний час публікації"),dt,copy);
      wrap.append(label,fields);return {wrap,flip};
    }
