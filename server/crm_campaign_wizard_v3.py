@@ -222,7 +222,7 @@ def register(router, auth, connect):
             if item.sales_algorithm:
                 context["sales_method"]=stories.method()
                 context["sales_offer"]=item.sales_offer
-                system += "\n" + json.dumps(stories.method(),ensure_ascii=False) + "\nFor this algorithm, use the four editorial days 0–3 and the lecture Direct sequence after actual reactions. Do not prescribe counts for days 1–3, a cold CRM outreach, consultation-first, trial, discounts or invented terms. Use sales_offer only for operator-entered campaign terms. Preserve the required eight-block schema and additionally return direct_copy object with exactly opening, offer, question, payment: four short actual customer-facing draft messages. Opening refers to the reaction to the offer and asks about the current request; offer asks if the proposed format suits the request; question acknowledges a specific question without guessing facts; payment after explicit consent arranges verified payment terms, without inventing them. Do not prescribe unsolicited messages or times."
+                system += "\n" + json.dumps(stories.method(),ensure_ascii=False) + "\nFor this algorithm, use the four editorial days 0–3 and the lecture Direct sequence after actual reactions. Do not prescribe counts for days 1–3, a cold CRM outreach, consultation-first, trial, discounts or invented terms. Use sales_offer only for operator-entered campaign terms. Preserve the required eight-block schema and additionally return direct_copy object with exactly opening, offer, question, payment: four short actual customer-facing draft messages. Opening refers to the reaction to the offer and asks about the current request; offer asks if the proposed format suits the request; question acknowledges a specific question without guessing facts; payment after explicit consent arranges verified payment terms, without inventing them. Do not prescribe unsolicited messages or times. IMPORTANT: the generic seven-day plan, consultation-first and cold outreach instructions are superseded for this method only. Return a top-level editorial_plan array with exactly four objects, each having day (integer 0,1,2,3 in order), stage (intrigue, offer, objections, close respectively) and text (nonempty campaign-specific editorial guidance). No invented reactions, evidence, prices or story counts. Do not generate a seven-day plan."
             try:
                 from openai import OpenAI
                 response = OpenAI(api_key=key, base_url=(os.getenv("DEEPSEEK_API_BASE") or os.getenv("DEEPSEEK_BASE_URL") or "https://api.deepseek.com"), timeout=90, max_retries=1).chat.completions.create(
@@ -236,7 +236,7 @@ def register(router, auth, connect):
             graph = None
             if item.sales_algorithm:
                 graph=stories.direct_graph(payload.pop("direct_copy",None) if isinstance(payload,dict) else None)
-            issues = validate_campaign(payload, product)
+            issues = stories.campaign_quality_issues(payload, product, validate_campaign, item.sales_algorithm)
             if issues:
                 # Never persist a nonconforming AI draft.
                 raise HTTPException(422, {"code": "AI_SOFT_SALES_POLICY_FAILED",
@@ -256,7 +256,8 @@ def register(router, auth, connect):
                                  "outbound_messages": 0, "channel_filter_applied": False,
                                  "methodology": METHODOLOGY_VERSION, **audit_metadata()})
             if item.sales_algorithm:
-                clean_report.update(sales_algorithm=item.sales_algorithm,sales_offer=item.sales_offer,sales_method=stories.method())
+                clean_report.update(sales_algorithm=item.sales_algorithm,sales_offer=item.sales_offer,sales_method=stories.method(),
+                                     editorial_plan=[{"day": d["day"], "stage": d["stage"], "text": d["text"][:8000]} for d in payload["editorial_plan"]])
             schema(db)
             cid = uuid.uuid4().hex
             now = datetime.now(timezone.utc).isoformat()
