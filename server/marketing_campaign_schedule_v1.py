@@ -6,6 +6,7 @@ from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 from marketing_campaign_core_v1 import read, now
 from marketing_campaign_content_v1 import schema as content_schema, get
+import stories_sales_method_v1 as stories
 
 class Slot(BaseModel):
     content_id: str
@@ -62,12 +63,20 @@ def register(router,auth,connect):
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 c=read(db,cid)
-                if c["status"]!="READY" or c["revision"]!=body.revision or c["product_stale"]:
+                lecture=c["draft"].get("sales_algorithm")==stories.KEY
+                allowed=("READY","REVIEW_REQUIRED","SCHEDULED","ACTIVE","PAUSED") if lecture else ("READY",)
+                if c["status"] not in allowed or c["revision"]!=body.revision or c["product_stale"]:
                     raise HTTPException(409,"revision_state_or_product_conflict")
-                ids={r[0] for r in db.execute("SELECT id FROM marketing_content_v1 WHERE campaign_id=?",(cid,))}
+                ids={r[0] for r in db.execute("""SELECT id FROM marketing_content_v1 WHERE campaign_id=? AND NOT EXISTS
+                    (SELECT 1 FROM marketing_publication_v1 p WHERE p.content_id=marketing_content_v1.id )""",(cid,))}
                 supplied={s.content_id for s in body.slots}
-                if supplied!=ids or len(supplied)!=len(body.slots):
+                if not supplied<=ids or len(supplied)!=len(body.slots) or (not lecture and supplied!=ids):
                     raise HTTPException(422,"schedule_requires_each_content_once")
+                if lecture:
+                    selected_days={get(db,cid,i)["brief"]["date"] for i in supplied}
+                    expected={i for i in ids if get(db,cid,i)["brief"]["date"] in selected_days}
+                    if supplied!=expected:
+                        raise HTTPException(422,"Заплануйте всі матеріали вибраного дня разом.")
                 for s in body.slots:
                     t=get(db,cid,s.content_id)
                     if t["status"]!="APPROVED" or t["revision"]!=s.content_revision:
@@ -79,6 +88,6 @@ def register(router,auth,connect):
                         raise HTTPException(422,"schedule_in_past")
                     db.execute("INSERT INTO marketing_publication_v1 VALUES(?,?,?,?,?,?,?,?)",
                         (uuid4().hex,cid,s.content_id,s.content_revision,t["brief"]["platform"],utc.isoformat(),"SCHEDULED",now()))
-                db.execute("UPDATE marketing_campaign_v1 SET status='SCHEDULED',revision=revision+1,updated_at=? WHERE id=?",(now(),cid))
+                db.execute("UPDATE marketing_campaign_v1 SET status=?,revision=revision+1,updated_at=? WHERE id=?",(c["status"] if stories.rolling(c) else "SCHEDULED",now(),cid))
                 return {"campaign":read(db,cid),"publications":listing(db,cid),"delivery_enabled":False}
         finally: db.close()
