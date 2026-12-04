@@ -37,6 +37,32 @@ def method():
     return {"id":KEY,"name":NAME,"scenario":"first_sale","days":list(DAYS),"rules":list(RULES),"direct":list(DIRECT),
             "optional_day_four":"Лише за окремим рішенням оператора, якщо продажі йдуть повільно: кейси, особисті історії, відгуки."}
 
+def validate_editorial_plan(plan):
+    """Validate AI's method-specific four-day plan before relaxing the generic duration rule."""
+    if not isinstance(plan, list) or len(plan) != len(DAYS):
+        return ["invalid_stories_four_day_plan"]
+    for entry, expected in zip(plan, DAYS):
+        if (not isinstance(entry, dict)
+            or type(entry.get("day")) is not int
+            or entry["day"] != expected["day"]
+            or entry.get("stage") != expected["stage"]
+            or not isinstance(entry.get("text"), str)
+            or not entry["text"].strip()):
+            return ["invalid_stories_four_day_plan"]
+    return []
+
+
+def campaign_quality_issues(payload, product, generic_validator, algorithm=None):
+    """Retain every generic safety/quality rule except the incompatible seven-day duration."""
+    issues = list(generic_validator(payload, product))
+    if algorithm != KEY:
+        return issues
+    plan_issues = validate_editorial_plan(payload.get("editorial_plan") if isinstance(payload, dict) else None)
+    if plan_issues:
+        return issues + plan_issues
+    return [issue for issue in issues if issue != "missing_seven_day_plan"]
+
+
 def crm_method(report):
     return report.get("sales_algorithm") if isinstance(report,dict) else None
 
