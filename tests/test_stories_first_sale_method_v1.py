@@ -290,3 +290,46 @@ def test_render_active_stories_uses_gateway(monkeypatch):
     rows,warning=importer.active_stories("123")
     assert warning is None and rows[0]["media_id"]=="456"
     assert calls==["/api/meta-queue/instagram-stories"]
+
+def test_story_preview_archive_backfills_without_duplicate_events(store, monkeypatch):
+    import marketing_meta_bridge_v1 as bridge
+    connect,draft,_=store
+    monkeypatch.setenv("IG_USER_ID","123")
+    monkeypatch.delenv("MARKETING_META_ACCOUNT_IDS",raising=False)
+    url="https://scontent.cdninstagram.com/example.jpg"
+    with connect() as db:
+        event=ingest_verified(db,platform="instagram",account_id="123",event_key="message:m1",
+            external_post_id="456",event_type="message",actor_id="789",comment_text="🔥")
+        db.execute("CREATE TABLE marketing_meta_cursor_v1(id INTEGER PRIMARY KEY,after_id INTEGER)")
+        db.execute("INSERT INTO marketing_meta_cursor_v1 VALUES(1,99)")
+        db.commit()
+        calls=[]
+        def history(after_id,limit):
+            calls.append(after_id)
+            if after_id:
+                return {"events":[],"has_more":False}
+            return {"events":[{"id":10,"payload":{"object":"instagram","entry":[
+                {"id":"123","messaging":[{"sender":{"id":"789"},"recipient":{"id":"123"},
+                 "timestamp":1796310000000,"message":{"mid":"m1","text":"🔥",
+                 "reply_to":{"story":{"id":"456","url":url}}}}]}]}}],"has_more":False}
+        monkeypatch.setattr(bridge,"history_batch",history)
+        assert bridge.replay(db,manual=True)["scanned"]==1
+        assert bridge.replay(db,manual=True)["scanned"]==0
+        assert calls==[0,10]
+        assert db.execute("SELECT COUNT(*) FROM marketing_event_v1").fetchone()[0]==1
+        assert db.execute("SELECT after_id FROM marketing_meta_cursor_v1").fetchone()[0]==99
+        detail=importer.story_details(db,"123","456")
+        assert detail["preview_url"]==url
+        assert detail["original_text"] is None
+        assert detail["total_replies"]==1
+        assert detail["replies"][0]["actor_id"]=="789"
+        assert detail["replies"][0]["text"]=="🔥"
+        assert importer.story_details(db,"999","456")["replies"]==[]
+        assert importer.story_details(db,"123","999")["preview_url"] is None
+
+
+@pytest.mark.parametrize("url",["http://cdninstagram.com/x","https://cdninstagram.com.evil.example/x",
+    "https://evil.example/x","https://user@cdninstagram.com/x","javascript:alert(1)"])
+def test_story_preview_rejects_untrusted_url(url):
+    from marketing_meta_bridge_v1 import safe_story_url
+    assert safe_story_url(url) is None
