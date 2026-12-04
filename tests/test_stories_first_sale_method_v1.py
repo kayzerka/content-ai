@@ -581,3 +581,40 @@ def test_storytelling_sequence_uses_actual_time_not_click_order(store):
         assert content.get(db,"mp","t0")["brief"]["story_index"]==1
         assert core.read(db,"mp")["draft"]["story_counts"]==[1,2,4,3]
         assert [x["media_id"] for x in importer.attach_storytelling(db,"mp",body,"123",{})["items"]]==["457","456"]
+
+@pytest.mark.parametrize("store",[1],indirect=True)
+def test_published_day_gallery_restores_previews_and_exact_contact_stages(store,monkeypatch):
+    from marketing_funnel_bridge_v1 import enroll_interest
+    connect,draft,_=store
+    stamp=datetime.combine(draft.start_date,datetime.min.time(),ZONE)
+    saved_url="https://scontent.cdninstagram.com/example.jpg"
+    permalink="https://www.instagram.com/stories/testuser/123456/"
+    records={
+        "456":{"media_id":"456","timestamp":stamp.isoformat(),"provenance":"instagram_active_story",
+               "media_type":"IMAGE","media_url":saved_url,"permalink":permalink},
+        "457":{"media_id":"457","timestamp":(stamp+timedelta(minutes=1)).isoformat(),
+               "provenance":"instagram_active_story","media_type":"VIDEO"}}
+    monkeypatch.setattr(importer,"active_stories",lambda account: ([],None))
+    with connect() as db:
+        db.execute("CREATE TABLE crm_contacts(id TEXT PRIMARY KEY,display_name TEXT)")
+        db.execute("CREATE TABLE crm_identities(platform TEXT,external_id TEXT,contact_id TEXT)")
+        db.execute("INSERT INTO crm_contacts VALUES('contact-1','Name')")
+        db.execute("INSERT INTO crm_identities VALUES('instagram','789','contact-1')")
+        db.commit()
+        body=importer.AttachStorytelling(date=draft.start_date,confirm=True,items=[
+            {"media_id":"457"},{"media_id":"456","content_id":"t0","revision":0}])
+        importer.attach_storytelling(db,"mp",body,"123",records)
+        for i,(mid,actor) in enumerate([("456","789"),("456","789"),("457","888")]):
+            ingest_verified(db,platform="instagram",account_id="123",event_key=f"message:gallery{i}",
+                external_post_id=mid,event_type="message",actor_id=actor,comment_text="🔥")
+        reconcile_unmatched(db)
+        assert enroll_interest(db,"mp")["enrolled"]==1
+        day=importer.published_day(db,"mp",draft.start_date.isoformat(),"123")["items"]
+        assert [x["media_id"] for x in day]==["456","457"]
+        assert [x["index"] for x in day]==[1,2]
+        assert day[0]["media_url"]==saved_url and day[0]["permalink"]==permalink
+        assert day[0]["fire_count"]==1 and day[0]["total_replies"]==2
+        assert day[0]["responders"][0]["funnel_stage"]=="WAITING_FOR_REQUEST"
+        assert day[1]["responders"][0]["funnel_stage"]=="IDENTITY_REVIEW_REQUIRED"
+        assert not importer.published_day(db,"mp",draft.start_date.isoformat(),"999")["items"]
+        assert not importer.published_day(db,"mp",(draft.start_date+timedelta(days=1)).isoformat(),"123")["items"]
