@@ -722,7 +722,7 @@ async function renderTab(){syncCampaignActions();
    const filters=node("div","");filters.style.cssText="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:10px 0";filters.append(node("span","Дата публікації / можливий день"),dateFilter,allLabel,fireLabel);
    const summary=node("p",""), items=node("select","");items.hidden=true;items.style.display="none";const blank=node("option","Оберіть фактичну Stories");blank.value="";
    const gallery=node("div","");gallery.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:12px 0";
-   const cardButtons=new Map(), resolvedStories=new Map();
+   const cardButtons=new Map(), resolvedStories=new Map(), batchControls=new Map();
    let galleryVersion=0;
    function storyLink(url,label){const a=node("a",label);a.href=url;a.target="_blank";a.rel="noopener noreferrer";a.style.cssText="display:block;margin-top:8px;color:#1d4ed8;text-decoration:underline";return a;}
    function exactLink(value){try{const u=new URL(value);const parts=u.pathname.split("/").filter(Boolean);return u.protocol==="https:"&&["instagram.com","www.instagram.com"].includes(u.hostname)&&!u.username&&!u.password&&parts.length===3&&parts[0]==="stories"&&/^[A-Za-z0-9._]+$/.test(parts[1])&&/^[0-9]+$/.test(parts[2])?u.href:null;}catch{return null;}}
@@ -731,7 +731,8 @@ async function renderTab(){syncCampaignActions();
    const verified=node("input","");verified.type="checkbox";const verifiedLabel=node("label"," Я перевірив(ла), що це саме потрібна Stories.");verifiedLabel.prepend(verified);
    const err=node("p",""), warning=node("p",data.warning||"");
    const picked=new Map();
-   const pickedSummary=node("p","Обрано: 0");
+   const pickedSummary=node("p","Обрано: 0");pickedSummary.style.cssText="font-weight:700;margin:4px 0";
+   const batchHelp=node("p","⌘ Command + клік (або Ctrl + клік) по кадрах: додати / зняти вибір. Звичайний клік також перемикає вибір. Посилання Instagram відкриває оригінал окремо.");
    const planTargets=allTasks.filter(q=>q.brief.date===t.brief.date&&q.brief.platform==="instagram"&&["story","stories","сторіс"].includes(String(q.brief.format||"").trim().toLowerCase())&&!q.existing_story&&!q.publication_locked&&!q.brief.actual_only);
    const batchConfirm=node("input","");batchConfirm.type="checkbox";
    const batchLabel=node("label"," Підтверджую всі обрані кадри та їхню дату.");batchLabel.prepend(batchConfirm);
@@ -742,6 +743,7 @@ async function renderTab(){syncCampaignActions();
        const rows=[...picked.values()];
        const targets=rows.filter(q=>q.content_id).map(q=>q.content_id);
        const valid=rows.every(q=>q.timestamp?dayOf(q.timestamp)===t.brief.date:q.local_time&&q.local_time.slice(0,10)===t.brief.date);
+       for(const [id,card] of cardButtons){const active=picked.has(id);card.style.border=active?"2px solid #2563eb":"1px solid #d1d5db";card.style.background=active?"#eff6ff":"#fff";card.dataset.selected=String(active);const controls=batchControls.get(id);if(controls){controls.choose.textContent=active?"✓ Обрано — зняти":"Обрати Stories";controls.choose.setAttribute("aria-pressed",String(active));}}
        pickedSummary.textContent="Обрано: "+rows.length+" · планових карток: "+targets.length+" · додаткових фактичних кадрів: "+(rows.length-targets.length)+(targets.length!==new Set(targets).size?" · одна планова картка обрана двічі":"");
        submit.disabled=syncing||!rows.length||!batchConfirm.checked||!valid||targets.length!==new Set(targets).size;
      }else submit.disabled=syncing||!items.value||!verified.checked;
@@ -769,15 +771,22 @@ async function renderTab(){syncCampaignActions();
        fields.hidden=!toggle.checked;batchConfirm.checked=false;updateSubmit();
      }
      toggle.onchange=target.onchange=dt.onchange=copy.oninput=save;
+     function flip(){
+       if(syncing)return;
+       toggle.checked=!picked.has(x.media_id);
+       if(toggle.checked&&!target.value){const used=new Set([...picked.values()].map(q=>q.content_id));const free=planTargets.find(q=>!used.has(q.id));if(free)target.value=free.id;}
+       save();
+     }
+     toggle.onchange=()=>{if(toggle.checked&&!target.value){const used=new Set([...picked.values()].map(q=>q.content_id));const free=planTargets.find(q=>!used.has(q.id));if(free)target.value=free.id;}save();};
      fields.append(node("label","Призначення"),target,node("label",x.timestamp?"Час підтверджено Meta":"Фактичний час публікації"),dt,copy);
-     wrap.append(label,fields);return wrap;
+     wrap.append(label,fields);return {wrap,flip};
    }
    function loadItems(){
      const selected=items.value, d=dateFilter.value;
      items.replaceChildren(blank);
      const filtered=data.items.filter(x=>!x.already_linked&&(!fire.checked||x.fire_count>0)&&(all.checked||!d||(x.timestamp?dayOf(x.timestamp)===d:!x.first_reply_at||[d,nextDay(d)].includes(dayOf(x.first_reply_at)))));
      const generation=++galleryVersion;
-     gallery.replaceChildren();cardButtons.clear();
+     gallery.replaceChildren();cardButtons.clear();batchControls.clear();
      const jobs=[];
      for(const x of filtered){
        const when=x.timestamp?"Опубліковано "+fmt(x.timestamp):"Перша реакція "+fmt(x.first_reply_at);
@@ -786,14 +795,16 @@ async function renderTab(){syncCampaignActions();
        const frame=node("div","");frame.style.cssText="height:180px;background:#f3f4f6;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:8px;margin-bottom:8px;cursor:pointer";
        const links=node("div","");const choose=node("button","Обрати Stories");choose.type="button";choose.style.cssText="margin-top:8px;width:100%";
        const select=()=>{items.value=x.media_id;void showSelected();};choose.onclick=select;
+       const batch=batchMode?batchFields(x):null;
+       if(batch){choose.onclick=batch.flip;card.style.userSelect="none";card.style.cursor="pointer";card.onclick=e=>{if(e.target.closest("a,button,input,textarea,select,label"))return;batch.flip();};}
        const hint=node("p","");
        function draw(){
          const original=exactLink(x.permalink);
          links.replaceChildren();
          if(original)links.append(storyLink(original,"↗ Відкрити саме цю Stories в Instagram"));
          else links.append(node("small","Meta не надала точного посилання."),storyLink("https://www.instagram.com/direct/inbox/","↗ Instagram Direct (звірити вручну)"));
-         frame.onclick=()=>{if(original)window.open(original,"_blank","noopener,noreferrer");else select();};
-         frame.title=original?"Відкрити оригінал в Instagram":"Обрати Stories";
+         frame.onclick=e=>{if(batchMode){e.preventDefault();e.stopPropagation();batch.flip();}else if(original)window.open(original,"_blank","noopener,noreferrer");else select();};
+         frame.title=batchMode?"Клік / ⌘ + клік — додати або зняти вибір":original?"Відкрити оригінал в Instagram":"Обрати Stories";
          frame.replaceChildren();
          const unavailable=()=>frame.replaceChildren(node("span","Оригінальне прев’ю недоступне"));
          const url=x.thumbnail_url||x.media_url||x.archive_preview_url;
@@ -813,7 +824,7 @@ async function renderTab(){syncCampaignActions();
        }
        const refresh=node("button","Перевірити оригінал через Render");refresh.type="button";refresh.onclick=()=>void resolve(true);
        card.append(frame,node("strong","🔥 "+(x.fire_count??0)+" людей · "+(x.event_count??0)+" відповідей"),node("p",when));
-       const id=node("small","ID "+x.media_id);id.style.cssText="color:#64748b;font-size:11px;overflow-wrap:anywhere";card.append(id,links,hint,choose,refresh);if(batchMode)card.append(batchFields(x));
+       const id=node("small","ID "+x.media_id);id.style.cssText="color:#64748b;font-size:11px;overflow-wrap:anywhere";card.append(id,links,hint,choose,refresh);if(batch){const inspect=node("button","Переглянути реакції");inspect.type="button";inspect.onclick=select;card.append(inspect,batch.wrap);batchControls.set(x.media_id,{choose});}
        cardButtons.set(x.media_id,card);gallery.append(card);draw();
        if((!x.media_url&&!x.thumbnail_url)||!x.permalink)jobs.push(resolve);
      }
@@ -834,7 +845,7 @@ async function renderTab(){syncCampaignActions();
    }
    async function showSelected(){
      const seq=++request,x=data.items.find(y=>y.media_id===items.value);
-     for(const [id,card] of cardButtons){card.style.border=id===items.value?"2px solid #2563eb":"1px solid #d1d5db";card.setAttribute("aria-pressed",String(id===items.value));}
+     if(!batchMode)for(const [id,card] of cardButtons){card.style.border=id===items.value?"2px solid #2563eb":"1px solid #d1d5db";card.setAttribute("aria-pressed",String(id===items.value));}
      if(selectedMedia!==(x?.media_id||"")){selectedMedia=x?.media_id||"";actual.value="";local.value="";}
      verified.checked=false;updateSubmit();local.disabled=!!x?.timestamp;
      preview.replaceChildren();replies.replaceChildren();info.textContent="";
@@ -870,7 +881,7 @@ async function renderTab(){syncCampaignActions();
    submit.onclick=async()=>{if(batchMode){if(submit.disabled)return;syncing=true;updateSubmit();try{const rows=[...picked.values()].sort((a,b)=>String(a.timestamp||a.local_time).localeCompare(String(b.timestamp||b.local_time))).map(({timestamp,...row})=>row);const result=await api(p+"/existing-stories/attach-day","POST",{date:t.brief.date,items:rows,confirm:true});dlg.close();await refreshCurrent();await renderTab();status("Сторітейл: імпортовано "+result.imported+" · вже прив’язано "+result.already_linked+" · нових реакцій "+result.reconciled_events+" · очікують заявки "+(result.interest?.waiting??0));}catch(e){err.textContent=e.message;}finally{syncing=false;updateSubmit();}return;}if(!items.value||!verified.checked)return;if(!local.disabled&&!local.value){err.textContent="Вкажіть фактичний час архівної Stories.";return;}submit.disabled=true;try{const result=await api(p+"/content/"+t.id+"/attach-existing-story","POST",{media_id:items.value,revision:t.revision,local_time:local.disabled?null:local.value,actual_text:actual.value,confirm:true});dlg.close();await refreshCurrent();await renderTab();status("Прив’язано. Нових реакцій зіставлено: "+result.reconciled_events+" · очікують заявки: "+(result.interest?.waiting??0)+" · потребують CRM: "+(result.interest?.unresolved??0));}catch(e){err.textContent=e.message;}finally{updateSubmit();}};
    const sync=node("button","Синхронізувати архів Render");sync.type="button";sync.onclick=async()=>{sync.disabled=true;syncing=true;updateSubmit();try{let scanned=0,reactions=0,result;for(let i=0;i<10;i++){result=await api(p+"/existing-stories/sync","POST");scanned+=result.scanned||0;reactions+=result.story_replies||0;err.textContent="Render: переглянуто "+scanned+" · відповідей на Stories "+reactions;if(!result.has_more)break;}data=await api(p+"/existing-stories");warning.textContent=data.warning||"";loadItems();err.textContent+=" · доступно Stories: "+data.items.filter(x=>!x.already_linked).length+(result?.has_more?" · залишилися сторінки, повторіть синхронізацію":"");}catch(e){err.textContent=e.message;}finally{sync.disabled=false;syncing=false;updateSubmit();}};
    const close=node("button","Закрити");close.type="button";close.onclick=()=>dlg.close();dlg.addEventListener("close",()=>{request++;dlg.remove()});
-   dlg.append(node("h3",batchMode?"Синхронізація сторітейлу за дату":"Імпорт Stories — без повторної публікації"),node("p",batchMode?"Дата кампанії: "+t.brief.date+" · оберіть тільки кадри цього сторітейлу. Додаткові кадри не змінюють план і не публікуються повторно.":"Картка кампанії: "+t.brief.date+" · "+t.brief.topic),warning,sync,filters,summary,items,gallery,info,preview,replies);if(batchMode)dlg.append(pickedSummary,batchLabel);else dlg.append(node("p","Фактичний час для архівної Stories"),local,actual,verifiedLabel);dlg.append(err,submit,close);document.body.append(dlg);dlg.showModal();loadItems();
+   dlg.append(node("h3",batchMode?"Синхронізація сторітейлу за дату":"Імпорт Stories — без повторної публікації"),node("p",batchMode?"Дата кампанії: "+t.brief.date+" · оберіть тільки кадри цього сторітейлу. Додаткові кадри не змінюють план і не публікуються повторно.":"Картка кампанії: "+t.brief.date+" · "+t.brief.topic),warning,sync,filters,summary,items,gallery,info,preview,replies);if(batchMode){dlg.insertBefore(batchHelp,filters);const footer=node("div","");footer.style.cssText="position:sticky;bottom:0;background:#fff;border-top:1px solid #cbd5e1;padding:10px 0;z-index:5;box-shadow:0 -4px 12px #0001";footer.append(pickedSummary,batchLabel,err,submit,close);dlg.append(footer);}else{dlg.append(node("p","Фактичний час для архівної Stories"),local,actual,verifiedLabel,err,submit,close);}document.body.append(dlg);dlg.showModal();loadItems();
  }
  if(tab===3){
    const cid=current.id,filter=studioFilters.get(cid)||{date:"",kind:"",search:""};
@@ -920,7 +931,7 @@ async function renderTab(){syncCampaignActions();
  if(lecture)box.prepend(node("p","День "+t.brief.campaign_day+" · Stories "+t.brief.story_index));
  if(t.existing_story){box.append(node("p","✓ Вже опубліковано · Instagram media ID "+t.existing_story.media_id),node("p",(t.brief.actual_only?"Додатковий фактичний кадр (поза затвердженим планом)":"Планова картка")+" · "+({VIDEO:"Відео",IMAGE:"Фото"}[t.brief.imported_media_type]||"Тип медіа не підтверджено")+(t.existing_story.published_at?" · "+new Date(t.existing_story.published_at).toLocaleString("uk-UA",{timeZone:current.draft.timezone}):"")),node("p",t.text||""));cards.append(box);continue;}
  if(t.brief.platform==="instagram"&&["story","stories","сторіс"].includes(String(t.brief.format||"").trim().toLowerCase())&&["PLAN_READY","REVIEW_REQUIRED","READY","SCHEDULED","ACTIVE","PAUSED"].includes(current.status)){
-  box.append(btn("Прив’язати вже опубліковану Stories",()=>openStoryImport(t,false)));
+  box.append(btn(lecture?"Прив’язати Stories / сторітейл за дату":"Прив’язати вже опубліковану Stories",()=>openStoryImport(t,lecture)));
  }
  if(lecture&&t.publication_locked){box.append(node("p","Матеріал уже в розкладі або опублікований."),node("p",t.text||""));cards.append(box);continue;}
  const endpoint=p+"/content/"+t.id,draftKey=endpoint+":"+t.revision;
