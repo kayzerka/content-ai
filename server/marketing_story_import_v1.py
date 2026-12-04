@@ -154,16 +154,16 @@ def story_details(db, account, media_id):
     """Local authorized view of archived replies, not the original Story caption."""
     from marketing_meta_bridge_v1 import safe_story_url
     import_schema(db)
-    rows=db.execute("""SELECT actor_id,comment_text,source_event_at,source_story_url
+    rows=db.execute("""SELECT actor_id,comment_text,source_event_at,source_story_url,event_type
         FROM marketing_event_v1 WHERE platform='instagram' AND account_id=?
-        AND external_post_id=? AND event_type='message'
+        AND external_post_id=? AND event_type IN ('message','referral')
         ORDER BY source_event_at DESC LIMIT 200""",(account,media_id)).fetchall()
     tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     contacts={}
     result=[]
     url=None
     for row in rows:
-        actor,text,stamp,raw_url=row
+        actor,text,stamp,raw_url,kind=row
         url=url or safe_story_url(raw_url)
         if actor and actor not in contacts:
             contacts[actor]=None
@@ -173,9 +173,9 @@ def story_details(db, account, media_id):
                     WHERE lower(i.platform) LIKE 'instagram%' AND i.external_id=?""",(actor,)).fetchall()
                 if len(ids)==1:
                     contacts[actor]=dict(contact_id=ids[0][0],display_name=ids[0][1])
-        result.append(dict(actor_id=actor,text=text,received_at=stamp,**(contacts.get(actor) or {})))
+        result.append(dict(actor_id=actor,text=("➕ Перехід за посиланням: "+str(text) if kind=="referral" else text),received_at=stamp,event_type=kind,**(contacts.get(actor) or {})))
     total=db.execute("""SELECT COUNT(*) FROM marketing_event_v1 WHERE platform='instagram'
-        AND account_id=? AND external_post_id=? AND event_type='message'""",(account,media_id)).fetchone()[0]
+        AND account_id=? AND external_post_id=? AND event_type IN ('message','referral')""",(account,media_id)).fetchone()[0]
     grouped={}
     for reply in result:
         actor=reply["actor_id"]
@@ -346,10 +346,50 @@ def attach_storytelling(db,cid,body,account,records):
             "already_linked":sum(r["already_linked"] for r in result),"outbound":False}
 
 
+class StoryReferralBinding(BaseModel):
+    ref: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
+    expires_on: date
+
+
+def bind_story_referral(db,cid,account,media,body):
+    from marketing_meta_bridge_v1 import referral_schema
+    from datetime import timedelta
+    import_schema(db)
+    referral_schema(db)
+    c=read(db,cid)
+    if c["draft"].get("sales_algorithm")!="stories_first_sale_4d_v1":
+        raise HTTPException(422,"stories_method_required")
+    row=db.execute("""SELECT p.scheduled_utc,c.brief_json
+        FROM marketing_imported_story_v1 i JOIN marketing_publication_v1 p ON p.id=i.publication_id
+        JOIN marketing_content_v1 c ON c.id=p.content_id
+        WHERE p.campaign_id=? AND p.status='PUBLISHED' AND i.account_id=? AND i.media_id=?""",(cid,account,media)).fetchone()
+    if not row or json.loads(row[1]).get("campaign_day") not in (1,2,3):
+        raise HTTPException(422,"Оберіть опубліковану Stories пропозиції дня 1–3.")
+    zone=ZoneInfo(c["draft"]["timezone"])
+    stamp=datetime.fromisoformat(row[0].replace("Z","+00:00"))
+    expires=datetime.combine(body.expires_on+timedelta(days=1),datetime.min.time(),zone).astimezone(timezone.utc)
+    if expires<=stamp or expires<=datetime.now(timezone.utc):
+        raise HTTPException(422,"Некоректна дата завершення реферальної пропозиції.")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        old=db.execute("SELECT media_id FROM marketing_story_referral_v1 WHERE account_id=? AND ref=?",(account,body.ref)).fetchone()
+        other=db.execute("SELECT ref FROM marketing_story_referral_v1 WHERE account_id=? AND media_id=?",(account,media)).fetchone()
+        if (old and old[0]!=media) or (other and other[0]!=body.ref):
+            raise HTTPException(409,"Цей код або Stories вже має іншу прив’язку.")
+        db.execute("""INSERT INTO marketing_story_referral_v1 VALUES(?,?,?,?)
+            ON CONFLICT(account_id,ref) DO UPDATE SET expires_utc=excluded.expires_utc""",
+            (account,body.ref,media,expires.isoformat()))
+        # Recover any signed events received before the operator bound the link.
+        db.execute("CREATE TABLE IF NOT EXISTS marketing_meta_referral_cursor_v3 (id INTEGER PRIMARY KEY CHECK(id=1), after_id INTEGER NOT NULL)")
+        db.execute("INSERT INTO marketing_meta_referral_cursor_v3 VALUES(1,0) ON CONFLICT(id) DO UPDATE SET after_id=0")
+    return {"ref":body.ref,"media_id":media,"expires_utc":expires.isoformat(),"outbound":False}
+
+
 def published_day(db,cid,date_key,account):
     """Return only already-linked publications of the selected campaign day."""
-    from marketing_meta_bridge_v1 import safe_story_url
+    from marketing_meta_bridge_v1 import safe_story_url,referral_schema
     import_schema(db)
+    referral_schema(db)
     read(db,cid)
     rows=db.execute("""SELECT i.media_id,i.content_id,p.scheduled_utc,c.brief_json
         FROM marketing_imported_story_v1 i
@@ -380,8 +420,10 @@ def published_day(db,cid,date_key,account):
             person["funnel_stage"]=stage[0] if stage else ("NOT_ENROLLED" if person["contact_id"] else "IDENTITY_REVIEW_REQUIRED")
         counts=db.execute("""SELECT COUNT(DISTINCT CASE WHEN trim(comment_text)='🔥' THEN actor_id END),
             COUNT(DISTINCT actor_id) FROM marketing_event_v1
-            WHERE platform='instagram' AND account_id=? AND external_post_id=? AND event_type='message'""",(account,media)).fetchone()
+            WHERE platform='instagram' AND account_id=? AND external_post_id=? AND event_type IN ('message','referral')""",(account,media)).fetchone()
+        binding=db.execute("SELECT ref,expires_utc FROM marketing_story_referral_v1 WHERE account_id=? AND media_id=?",(account,media)).fetchone()
         items.append(dict(media_id=media,content_id=row["content_id"],published_at=row["scheduled_utc"],
+            referral=dict(binding) if binding else None,campaign_day=brief.get("campaign_day"),
             index=index,media_type=active.get("media_type") or saved.get("media_type") or brief.get("imported_media_type"),
             media_url=safe_story_url(active.get("media_url")) or safe_story_url(saved.get("media_url")) or details["preview_url"],
             thumbnail_url=safe_story_url(active.get("thumbnail_url")) or safe_story_url(saved.get("thumbnail_url")),
@@ -392,6 +434,12 @@ def published_day(db,cid,date_key,account):
 
 
 def register(router,auth,connect):
+    @router.put("/marketing/v1/campaigns/{cid}/existing-stories/{media_id}/referral",dependencies=[Depends(auth)])
+    def bind_referral(cid:str,media_id:str,body:StoryReferralBinding):
+        db=connect()
+        try: return bind_story_referral(db,cid,account_config(),media_id,body)
+        finally: db.close()
+
     @router.get("/marketing/v1/campaigns/{cid}/published-storytelling",dependencies=[Depends(auth)])
     def published(cid:str,day:date):
         db=connect()
