@@ -153,6 +153,7 @@ def instagram_history_page(
     kind: str = "conversations",
     conversation_id: str = "",
     after: str = "",
+    include_story: bool = False,
     authorization: str | None = Header(default=None),
 ):
     """Authenticated, read-only Instagram Direct pagination."""
@@ -179,7 +180,7 @@ def instagram_history_page(
             raise HTTPException(422, "Invalid conversation ID")
         path = conversation_id + "/messages"
         params = {
-            "fields": "id,message,from,to,created_time",
+            "fields": "id,message,from,to,created_time" + (",story" if include_story else ""),
             "limit": 25,
         }
     else:
@@ -214,6 +215,8 @@ def instagram_history_page(
     return {
         "ok": True,
         "data": result.get("data") or [],
+        "account_id": os.getenv("IG_USER_ID", "").strip(),
+        "page_id": page_id,
         "has_more": bool(paging.get("next")),
         "next_after": cursors.get("after") or "",
     }
