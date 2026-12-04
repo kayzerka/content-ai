@@ -82,7 +82,7 @@ def collect(db,cid,automatic=False):
                 VALUES(?,?,?,?,?,'REQUEST_READY')
                 ON CONFLICT(campaign_id,crm_campaign_id,contact_id) DO UPDATE SET
                     event_id=excluded.event_id,stage='REQUEST_READY'
-                WHERE marketing_funnel_candidate_v1.stage='WAITING_FOR_REQUEST'""",
+                WHERE marketing_funnel_candidate_v1.stage IN ('WAITING_FOR_REQUEST','MANUAL_CONTACT_REQUIRED')""",
                 (e["id"],cid,e["crm_campaign_id"],ids[0][0],now()))
         return candidates(db,cid)
 
@@ -190,7 +190,9 @@ def register(router,auth,connect):
                 f"SELECT id,product_id,channel,{title_expr} FROM crm_marketing_campaign_drafts_v3 WHERE channel IN ('instagram','all') ORDER BY title COLLATE NOCASE,id")]
             if not c["draft"]["all_products"]:
                 targets=[t for t in targets if t["product_id"] in c["draft"]["product_ids"]]
-            return {"targets":targets,"mappings":[dict(r) for r in db.execute("SELECT * FROM marketing_funnel_mapping_v1 WHERE campaign_id=?",(cid,))],"candidates":candidates(db,cid),"interested":interested_contacts(db,cid) if c["draft"].get("sales_algorithm")==stories.KEY else [],"waiting":waiting_contacts(db,cid) if c["draft"].get("sales_algorithm")==stories.KEY else []}
+            from marketing_story_import_v1 import manual_sticker_contacts
+            manual=manual_sticker_contacts(db,cid) if c["draft"].get("sales_algorithm")==stories.KEY else []
+            return {"manual_stickers":manual,"targets":targets,"mappings":[dict(r) for r in db.execute("SELECT * FROM marketing_funnel_mapping_v1 WHERE campaign_id=?",(cid,))],"candidates":candidates(db,cid),"interested":interested_contacts(db,cid) if c["draft"].get("sales_algorithm")==stories.KEY else [],"waiting":waiting_contacts(db,cid) if c["draft"].get("sales_algorithm")==stories.KEY else []}
         finally: db.close()
 
     @router.put("/marketing/v1/campaigns/{cid}/funnel-mapping",dependencies=[Depends(auth)])
