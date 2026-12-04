@@ -380,6 +380,11 @@ def load_file(db, asset_id, cid=None, tid=None):
 
 def editable_media(campaign, task):
     """Permit completing a scheduled but not yet active creative safely."""
+    from stories_sales_method_v1 import rolling
+    if task.get("existing_story") or (rolling(campaign) and task.get("publication_locked")):
+        return False
+    if rolling(campaign):
+        return task["status"] in ("REVIEW_REQUIRED","APPROVED")
     status = campaign["status"]
     if status == "REVIEW_REQUIRED":
         return task["status"] in ("REVIEW_REQUIRED", "APPROVED")
