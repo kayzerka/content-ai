@@ -1040,8 +1040,10 @@ from marketing_funnel_bridge_v1 import register as _register_marketing_funnel_br
 _register_marketing_funnel_bridge_v1(router, admin_auth, db_connect)
 from marketing_content_generation_v1 import register as _register_marketing_content_generation_v1
 _register_marketing_content_generation_v1(router, admin_auth, db_connect)
+from marketing_story_import_v1 import register as _register_marketing_story_import_v1
 from marketing_media_links_v1 import register as _register_marketing_media_links_v1
 _register_marketing_media_links_v1(router, admin_auth, db_connect)
+_register_marketing_story_import_v1(router, admin_auth, db_connect)
 from marketing_optimization_v1 import register as _register_marketing_optimization_v1
 _register_marketing_optimization_v1(router, admin_auth, db_connect)
 from marketing_experiments_v1 import register as _register_marketing_experiments_v1
