@@ -401,3 +401,48 @@ def test_gallery_returns_archived_verified_permalink(store,monkeypatch):
         db.commit()
         items=importer.candidates(db,"123")["items"]
         assert items[0]["permalink"]=="https://www.instagram.com/stories/testuser/123456/"
+
+def test_fire_interest_enrolls_once_and_waits_for_verified_offer(store,monkeypatch):
+    from marketing_funnel_bridge_v1 import enroll_interest, waiting_contacts, collect, candidates
+    import crm_instagram_outbox_v1 as outbox
+    connect,draft,_=store
+    monkeypatch.setattr(outbox,"_eligible",lambda actor: actor=="789")
+    with connect() as db:
+        db.execute("CREATE TABLE crm_contacts(id TEXT PRIMARY KEY, display_name TEXT)")
+        db.execute("CREATE TABLE crm_identities(platform TEXT,external_id TEXT,contact_id TEXT)")
+        db.execute("INSERT INTO crm_contacts VALUES('contact-1','Name')")
+        db.execute("INSERT INTO crm_identities VALUES('instagram','789','contact-1')")
+        db.execute("ALTER TABLE crm_marketing_campaign_drafts_v3 ADD COLUMN updated_at TEXT DEFAULT 'rev'")
+        db.commit()
+        for i,actor in enumerate(("789","789","888")):
+            ingest_verified(db,platform="instagram",account_id="123",event_key=f"message:fire{i}",
+                external_post_id="456",event_type="message",actor_id=actor,comment_text="🔥")
+        stamp=datetime.combine(draft.start_date,datetime.min.time(),ZONE).isoformat()
+        importer.attach(db,"mp","t0",importer.AttachStory(media_id="456",revision=0,confirm=True),
+            "123",{"media_id":"456","timestamp":stamp,"provenance":"instagram_active_story"})
+        assert reconcile_unmatched(db)==3
+        assert enroll_interest(db,"mp")=={"enrolled":1,"waiting":1,"unresolved":1}
+        assert enroll_interest(db,"mp")=={"enrolled":0,"waiting":1,"unresolved":1}
+        assert candidates(db,"mp")==[]
+        waiting=waiting_contacts(db,"mp")
+        assert len(waiting)==1 and waiting[0]["contact_id"]=="contact-1"
+        assert waiting[0]["stage"]=="WAITING_FOR_REQUEST"
+        db.execute("UPDATE marketing_campaign_v1 SET status='ACTIVE' WHERE id='mp'")
+        db.commit()
+        assert collect(db,"mp")==[]
+        # A separate verified day-one offer response promotes the same contact.
+        brief=json.loads(db.execute("SELECT brief_json FROM marketing_content_v1 WHERE id='t1'").fetchone()[0])
+        assert brief["campaign_day"]==1
+        # The fixture starts today; shift only the test card's date so attachment is not in the future.
+        brief["date"]=draft.start_date.isoformat()
+        db.execute("UPDATE marketing_content_v1 SET brief_json=? WHERE id='t1'",(json.dumps(brief),))
+        db.commit()
+        importer.attach(db,"mp","t1",importer.AttachStory(media_id="457",revision=0,confirm=True),
+            "123",{"media_id":"457","timestamp":stamp,"provenance":"instagram_active_story"})
+        request=ingest_verified(db,platform="instagram",account_id="123",event_key="message:request",
+            external_post_id="457",event_type="message",actor_id="789",comment_text="+")
+        rows=collect(db,"mp")
+        assert len(rows)==1 and rows[0]["event_id"]==request["id"]
+        assert rows[0]["stage"]=="REQUEST_READY" and rows[0]["interest_event_id"]
+        assert waiting_contacts(db,"mp")==[]
+        assert len(collect(db,"mp"))==1
