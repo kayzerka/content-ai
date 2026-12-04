@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 from crm_campaign_funnel_integration_v1 import load_product_knowledge
+import stories_sales_method_v1 as stories
 
 class Draft(BaseModel):
     title: str = Field(min_length=1, max_length=200)
@@ -19,6 +20,9 @@ class Draft(BaseModel):
     timezone: str = "Europe/Berlin"
     platforms: list[str] = Field(min_length=1)
     task: str = Field(default="", max_length=10000)
+    sales_algorithm: str | None = None
+    crm_campaign_id: str | None = None
+    story_counts: list[int] | None = None
 
 class Update(BaseModel):
     revision: int = Field(ge=1)
@@ -30,6 +34,7 @@ def schema(db):
         status TEXT NOT NULL, revision INTEGER NOT NULL, updated_at TEXT NOT NULL)""")
 
 def facts(db, draft):
+    stories.bound_campaign(db,draft)
     active = {r[0] for r in db.execute("SELECT id FROM crm_products WHERE active=1")}
     ids = sorted(active if draft.all_products else set(draft.product_ids))
     if not ids or not set(ids) <= active:
@@ -62,7 +67,31 @@ def read(db, cid):
         result["product_stale"] = True
     return result
 
+def _bind_sales(db,cid,draft):
+    # Reuse the existing CRM-to-marketing bridge; no outbound action.
+    from marketing_funnel_bridge_v1 import schema as bridge_schema
+    if not draft.sales_algorithm:
+        return
+    bridge_schema(db)
+    db.execute("DELETE FROM marketing_funnel_mapping_v1 WHERE campaign_id=? AND product_id<>?",(cid,draft.product_ids[0]))
+    db.execute("""INSERT INTO marketing_funnel_mapping_v1(campaign_id,product_id,crm_campaign_id,auto_prepare,keyword)
+        VALUES(?,?,?,0,'') ON CONFLICT(campaign_id,product_id) DO UPDATE SET crm_campaign_id=excluded.crm_campaign_id""",
+        (cid,draft.product_ids[0],draft.crm_campaign_id))
+
 def register(router, auth, connect):
+    @router.get("/marketing/v1/sales-algorithms", dependencies=[Depends(auth)])
+    def sales_algorithms():
+        db=connect()
+        try:
+            targets=[]
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='crm_marketing_campaign_drafts_v3'").fetchone():
+                for row in db.execute("SELECT id,title,product_id,channel,report_json FROM crm_marketing_campaign_drafts_v3 WHERE scenario='first_sale' AND channel IN ('all','instagram')"):
+                    r=dict(row);report=json.loads(r.pop("report_json"))
+                    if stories.crm_method(report)==stories.KEY:
+                        targets.append(dict(r,offer=report.get("sales_offer","")))
+            return {"algorithms":[stories.method()],"targets":targets}
+        finally: db.close()
+
     @router.get("/marketing/v1/products", dependencies=[Depends(auth)])
     def products():
         db = connect()
@@ -90,6 +119,7 @@ def register(router, auth, connect):
                 cid = uuid4().hex
                 db.execute("INSERT INTO marketing_campaign_v1 VALUES(?,?,?,?,?,?)",
                            (cid, draft.model_dump_json(), digest(products), "DRAFT", 1, now()))
+                _bind_sales(db,cid,draft)
                 return read(db, cid)
         finally:
             db.close()
@@ -106,6 +136,7 @@ def register(router, auth, connect):
                     (body.draft.model_dump_json(), digest(products), now(), cid, body.revision))
                 if changed.rowcount != 1:
                     raise HTTPException(409, "revision_or_state_conflict")
+                _bind_sales(db,cid,body.draft)
                 return read(db, cid)
         finally:
             db.close()
