@@ -97,6 +97,61 @@ def normalize(payload, allowed_accounts):
             yield dict(platform="instagram",account_id=account,event_key="comment:"+comment,
                        external_post_id=media,event_type="comment",actor_id=actor or None,comment_text=value.get("text"))
 
+def referral_schema(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS marketing_story_referral_v1 (
+        account_id TEXT NOT NULL, ref TEXT NOT NULL, media_id TEXT NOT NULL,
+        expires_utc TEXT NOT NULL, PRIMARY KEY(account_id,ref), UNIQUE(account_id,media_id))""")
+
+
+def referral_events(db,payload,allowed_accounts):
+    """Recognize only signed, explicitly mapped ig.me referrals, not generic sticker clicks."""
+    import hashlib
+    import json
+    if payload.get("object")!="instagram":
+        return
+    referral_schema(db)
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='marketing_imported_story_v1'").fetchone():
+        return
+    for entry in payload.get("entry",[]):
+        account=str(entry.get("id") or "")
+        if account not in allowed_accounts:
+            continue
+        events=list(entry.get("messaging") or [])
+        events.extend(c.get("value") or {} for c in entry.get("changes",[])
+                      if c.get("field")=="messaging_referral")
+        for event in events:
+            message=event.get("message") or {}
+            referral=event.get("referral") or message.get("referral") or (event.get("postback") or {}).get("referral") or {}
+            sender=str((event.get("sender") or {}).get("id") or "")
+            recipient=str((event.get("recipient") or {}).get("id") or "")
+            ref=referral.get("ref")
+            if (recipient!=account or not sender.isdigit() or sender==account or message.get("is_echo")
+                or referral.get("source")!="SHORTLINK" or referral.get("type")!="OPEN_THREAD"
+                or not isinstance(ref,str) or not ref or len(ref)>100):
+                continue
+            row=db.execute("""SELECT r.media_id,r.expires_utc,p.scheduled_utc,c.brief_json
+                FROM marketing_story_referral_v1 r
+                JOIN marketing_imported_story_v1 i ON i.account_id=r.account_id AND i.media_id=r.media_id
+                JOIN marketing_publication_v1 p ON p.id=i.publication_id
+                JOIN marketing_content_v1 c ON c.id=p.content_id
+                WHERE r.account_id=? AND r.ref=? AND p.status='PUBLISHED'""",(account,ref)).fetchone()
+            if not row or json.loads(row[3]).get("campaign_day") not in (1,2,3):
+                continue
+            stamp=_timestamp(event.get("timestamp"))
+            if not stamp:
+                continue
+            received=datetime.fromisoformat(stamp)
+            published=datetime.fromisoformat(row[2].replace("Z","+00:00"))
+            expires=datetime.fromisoformat(row[1])
+            if not published<=received<expires or received>datetime.now(timezone.utc):
+                continue
+            # One entry per person and mapped referral, even after repeated taps.
+            key=hashlib.sha256(json.dumps([account,ref,sender],separators=(",",":")).encode()).hexdigest()
+            yield dict(platform="instagram",account_id=account,event_key="referral:"+key,
+                external_post_id=row[0],event_type="referral",actor_id=sender,
+                comment_text=ref,source_event_at=stamp)
+
+
 def replay(db, limit=100, *, manual=False):
     if not manual and os.getenv("MARKETING_META_BRIDGE_ENABLED","0")!="1":
         return {"enabled":False,"processed":0}
@@ -113,19 +168,23 @@ def replay(db, limit=100, *, manual=False):
     # One-time independent replay to recover historical preview metadata; event IDs deduplicate.
     db.execute("CREATE TABLE IF NOT EXISTS marketing_meta_preview_cursor_v2 (id INTEGER PRIMARY KEY CHECK(id=1), after_id INTEGER NOT NULL)")
     db.execute("INSERT OR IGNORE INTO marketing_meta_preview_cursor_v2 VALUES(1,0)")
+    referral_schema(db)
+    db.execute("CREATE TABLE IF NOT EXISTS marketing_meta_referral_cursor_v3 (id INTEGER PRIMARY KEY CHECK(id=1), after_id INTEGER NOT NULL)")
+    db.execute("INSERT OR IGNORE INTO marketing_meta_referral_cursor_v3 VALUES(1,0)")
     db.commit()
-    cursor=db.execute("SELECT after_id FROM marketing_meta_preview_cursor_v2 WHERE id=1").fetchone()[0]
+    cursor=db.execute("SELECT after_id FROM marketing_meta_referral_cursor_v3 WHERE id=1").fetchone()[0]
     batch=history_batch(after_id=cursor,limit=limit)
     rows = batch.get("events")
     if not isinstance(rows, list) or type(batch.get("has_more")) is not bool:
         raise HTTPException(502,"Render archive response invalid")
     last = cursor
     count = 0
-    replies = 0
+    replies = referrals = 0
+    from itertools import chain
     for row in rows:
         if not isinstance(row, dict) or type(row.get("id")) is not int or row["id"] <= last or not isinstance(row.get("payload"),dict):
             raise HTTPException(502,"Render archive cursor or event invalid")
-        for event in normalize(row["payload"],accounts):
+        for event in chain(normalize(row["payload"],accounts),referral_events(db,row["payload"],accounts)):
             stamp = event.pop("source_event_at", None)
             url = event.pop("source_story_url", None)
             permalink = event.pop("source_story_permalink", None)
@@ -135,11 +194,13 @@ def replay(db, limit=100, *, manual=False):
                     db.execute("UPDATE marketing_event_v1 SET source_event_at=COALESCE(source_event_at,?),source_story_url=COALESCE(?,source_story_url),source_story_permalink=COALESCE(?,source_story_permalink) WHERE id=?",(stamp,url,permalink,saved["id"]))
             count += 1
             replies += int(event["event_type"] == "message")
+            referrals += int(event["event_type"] == "referral")
         with db:
             db.execute("UPDATE marketing_meta_cursor_v1 SET after_id=MAX(after_id,?) WHERE id=1",(row["id"],))
             db.execute("UPDATE marketing_meta_preview_cursor_v2 SET after_id=MAX(after_id,?) WHERE id=1",(row["id"],))
+            db.execute("UPDATE marketing_meta_referral_cursor_v3 SET after_id=MAX(after_id,?) WHERE id=1",(row["id"],))
         last = row["id"]
-    return {"enabled":True,"processed":count,"story_replies":replies,"scanned":len(rows),"after_id":last,"has_more":batch["has_more"]}
+    return {"enabled":True,"processed":count,"story_replies":replies,"referrals":referrals,"scanned":len(rows),"after_id":last,"has_more":batch["has_more"]}
 
 def direct_story_events(payload, account, published):
     """Only import explicit story references for this account's confirmed publications."""
