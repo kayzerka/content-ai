@@ -444,3 +444,49 @@ def test_fire_interest_enrolls_once_and_waits_for_verified_offer(store,monkeypat
         assert rows[0]["stage"]=="REQUEST_READY" and rows[0]["interest_event_id"]
         assert waiting_contacts(db,"mp")==[]
         assert len(collect(db,"mp"))==1
+
+def test_direct_recovery_only_matches_owned_published_story():
+    from marketing_meta_bridge_v1 import direct_story_events
+    published={"456":datetime(2026,12,3,12,tzinfo=timezone.utc)}
+    base={"id":"m1","from":{"id":"789"},"to":{"data":[{"id":"123"}]},
+          "created_time":"2026-12-03T13:00:00+00:00","message":"🔥",
+          "story":[{"id":"456","link":"https://scontent.cdninstagram.com/example.jpg"}]}
+    messages=[base,dict(base,id="wrong_story",story=[{"id":"999"}]),
+              dict(base,id="no_story",story=[]),dict(base,id="outbound",**{"from":{"id":"123"}}),
+              dict(base,id="wrong_recipient",to={"data":[{"id":"999"}]}),
+              dict(base,id="too_early",created_time="2026-12-03T11:00:00+00:00")]
+    result=list(direct_story_events({"account_id":"123","page_id":"111","data":messages},"123",published))
+    assert len(result)==1 and result[0]["event_key"]=="message:m1"
+    assert result[0]["external_post_id"]=="456" and result[0]["comment_text"]=="🔥"
+    with pytest.raises(HTTPException):
+        list(direct_story_events({"account_id":"999","data":messages},"123",published))
+
+
+def test_direct_recovery_imports_missing_reaction_idempotently(store,monkeypatch):
+    from marketing_meta_bridge_v1 import recover_direct_page
+    import marketing_meta_bridge_v1 as bridge
+    connect,draft,_=store
+    monkeypatch.setenv("IG_USER_ID","123")
+    stamp=datetime.combine(draft.start_date,datetime.min.time(),ZONE)
+    reply=(stamp+timedelta(minutes=1)).isoformat()
+    def gateway(path,params=None):
+        assert path=="/api/meta-queue/instagram-history-page"
+        if params["kind"]=="conversations":
+            return {"ok":True,"account_id":"123","data":[{"id":"conversation1"}],"has_more":False}
+        assert params["include_story"]=="true"
+        return {"ok":True,"account_id":"123","page_id":"111","data":[
+            {"id":"m1","from":{"id":"789"},"to":{"data":[{"id":"123"}]},
+             "created_time":reply,"message":"🔥","story":[{"id":"456"}]}]}
+    monkeypatch.setattr(bridge,"gateway_get",gateway)
+    with connect() as db:
+        db.execute("CREATE TABLE crm_contacts(id TEXT PRIMARY KEY,display_name TEXT)")
+        db.execute("CREATE TABLE crm_identities(platform TEXT,external_id TEXT,contact_id TEXT)")
+        db.execute("INSERT INTO crm_contacts VALUES('contact-1','Name')")
+        db.execute("INSERT INTO crm_identities VALUES('instagram','789','contact-1')")
+        db.commit()
+        importer.attach(db,"mp","t0",importer.AttachStory(media_id="456",revision=0,confirm=True),
+            "123",{"media_id":"456","timestamp":stamp.isoformat(),"provenance":"instagram_active_story"})
+        assert recover_direct_page(db,"mp")["enrolled"]==1
+        assert recover_direct_page(db,"mp")["enrolled"]==0
+        assert db.execute("SELECT COUNT(*) FROM marketing_event_v1").fetchone()[0]==1
+        assert db.execute("SELECT stage FROM marketing_funnel_candidate_v1").fetchone()[0]=="WAITING_FOR_REQUEST"
