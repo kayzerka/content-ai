@@ -339,5 +339,5 @@ def instagram_story_detail(
                     if isinstance(story,dict) and str(story.get("id")) == media_id and isinstance(story.get("link"),str):
                         return {"ok": True, "account_id": account, "media_id": media_id,
                                 "source": "verified_reply", "media_url": story["link"],
-                                "permalink": None}
+                                "permalink": story["link"]}
     return {"ok": False, "reason": "STORY_MEDIA_UNAVAILABLE", "meta_error": error}
