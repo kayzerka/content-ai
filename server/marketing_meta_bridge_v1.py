@@ -4,6 +4,7 @@ No messaging or CRM enrollment is performed here.
 """
 import os
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 from fastapi import HTTPException
 
 RENDER_BASE = "https://content-ai-ps1k.onrender.com"
@@ -33,6 +34,20 @@ def _timestamp(value):
     except (ValueError, TypeError, OverflowError, OSError):
         return None
 
+def safe_story_url(value):
+    if not isinstance(value, str) or len(value) > 8192:
+        return None
+    try:
+        p = urlsplit(value)
+        host = (p.hostname or "").lower()
+        if (p.scheme == "https" and not p.username and not p.password
+            and p.port in (None, 443) and any(host == d or host.endswith("." + d)
+                for d in ("cdninstagram.com", "fbcdn.net"))):
+            return value
+    except ValueError:
+        pass
+    return None
+
 from marketing_campaign_events_v1 import ingest_verified, schema
 
 def normalize(payload, allowed_accounts):
@@ -53,7 +68,8 @@ def normalize(payload, allowed_accounts):
                 continue
             yield dict(platform="instagram",account_id=account,event_key="message:"+mid,
                        external_post_id=media,event_type="message",actor_id=sender,
-                       comment_text=message.get("text"), source_event_at=_timestamp(event.get("timestamp")))
+                       comment_text=message.get("text"), source_event_at=_timestamp(event.get("timestamp")),
+                       source_story_url=safe_story_url((message.get("reply_to") or {}).get("story", {}).get("url")))
         for change in entry.get("changes",[]):
             if change.get("field")!="comments":
                 continue
@@ -79,8 +95,11 @@ def replay(db, limit=100, *, manual=False):
     schema(db)
     db.execute("CREATE TABLE IF NOT EXISTS marketing_meta_cursor_v1 (id INTEGER PRIMARY KEY CHECK(id=1), after_id INTEGER NOT NULL)")
     db.execute("INSERT OR IGNORE INTO marketing_meta_cursor_v1 VALUES(1,0)")
+    # One-time independent replay to recover historical preview metadata; event IDs deduplicate.
+    db.execute("CREATE TABLE IF NOT EXISTS marketing_meta_preview_cursor_v1 (id INTEGER PRIMARY KEY CHECK(id=1), after_id INTEGER NOT NULL)")
+    db.execute("INSERT OR IGNORE INTO marketing_meta_preview_cursor_v1 VALUES(1,0)")
     db.commit()
-    cursor=db.execute("SELECT after_id FROM marketing_meta_cursor_v1 WHERE id=1").fetchone()[0]
+    cursor=db.execute("SELECT after_id FROM marketing_meta_preview_cursor_v1 WHERE id=1").fetchone()[0]
     batch=history_batch(after_id=cursor,limit=limit)
     rows = batch.get("events")
     if not isinstance(rows, list) or type(batch.get("has_more")) is not bool:
@@ -93,13 +112,15 @@ def replay(db, limit=100, *, manual=False):
             raise HTTPException(502,"Render archive cursor or event invalid")
         for event in normalize(row["payload"],accounts):
             stamp = event.pop("source_event_at", None)
+            url = event.pop("source_story_url", None)
             saved = ingest_verified(db,**event)
-            if stamp:
+            if stamp or url:
                 with db:
-                    db.execute("UPDATE marketing_event_v1 SET source_event_at=COALESCE(source_event_at,?) WHERE id=?",(stamp,saved["id"]))
+                    db.execute("UPDATE marketing_event_v1 SET source_event_at=COALESCE(source_event_at,?),source_story_url=COALESCE(?,source_story_url) WHERE id=?",(stamp,url,saved["id"]))
             count += 1
             replies += int(event["event_type"] == "message")
         with db:
             db.execute("UPDATE marketing_meta_cursor_v1 SET after_id=MAX(after_id,?) WHERE id=1",(row["id"],))
+            db.execute("UPDATE marketing_meta_preview_cursor_v1 SET after_id=MAX(after_id,?) WHERE id=1",(row["id"],))
         last = row["id"]
     return {"enabled":True,"processed":count,"story_replies":replies,"scanned":len(rows),"after_id":last,"has_more":batch["has_more"]}
