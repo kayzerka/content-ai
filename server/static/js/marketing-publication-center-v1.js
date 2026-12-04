@@ -5099,6 +5099,10 @@ async function renderTab(){syncCampaignActions();
  btn("Зберегти тригер",async()=>{if(!product.value||!target.value)throw Error("Оберіть продукт і воронку");await api(p+"/funnel-mapping","PUT",{product_id:product.value,crm_campaign_id:target.value,auto_prepare:auto.checked,keyword:keyword.value.trim()});await renderTab()}),
  btn("Зібрати кандидатів воронки",async()=>{await api(p+"/funnel-candidates","POST");await renderTab();status("Кандидатів оброблено; розсилки не запускалися.")}));
  panel.append(node("h4","Налаштовані тригери"));showRecords(config.mappings.map(m=>({...m,product:products.find(x=>x.id===m.product_id)?.name||m.product_id,funnel:funnelName(m.crm_campaign_id)})),["product","funnel","keyword","auto_prepare"]);
+ if(current.draft.sales_algorithm===STORIES_METHOD){
+   panel.append(node("h4","🔥 Зацікавлені — день 0"),node("p","Унікальні підтверджені реакції на прив’язану Stories. Вогник означає інтерес, а не заявку на покупку. Контакти без однозначного CRM-зв’язку потребують перевірки."));
+   showRecords(config.interested||[],["actor_id","contact_id","reaction_count","last_reply_at","status"]);
+ }
  panel.append(node("h4","Кандидати на погодження"));
  showRecords(config.candidates.map(c=>({...c,funnel:funnelName(c.crm_campaign_id)})),["contact_id","funnel","created_at"]);
  for(const candidate of config.candidates){
