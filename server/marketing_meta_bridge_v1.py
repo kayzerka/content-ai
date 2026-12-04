@@ -140,3 +140,109 @@ def replay(db, limit=100, *, manual=False):
             db.execute("UPDATE marketing_meta_preview_cursor_v2 SET after_id=MAX(after_id,?) WHERE id=1",(row["id"],))
         last = row["id"]
     return {"enabled":True,"processed":count,"story_replies":replies,"scanned":len(rows),"after_id":last,"has_more":batch["has_more"]}
+
+def direct_story_events(payload, account, published):
+    """Only import explicit story references for this account's confirmed publications."""
+    import re
+    if str(payload.get("account_id") or "") != account:
+        raise HTTPException(502,"Render Direct account mismatch")
+    owned={account,str(payload.get("page_id") or "")}-{""}
+    for msg in payload.get("data", []):
+        if not isinstance(msg,dict):
+            continue
+        sender=str((msg.get("from") or {}).get("id") or "")
+        recipients=(msg.get("to") or {}).get("data") or []
+        mid=str(msg.get("id") or "")
+        if (not sender.isdigit() or sender in owned or not mid
+            or not any(str(x.get("id")) in owned for x in recipients if isinstance(x,dict))):
+            continue
+        try:
+            stamp=datetime.fromisoformat(str(msg.get("created_time")).replace("Z","+00:00"))
+            if stamp.tzinfo is None:
+                continue
+        except (ValueError,TypeError):
+            continue
+        refs=msg.get("story") or []
+        if isinstance(refs,dict):
+            refs=refs.get("data") or [refs]
+        if not isinstance(refs,list):
+            continue
+        # A mention or a reply to somebody else's story is excluded by exact owned media ID.
+        matches={str(ref.get("id")):ref for ref in refs if isinstance(ref,dict)
+                 and str(ref.get("id")) in published}
+        if len(matches)!=1:
+            continue
+        media,ref=next(iter(matches.items()))
+        if stamp < published[media]:
+            continue
+        yield dict(platform="instagram",account_id=account,event_key="message:"+mid,
+            external_post_id=media,event_type="message",actor_id=sender,
+            comment_text=msg.get("message"),source_event_at=stamp.astimezone(timezone.utc).isoformat(),
+            source_story_url=safe_story_url(ref.get("link")),source_story_permalink=safe_story_permalink(ref.get("link")))
+
+
+def recover_direct_page(db,cid,after="",offset=0):
+    """Read one bounded slice of conversations via Render; no sends or inferred matches."""
+    import re
+    from marketing_campaign_events_v1 import reconcile_unmatched
+    from marketing_funnel_bridge_v1 import enroll_interest
+    from marketing_story_import_v1 import import_schema, account_config
+    from marketing_campaign_core_v1 import read
+    import stories_sales_method_v1 as stories
+    import_schema(db)
+    if read(db,cid)["draft"].get("sales_algorithm")!=stories.KEY:
+        raise HTTPException(422,"stories_method_required")
+    account=account_config()
+    published={}
+    for row in db.execute("""SELECT i.media_id,p.scheduled_utc
+        FROM marketing_imported_story_v1 i JOIN marketing_publication_v1 p ON p.id=i.publication_id
+        WHERE p.campaign_id=? AND p.status='PUBLISHED' AND i.account_id=?""",(cid,account)):
+        stamp=datetime.fromisoformat(row[1].replace("Z","+00:00"))
+        if stamp.tzinfo:
+            published[row[0]]=stamp
+    db.commit()
+    if not published:
+        raise HTTPException(409,"Немає прив’язаної Stories.")
+    def page(params):
+        data=gateway_get("/api/meta-queue/instagram-history-page",params)
+        if not data.get("ok"):
+            raise HTTPException(502,"Render Direct: "+str(data.get("code") or data.get("reason") or "META_ERROR"))
+        if str(data.get("account_id") or "")!=account:
+            raise HTTPException(502,"Render Direct account mismatch")
+        if not isinstance(data.get("data"),list):
+            raise HTTPException(502,"Render Direct response invalid")
+        return data
+    conv=page({"kind":"conversations","after":after})
+    rows=conv["data"]
+    if offset>len(rows):
+        raise HTTPException(409,"Direct page changed; restart synchronization")
+    scanned=matched=0
+    for conversation in rows[offset:offset+3]:
+        ident=str(conversation.get("id") or "")
+        if not re.fullmatch(r"[A-Za-z0-9_]+",ident):
+            raise HTTPException(502,"Invalid Render conversation ID")
+        # Meta exposes details for only the most recent messages.
+        messages=page({"kind":"messages","conversation_id":ident,"include_story":"true"})
+        scanned+=len(messages["data"])
+        for event in direct_story_events(messages,account,published):
+            stamp=event.pop("source_event_at")
+            url=event.pop("source_story_url")
+            permalink=event.pop("source_story_permalink")
+            saved=ingest_verified(db,**event)
+            with db:
+                db.execute("""UPDATE marketing_event_v1 SET
+                    source_event_at=COALESCE(source_event_at,?),
+                    source_story_url=COALESCE(?,source_story_url),
+                    source_story_permalink=COALESCE(?,source_story_permalink)
+                    WHERE id=?""",(stamp,url,permalink,saved["id"]))
+            matched+=1
+    end=min(offset+3,len(rows))
+    more=end<len(rows) or bool(conv.get("has_more"))
+    next_after=after if end<len(rows) else (conv.get("next_after") or "")
+    next_offset=end if end<len(rows) else 0
+    if more and (next_after,next_offset)==(after,offset):
+        raise HTTPException(502,"Render Direct cursor did not advance")
+    reconciled=reconcile_unmatched(db)
+    result=enroll_interest(db,cid)
+    return dict(result,scanned=scanned,matched=matched,reconciled=reconciled,
+                has_more=more,next_after=next_after,next_offset=next_offset,outbound=False)
