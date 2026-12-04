@@ -7,6 +7,7 @@ from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 from marketing_campaign_events_v1 import schema as event_schema
 from marketing_campaign_core_v1 import read, now
+import stories_sales_method_v1 as stories
 
 class Mapping(BaseModel):
     product_id: str
@@ -51,12 +52,21 @@ def collect(db,cid,automatic=False):
         c=read(db,cid)
         if c["status"]!="ACTIVE" or c["product_stale"]:
             raise HTTPException(409,"campaign_not_active_or_stale")
-        for e in db.execute("""SELECT e.*,m.crm_campaign_id,m.keyword FROM marketing_event_v1 e
+        lecture=c["draft"].get("sales_algorithm")==stories.KEY
+        for e in db.execute("""SELECT e.*,m.crm_campaign_id,m.keyword,co.brief_json FROM marketing_event_v1 e
+          LEFT JOIN marketing_publication_v1 p ON p.id=e.publication_id
+          LEFT JOIN marketing_content_v1 co ON co.id=p.content_id
           JOIN marketing_funnel_mapping_v1 m ON m.campaign_id=e.campaign_id AND m.product_id=e.product_id
-          WHERE e.campaign_id=? AND e.platform='instagram' AND (e.event_type='comment' OR (e.event_type='message' AND length(trim(m.keyword))>0))
+          WHERE e.campaign_id=? AND e.platform='instagram'
+          AND (e.event_type='comment' OR (e.event_type='message' AND (length(trim(m.keyword))>0 OR ?=1)) OR (?=1 AND e.event_type IN ('reply','like')))
           AND e.status='ATTRIBUTED_REVIEW_REQUIRED' AND e.actor_id IS NOT NULL
-          AND (?=0 OR m.auto_prepare=1)""",(cid,int(automatic))).fetchall():
-            if not keyword_matches(e["keyword"],e["comment_text"]):
+          AND (?=0 OR m.auto_prepare=1)""",(cid,int(lecture),int(lecture),int(automatic))).fetchall():
+            if lecture:
+                import json
+                role=stories.story_reaction_role(json.loads(e["brief_json"] or "{}"),e["event_type"],e["comment_text"])
+                if role not in ("request","review_question"):
+                    continue
+            elif not keyword_matches(e["keyword"],e["comment_text"]):
                 continue
             ids=db.execute("""SELECT DISTINCT i.contact_id FROM crm_identities i
               JOIN crm_contacts c ON c.id=i.contact_id
@@ -97,6 +107,8 @@ def register(router,auth,connect):
                 db.execute("BEGIN IMMEDIATE")
                 c=read(db,cid)
                 target=db.execute("SELECT product_id,channel FROM crm_marketing_campaign_drafts_v3 WHERE id=?",(body.crm_campaign_id,)).fetchone()
+                if c["draft"].get("sales_algorithm")==stories.KEY and body.crm_campaign_id!=c["draft"].get("crm_campaign_id"):
+                    raise HTTPException(422,"Воронка має відповідати затвердженому зв’язку контент-плану.")
                 if not target or target[0]!=body.product_id or target[1] not in ("instagram","all"):
                     raise HTTPException(422,"incompatible_crm_campaign")
                 if not c["draft"]["all_products"] and body.product_id not in c["draft"]["product_ids"]:
