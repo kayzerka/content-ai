@@ -233,3 +233,52 @@ def business_discovery(request: DiscoveryRequest, authorization: str | None = He
         return discover(request.username,request.limit)
     except DiscoveryError as exc:
         raise HTTPException(exc.status,str(exc)) from None
+
+@router.get("/instagram-stories")
+def instagram_stories(authorization: str | None = Header(default=None)):
+    """Read-only active Stories through Render. Meta credentials never leave Render."""
+    authorize(authorization)
+    import requests
+
+    token = os.getenv("FB_PAGE_ACCESS_TOKEN", "").strip()
+    account = os.getenv("IG_USER_ID", "").strip()
+    if not token or not account.isdigit():
+        return {"ok": False, "reason": "MISSING_CONFIGURATION"}
+
+    params = {"fields": "id,media_type,timestamp,media_url", "limit": 100}
+    rows = []
+    seen = set()
+    for _ in range(10):
+        try:
+            response = requests.get(
+                f"https://graph.facebook.com/v25.0/{account}/stories",
+                params=params,
+                headers={"Authorization": "Bearer " + token},
+                timeout=20,
+            )
+            result = response.json()
+        except (requests.RequestException, ValueError):
+            return {"ok": False, "reason": "META_REQUEST_FAILED"}
+        if not response.ok or not isinstance(result, dict) or "error" in result:
+            error = result.get("error", {}) if isinstance(result, dict) else {}
+            return {"ok": False, "reason": "META_API_ERROR", "code": error.get("code"),
+                    "subcode": error.get("error_subcode")}
+        items = result.get("data")
+        if not isinstance(items, list):
+            return {"ok": False, "reason": "INVALID_META_RESPONSE"}
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            media_id = str(item.get("id", ""))
+            if not media_id.isdigit() or media_id in seen or not item.get("timestamp"):
+                continue
+            seen.add(media_id)
+            rows.append({key: item.get(key) for key in ("id", "media_type", "timestamp", "media_url")})
+        paging = result.get("paging") or {}
+        if not paging.get("next"):
+            return {"ok": True, "account_id": account, "data": rows}
+        after = (paging.get("cursors") or {}).get("after")
+        if not isinstance(after, str) or not after or after == params.get("after"):
+            return {"ok": False, "reason": "INVALID_META_CURSOR"}
+        params["after"] = after
+    return {"ok": False, "reason": "STORIES_PAGINATION_LIMIT"}
