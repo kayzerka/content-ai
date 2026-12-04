@@ -28,6 +28,10 @@ def schema(db):
         event_id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL, crm_campaign_id TEXT NOT NULL,
         contact_id TEXT NOT NULL, created_at TEXT NOT NULL,
         UNIQUE(campaign_id,crm_campaign_id,contact_id))""")
+    if "stage" not in {r[1] for r in db.execute("PRAGMA table_info(marketing_funnel_candidate_v1)")}:
+        db.execute("ALTER TABLE marketing_funnel_candidate_v1 ADD COLUMN stage TEXT NOT NULL DEFAULT 'REQUEST_READY'")
+    if "interest_event_id" not in {r[1] for r in db.execute("PRAGMA table_info(marketing_funnel_candidate_v1)")}:
+        db.execute("ALTER TABLE marketing_funnel_candidate_v1 ADD COLUMN interest_event_id TEXT")
 
 def keyword_matches(keyword, comment):
     """Unicode-aware, case-insensitive full-phrase matching; no substring triggers."""
@@ -73,7 +77,12 @@ def collect(db,cid,automatic=False):
               WHERE lower(i.platform) LIKE 'instagram%' AND i.external_id=?""",(e["actor_id"],)).fetchall()
             if len(ids)!=1 or not _eligible(e["actor_id"]):
                 continue
-            db.execute("INSERT OR IGNORE INTO marketing_funnel_candidate_v1 VALUES(?,?,?,?,?)",
+            db.execute("""INSERT INTO marketing_funnel_candidate_v1
+                (event_id,campaign_id,crm_campaign_id,contact_id,created_at,stage)
+                VALUES(?,?,?,?,?,'REQUEST_READY')
+                ON CONFLICT(campaign_id,crm_campaign_id,contact_id) DO UPDATE SET
+                    event_id=excluded.event_id,stage='REQUEST_READY'
+                WHERE marketing_funnel_candidate_v1.stage='WAITING_FOR_REQUEST'""",
                 (e["id"],cid,e["crm_campaign_id"],ids[0][0],now()))
         return candidates(db,cid)
 
@@ -103,10 +112,70 @@ def interested_contacts(db,cid):
     return sorted(result,key=lambda r:r["actor_id"])
 
 
+def enroll_interest(db,cid):
+    """Persist day-zero interest in the existing funnel candidate registry.
+    No funnel job, consent flag, send permission or run approval is created."""
+    import json
+    schema(db)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        c=read(db,cid)
+        draft=c["draft"]
+        if draft.get("sales_algorithm")!=stories.KEY or c["product_stale"] or c["status"] not in (
+                "PLAN_READY","REVIEW_REQUIRED","READY","SCHEDULED","ACTIVE","PAUSED"):
+            return {"enrolled":0,"waiting":0,"unresolved":0}
+        target=draft.get("crm_campaign_id")
+        product=draft["product_ids"][0]
+        if not db.execute("""SELECT 1 FROM marketing_funnel_mapping_v1
+                WHERE campaign_id=? AND product_id=? AND crm_campaign_id=?""",(cid,product,target)).fetchone():
+            raise HTTPException(409,"stories_funnel_mapping_missing")
+        tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        unresolved=set()
+        added=0
+        events=db.execute("""SELECT e.id,e.actor_id,e.comment_text,co.brief_json
+            FROM marketing_event_v1 e
+            JOIN marketing_publication_v1 p ON p.id=e.publication_id
+            JOIN marketing_content_v1 co ON co.id=p.content_id
+            WHERE e.campaign_id=? AND e.product_id=? AND e.platform='instagram'
+            AND e.event_type='message' AND e.status='ATTRIBUTED_REVIEW_REQUIRED'
+            AND e.actor_id IS NOT NULL ORDER BY e.received_at,e.id""",(cid,product)).fetchall()
+        for e in events:
+            if json.loads(e["brief_json"]).get("campaign_day")!=0 or (e["comment_text"] or "").strip()!="🔥":
+                continue
+            ids=db.execute("""SELECT DISTINCT c.id FROM crm_identities i JOIN crm_contacts c ON c.id=i.contact_id
+                WHERE lower(i.platform) LIKE 'instagram%' AND i.external_id=?""",(e["actor_id"],)).fetchall() if {"crm_identities","crm_contacts"} <= tables else []
+            if len(ids)!=1:
+                unresolved.add(e["actor_id"])
+                continue
+            contact=ids[0][0]
+            inserted=db.execute("""INSERT OR IGNORE INTO marketing_funnel_candidate_v1
+                (event_id,campaign_id,crm_campaign_id,contact_id,created_at,stage,interest_event_id)
+                VALUES(?,?,?,?,?,'WAITING_FOR_REQUEST',?)""",(e["id"],cid,target,contact,now(),e["id"]))
+            added+=inserted.rowcount
+            db.execute("""UPDATE marketing_funnel_candidate_v1 SET interest_event_id=COALESCE(interest_event_id,?)
+                WHERE campaign_id=? AND crm_campaign_id=? AND contact_id=?""",(e["id"],cid,target,contact))
+        waiting=db.execute("""SELECT COUNT(*) FROM marketing_funnel_candidate_v1
+            WHERE campaign_id=? AND crm_campaign_id=? AND stage='WAITING_FOR_REQUEST'""",(cid,target)).fetchone()[0]
+        return {"enrolled":added,"waiting":waiting,"unresolved":len(unresolved)}
+
+
+def waiting_contacts(db,cid):
+    tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "crm_contacts" not in tables:
+        return []
+    columns={r[1] for r in db.execute("PRAGMA table_info(crm_contacts)")}
+    name="c.display_name" if "display_name" in columns else "NULL"
+    return [dict(r) for r in db.execute(f"""SELECT x.contact_id,x.crm_campaign_id,x.stage,x.created_at,
+        {name} AS display_name,e.actor_id,e.source_event_at
+        FROM marketing_funnel_candidate_v1 x JOIN crm_contacts c ON c.id=x.contact_id
+        JOIN marketing_event_v1 e ON e.id=x.interest_event_id
+        WHERE x.campaign_id=? AND x.stage='WAITING_FOR_REQUEST' ORDER BY x.created_at""",(cid,))]
+
+
 def candidates(db,cid):
     return [dict(r) for r in db.execute("""SELECT x.*,d.updated_at AS expected_updated_at
       FROM marketing_funnel_candidate_v1 x JOIN crm_marketing_campaign_drafts_v3 d ON d.id=x.crm_campaign_id
-      JOIN crm_contacts c ON c.id=x.contact_id WHERE x.campaign_id=? ORDER BY x.created_at""",(cid,))]
+      JOIN crm_contacts c ON c.id=x.contact_id WHERE x.campaign_id=? AND x.stage='REQUEST_READY' ORDER BY x.created_at""",(cid,))]
 
 def register(router,auth,connect):
     @router.get("/marketing/v1/campaigns/{cid}/funnel-mapping",dependencies=[Depends(auth)])
@@ -121,7 +190,7 @@ def register(router,auth,connect):
                 f"SELECT id,product_id,channel,{title_expr} FROM crm_marketing_campaign_drafts_v3 WHERE channel IN ('instagram','all') ORDER BY title COLLATE NOCASE,id")]
             if not c["draft"]["all_products"]:
                 targets=[t for t in targets if t["product_id"] in c["draft"]["product_ids"]]
-            return {"targets":targets,"mappings":[dict(r) for r in db.execute("SELECT * FROM marketing_funnel_mapping_v1 WHERE campaign_id=?",(cid,))],"candidates":candidates(db,cid),"interested":interested_contacts(db,cid) if c["draft"].get("sales_algorithm")==stories.KEY else []}
+            return {"targets":targets,"mappings":[dict(r) for r in db.execute("SELECT * FROM marketing_funnel_mapping_v1 WHERE campaign_id=?",(cid,))],"candidates":candidates(db,cid),"interested":interested_contacts(db,cid) if c["draft"].get("sales_algorithm")==stories.KEY else [],"waiting":waiting_contacts(db,cid) if c["draft"].get("sales_algorithm")==stories.KEY else []}
         finally: db.close()
 
     @router.put("/marketing/v1/campaigns/{cid}/funnel-mapping",dependencies=[Depends(auth)])
@@ -148,11 +217,29 @@ def register(router,auth,connect):
                 return {"mapped":True,"outbound":False}
         finally: db.close()
 
+    @router.post("/marketing/v1/campaigns/{cid}/funnel-interest/sync",dependencies=[Depends(auth)])
+    def sync_interest(cid:str):
+        from marketing_meta_bridge_v1 import replay
+        from marketing_campaign_events_v1 import reconcile_unmatched
+        db=connect()
+        try:
+            if read(db,cid)["draft"].get("sales_algorithm")!=stories.KEY:
+                raise HTTPException(422,"stories_method_required")
+            archive=replay(db,manual=True)
+            reconciled=reconcile_unmatched(db)
+            result=enroll_interest(db,cid)
+            c=read(db,cid)
+            if c["status"]=="ACTIVE" and not c["product_stale"]:
+                collect(db,cid)
+            return dict(result,archive=archive,reconciled=reconciled,outbound=False)
+        finally: db.close()
+
     @router.post("/marketing/v1/campaigns/{cid}/funnel-candidates",dependencies=[Depends(auth)])
     def prepare(cid:str):
         db=connect()
         try:
-            return {"candidates":collect(db,cid),"approval_required":True,"outbound":False}
+            interest=enroll_interest(db,cid)
+            return {"candidates":collect(db,cid),"interest":interest,"approval_required":True,"outbound":False}
         finally: db.close()
 
 def collect_automatic(connect):
@@ -167,6 +254,7 @@ def collect_automatic(connect):
         db.commit()
         for cid in ids:
             try:
+                enroll_interest(db,cid)
                 collect(db,cid,automatic=True)
             except Exception as exc:
                 logging.getLogger(__name__).warning("Funnel candidate preparation: %s",type(exc).__name__)
