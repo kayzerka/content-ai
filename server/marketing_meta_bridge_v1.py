@@ -3,8 +3,36 @@ Only explicit Instagram comment IDs and media IDs are accepted.
 No messaging or CRM enrollment is performed here.
 """
 import os
-import hashlib
-import json
+from datetime import datetime, timezone
+from fastapi import HTTPException
+
+RENDER_BASE = "https://content-ai-ps1k.onrender.com"
+
+def gateway_get(path, params=None):
+    """Mac uses only the existing authenticated Render bridge; no Meta tokens or cloud DB."""
+    token = os.getenv("META_QUEUE_SYNC_TOKEN", "").strip()
+    if not token:
+        raise HTTPException(503, "META_QUEUE_SYNC_TOKEN не налаштовано.")
+    import requests
+    try:
+        response = requests.get(RENDER_BASE + path, params=params or {},
+            headers={"Authorization": "Bearer " + token}, timeout=40)
+        payload = response.json()
+    except (requests.RequestException, ValueError):
+        raise HTTPException(502, "Render gateway недоступний.") from None
+    if not response.ok or not isinstance(payload, dict):
+        raise HTTPException(502, f"Render gateway HTTP {response.status_code}")
+    return payload
+
+def history_batch(after_id=0, limit=100):
+    return gateway_get("/api/meta-queue/history", {"after_id":after_id,"limit":limit})
+
+def _timestamp(value):
+    try:
+        return datetime.fromtimestamp(float(value)/1000, tz=timezone.utc).isoformat()
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+
 from marketing_campaign_events_v1 import ingest_verified, schema
 
 def normalize(payload, allowed_accounts):
@@ -25,7 +53,7 @@ def normalize(payload, allowed_accounts):
                 continue
             yield dict(platform="instagram",account_id=account,event_key="message:"+mid,
                        external_post_id=media,event_type="message",actor_id=sender,
-                       comment_text=message.get("text"))
+                       comment_text=message.get("text"), source_event_at=_timestamp(event.get("timestamp")))
         for change in entry.get("changes",[]):
             if change.get("field")!="comments":
                 continue
@@ -38,24 +66,40 @@ def normalize(payload, allowed_accounts):
             yield dict(platform="instagram",account_id=account,event_key="comment:"+comment,
                        external_post_id=media,event_type="comment",actor_id=actor or None,comment_text=value.get("text"))
 
-def replay(db, limit=100):
-    if os.getenv("MARKETING_META_BRIDGE_ENABLED","0")!="1":
+def replay(db, limit=100, *, manual=False):
+    if not manual and os.getenv("MARKETING_META_BRIDGE_ENABLED","0")!="1":
         return {"enabled":False,"processed":0}
     accounts={s.strip() for s in os.getenv("MARKETING_META_ACCOUNT_IDS","").split(",") if s.strip()}
     if not accounts:
-        raise RuntimeError("marketing_meta_account_allowlist_missing")
-    from meta_event_queue_v1 import history_batch
+        account = os.getenv("IG_USER_ID", "").strip()
+        if account.isdigit():
+            accounts = {account}
+    if not accounts:
+        raise HTTPException(503, "Instagram account allowlist не налаштовано.")
     schema(db)
     db.execute("CREATE TABLE IF NOT EXISTS marketing_meta_cursor_v1 (id INTEGER PRIMARY KEY CHECK(id=1), after_id INTEGER NOT NULL)")
     db.execute("INSERT OR IGNORE INTO marketing_meta_cursor_v1 VALUES(1,0)")
     db.commit()
     cursor=db.execute("SELECT after_id FROM marketing_meta_cursor_v1 WHERE id=1").fetchone()[0]
     batch=history_batch(after_id=cursor,limit=limit)
-    count=0
-    for row in batch["events"]:
+    rows = batch.get("events")
+    if not isinstance(rows, list) or type(batch.get("has_more")) is not bool:
+        raise HTTPException(502,"Render archive response invalid")
+    last = cursor
+    count = 0
+    replies = 0
+    for row in rows:
+        if not isinstance(row, dict) or type(row.get("id")) is not int or row["id"] <= last or not isinstance(row.get("payload"),dict):
+            raise HTTPException(502,"Render archive cursor or event invalid")
         for event in normalize(row["payload"],accounts):
-            ingest_verified(db,**event)
-            count+=1
+            stamp = event.pop("source_event_at", None)
+            saved = ingest_verified(db,**event)
+            if stamp:
+                with db:
+                    db.execute("UPDATE marketing_event_v1 SET source_event_at=COALESCE(source_event_at,?) WHERE id=?",(stamp,saved["id"]))
+            count += 1
+            replies += int(event["event_type"] == "message")
         with db:
             db.execute("UPDATE marketing_meta_cursor_v1 SET after_id=MAX(after_id,?) WHERE id=1",(row["id"],))
-    return {"enabled":True,"processed":count,"has_more":batch["has_more"]}
+        last = row["id"]
+    return {"enabled":True,"processed":count,"story_replies":replies,"scanned":len(rows),"after_id":last,"has_more":batch["has_more"]}
