@@ -227,7 +227,11 @@ def attach(db,cid,tid,body,account,record,*,in_batch=False):
         stamp=stamp.astimezone(timezone.utc).isoformat()
         rev=t["revision"]+1
         db.execute("INSERT INTO marketing_content_version_v1 VALUES(?,?,?,?)",(tid,rev,body.actual_text.strip(),now()))
-        db.execute("UPDATE marketing_content_v1 SET revision=?,status='APPROVED' WHERE id=?",(rev,tid))
+        brief=dict(t["brief"])
+        if record.get("media_type") in ("IMAGE","VIDEO","CAROUSEL_ALBUM"):
+            brief["imported_media_type"]=record["media_type"]
+        db.execute("UPDATE marketing_content_v1 SET revision=?,status='APPROVED',brief_json=? WHERE id=?",
+            (rev,json.dumps(brief,ensure_ascii=False),tid))
         if prior:
             pid=prior[0]["id"]
             db.execute("UPDATE marketing_publication_v1 SET content_revision=?,scheduled_utc=?,status='PUBLISHED' WHERE id=? AND status='SCHEDULED'",(rev,stamp,pid))
