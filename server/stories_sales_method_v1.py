@@ -138,6 +138,8 @@ def prior_events(db,cid,before_date):
 
 def story_reaction_role(brief,event_type,text):
     """Classify a verified attributed reaction, not a passive view or aggregate."""
+    if event_type=="referral":
+        return "request" if brief.get("campaign_day") in (1,2,3) else "ignore"
     if event_type not in ("message","reply","comment","like"):
         return "ignore"
     day=brief.get("campaign_day")
