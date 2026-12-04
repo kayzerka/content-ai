@@ -70,7 +70,8 @@ def resolve_story(db,account,media_id):
         AND account_id=? AND external_post_id=? AND event_type='message'
         ORDER BY source_event_at DESC LIMIT 3""",(account,media_id)).fetchall()
     mid=next((r[0][8:] for r in rows if r[0].startswith("message:") and re.fullmatch(r"[A-Za-z0-9_:.=+-]{1,512}",r[0][8:])), "")
-    if not rows:
+    linked=db.execute("SELECT 1 FROM marketing_imported_story_v1 WHERE account_id=? AND media_id=?",(account,media_id)).fetchone()
+    if not rows and not linked:
         live,_=active_stories(account)
         if not any(x["media_id"]==media_id for x in live):
             raise HTTPException(404,"Stories не знайдено для цього акаунта.")
@@ -235,6 +236,12 @@ def attach(db,cid,tid,body,account,record,*,in_batch=False):
         rev=t["revision"]+1
         db.execute("INSERT INTO marketing_content_version_v1 VALUES(?,?,?,?)",(tid,rev,body.actual_text.strip(),now()))
         brief=dict(t["brief"])
+        from marketing_meta_bridge_v1 import safe_story_url
+        brief["imported_story_preview"]={k:v for k,v in {
+            "media_url":safe_story_url(record.get("media_url") or record.get("archive_preview_url")),
+            "thumbnail_url":safe_story_url(record.get("thumbnail_url")),
+            "permalink":instagram_permalink(record.get("permalink")),
+            "media_type":record.get("media_type")}.items() if v}
         if record.get("media_type") in ("IMAGE","VIDEO","CAROUSEL_ALBUM"):
             brief["imported_media_type"]=record["media_type"]
         db.execute("UPDATE marketing_content_v1 SET revision=?,status='APPROVED',brief_json=? WHERE id=?",
@@ -339,7 +346,59 @@ def attach_storytelling(db,cid,body,account,records):
             "already_linked":sum(r["already_linked"] for r in result),"outbound":False}
 
 
+def published_day(db,cid,date_key,account):
+    """Return only already-linked publications of the selected campaign day."""
+    from marketing_meta_bridge_v1 import safe_story_url
+    import_schema(db)
+    read(db,cid)
+    rows=db.execute("""SELECT i.media_id,i.content_id,p.scheduled_utc,c.brief_json
+        FROM marketing_imported_story_v1 i
+        JOIN marketing_publication_v1 p ON p.id=i.publication_id
+        JOIN marketing_content_v1 c ON c.id=i.content_id
+        WHERE p.campaign_id=? AND i.account_id=? AND p.status='PUBLISHED'
+        AND json_extract(c.brief_json,'$.date')=?
+        ORDER BY p.scheduled_utc,i.media_id""",(cid,account,date_key)).fetchall()
+    # Fetch current media once, not once per publication.
+    live,warning=active_stories(account)
+    current={x["media_id"]:x for x in live}
+    items=[]
+    from marketing_funnel_bridge_v1 import schema as funnel_schema
+    funnel_schema(db)
+    for index,row in enumerate(rows,1):
+        media=row["media_id"]
+        brief=json.loads(row["brief_json"])
+        saved=brief.get("imported_story_preview") or {}
+        active=current.get(media,{})
+        details=story_details(db,account,media)
+        link=db.execute("""SELECT source_story_permalink FROM marketing_event_v1
+            WHERE account_id=? AND platform='instagram' AND external_post_id=?
+            AND source_story_permalink IS NOT NULL ORDER BY source_event_at DESC LIMIT 1""",(account,media)).fetchone()
+        people=details["responders"]
+        for person in people:
+            stage=db.execute("""SELECT stage FROM marketing_funnel_candidate_v1
+                WHERE campaign_id=? AND contact_id=?""",(cid,person["contact_id"])).fetchone() if person["contact_id"] else None
+            person["funnel_stage"]=stage[0] if stage else ("NOT_ENROLLED" if person["contact_id"] else "IDENTITY_REVIEW_REQUIRED")
+        counts=db.execute("""SELECT COUNT(DISTINCT CASE WHEN trim(comment_text)='🔥' THEN actor_id END),
+            COUNT(DISTINCT actor_id) FROM marketing_event_v1
+            WHERE platform='instagram' AND account_id=? AND external_post_id=? AND event_type='message'""",(account,media)).fetchone()
+        items.append(dict(media_id=media,content_id=row["content_id"],published_at=row["scheduled_utc"],
+            index=index,media_type=active.get("media_type") or saved.get("media_type") or brief.get("imported_media_type"),
+            media_url=safe_story_url(active.get("media_url")) or safe_story_url(saved.get("media_url")) or details["preview_url"],
+            thumbnail_url=safe_story_url(active.get("thumbnail_url")) or safe_story_url(saved.get("thumbnail_url")),
+            permalink=instagram_permalink(active.get("permalink")) or instagram_permalink(saved.get("permalink")) or instagram_permalink(link[0] if link else None),
+            fire_count=counts[0],people_count=counts[1],total_replies=details["total_replies"],
+            responders=people,truncated=details["truncated"]))
+    return {"items":items,"warning":warning,"date":date_key}
+
+
 def register(router,auth,connect):
+    @router.get("/marketing/v1/campaigns/{cid}/published-storytelling",dependencies=[Depends(auth)])
+    def published(cid:str,day:date):
+        db=connect()
+        try:
+            return published_day(db,cid,day.isoformat(),account_config())
+        finally: db.close()
+
     @router.get("/marketing/v1/campaigns/{cid}/existing-stories",dependencies=[Depends(auth)])
     def listing(cid:str):
         db=connect()
