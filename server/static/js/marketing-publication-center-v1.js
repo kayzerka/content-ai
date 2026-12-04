@@ -6,6 +6,8 @@ const editorOnly=root.dataset.editorOnly==="1";
 const base = "/api/crm/marketing/v1";
 const MAX_PROJECT_SECONDS=600,MIN_PROJECT_SECONDS=.1,MAX_SOURCE_WAV_BYTES=55000000,MAX_EXPORT_AUDIO_BYTES=110000000,MAX_CAPTIONS=2000;
 let current = null, products = [], campaigns = [], busy = false;
+let salesOptions={algorithms:[],targets:[]};
+const STORIES_METHOD='stories_first_sale_4d_v1';
 let musicStorageConnection=null;
 function openMusicStorage(){
   if(!musicStorageConnection){
@@ -118,6 +120,10 @@ function fill(c) {
   if(typeof restoreGoals==="function")restoreGoals();
   el("mp-date").value=d?.start_date||new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Berlin",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
   el("mp-days").value=d?.days||7;
+  el("mp-sales-algorithm").value=d?.sales_algorithm||"";
+  syncSalesTargets(d?.crm_campaign_id||"");
+  for(let i=1;i<=3;i++)el("mp-story-count-"+i).value=d?.story_counts?.[i]??"";
+  syncSalesFields(false);
   el("mp-task").value=d?.task||"";
   restoreTasks();
   el("mp-all").checked=!!d?.all_products;
@@ -130,7 +136,10 @@ function draft() {
   return {title:el("mp-title").value.trim(),audience:el("mp-audience").value.trim(),goal:collectGoals(),
     start_date:el("mp-date").value,days:Number(el("mp-days").value),timezone:"Europe/Berlin",task:collectTasks(),
     all_products:el("mp-all").checked,product_ids:el("mp-all").checked?[]:Array.from(el("mp-products").selectedOptions,o=>o.value),
-    platforms:Array.from(root.querySelectorAll("[name=mp-platform]:checked"),o=>o.value)};
+    platforms:Array.from(root.querySelectorAll("[name=mp-platform]:checked"),o=>o.value),
+    sales_algorithm:el("mp-sales-algorithm").value||null,
+    crm_campaign_id:el("mp-sales-algorithm").value?el("mp-sales-funnel").value||null:null,
+    story_counts:el("mp-sales-algorithm").value?[1,...[1,2,3].map(i=>Number(el("mp-story-count-"+i).value))]:null};
 }
 async function list() {
   campaigns=await api("/campaigns");const s=el("mp-list");s.replaceChildren();
@@ -154,6 +163,7 @@ async function artifacts() {
   }
 }
 function validateDraft(d){
+ if(d.sales_algorithm===STORIES_METHOD){if(!d.crm_campaign_id)throw Error("Оберіть CRM-воронку.");if(d.story_counts.slice(1).some(n=>!Number.isInteger(n)||n<1))throw Error("Вкажіть кількість Stories для днів 1–3.");}
  const checks=[
  [!d.title||d.title.length>200,"mp-title","Введіть назву кампанії (1–200 символів)."],
  [!d.all_products&&!d.product_ids.length,"mp-products","Оберіть хоча б один продукт."],
@@ -182,6 +192,8 @@ root.innerHTML=`<h3>Маркетингові кампанії · AI</h3>
 <label>Назва</label><input id="mp-title">
 <label>Продукти (можна вибрати декілька)</label><select id="mp-products" multiple size="5"></select>
 <label><input type="checkbox" id="mp-all" style="width:auto"> Усі активні продукти</label>
+<label>Алгоритм продажів</label><select id="mp-sales-algorithm"><option value="">Без підсценарію</option><option value="stories_first_sale_4d_v1">Продаж через Stories — 4 дні</option></select>
+<div id="mp-sales-fields" hidden><label>Прив’язана CRM-воронка</label><select id="mp-sales-funnel"></select><p id="mp-sales-offer"></p><label>Кількість Stories на день (день 0: одна)</label><div style="display:flex;gap:12px;flex-wrap:wrap">${[1,2,3].map(i=>`<label>День ${i}<input id="mp-story-count-${i}" type="number" min="1" step="1" placeholder="Вкажіть"></label>`).join("")}</div></div>
 <label>Аудиторія</label><textarea id="mp-audience" rows="2"></textarea>
 <label>Мета</label><textarea id="mp-goal" rows="2"></textarea>
 <div style="display:flex;gap:12px;flex-wrap:wrap"><div><label>Початок</label><input type="date" id="mp-date"></div><div><label>Тривалість (днів)</label><input type="number" id="mp-days" min="1" max="365" value="7"></div></div>
@@ -189,7 +201,27 @@ root.innerHTML=`<h3>Маркетингові кампанії · AI</h3>
 <label>Додаткове завдання для AI</label><textarea id="mp-task" rows="3"></textarea>
 <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" id="mp-save">Зберегти кампанію</button><button class="btn" id="mp-strategy">Створити AI-стратегію</button><button class="btn" id="mp-plan">Створити контент-план</button></div>
 <p id="mp-status" role="status"></p><div id="mp-output" style="overflow-x:auto"></div>`;
-el("mp-refresh").onclick=()=>action(async()=>{if(!editorOnly){products=await api("/products");options();}await list();fill(campaigns.find(c=>c.id===current?.id)||null);await renderTab();});
+function syncSalesTargets(id=el("mp-sales-funnel").value){
+ const s=el("mp-sales-funnel");s.replaceChildren();const blank=node("option","Оберіть CRM-воронку");blank.value="";s.append(blank);
+ for(const t of salesOptions.targets){const o=node("option",t.title);o.value=t.id;s.append(o);}s.value=id;
+}
+function syncSalesFields(applyTarget){
+ const selected=el("mp-sales-algorithm").value===STORIES_METHOD,t=salesOptions.targets.find(x=>x.id===el("mp-sales-funnel").value);
+ el("mp-sales-fields").hidden=!selected;
+ el("mp-days").disabled=selected;
+ el("mp-sales-funnel").disabled=!selected||!!current&&current.status!=="DRAFT";
+ el("mp-sales-algorithm").disabled=!!current&&current.status!=="DRAFT";
+ for(let i=1;i<=3;i++)el("mp-story-count-"+i).disabled=!!current&&current.status!=="DRAFT";
+ el("mp-sales-offer").textContent=t?.offer||"";
+ if(selected){el("mp-days").value=4;if(applyTarget){el("mp-all").checked=false;
+ root.querySelectorAll("[name=mp-platform]").forEach(o=>o.checked=o.value==="instagram");
+ if(t){Array.from(el("mp-products").options).forEach(o=>o.selected=o.value===t.product_id);updateSelection();}
+ }}
+}
+async function loadSalesOptions(){const old=el("mp-sales-funnel").value; salesOptions=await api("/sales-algorithms");syncSalesTargets(old);syncSalesFields(false);}
+el("mp-sales-algorithm").addEventListener("change",()=>{syncSalesFields(true);queueAutosave();});
+el("mp-sales-funnel").addEventListener("change",()=>{syncSalesFields(true);queueAutosave();});
+el("mp-refresh").onclick=()=>action(async()=>{if(!editorOnly){products=await api("/products");options();await loadSalesOptions();}await list();fill(campaigns.find(c=>c.id===current?.id)||null);await renderTab();});
 el("mp-new").onclick=()=>action(async()=>{fill(null);el("mp-list").value="";tab=0;await renderTab();});
 el("mp-list").onchange=()=>action(async()=>{fill(campaigns.find(c=>c.id===el("mp-list").value)||null);if(editorOnly){tab=3;try{localStorage.setItem("mp-editor-only-project",current?.id||"");}catch{}}await renderTab();});
 el("mp-save").onclick=()=>action(save);
@@ -209,7 +241,7 @@ fill(null);
 
 let autosaveTimer=null, autosaveRunning=false, autosavePending=false;
 let editSequence=0;
-const draftFields=["mp-title","mp-audience","mp-goal","mp-date","mp-days","mp-task","mp-all","mp-products"];
+const draftFields=["mp-title","mp-audience","mp-goal","mp-date","mp-days","mp-task","mp-all","mp-products","mp-story-count-1","mp-story-count-2","mp-story-count-3"];
 function queueAutosave(){
  editSequence++;
  clearTimeout(autosaveTimer);
@@ -442,6 +474,8 @@ function studioStatus(status){
  return ({PENDING:"Очікує тексту",DRAFT:"Чернетка",GENERATING:"Генерується",FAILED:"Помилка генерації",REVIEW_REQUIRED:"На перевірці",APPROVED:"Погоджено",PLAN_READY:"План готовий",READY:"Готова",SCHEDULED:"Заплановано",ACTIVE:"Активна",PAUSED:"Призупинена",COMPLETED:"Завершено",CANCELLED:"Скасовано"})[status]||String(status||"—");
 }
 function studioMediaAccess(c,t){
+ if(t.existing_story)return {ok:false,reason:"Stories вже опублікована."};
+ if(c.draft?.sales_algorithm===STORIES_METHOD&&["SCHEDULED","ACTIVE","PAUSED"].includes(c.status)&&!t.publication_locked&&t.revision>0&&["REVIEW_REQUIRED","APPROVED"].includes(t.status)&&!c.product_stale)return {ok:true,reason:""};
  if(c.product_stale)return {ok:false,reason:"Дані продукту змінилися. Оновіть кампанію перед монтажем."};
  if(t.revision===0&&t.status==="DRAFT"&&["PLAN_READY","REVIEW_REQUIRED"].includes(c.status))return {ok:true,localOnly:true,reason:"Локальний монтаж доступний без тексту. Для публікації збережіть текст, погодьте матеріал і створіть фінальний файл."};
  if(!(t.revision>0))return {ok:false,reason:"Редагування цієї чернетки недоступне в поточному статусі кампанії."};
@@ -620,7 +654,7 @@ async function renderTab(){syncCampaignActions();
    function displayVersion(){
      const v=versions.find(x=>String(x.revision)===history.value)||latest;detail.replaceChildren();
      if(kind==="plan"){
-       const table=node("table","");const keys=["date","platform","product_id","format","topic","hook","cta"];const head=node("tr","");keys.forEach(k=>head.append(node("th",k)));table.append(head);
+       const table=node("table","");const keys=[...(current.draft.sales_algorithm?["campaign_day","story_index"]:[]),"date","platform","product_id","format","topic","hook","cta"];const head=node("tr","");keys.forEach(k=>head.append(node("th",k)));table.append(head);
        const editable=v===latest&&current.status==="PLAN_READY";
        const edited=v.payload.map(item=>({...item}));
        if(editable){
@@ -646,7 +680,7 @@ async function renderTab(){syncCampaignActions();
          const tr=node("tr","");
          keys.forEach(k=>{
            const td=node("td","");
-           if(editable&&k==="date"){
+           if(editable&&k==="date"&&!current.draft.sales_algorithm){
              const input=node("input","");input.type="date";input.min=minDate;input.max=maxDate;input.value=item.date;dateInputs[index]=input;
              input.onchange=()=>changeDate(index,input.value);
              const arrow=(label,delta)=>{const b=node("button",label);b.type="button";b.title=delta<0?"Попередній день":"Наступний день";b.onclick=()=>changeDate(index,shiftDate(edited[index].date,delta));return b;};
@@ -671,6 +705,7 @@ async function renderTab(){syncCampaignActions();
  }
  }else if(tab===3||tab===4){
  if(tab===3&&!editorOnly)panel.append(btn("Створити завдання з плану",async()=>{await api(p+"/content","POST",{revision:current.revision});await refreshCurrent();await renderTab();const created=await api(p+"/content");if(!created.length)throw Error("Сервер не повернув жодного завдання після створення.");status("Завдань у AI Studio: "+created.length)}),btn("Згенерувати наступні 5 матеріалів",async()=>{const r=await api(p+"/content/generate-batch","POST");await refreshCurrent();await renderTab();status("Залишилось: "+r.remaining+"; помилок: "+r.results.filter(x=>x.status==="FAILED").length)}));
+ const lecture=current.draft.sales_algorithm===STORIES_METHOD;
  const allTasks=await api(p+"/content");
  const tasks=editorOnly?allTasks.filter(t=>studioFormat(t).video):allTasks;
  const brand=tab===3?await api("/brand-kit"):null;
@@ -692,7 +727,7 @@ async function renderTab(){syncCampaignActions();
    visibleTasks=chosen?[chosen]:[];
    const dateSelect=node("select",""),kindSelect=node("select",""),search=node("input","");
    function option(select,value,label){const o=node("option",label);o.value=value;select.append(o);}
-   option(dateSelect,"","Усі дати");for(const [date,items] of studioGroups(tasks))option(dateSelect,date,studioDateLabel(date)+" · "+items.length);
+   option(dateSelect,"","Усі дати");for(const [date,items] of studioGroups(tasks))option(dateSelect,date,(lecture?"День "+items[0].brief.campaign_day+" · ":"")+studioDateLabel(date)+" · "+items.length);
    for(const [key,label] of [["",editorOnly?"Усі відео":"Усі формати"],["video","Reels · відео"],["story","Stories"],...(editorOnly?[]:[["image","Зображення / пост"],["text","Інші / текст"]])])option(kindSelect,key,label);
    dateSelect.value=filter.date;kindSelect.value=filter.kind;search.type="search";search.placeholder="Знайти матеріал…";search.value=filter.search;search.setAttribute("aria-label","Пошук матеріалу");
    dateSelect.setAttribute("aria-label","Дата матеріалу");kindSelect.setAttribute("aria-label","Формат матеріалу");
@@ -720,6 +755,22 @@ async function renderTab(){syncCampaignActions();
  const box=node("div","");box.className="mp-studio-task-card";box.style.cssText="display:block!important;visibility:visible!important;opacity:1!important;padding:16px;margin:12px 0;border:1px solid #b3b7c7;border-radius:8px;min-width:0";
  const f=studioFormat(t),access=studioMediaAccess(current,t);
  box.append(node("h4",tab===3?studioDateLabel(t.brief.date)+" · "+t.brief.topic:t.brief.date+" · "+t.brief.topic),node("p",tab===3?f.label+" · "+t.brief.platform+" · "+studioStatus(t.status)+" · версія "+t.revision:t.status+" · "+t.brief.platform+" · "+t.brief.format+" · версія "+t.revision));
+ if(lecture)box.prepend(node("p","День "+t.brief.campaign_day+" · Stories "+t.brief.story_index));
+ if(t.existing_story){box.append(node("p","✓ Вже опубліковано · Instagram media ID "+t.existing_story.media_id),node("p",t.text||""));cards.append(box);continue;}
+ if(t.brief.platform==="instagram"&&["story","stories","сторіс"].includes(String(t.brief.format||"").trim().toLowerCase())&&["PLAN_READY","REVIEW_REQUIRED","READY","SCHEDULED","ACTIVE","PAUSED"].includes(current.status)){
+  box.append(btn("Прив’язати вже опубліковану Stories",async()=>{
+   let data=await api(p+"/existing-stories");const dlg=node("dialog","");dlg.style.cssText="max-width:min(90vw,640px);padding:18px";
+   const items=node("select","");const blank=node("option","Оберіть фактичну Stories");blank.value="";items.append(blank);
+   function loadItems(){items.replaceChildren(blank);for(const s of data.items.filter(x=>!x.already_linked)){const o=node("option",s.media_id+" · "+(s.timestamp||"архів вебхуків")+" · "+(s.event_count??"активна"));o.value=s.media_id;items.append(o);}}loadItems();
+   const preview=node("img","");preview.style.cssText="max-height:220px;max-width:100%;display:none";
+   const local=node("input","");local.type="datetime-local";local.value=t.brief.date+"T";const actual=node("textarea","");actual.placeholder="Фактичний текст опублікованої Stories (не вигадувати)";
+   const err=node("p","");items.onchange=()=>{const s=data.items.find(x=>x.media_id===items.value);local.disabled=!!s?.timestamp;preview.style.display=s?.media_type==="IMAGE"&&s.media_url?"block":"none";if(preview.style.display==="block")preview.src=s.media_url;else preview.removeAttribute("src");};
+   const submit=node("button","Підтвердити прив’язку");submit.type="button";submit.onclick=async()=>{if(!items.value){err.textContent="Оберіть Stories.";return;}if(!local.disabled&&!local.value){err.textContent="Вкажіть фактичний час архівної Stories.";return;}submit.disabled=true;try{const result=await api(p+"/content/"+t.id+"/attach-existing-story","POST",{media_id:items.value,revision:t.revision,local_time:local.disabled?null:local.value,actual_text:actual.value,confirm:true});dlg.close();await refreshCurrent();await renderTab();status("Прив’язано. Реакцій зіставлено: "+result.reconciled_events);}catch(e){err.textContent=e.message;}finally{submit.disabled=false;}};
+   const sync=node("button","Синхронізувати архів вебхуків");sync.type="button";sync.onclick=async()=>{sync.disabled=true;try{const result=await api(p+"/existing-stories/sync","POST");data=await api(p+"/existing-stories");loadItems();err.textContent=result.enabled===false?"Інтеграцію архіву Meta вимкнено.":("Опрацьовано: "+result.processed+(result.has_more?" · є ще події, повторіть синхронізацію":""));}catch(e){err.textContent=e.message;}finally{sync.disabled=false;}};
+   const close=node("button","Закрити");close.type="button";close.onclick=()=>dlg.close();dlg.addEventListener("close",()=>dlg.remove());dlg.append(node("h3","Імпорт Stories — без повторної публікації"),node("p",data.warning||"Оберіть існуючу Stories."),sync,items,preview,node("p","Фактичний час для архівної Stories"),local,actual,err,submit,close);document.body.append(dlg);dlg.showModal();
+  }));
+ }
+ if(lecture&&t.publication_locked){box.append(node("p","Матеріал уже в розкладі або опублікований."),node("p",t.text||""));cards.append(box);continue;}
  const endpoint=p+"/content/"+t.id,draftKey=endpoint+":"+t.revision;
  if(tab===3&&t.revision===1){try{await carryDraftBrowserState(endpoint,t.revision);}catch(e){status("Не вдалося перенести локальний монтаж чернетки: "+e.message);box.append(node("p","Попередній монтаж збережено. Відкрийте матеріал повторно для відновлення."));cards.append(box);continue;}}
  const input=node("textarea","");input.rows=5;input.style.width="100%";input.value=tab===3?(studioTextDrafts.get(draftKey)??t.text??""):(t.text||"");
@@ -4998,17 +5049,22 @@ async function renderTab(){syncCampaignActions();
  if(check.blockers.length)showRecords(check.blockers,["content_id","code"]);
  if(!check.publishing_enabled)panel.append(node("p","Зовнішній постинг вимкнений у конфігурації. Активний статус кампанії сам по собі не публікує матеріали."));
  panel.append(node("p","Часовий пояс: "+current.draft.timezone+"; збережений розклад відображається в UTC."));
- if(current.status==="READY"){
- const slots=[];
- for(const t of await api(p+"/content")){
+ const lecture=current.draft.sales_algorithm===STORIES_METHOD;
+ if(current.status==="READY"||(lecture&&["REVIEW_REQUIRED","SCHEDULED","ACTIVE","PAUSED"].includes(current.status))){
+ const slots=[];const pending=(await api(p+"/content")).filter(t=>!t.existing_story&&!t.publication_locked);
+ const readyDays=new Set(pending.filter(t=>pending.filter(x=>x.brief.date===t.brief.date).every(x=>x.status==="APPROVED")).map(t=>t.brief.date));
+ const dayPicker=node("select","");if(lecture){const empty=node("option","Оберіть готовий день");empty.value="";dayPicker.append(empty);for(const day of readyDays){const o=node("option",day);o.value=day;dayPicker.append(o);}panel.append(dayPicker);}
+ for(const t of pending.filter(t=>!lecture||readyDays.has(t.brief.date))){
  const line=node("div","");line.style.cssText="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0";
  const time=node("input","");time.type="time";time.required=true;
  const fold=node("select","");for(const [v,l] of [["","Автоматично"],["0","Перша година"],["1","Друга година"]]){const o=node("option",l);o.value=v;fold.append(o)}
- line.append(node("span",t.brief.date+" · "+t.brief.platform+" · "+t.brief.topic),time,fold);panel.append(line);slots.push({t,time,fold});
+ line.append(node("span",t.brief.date+" · "+t.brief.platform+" · "+t.brief.topic),time,fold);panel.append(line);slots.push({t,time,fold,line});
  }
+ if(lecture){const filter=()=>slots.forEach(x=>x.line.style.display=x.t.brief.date===dayPicker.value?"flex":"none");dayPicker.onchange=filter;filter();}
  panel.append(btn("Зберегти розклад",async()=>{
- if(!slots.length||slots.some(x=>!x.time.value))throw Error("Вкажіть час для кожного матеріалу");
- const result=await api(p+"/schedule","POST",{revision:current.revision,slots:slots.map(({t,time,fold})=>({content_id:t.id,content_revision:t.revision,local_time:t.brief.date+"T"+time.value+":00",fold:fold.value===""?null:Number(fold.value)}))});
+ const selected=lecture?slots.filter(x=>x.t.brief.date===dayPicker.value):slots;
+ if(!selected.length||selected.some(x=>!x.time.value))throw Error("Оберіть день та вкажіть час для кожного матеріалу");
+ const result=await api(p+"/schedule","POST",{revision:current.revision,slots:selected.map(({t,time,fold})=>({content_id:t.id,content_revision:t.revision,local_time:t.brief.date+"T"+time.value+":00",fold:fold.value===""?null:Number(fold.value)}))});
  current=result.campaign;await refreshCurrent();await renderTab();
  }));
  }
@@ -5019,7 +5075,7 @@ async function renderTab(){syncCampaignActions();
  }));
  }
  else if(tab===6){
- const data=await api(p+"/events");showRecords(data,["platform","event_type","status","product_id"]);
+ const data=await api(p+"/events");showRecords(data,current.draft.sales_algorithm?["campaign_day","event_type","reaction_role","status","product_id"]:["platform","event_type","status","product_id"]);
  const config=await api(p+"/funnel-mapping");
  const funnelName=id=>{const t=config.targets.find(x=>x.id===id);return t?.title?.trim()?t.title+" · "+t.channel:"Воронка "+String(id).slice(0,8)+(t?" · "+t.channel:"");};
  panel.append(node("h4","Тригери Instagram · коментарі"));
@@ -5087,7 +5143,7 @@ if(editorOnly){
 }else{
  renderTab().catch(e=>status("Помилка вкладки: "+e.message));
  loadAudienceGroups();
- action(async()=>{products=await api("/products");options();await list();await renderTab();status("Кампанії завантажено. Оберіть кампанію або створіть нову.");});
+ action(async()=>{products=await api("/products");options();await loadSalesOptions();await list();await renderTab();status("Кампанії завантажено. Оберіть кампанію або створіть нову.");});
 }
 
 })();
