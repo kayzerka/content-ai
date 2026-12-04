@@ -86,6 +86,71 @@ def collect(db,cid,automatic=False):
                 (e["id"],cid,e["crm_campaign_id"],ids[0][0],now()))
         return candidates(db,cid)
 
+def verified_test_request(db,cid,actor,media):
+    """Single-recipient test uses only an actual, recent, media-linked inbound plus."""
+    import json
+    from datetime import datetime,timezone,timedelta
+    from crm_instagram_outbox_v1 import _eligible
+    c=read(db,cid)
+    if c["draft"].get("sales_algorithm")!=stories.KEY or c["product_stale"] or c["status"] not in (
+        "REVIEW_REQUIRED","PLAN_READY","READY","SCHEDULED","ACTIVE"):
+        raise HTTPException(409,"stories_test_campaign_not_ready")
+    if not actor.isdigit() or not media.isdigit() or not _eligible(actor):
+        raise HTTPException(409,"instagram_recipient_not_in_allowlist")
+    rows=db.execute("""SELECT e.id,e.source_event_at,e.comment_text,co.brief_json,p.scheduled_utc,m.crm_campaign_id
+        FROM marketing_event_v1 e
+        JOIN marketing_publication_v1 p ON p.id=e.publication_id
+        JOIN marketing_content_v1 co ON co.id=p.content_id
+        JOIN marketing_funnel_mapping_v1 m ON m.campaign_id=e.campaign_id AND m.product_id=e.product_id
+        WHERE e.campaign_id=? AND e.platform='instagram' AND e.actor_id=?
+        AND e.external_post_id=? AND e.event_type='message'
+        AND e.status='ATTRIBUTED_REVIEW_REQUIRED' AND p.status='PUBLISHED'
+        ORDER BY e.source_event_at DESC""",(cid,actor,media)).fetchall()
+    current=datetime.now(timezone.utc)
+    for row in rows:
+        if row["crm_campaign_id"]!=c["draft"].get("crm_campaign_id") or stories.story_reaction_role(
+                json.loads(row["brief_json"]),"message",row["comment_text"])!="request":
+            continue
+        try:
+            stamp=datetime.fromisoformat((row["source_event_at"] or "").replace("Z","+00:00"))
+            published=datetime.fromisoformat(row["scheduled_utc"].replace("Z","+00:00"))
+            if not (published<=stamp<=current and current-stamp<timedelta(hours=24)):
+                continue
+        except (ValueError,TypeError):
+            continue
+        return row
+    raise HTTPException(409,"verified_recent_story_plus_required")
+
+
+class TestRecipient(BaseModel):
+    actor_id: str = Field(pattern=r"^[0-9]+$",max_length=100)
+    media_id: str = Field(pattern=r"^[0-9]+$",max_length=100)
+    confirm: bool = False
+
+
+def prepare_single_test(db,cid,body):
+    if not body.confirm:
+        raise HTTPException(422,"explicit_confirmation_required")
+    schema(db)
+    db.commit()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row=verified_test_request(db,cid,body.actor_id,body.media_id)
+        ids=db.execute("""SELECT DISTINCT c.id FROM crm_contacts c JOIN crm_identities i ON i.contact_id=c.id
+            WHERE lower(i.platform) LIKE 'instagram%' AND i.external_id=?""",(body.actor_id,)).fetchall()
+        if len(ids)!=1:
+            raise HTTPException(409,"instagram_identity_missing_or_ambiguous")
+        contact=ids[0][0]
+        db.execute("""INSERT INTO marketing_funnel_candidate_v1
+            (event_id,campaign_id,crm_campaign_id,contact_id,created_at,stage)
+            VALUES(?,?,?,?,?,'REQUEST_READY')
+            ON CONFLICT(campaign_id,crm_campaign_id,contact_id) DO UPDATE SET
+            event_id=excluded.event_id,stage='REQUEST_READY'""",
+            (row["id"],cid,row["crm_campaign_id"],contact,now()))
+        candidate=next(x for x in candidates(db,cid) if x["contact_id"]==contact and x["crm_campaign_id"]==row["crm_campaign_id"])
+        return dict(candidate,actor_id=body.actor_id,media_id=body.media_id,stories_test_campaign_id=cid,outbound=False)
+
+
 def interested_contacts(db,cid):
     """Deduplicate verified day-zero fire replies; interest is not a purchase request."""
     import json
@@ -178,6 +243,12 @@ def candidates(db,cid):
       JOIN crm_contacts c ON c.id=x.contact_id WHERE x.campaign_id=? AND x.stage='REQUEST_READY' ORDER BY x.created_at""",(cid,))]
 
 def register(router,auth,connect):
+    @router.post("/marketing/v1/campaigns/{cid}/funnel-test-recipient",dependencies=[Depends(auth)])
+    def test_recipient(cid:str,body:TestRecipient):
+        db=connect()
+        try: return prepare_single_test(db,cid,body)
+        finally: db.close()
+
     @router.get("/marketing/v1/campaigns/{cid}/funnel-mapping",dependencies=[Depends(auth)])
     def list_mapping(cid:str):
         db=connect()
