@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 from typing import Literal
 from marketing_campaign_content_v1 import schema as content_schema, get
 from marketing_campaign_core_v1 import read, now
+from stories_sales_method_v1 import rolling, task_locked
 
 class MediaReference(BaseModel):
     revision:int=Field(ge=1)
@@ -28,7 +29,7 @@ def register(router,auth,connect):
                 db.execute("BEGIN IMMEDIATE")
                 c=read(db,cid)
                 t=get(db,cid,tid)
-                if c["product_stale"] or c["status"]!="REVIEW_REQUIRED" or t["status"]!="REVIEW_REQUIRED" or t["revision"]!=body.revision:
+                if c["product_stale"] or (c["status"]!="REVIEW_REQUIRED" and not rolling(c)) or (rolling(c) and task_locked(db,tid)) or t.get("existing_story") or t["status"]!="REVIEW_REQUIRED" or t["revision"]!=body.revision:
                     raise HTTPException(409,"media_revision_or_state_conflict")
                 old=db.execute("SELECT studio_job_id,kind FROM marketing_media_reference_v1 WHERE content_id=? AND revision=? AND asset_id=?",(tid,body.revision,body.asset_id)).fetchone()
                 if old and tuple(old)!=(body.studio_job_id,body.kind):
