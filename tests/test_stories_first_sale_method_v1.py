@@ -260,6 +260,16 @@ def test_render_archive_replay_and_fire_candidates(store, monkeypatch):
         assert reconcile_unmatched(db)==3
         assert reconcile_unmatched(db)==0
         assert db.execute("SELECT COUNT(DISTINCT actor_id) FROM marketing_event_v1 WHERE campaign_id='mp'").fetchone()[0]==2
+        from marketing_funnel_bridge_v1 import interested_contacts
+        contacts=interested_contacts(db,"mp")
+        assert len(contacts)==2
+        assert {x["actor_id"]:x["reaction_count"] for x in contacts}=={"789":2,"888":1}
+        assert all(x["status"]=="IDENTITY_REVIEW_REQUIRED" for x in contacts)
+        db.execute("CREATE TABLE crm_identities(platform TEXT, external_id TEXT, contact_id TEXT)")
+        db.execute("INSERT INTO crm_identities VALUES('instagram','789','contact-1')")
+        contacts=interested_contacts(db,"mp")
+        assert next(x for x in contacts if x["actor_id"]=="789")["contact_id"]=="contact-1"
+        assert next(x for x in contacts if x["actor_id"]=="789")["status"]=="INTEREST_ONLY"
     assert all(path.startswith("/api/meta-queue/") for path,_ in pages)
 
 
