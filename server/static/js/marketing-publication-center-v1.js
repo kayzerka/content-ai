@@ -5222,6 +5222,21 @@ async function renderTab(){syncCampaignActions();
      }
      await renderTab();status("Зараховано: "+added+" · очікують заявки: "+waiting+" · потребують зіставлення CRM: "+unresolved+(last?.archive?.has_more?" · повторіть для решти архіву":"")+" · повідомлення не надсилалися.");
    }),node("h4","Воронка · очікування заявки (+)"),node("p","Контакти вже зараховані до цієї CRM-воронки. Відправлення не запускається, поки немає підтвердженої відповіді на пропозицію."));
+   const directProgress=node("p","");
+   let directCursor={after:"",offset:0};
+   panel.append(btn("Відновити реакції з Instagram Direct",async()=>{
+     let scanned=0,matched=0,last;
+     for(let i=0;i<10;i++){
+       const q=new URLSearchParams({after:directCursor.after,offset:String(directCursor.offset)});
+       last=await api(p+"/funnel-interest/direct?"+q,"POST");
+       scanned+=last.scanned;matched+=last.matched;
+       directCursor={after:last.next_after,offset:last.next_offset};
+       directProgress.textContent="Direct: перевірено "+scanned+" повідомлень · збігів Stories "+matched;
+       if(!last.has_more){directCursor={after:"",offset:0};break;}
+     }
+     if(!last?.has_more){await renderTab();status("Direct: перевірено "+scanned+" · збігів "+matched+" · очікують заявки "+(last?.waiting??0)+" · без CRM "+(last?.unresolved??0));}
+     else {directProgress.textContent+=" · натисніть ще раз для продовження";status("Direct: є наступні діалоги; продовжіть цією ж кнопкою.");}
+   }),directProgress);
    showRecords(config.waiting||[],["display_name","contact_id","actor_id","stage","source_event_at"]);
  }
  panel.append(node("h4","Кандидати на погодження"));
