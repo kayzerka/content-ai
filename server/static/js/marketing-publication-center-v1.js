@@ -760,7 +760,7 @@ async function renderTab(){syncCampaignActions();
  if(t.brief.platform==="instagram"&&["story","stories","сторіс"].includes(String(t.brief.format||"").trim().toLowerCase())&&["PLAN_READY","REVIEW_REQUIRED","READY","SCHEDULED","ACTIVE","PAUSED"].includes(current.status)){
   box.append(btn("Прив’язати вже опубліковану Stories",async()=>{
    let data=await api(p+"/existing-stories");const dlg=node("dialog","");dlg.style.cssText="width:min(92vw,850px);max-height:88vh;overflow:auto;padding:20px;box-sizing:border-box";
-   const zone=current.draft.timezone, dayOf=stamp=>stamp?new Intl.DateTimeFormat("en-CA",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(stamp)):"";
+   const zone=current.draft.timezone, dayOf=stamp=>{if(!stamp||!Number.isFinite(Date.parse(stamp)))return "";const parts=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date(stamp)).map(p=>[p.type,p.value]));return parts.year+"-"+parts.month+"-"+parts.day;};
    const nextDay=day=>{const d=new Date(day+"T12:00:00Z");d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10)};
    const fmt=stamp=>stamp?new Date(stamp).toLocaleString("uk-UA",{timeZone:zone}):"невідомо";
    const dateFilter=node("input","");dateFilter.type="date";dateFilter.value=t.brief.date;
@@ -772,7 +772,7 @@ async function renderTab(){syncCampaignActions();
    const local=node("input","");local.type="datetime-local";local.value=t.brief.date+"T";const actual=node("textarea","");actual.placeholder="Фактичний текст опублікованої Stories (не вигадувати)";actual.style.cssText="width:100%;min-height:75px";
    const verified=node("input","");verified.type="checkbox";const verifiedLabel=node("label"," Я перевірив(ла), що це саме потрібна Stories.");verifiedLabel.prepend(verified);
    const err=node("p",""), warning=node("p",data.warning||"");
-   let request=0, syncing=false;
+   let request=0, syncing=false, selectedMedia="";
    const submit=node("button","Підтвердити прив’язку");submit.type="button";submit.disabled=true;
    const updateSubmit=()=>{submit.disabled=syncing||!items.value||!verified.checked};
    function loadItems(){
@@ -795,6 +795,7 @@ async function renderTab(){syncCampaignActions();
    }
    async function showSelected(){
      const seq=++request,x=data.items.find(y=>y.media_id===items.value);
+     if(selectedMedia!==(x?.media_id||"")){selectedMedia=x?.media_id||"";actual.value="";local.value=t.brief.date+"T";}
      verified.checked=false;updateSubmit();local.disabled=!!x?.timestamp;
      preview.replaceChildren();replies.replaceChildren();info.textContent="";
      if(!x)return;
