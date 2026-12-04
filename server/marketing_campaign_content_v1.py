@@ -29,7 +29,9 @@ def get(db,cid,tid):
     version=db.execute("SELECT text FROM marketing_content_version_v1 WHERE content_id=? AND revision=?",(tid,result["revision"])).fetchone()
     result["text"]=version[0] if version else None
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='marketing_imported_story_v1'").fetchone():
-        imported=db.execute("SELECT publication_id,media_id,account_id,provenance FROM marketing_imported_story_v1 WHERE content_id=?",(tid,)).fetchone()
+        imported=db.execute("""SELECT i.publication_id,i.media_id,i.account_id,i.provenance,p.scheduled_utc AS published_at
+            FROM marketing_imported_story_v1 i JOIN marketing_publication_v1 p ON p.id=i.publication_id
+            WHERE i.content_id=?""",(tid,)).fetchone()
         if imported:result["existing_story"]=dict(imported)
     result["publication_locked"]=stories.task_locked(db,tid)
     return result
