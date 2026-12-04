@@ -19,7 +19,7 @@ const field=(name,node)=>{const w=E('label');w.style.cssText='display:grid;gap:6
 const form=()=>({
  title:E('input'),product:select([]),
  scenario:select([['first_sale','Перший продаж'],['nurture','Прогрів'],['cross_sell','Cross-sell'],['upsell','Upsell'],['downsell','Downsell'],['reactivation','Реактивація']]),
- algorithm:select([['','Без підсценарію']]),offer:E('textarea'),
+ offer:E('textarea'),
  audience:select([['warm','Тільки теплі'],['cold','Тільки холодні'],['all','Усі контакти CRM — холодні + теплі']]),
  interest:select([['','Без фільтра за інтересом']]),
  goal:select([['purchase','Покупка'],['booking','Запис'],['nurture','Прогрів'],['repeat_purchase','Повторна покупка']]),
@@ -27,13 +27,30 @@ const form=()=>({
 });
 let root,fields,status,results,drafts,current=null,working=false,creationPanel=null;
 const say=(message)=>{status.textContent=message};
+const FIRST_SALE_PREFIX='first_sale::';
+const scenarioSelection=(value)=>String(value).startsWith(FIRST_SALE_PREFIX)?{scenario:'first_sale',algorithm:String(value).slice(FIRST_SALE_PREFIX.length)}:{scenario:value,algorithm:null};
+let scenarioMethods=[];
+let pendingScenario=null;
+const scenarioValue=(scenario,algorithm)=>scenario==='first_sale'&&algorithm?FIRST_SALE_PREFIX+algorithm:scenario;
+function populateScenarioOptions(methods){
+ scenarioMethods=methods.filter(m=>m&&m.id&&m.name&&m.scenario==='first_sale');
+ const selectNode=fields.scenario, previous=pendingScenario||selectNode.value||'first_sale';
+ const ordinary=[...selectNode.options].filter(o=>!o.value.startsWith(FIRST_SALE_PREFIX));
+ const group=E('optgroup');group.label='Перший продаж';
+ const first=ordinary.find(o=>o.value==='first_sale');if(first)group.append(first);
+ for(const m of scenarioMethods){const option=E('option',m.name);option.value=scenarioValue('first_sale',m.id);group.append(option)}
+ selectNode.replaceChildren(group,...ordinary.filter(o=>o.value!=='first_sale'));
+ if([...selectNode.options].some(o=>o.value===previous)){selectNode.value=previous;pendingScenario=null;}
+ else {selectNode.value='first_sale';pendingScenario=previous;}
+ selectNode.dispatchEvent(new Event('change'));
+}
 const values=()=>({
  title:fields.title.value.trim(),product_id:fields.product.value,
- scenario:fields.scenario.value,audience:fields.audience.value,
+ scenario:scenarioSelection(fields.scenario.value).scenario,audience:fields.audience.value,
  interest_product_id:fields.interest.value||null,
  goal:fields.goal.value,channel:fields.channel.value,
- sales_algorithm:fields.scenario.value==='first_sale'?fields.algorithm.value||null:null,
- sales_offer:fields.scenario.value==='first_sale'&&fields.algorithm.value?fields.offer.value.trim():''
+ sales_algorithm:scenarioSelection(fields.scenario.value).algorithm,
+ sales_offer:scenarioSelection(fields.scenario.value).algorithm?fields.offer.value.trim():''
 });
 // Modal shell shared by campaign creation and editing.
 let modalOverlay=null, modalContent=null;
@@ -69,8 +86,10 @@ const openEditor=async(id)=>{
    if(fields){
     fields.title.value=d.title||'';
     fields.product.value=d.product_id||'';
-    fields.scenario.value=d.scenario||'first_sale';
-    fields.algorithm.value=d.report?.sales_algorithm||'';fields.offer.value=d.report?.sales_offer||'';
+    const savedScenario=scenarioValue(d.scenario||'first_sale',d.report?.sales_algorithm);
+    if([...fields.scenario.options].some(o=>o.value===savedScenario)){fields.scenario.value=savedScenario;pendingScenario=null;}
+    else {pendingScenario=savedScenario;fields.scenario.value=d.scenario||'first_sale';}
+    fields.offer.value=d.report?.sales_offer||'';
     fields.scenario.dispatchEvent(new Event('change'));
     fields.audience.value=d.audience||'cold';
     fields.goal.value=d.goal||'purchase';
@@ -422,9 +441,9 @@ const init=()=>{
  [['Назва кампанії','title'],['Цільовий продукт','product'],['Сценарій','scenario'],
   ['Аудиторія','audience'],['Група за інтересом','interest'],['Мета','goal'],['Канали','channel']]
   .forEach(([name,key])=>grid.append(field(name,fields[key])));
- const algorithmField=field('Алгоритм першого продажу',fields.algorithm),offerField=field('Офер і бонус (затверджені умови)',fields.offer);fields.offer.rows=3;
- const syncAlgorithm=()=>{algorithmField.hidden=fields.scenario.value!=='first_sale';algorithmField.style.display=algorithmField.hidden?'none':'grid';offerField.hidden=algorithmField.hidden||!fields.algorithm.value;offerField.style.display=offerField.hidden?'none':'grid';};
- fields.scenario.addEventListener('change',syncAlgorithm);fields.algorithm.addEventListener('change',syncAlgorithm);grid.append(algorithmField,offerField);syncAlgorithm();
+ const offerField=field('Офер і бонус (затверджені умови)',fields.offer);fields.offer.rows=3;
+ const syncAlgorithm=()=>{offerField.hidden=!scenarioSelection(fields.scenario.value).algorithm;offerField.style.display=offerField.hidden?'none':'grid';};
+ fields.scenario.addEventListener('change',e=>{if(e.isTrusted)pendingScenario=null;syncAlgorithm();});grid.append(offerField);syncAlgorithm();
  creationPanel.append(grid);
  status=E('p','Завантаження продуктів CRM…');status.style.cssText='color:#475569';
  const actions=E('div');actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin:12px 0';
@@ -447,12 +466,12 @@ const init=()=>{
  results=E('div');drafts=E('div');creationPanel.append(results);
  ensureModal();modalContent.append(root);
  api('/options').then(o=>{
-   fields.algorithm.replaceChildren(...[['','Без підсценарію'],...(o.sales_algorithms||[]).map(m=>[m.id,m.name])].map(([id,name])=>{const n=E('option',name);n.value=id;return n}));syncAlgorithm();
+   populateScenarioOptions(Array.isArray(o.sales_algorithms)?o.sales_algorithms:[]);
    fields.product.replaceChildren(...o.products.map(p=>{const n=E('option',p.name);n.value=p.id;return n}));
    fields.interest.append(...o.interest_groups.map(p=>{const n=E('option',p.name);n.value=p.id;return n}));
    const horary=o.products.find(p=>/хорар/i.test(p.name)&&/5/.test(p.name));
    if(horary)fields.product.value=horary.id;
-   say('Доступно продуктів: '+o.products.length+'. Готово до розробки кампанії.');
+   say('Доступно продуктів: '+o.products.length+'. '+(scenarioMethods.length?'Готово до розробки кампанії.':'API не повернув підсценарії першого продажу (sales_algorithms). Перевірте версію сервера.'));
    refresh().catch(e=>say('Чернетки: '+e.message));
  }).catch(e=>say('Помилка завантаження продуктів: '+e.message));
  return root;
@@ -461,7 +480,7 @@ window.crmCampaignV3OpenEditor=async(id)=>{init();await openEditor(id)};
 window.crmCampaignRegistryV3Refresh=()=>refresh().catch(e=>console.warn('CRM V3 registry:',e.message));
 window.crmUniversalCampaignWizardV3Open=(preset)=>{
  const panel=init();panel.hidden=false;panel.style.display='block';showModal();if(creationPanel)creationPanel.style.display='block';if(dashboard){dashboard.hidden=true;dashboard.style.display='none'};
- if(preset==='bv_gift'){fields.scenario.value='cross_sell';fields.audience.value='warm';
+ if(preset==='bv_gift'){pendingScenario=null;fields.scenario.value='cross_sell';fields.scenario.dispatchEvent(new Event('change'));fields.audience.value='warm';
   fields.goal.value='purchase';fields.interest.value='bv_session';fields.title.value='BV → подарунок';
   say('Шаблон BV → подарунок: виберіть цільовий продукт із каталогу CRM.')}
  const panelEl=document.getElementById('crm-campaign-v3-modal-panel');if(panelEl)panelEl.scrollTop=0;
