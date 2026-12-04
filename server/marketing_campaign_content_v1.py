@@ -32,7 +32,17 @@ def get(db,cid,tid):
         imported=db.execute("""SELECT i.publication_id,i.media_id,i.account_id,i.provenance,p.scheduled_utc AS published_at
             FROM marketing_imported_story_v1 i JOIN marketing_publication_v1 p ON p.id=i.publication_id
             WHERE i.content_id=?""",(tid,)).fetchone()
-        if imported:result["existing_story"]=dict(imported)
+        if imported:
+            result["existing_story"]=dict(imported)
+            frames=db.execute("""SELECT i.content_id,i.media_id,p.scheduled_utc
+                FROM marketing_imported_story_v1 i
+                JOIN marketing_publication_v1 p ON p.id=i.publication_id
+                JOIN marketing_content_v1 c ON c.id=i.content_id
+                WHERE p.campaign_id=? AND json_extract(c.brief_json,'$.date')=?
+                AND p.status='PUBLISHED'
+                ORDER BY p.scheduled_utc,i.media_id""",(cid,result["brief"].get("date"))).fetchall()
+            result["existing_story"]["storytelling_index"]=next((n for n,frame in enumerate(frames,1) if frame["content_id"]==tid),None)
+            result["existing_story"]["storytelling_count"]=len(frames)
     result["publication_locked"]=stories.task_locked(db,tid)
     return result
 
