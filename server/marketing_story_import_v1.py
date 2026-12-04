@@ -80,6 +80,36 @@ def candidates(db,account):
             WHERE account_id=? AND external_id=? AND finished_at IS NOT NULL""",(account,item["media_id"])).fetchone())
     return {"account_id":account,"items":live,"warning":warning}
 
+def story_details(db, account, media_id):
+    """Local authorized view of archived replies, not the original Story caption."""
+    from marketing_meta_bridge_v1 import safe_story_url
+    import_schema(db)
+    rows=db.execute("""SELECT actor_id,comment_text,source_event_at,source_story_url
+        FROM marketing_event_v1 WHERE platform='instagram' AND account_id=?
+        AND external_post_id=? AND event_type='message'
+        ORDER BY source_event_at DESC LIMIT 200""",(account,media_id)).fetchall()
+    tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    contacts={}
+    result=[]
+    url=None
+    for row in rows:
+        actor,text,stamp,raw_url=row
+        url=url or safe_story_url(raw_url)
+        if actor and actor not in contacts:
+            contacts[actor]=None
+            if {"crm_identities","crm_contacts"} <= tables:
+                ids=db.execute("""SELECT DISTINCT c.id,c.display_name FROM crm_identities i
+                    JOIN crm_contacts c ON c.id=i.contact_id
+                    WHERE lower(i.platform) LIKE 'instagram%' AND i.external_id=?""",(actor,)).fetchall()
+                if len(ids)==1:
+                    contacts[actor]=dict(contact_id=ids[0][0],display_name=ids[0][1])
+        result.append(dict(actor_id=actor,text=text,received_at=stamp,**(contacts.get(actor) or {})))
+    total=db.execute("""SELECT COUNT(*) FROM marketing_event_v1 WHERE platform='instagram'
+        AND account_id=? AND external_post_id=? AND event_type='message'""",(account,media_id)).fetchone()[0]
+    return {"media_id":media_id,"preview_url":url,"replies":result,"total_replies":total,
+            "original_text":None,"truncated":total>len(result)}
+
+
 def attach(db,cid,tid,body,account,record):
     import_schema(db)
     if not body.confirm or not record or record["media_id"]!=body.media_id:
@@ -144,6 +174,17 @@ def register(router,auth,connect):
                 raise HTTPException(422,"Кампанія не містить Instagram.")
             account=account_config()
             return candidates(db,account)
+        finally: db.close()
+
+    @router.get("/marketing/v1/campaigns/{cid}/existing-stories/{media_id}/details",dependencies=[Depends(auth)])
+    def details(cid:str,media_id:str):
+        if not re.fullmatch(r"[0-9]{1,100}",media_id):
+            raise HTTPException(422,"Некоректний media ID.")
+        db=connect()
+        try:
+            if "instagram" not in read(db,cid)["draft"].get("platforms",[]):
+                raise HTTPException(422,"Кампанія не містить Instagram.")
+            return story_details(db,account_config(),media_id)
         finally: db.close()
 
     @router.post("/marketing/v1/campaigns/{cid}/existing-stories/sync",dependencies=[Depends(auth)])
