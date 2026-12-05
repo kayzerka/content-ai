@@ -242,6 +242,9 @@ def instagram_stories(authorization: str | None = Header(default=None)):
     """Read-only active Stories through Render. Meta credentials never leave Render."""
     authorize(authorization)
     import requests
+    import logging
+    from datetime import datetime, timezone
+    logger = logging.getLogger("uvicorn.error")
 
     token = os.getenv("FB_PAGE_ACCESS_TOKEN", "").strip()
     account = os.getenv("IG_USER_ID", "").strip()
@@ -251,6 +254,7 @@ def instagram_stories(authorization: str | None = Header(default=None)):
     params = {"fields": "id,media_type,timestamp,media_url,thumbnail_url,permalink,caption", "limit": 100}
     rows = []
     seen = set()
+    minimal = False
     for _ in range(10):
         try:
             response = requests.get(
@@ -261,9 +265,19 @@ def instagram_stories(authorization: str | None = Header(default=None)):
             )
             result = response.json()
         except (requests.RequestException, ValueError):
+            logger.warning("META_STORIES_RESULT reason=META_REQUEST_FAILED")
             return {"ok": False, "reason": "META_REQUEST_FAILED"}
         if not response.ok or not isinstance(result, dict) or "error" in result:
             error = result.get("error", {}) if isinstance(result, dict) else {}
+            # Optional metadata can be unsupported on a Story edge. Keep the
+            # same account and credentials; retry only the initial read with core fields.
+            if error.get("code") == 100 and not minimal and not rows and not params.get("after"):
+                minimal = True
+                params["fields"] = "id,media_type,timestamp,media_url"
+                logger.info("META_STORIES_FIELDS_FALLBACK code=100")
+                continue
+            logger.warning("META_STORIES_RESULT reason=META_API_ERROR code=%s subcode=%s",
+                           error.get("code"), error.get("error_subcode"))
             return {"ok": False, "reason": "META_API_ERROR", "code": error.get("code"),
                     "subcode": error.get("error_subcode")}
         items = result.get("data")
@@ -273,13 +287,27 @@ def instagram_stories(authorization: str | None = Header(default=None)):
             if not isinstance(item, dict):
                 continue
             media_id = str(item.get("id", ""))
-            if not media_id.isdigit() or media_id in seen or not item.get("timestamp"):
+            if not media_id.isdigit() or media_id in seen:
                 continue
             seen.add(media_id)
             rows.append({key: item.get(key) for key in ("id", "media_type", "timestamp", "media_url", "thumbnail_url", "permalink", "caption")})
         paging = result.get("paging") or {}
         if not paging.get("next"):
-            return {"ok": True, "account_id": account, "data": rows}
+            missing = 0
+            dates = {}
+            for row in rows:
+                try:
+                    value = datetime.fromisoformat(str(row.get("timestamp") or "").replace("Z","+00:00"))
+                    if value.tzinfo is None:
+                        raise ValueError("timezone missing")
+                    day = value.astimezone(timezone.utc).date().isoformat()
+                    dates[day] = dates.get(day, 0) + 1
+                except (ValueError,TypeError,OverflowError):
+                    missing += 1
+            logger.info("META_STORIES_RESULT active=%s undated=%s dates_utc=%s minimal_fields=%s",
+                        len(rows), missing, dates, minimal)
+            return {"ok": True, "account_id": account, "data": rows,
+                    "active_count": len(rows), "undated_count": missing}
         after = (paging.get("cursors") or {}).get("after")
         if not isinstance(after, str) or not after or after == params.get("after"):
             return {"ok": False, "reason": "INVALID_META_CURSOR"}
