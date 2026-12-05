@@ -372,3 +372,53 @@ def instagram_story_detail(
                                 "source": "verified_reply", "media_url": story["link"],
                                 "permalink": story["link"]}
     return {"ok": False, "reason": "STORY_MEDIA_UNAVAILABLE", "meta_error": error}
+
+
+@router.get("/instagram-media")
+def instagram_media(after: str = "", authorization: str | None = Header(default=None)):
+    """Read one page of owned feed/Reels media. No publishing or messaging."""
+    authorize(authorization)
+    import requests
+    import logging
+    account = os.getenv("IG_USER_ID", "").strip()
+    token = os.getenv("FB_PAGE_ACCESS_TOKEN", "").strip()
+    if not account.isdigit() or not token:
+        return {"ok": False, "reason": "MISSING_CONFIGURATION"}
+    if len(after) > 2048:
+        raise HTTPException(422, "Invalid cursor")
+    params = {"fields":"id,media_type,media_product_type,timestamp,caption,permalink,media_url,thumbnail_url,comments_count","limit":100}
+    if after:
+        params["after"] = after
+    try:
+        for attempt in range(2):
+            response = requests.get(f"https://graph.facebook.com/v25.0/{account}/media",
+                params=params,headers={"Authorization":"Bearer "+token},timeout=20)
+            data = response.json()
+            if response.ok and isinstance(data,dict) and "error" not in data:
+                break
+            err = data.get("error",{}) if isinstance(data,dict) else {}
+            if attempt == 0 and err.get("code") == 100:
+                params["fields"] = "id,media_type,media_product_type,timestamp,caption,permalink"
+                continue
+            logging.getLogger("uvicorn.error").warning("META_MEDIA_RESULT code=%s subcode=%s",err.get("code"),err.get("error_subcode"))
+            return {"ok":False,"reason":"META_API_ERROR","code":err.get("code"),"subcode":err.get("error_subcode")}
+    except (requests.RequestException,ValueError):
+        return {"ok":False,"reason":"META_REQUEST_FAILED"}
+    if not isinstance(data.get("data"),list):
+        return {"ok":False,"reason":"INVALID_META_RESPONSE"}
+    rows = []
+    seen = set()
+    for item in data["data"]:
+        if not isinstance(item,dict):
+            continue
+        ident = str(item.get("id") or "")
+        if not ident.isdigit() or ident in seen or item.get("media_product_type") not in ("FEED","REELS"):
+            continue
+        seen.add(ident)
+        rows.append({k:item.get(k) for k in ("id","media_type","media_product_type","timestamp","caption","permalink","media_url","thumbnail_url","comments_count")})
+    paging = data.get("paging") or {}
+    more = bool(paging.get("next"))
+    cursor = (paging.get("cursors") or {}).get("after") if more else None
+    if more and (not isinstance(cursor,str) or not cursor or cursor == after):
+        return {"ok":False,"reason":"INVALID_META_CURSOR"}
+    return {"ok":True,"account_id":account,"data":rows,"has_more":more,"next_after":cursor}
