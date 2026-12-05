@@ -74,6 +74,13 @@ def draft(c, crm_db, campaign_id, run_id, recipient, inbound_id, message):
             live_contact_id=str(identity[0]), live_run_id=run_id, before_calendar_lookup=before_calendar_lookup
         )
         result["inbound_text"] = message
+        # Keep transport evidence outside AI-controlled state updates.
+        evidence=json.loads(session["state"])
+        state=result.setdefault("conversation_state",{})
+        for key in ("opening_accepted_at","last_verified_reply_at"):
+            if key in evidence: state[key]=evidence[key]
+        from crm_instagram_triggers_v1 import record_run_stage
+        record_run_stage(run["snapshot"],"AI_DECISION",inbound_id)
         with c:
             c.execute("UPDATE turns SET status='drafted',result=? WHERE run_id=? AND recipient=? AND inbound_id=? AND status='claimed'",
                 (json.dumps(result,ensure_ascii=False),run_id,recipient,inbound_id))
@@ -106,6 +113,12 @@ def settle(c, run_id, recipient, inbound_id, *, accepted, expected_status='draft
         c.execute("UPDATE sessions SET node_id=?,history=?,state=?,status=? WHERE run_id=? AND recipient=?",
             (result.get("next_node_id") or session["node_id"],json.dumps(history[-40:],ensure_ascii=False),json.dumps(result.get("conversation_state",{}),ensure_ascii=False),status,run_id,recipient))
         c.execute("UPDATE turns SET status='settled' WHERE run_id=? AND recipient=? AND inbound_id=?", (run_id,recipient,inbound_id))
+    from crm_outbox_telegram_bridge_v1 import _run_db
+    from crm_campaign_run_approval_v1 import get_run
+    from crm_instagram_triggers_v1 import record_run_stage
+    with _run_db() as approvals:
+        run=get_run(approvals,run_id)
+    if run: record_run_stage(run["snapshot"],"COMPLETED" if status in ('stop','handoff') else "NEXT_NODE",result.get("next_node_id") or status)
     if status in ('stop','handoff'):
         from crm_outbox_telegram_bridge_v1 import _run_db
         from crm_campaign_run_approval_v1 import reconcile_adaptive_completion
@@ -134,16 +147,17 @@ def open_session(c, run_id, recipient, node_id, opening_text):
         if not is_authorized(approvals, run_id, snap, recipient) or not _eligible(recipient):
             raise PermissionError("recipient_not_authorized")
     contact = funnel.get_contact_by_external(int(run["campaign_id"]), "instagram", recipient)
-    if not contact or _blocked(contact) or (snap.get("warm_crm_recipient") is not True and not _explicit_consent(contact)):
+    if not contact or _blocked(contact) or (not snap.get("trigger_event") and snap.get("warm_crm_recipient") is not True and not _explicit_consent(contact)):
         raise PermissionError("contact_not_eligible")
     if _has_ledger(run_id, recipient, 1) != "accepted":
         raise PermissionError("opening_delivery_not_confirmed")
     opening = next((step for step in snap["steps"] if step.get("step_order") == 1), None)
     if not opening or opening.get("text") != opening_text:
         raise ValueError("opening_text_mismatch")
+    from datetime import datetime, timezone
     with c:
-        return bool(c.execute("INSERT OR IGNORE INTO sessions(run_id,recipient,node_id,history) VALUES(?,?,?,?)",
-            (run_id,recipient,node_id,json.dumps([{"role":"assistant","text":opening_text}],ensure_ascii=False))).rowcount)
+        return bool(c.execute("INSERT OR IGNORE INTO sessions(run_id,recipient,node_id,history,state) VALUES(?,?,?,?,?)",
+            (run_id,recipient,node_id,json.dumps([{"role":"assistant","text":opening_text}],ensure_ascii=False),json.dumps({"opening_accepted_at":datetime.now(timezone.utc).isoformat()}))).rowcount)
 
 
 def authorize_turn(run_id, recipient, campaign_id):
@@ -169,9 +183,12 @@ def authorize_turn(run_id, recipient, campaign_id):
     fid = int(run["campaign_id"])
     active = funnel.get_funnel(fid)
     contact = funnel.get_contact_by_external(fid, "instagram", recipient)
-    if not active or active.get("status") != "active" or not contact or _blocked(contact) or (snap.get("warm_crm_recipient") is not True and not _explicit_consent(contact)):
+    if not active or active.get("status") != "active" or not contact or _blocked(contact) or (not snap.get("trigger_event") and snap.get("warm_crm_recipient") is not True and not _explicit_consent(contact)):
         raise PermissionError("funnel_or_contact_not_eligible")
-    if snap.get("warm_crm_recipient") is not True and funnel.jload(contact.get("state_json")).get("instagram_send_window_verified") is not True:
+    if snap.get("trigger_event"):
+        from crm_instagram_triggers_v1 import require_reply_window
+        require_reply_window(run_id,recipient)
+    if not snap.get("trigger_event") and snap.get("warm_crm_recipient") is not True and funnel.jload(contact.get("state_json")).get("instagram_send_window_verified") is not True:
         raise PermissionError("instagram_window_unverified")
     return run
 

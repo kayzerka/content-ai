@@ -44,14 +44,14 @@ class KeywordMatchingTest(unittest.TestCase):
         self.assertEqual(found[0]["actor_id"],"123")
 
 
-    def test_direct_normalization_rejects_unlinked_and_echo(self):
+    def test_direct_normalization_preserves_unlinked_and_rejects_echo(self):
         event={"sender":{"id":"123"},"recipient":{"id":"ig_good"},
                "message":{"mid":"m1","text":"ХОРАР","reply_to":{"story":{"id":"post77"}}}}
         payload={"object":"instagram","entry":[{"id":"ig_good","messaging":[
             event,dict(event,message={"mid":"m2","text":"ХОРАР"}),
             dict(event,message=dict(event["message"],is_echo=True))]}]}
         rows=list(normalize(payload,{"ig_good"}))
-        self.assertEqual(len(rows),1)
+        self.assertEqual(len(rows),2)
         self.assertEqual(rows[0]["event_type"],"message")
         self.assertEqual(rows[0]["comment_text"],"ХОРАР")
 
@@ -148,7 +148,7 @@ class FunnelRoutingTest(unittest.TestCase):
         self.event("no-actor","ХОРАР",actor=None)
         mock=SimpleNamespace(_eligible=lambda user: user=="123")
         with patch.dict("sys.modules", {"crm_instagram_outbox_v1":mock}), patch(
-            "marketing_funnel_bridge_v1.read",return_value={"status":"ACTIVE","product_stale":False}
+            "marketing_funnel_bridge_v1.read",return_value={"status":"ACTIVE","product_stale":False,"draft":{}}
         ):
             first=collect(self.db,"m1",automatic=True)
             second=collect(self.db,"m1",automatic=True)
@@ -159,7 +159,7 @@ class FunnelRoutingTest(unittest.TestCase):
 
     def test_direct_requires_explicit_keyword_and_identity(self):
         self.event("direct","ХОРАР",kind="message")
-        with patch.dict("sys.modules",{"crm_instagram_outbox_v1":SimpleNamespace(_eligible=lambda user: user=="123")}), patch("marketing_funnel_bridge_v1.read",return_value={"status":"ACTIVE","product_stale":False}):
+        with patch.dict("sys.modules",{"crm_instagram_outbox_v1":SimpleNamespace(_eligible=lambda user: user=="123")}), patch("marketing_funnel_bridge_v1.read",return_value={"status":"ACTIVE","product_stale":False,"draft":{}}):
             self.db.execute("UPDATE marketing_funnel_mapping_v1 SET keyword=''")
             self.db.commit()
             self.assertEqual(collect(self.db,"m1"),[])
@@ -175,9 +175,9 @@ class FunnelRoutingTest(unittest.TestCase):
             collect_automatic(self.connect)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM marketing_funnel_candidate_v1").fetchone()[0],0)
 
-    def test_keyword_mapping_endpoint_clears_stale_candidate(self):
+    def test_keyword_mapping_endpoint_preserves_candidate_history(self):
         self.event("ok","ХОРАР")
-        self.db.execute("""INSERT INTO marketing_funnel_candidate_v1 VALUES
+        self.db.execute("""INSERT INTO marketing_funnel_candidate_v1(event_id,campaign_id,crm_campaign_id,contact_id,created_at) VALUES
             ('ok','m1','crm1','c1','2026-11-25T08:00:00+00:00')""")
         self.db.commit()
         with patch("marketing_funnel_bridge_v1.read",
@@ -192,7 +192,7 @@ class FunnelRoutingTest(unittest.TestCase):
             config=client.get("/marketing/v1/campaigns/m1/funnel-mapping")
             self.assertEqual(config.status_code,200,config.text)
             self.assertEqual(config.json()["mappings"][0]["keyword"],"ЦІНА")
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM marketing_funnel_candidate_v1").fetchone()[0],0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM marketing_funnel_candidate_v1").fetchone()[0],1)
 
     def test_reconcile_event_arriving_before_publication(self):
         self.db.execute("""INSERT INTO marketing_content_v1

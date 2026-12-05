@@ -5,6 +5,7 @@ from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 from marketing_campaign_core_v1 import read, now
 from marketing_campaign_planner_v1 import planner_schema, Revision, generate
+import stories_sales_method_v1 as stories
 
 class ContentEdit(BaseModel):
     revision: int = Field(ge=1)
@@ -27,6 +28,22 @@ def get(db,cid,tid):
     result["brief"]=json.loads(result.pop("brief_json"))
     version=db.execute("SELECT text FROM marketing_content_version_v1 WHERE content_id=? AND revision=?",(tid,result["revision"])).fetchone()
     result["text"]=version[0] if version else None
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='marketing_imported_story_v1'").fetchone():
+        imported=db.execute("""SELECT i.publication_id,i.media_id,i.account_id,i.provenance,p.scheduled_utc AS published_at
+            FROM marketing_imported_story_v1 i JOIN marketing_publication_v1 p ON p.id=i.publication_id
+            WHERE i.content_id=?""",(tid,)).fetchone()
+        if imported:
+            result["existing_story"]=dict(imported)
+            frames=db.execute("""SELECT i.content_id,i.media_id,p.scheduled_utc
+                FROM marketing_imported_story_v1 i
+                JOIN marketing_publication_v1 p ON p.id=i.publication_id
+                JOIN marketing_content_v1 c ON c.id=i.content_id
+                WHERE p.campaign_id=? AND json_extract(c.brief_json,'$.date')=?
+                AND p.status='PUBLISHED'
+                ORDER BY p.scheduled_utc,i.media_id""",(cid,result["brief"].get("date"))).fetchall()
+            result["existing_story"]["storytelling_index"]=next((n for n,frame in enumerate(frames,1) if frame["content_id"]==tid),None)
+            result["existing_story"]["storytelling_count"]=len(frames)
+    result["publication_locked"]=stories.task_locked(db,tid)
     return result
 
 def register(router,auth,connect):
@@ -66,14 +83,16 @@ def register(router,auth,connect):
                 db.execute("BEGIN IMMEDIATE")
                 c=read(db,cid)
                 t=get(db,cid,tid)
-                if c["product_stale"] or c["status"] not in ("PLAN_READY","REVIEW_REQUIRED") or body.revision!=t["revision"]+1:
+                if t.get("existing_story") or (stories.rolling(c) and stories.task_locked(db,tid)):
+                    raise HTTPException(409,"Stories вже опублікована або запланована; редагування заблоковано.")
+                if c["product_stale"] or (c["status"] not in ("PLAN_READY","REVIEW_REQUIRED") and not stories.rolling(c)) or body.revision!=t["revision"]+1:
                     raise HTTPException(409,"revision_state_or_product_conflict")
                 if t["revision"]==0 and body.revision==1:
                     from marketing_studio_draft_v1 import carry_first_studio_revision
                     carry_first_studio_revision(db,cid,tid)
                 db.execute("INSERT INTO marketing_content_version_v1 VALUES(?,?,?,?)",(tid,body.revision,body.text,now()))
                 db.execute("UPDATE marketing_content_v1 SET revision=?,status='REVIEW_REQUIRED' WHERE id=?",(body.revision,tid))
-                db.execute("UPDATE marketing_campaign_v1 SET status='REVIEW_REQUIRED',revision=revision+1,updated_at=? WHERE id=?",(now(),cid))
+                db.execute("UPDATE marketing_campaign_v1 SET status=?,revision=revision+1,updated_at=? WHERE id=?",(c["status"] if stories.rolling(c) else "REVIEW_REQUIRED",now(),cid))
                 return get(db,cid,tid)
         finally: db.close()
 
@@ -86,11 +105,13 @@ def register(router,auth,connect):
                 db.execute("BEGIN IMMEDIATE")
                 c=read(db,cid)
                 t=get(db,cid,tid)
-                if c["product_stale"] or c["status"]!="REVIEW_REQUIRED" or t["status"]!="REVIEW_REQUIRED" or t["revision"]!=body.revision:
+                if c["product_stale"] or (c["status"]!="REVIEW_REQUIRED" and not stories.rolling(c)) or (stories.rolling(c) and stories.task_locked(db,tid)) or t["status"]!="REVIEW_REQUIRED" or t["revision"]!=body.revision:
                     raise HTTPException(409,"revision_state_or_product_conflict")
                 db.execute("UPDATE marketing_content_v1 SET status='APPROVED' WHERE id=?",(tid,))
                 remaining=db.execute("SELECT COUNT(*) FROM marketing_content_v1 WHERE campaign_id=? AND status!='APPROVED'",(cid,)).fetchone()[0]
-                if not remaining:
+                if stories.rolling(c):
+                    db.execute("UPDATE marketing_campaign_v1 SET revision=revision+1,updated_at=? WHERE id=?",(now(),cid))
+                elif not remaining:
                     db.execute("UPDATE marketing_campaign_v1 SET status='READY',revision=revision+1,updated_at=? WHERE id=?",(now(),cid))
                 return get(db,cid,tid)
         finally: db.close()

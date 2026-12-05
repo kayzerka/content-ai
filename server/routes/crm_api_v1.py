@@ -50,7 +50,11 @@ def _local_browser(request: Request) -> bool:
     # Both TCP peer and Host must be loopback; never authorize remote/ngrok.
     host = request.headers.get("host", "").lower()
     peer = request.client.host if request.client else ""
-    if host not in ("localhost:8000", "127.0.0.1:8000") or peer not in ("127.0.0.1", "::1"):
+    valid_host = host in (
+        "localhost:8000", "127.0.0.1:8000", "[::1]:8000",
+        "localhost:8001", "127.0.0.1:8001", "[::1]:8001",
+    )
+    if not valid_host or peer not in ("127.0.0.1", "::1"):
         return False
     origin = request.headers.get("origin")
     if origin and origin.lower() != "http://" + host:
@@ -1040,8 +1044,10 @@ from marketing_funnel_bridge_v1 import register as _register_marketing_funnel_br
 _register_marketing_funnel_bridge_v1(router, admin_auth, db_connect)
 from marketing_content_generation_v1 import register as _register_marketing_content_generation_v1
 _register_marketing_content_generation_v1(router, admin_auth, db_connect)
+from marketing_story_import_v1 import register as _register_marketing_story_import_v1
 from marketing_media_links_v1 import register as _register_marketing_media_links_v1
 _register_marketing_media_links_v1(router, admin_auth, db_connect)
+_register_marketing_story_import_v1(router, admin_auth, db_connect)
 from marketing_optimization_v1 import register as _register_marketing_optimization_v1
 _register_marketing_optimization_v1(router, admin_auth, db_connect)
 from marketing_experiments_v1 import register as _register_marketing_experiments_v1

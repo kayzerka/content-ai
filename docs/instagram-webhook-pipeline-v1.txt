@@ -1,0 +1,68 @@
+Instagram Webhook -> Adaptive CRM implementation
+
+Endpoints and runtime
+- Render /webhook delegates to signed durable queue when META_QUEUE_ENABLED=1.
+  Queue storage failure returns 503; no legacy automatic dispatcher runs in queue mode.
+- Existing local meta_queue_mac_sync_v1.sync_once consumes the queue before ACK.
+  marketing_meta_bridge_v1 archive ingestion uses the same trigger processor.
+- Configuration stays in marketing_funnel_mapping_v1.trigger_json; legacy keyword
+  and auto_prepare controls update the same configuration. Candidate history is retained.
+- Editor APIs (authenticated CRM session):
+  /api/crm/marketing-wizard/v3/drafts/{cid}/instagram-trigger [GET, PUT]
+  .../events [GET], .../replay [POST], .../archive?after_id=0 [POST].
+- Local replay retains delivery claims, approvals and session state. Archive recovery
+  is paginated, read-only on Render, and includes already ACKed webhook records.
+- Local CRM cookies support loopback ports 8000 and 8001, including IPv6.
+  Remote peers, foreign origins, missing and expired cookies remain unauthorized.
+
+Private reply
+Official reference checked during implementation:
+https://developers.facebook.com/documentation/instagram-platform/private-replies
+- Dedicated /api/meta-outbound/trigger-message endpoint uses recipient.comment_id
+  for comment openings, recipient.id only for a verified inbound Direct message.
+- Account, actor and event time come from the signed Render queue, never client input.
+- One durable PostgreSQL send reservation per account/event. Unknown results do not retry.
+- One comment reply within seven days; subsequent sends require a real inbound reply
+  after the opening and a fresh 24-hour window. A comment creates no general opt-in.
+- Local opening approval uses an immutable existing campaign-run snapshot and the
+  existing Telegram administrator callback, with a durable one-time notification claim.
+- Session opens only after Meta returns a message ID. Provider acceptance is recorded;
+  inbox delivery/read receipts are not inferred. No session opens on timeout/unknown.
+- Graph hash, exact identity, trigger state and message window are checked before opening.
+- Existing AI manager receives saved graph, current node, history and product context.
+  Technical tests replace AI/HTTP with mocks; no paid AI requests are required.
+
+Deployment requirements (LIVE NOT VERIFIED)
+- Deploy the changed server and new trigger-message route to Render; restart the local
+  queue consumer/server after installation. No deployment/restart was performed by tests.
+- Render: existing META_QUEUE_DATABASE_URL and META_QUEUE_SYNC_TOKEN, META_APP_SECRET,
+  META_QUEUE_ENABLED=1, META_OUTBOUND_ENABLED=1, META_OUTBOUND_TOKEN,
+  IG_USER_ID, explicit META_GRAPH_VERSION and the appropriate authorized access token.
+  META_INSTAGRAM_LOGIN=facebook (Page token) or instagram (Instagram user token).
+- Local: existing META_QUEUE_BASE_URL, META_QUEUE_SYNC_TOKEN, CRM_DB_PATH,
+  CRM_ADAPTIVE_INSTAGRAM_ENABLED=1, CRM_CAMPAIGN_AUTORUN_ENABLED=1,
+  CRM_INSTAGRAM_OUTBOX_ENABLED=1, META_OUTBOUND_TOKEN; Telegram admin chat/users/token.
+- Existing META_OUTBOUND_ALLOWED_RECIPIENTS is enforced independently on both hosts.
+  This implementation does not expand the allowlist or bypass Meta permissions.
+- Enable a trigger in the saved graph, select its existing marketing campaign/product
+  mapping, account and publication/media scope. No campaign product was changed.
+- Missing identity, expired window, disabled transport or uncertain delivery yields an
+  explicit blocked/manual-review reason. Telegram approval alone never overrides it.
+- PostgreSQL deployment, actual Telegram callback delivery, Meta permissions and
+  real customer delivery remain unverified. No real test messages were sent.
+
+Validation
+PYTHONPATH=server venv/bin/python -m pytest -q \
+ tests/test_instagram_trigger_pipeline_v1.py server/test_marketing_funnel_keywords_v1.py \
+ tests/test_manual_story_funnel_repair.py tests/test_crm_campaign_generated_funnel_v1.py \
+ tests/test_crm_campaign_graph_inbound_v1.py tests/test_stories_first_sale_method_v1.py \
+ tests/test_crm_campaign_graph_engine_v1.py tests/test_crm_campaign_graph_telegram_adapter_v1.py
+node tests/instagram_trigger_auth_ui.cjs
+node --check server/static/js/crm-campaign-canvas-v5.js
+
+Tests use isolated temporary SQLite databases and mocked Meta, Telegram and AI.
+The PostgreSQL transport ledger is exercised through a mock adapter, not live PostgreSQL.
+Existing Manual Story tests retain real-inbound evidence requirements. Outdated fixtures
+were updated for preserved candidate history, Direct retention and fresh event timestamps.
+The wizard and publication-center request helpers already recover local-session 401;
+the server host/port fix applies to those existing clients as well.

@@ -48,12 +48,42 @@ const ccSetGroupOptions=()=>{
  else segment.value='cold';
  ccAudienceMessage();
 };
-const ccFetchJson=async path=>{
- const request=()=>fetch(path,{credentials:'same-origin',cache:'no-store',headers:{'X-CRM-Local-Session':'1'}});
+const ccFetchJson=async (path,method="GET",body)=>{
+ const request=()=>fetch(path,{method,credentials:'same-origin',cache:'no-store',headers:{'X-CRM-Local-Session':'1','Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
  let r=await request();
  if(r.status===401){const s=await fetch('/api/crm/local-session',{method:'POST',credentials:'same-origin',headers:{'X-CRM-Local-Session':'1'}});if(!s.ok)throw Error('CRM session HTTP '+s.status);r=await request()}
  if(!r.ok)throw Error('HTTP '+r.status+' '+path);
  return r.json();
+};
+let ccTriggerTimer;
+const ccTriggerEditor=async(draft,host)=>{
+ if(!host)return;
+ clearTimeout(ccTriggerTimer);host.replaceChildren($('h4','Тригер запуску воронки'));
+ const base='/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(draft.id)+'/instagram-trigger';
+ const notice=$('p','Завантаження налаштувань…');host.append(notice);
+ try{
+  const data=await ccFetchJson(base);const rows=data.mappings||[];
+  const mapping=select(rows.map(r=>[r.campaign_id,r.campaign_id]),rows[0]?.campaign_id||'',()=>render());
+  const campaign=input(rows[0]?.campaign_id||'',()=>{});
+  host.append(field('Пов’язаний контент-план (campaign ID)',campaign));
+  if(rows.length>1)host.append(field('Наявні зв’язки',mapping));
+  const form=$('div');form.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px';host.append(form);
+  const log=$('pre');log.style.cssText='max-height:300px;overflow:auto;white-space:pre-wrap';
+  const render=()=>{
+   form.replaceChildren();const row=rows.find(r=>r.campaign_id===mapping.value)||rows[0];const cfg=row?.trigger||{};
+   if(row)campaign.value=row.campaign_id;
+   const kind=select([['post_comment','Коментар під дописом'],['reels_comment','Коментар під Reels'],['story_reaction','Реакція на Stories'],['story_reply','Відповідь на Stories'],['direct','Вхідне повідомлення Direct'],['manual','Ручний запуск']],cfg.kind||'manual',()=>{});
+   const account=input(cfg.account_id||'',()=>{}),media=input((cfg.media_ids||[]).join(', '),()=>{}),publications=input((cfg.publication_ids||[]).join(', '),()=>{}),keywords=input(cfg.keywords||row?.keyword||'',()=>{});
+   form.append(field('Тип тригера',kind),field('Instagram account ID',account),field('Media ID / дозволений набір (через кому)',media),field('Публікації: ID через кому',publications),field('Ключові слова та фрази (через кому)',keywords));
+   const check=(label,value,disabled=false)=>{const el=$('input');el.type='checkbox';el.checked=value;el.disabled=disabled;form.append(field(label,el));return el};
+   const enabled=check('Тригер увімкнено',cfg.enabled===true),register=check('Автоматична реєстрація заявки',cfg.auto_register!==false),prepare=check('Автоматична підготовка першого повідомлення',cfg.auto_prepare===true);check('Погодження в Telegram (обов’язкове)',true,true);
+   const split=el=>el.value.split(',').map(s=>s.trim()).filter(Boolean);
+   form.append(btn('Зберегти тригер',async()=>{try{await ccFetchJson(base,'PUT',{campaign_id:campaign.value.trim(),trigger:{kind:kind.value,account_id:account.value.trim(),media_ids:split(media),publication_ids:split(publications),keywords:keywords.value,enabled:enabled.checked,auto_register:register.checked,auto_prepare:prepare.checked,telegram_approval:true}});notice.textContent='Тригер збережено на сервері.'}catch(e){notice.textContent='Не збережено: '+e.message}}));
+  };render();notice.textContent='Налаштування з funnel-mapping. Першу відправку має погодити адміністратор.';
+  const refresh=async()=>{try{const d=await ccFetchJson(base+'/events');if(!host.isConnected)return;log.textContent='Остання успішна синхронізація: '+(d.last_success||'ще немає')+'\n'+d.journal.map(r=>r.at+' '+r.stage+' '+r.event_id+' '+r.reason).join('\n')+'\nЧерга (необроблені / помилки / повтори):\n'+JSON.stringify(d.queue,null,2)+'\nНормалізовані події:\n'+JSON.stringify(d.normalized,null,2)}catch(e){log.textContent=e.message}finally{if(host.isConnected)ccTriggerTimer=setTimeout(refresh,10000)}};
+  host.append(btn('Завантажити наступні 100 подій архіву Render',async()=>{try{const cursor=Number(host.dataset.archiveCursor||0);const d=await ccFetchJson(base+'/archive?after_id='+cursor,'POST');host.dataset.archiveCursor=String(d.after_id);notice.textContent='Архів: '+d.processed+' подій. '+(d.has_more?'Є наступна сторінка.':'Синхронізацію завершено.');clearTimeout(ccTriggerTimer);await refresh()}catch(e){notice.textContent=e.message}}));
+  host.append(btn('Безпечно повторити обробку збережених webhook',async()=>{try{await ccFetchJson(base+'/replay','POST');notice.textContent='Повторна обробка завершена. Claims відправок збережені.';clearTimeout(ccTriggerTimer);await refresh()}catch(e){notice.textContent=e.message}}),$('h4','Журнал обробки подій'),log);await refresh();
+ }catch(e){notice.textContent='Помилка завантаження тригера: '+e.message}
 };
 const ccFetchGroups=async()=>{
  if(!segment)return;
@@ -325,7 +355,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  const panel=style($('section'),'margin:16px 0;padding:16px;border:1px solid #cbd5e1;border-radius:12px;background:#fff');panel.id=rootId;panel.hidden=true;
  panel.append($('h3','🗺 Адаптивна карта діалогу · чернетка'));
  panel.append(style($('p','Перетягуйте етапи діалогу, описуйте ціль кожного вузла та розгалуження за відповідями клієнта. Текст вузла — приклад, а не обов’язковий скрипт: AI відповідає за змістом повідомлення й зважає на історію. Один граф для редактора та AI Sandbox; LIVE потребує окремого погодження.'),'font-size:13px;color:#475569'));
- const meta=style($('div'),'display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px');flowTitle=input('Нова кампанія',()=>{});segment=select([['all','Усі контакти CRM — холодні + теплі'],['cold','Усі холодні'],['warm','Усі теплі']],'cold',()=>{ccImportedCohort=null;dirty=true;ccAudienceMessage()});channel=select([['all','Instagram + Telegram'],['instagram','Instagram'],['telegram','Telegram']],'all',()=>{dirty=true;draw()});product=input('',()=>{});meta.append(field('Назва',flowTitle),field('Аудиторія',segment),field('Канал',channel),field('Продукт із каталогу (назва)',product));panel.append(meta);ccAudienceNote=style($('p','Завантаження груп CRM…'),'font-size:13px;color:#475569;margin:6px 0');panel.append(ccAudienceNote);panel.append(btn('↻ Оновити групи інтересів',()=>void ccFetchGroups()));ccSetGroupOptions();void ccFetchGroups();
+ const meta=style($('div'),'display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px');flowTitle=input('Нова кампанія',()=>{});segment=select([['all','Усі контакти CRM — холодні + теплі'],['cold','Усі холодні'],['warm','Усі теплі']],'cold',()=>{ccImportedCohort=null;dirty=true;ccAudienceMessage()});channel=select([['all','Instagram + Telegram'],['instagram','Instagram'],['telegram','Telegram']],'all',()=>{dirty=true;draw()});product=input('',()=>{});meta.append(field('Назва',flowTitle),field('Аудиторія',segment),field('Канал',channel),field('Продукт із каталогу (назва)',product));panel.append(meta);const triggerHost=$('div');triggerHost.id='crm-instagram-trigger';panel.append(triggerHost);ccAudienceNote=style($('p','Завантаження груп CRM…'),'font-size:13px;color:#475569;margin:6px 0');panel.append(ccAudienceNote);panel.append(btn('↻ Оновити групи інтересів',()=>void ccFetchGroups()));ccSetGroupOptions();void ccFetchGroups();
  const tools=style($('div'),'display:flex;gap:7px;flex-wrap:wrap;margin:12px 0');kinds.forEach(([k,name])=>tools.append(btn('＋ '+name,()=>{
  if(k!=='message'){
   const n=makeNode('n'+next++,k,50+(nodes.length%4)*260,170+Math.floor(nodes.length/4)*145);
@@ -525,6 +555,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
   if(!document.getElementById(rootId))mount();
   const panel=document.getElementById(rootId);
   if(!panel)throw Error('Canvas не завантажено');
+  await ccTriggerEditor(draft,panel.querySelector('#crm-instagram-trigger'));
   if(panel.dataset.campaignId!==String(draft.id)){
    if(dirty&&panel.dataset.campaignId&&!confirm('Є незбережені зміни технічної воронки. Перейти до іншої кампанії без збереження?'))return false;
    let savedGraph=null;

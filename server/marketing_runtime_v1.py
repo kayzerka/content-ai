@@ -47,7 +47,7 @@ def maintenance(connect,stop):
 def start(app,connect):
     from marketing_integration_status_v1 import apply_saved_flags
     apply_saved_flags()
-    if os.getenv("MARKETING_WORKER_ENABLED","0")!="1":
+    if not any(os.getenv(k,"0")=="1" for k in ("MARKETING_WORKER_ENABLED","MARKETING_META_BRIDGE_ENABLED","MARKETING_FUNNEL_AUTO_PREPARE_ENABLED")):
         return
     if getattr(app.state,"marketing_worker_v1",None):
         return
@@ -61,7 +61,8 @@ def start(app,connect):
     worker=threading.Thread(target=run_forever,args=(connect,adapters,stop),daemon=True,name="marketing-publication-v1")
     monitor=threading.Thread(target=maintenance,args=(connect,stop),daemon=True,name="marketing-maintenance-v1")
     app.state.marketing_worker_v1=(stop,worker,monitor)
-    worker.start()
+    if os.getenv("MARKETING_WORKER_ENABLED","0")=="1":
+        worker.start()
     monitor.start()
 
 def shutdown(app):
@@ -69,7 +70,8 @@ def shutdown(app):
     if runtime:
         stop,worker,monitor=runtime
         stop.set()
-        worker.join(timeout=2)
+        if worker.ident is not None:
+            worker.join(timeout=2)
         monitor.join(timeout=2)
         if not worker.is_alive() and not monitor.is_alive():
             app.state.marketing_worker_v1=None

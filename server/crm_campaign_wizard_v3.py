@@ -8,6 +8,7 @@ from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 from crm_soft_sales_methodology_v1 import METHODOLOGY_VERSION, system_instructions
 from crm_campaign_quality_gate_v1 import validate_campaign, audit_metadata
+import stories_sales_method_v1 as stories
 
 SCENARIOS = {"first_sale", "nurture", "cross_sell", "upsell", "downsell", "reactivation"}
 GOALS = {"purchase", "booking", "nurture", "repeat_purchase"}
@@ -25,6 +26,8 @@ class GenerateV3(BaseModel):
     goal: str
     interest_product_id: str | None = Field(default=None, max_length=100)
     channel: str = "all"
+    sales_algorithm: str | None = None
+    sales_offer: str = Field(default="", max_length=4000)
 
 
 class UpdateV3(BaseModel):
@@ -137,6 +140,7 @@ def register(router, auth, connect):
                 "products": [{"id": p["id"], "name": p["name"]} for p in products],
                 "interest_groups": [{"id": p["id"], "name": p["name"]} for p in products],
                 "scenarios": sorted(SCENARIOS), "goals": sorted(GOALS),
+                "sales_algorithms": [stories.method()],
                 "audiences": sorted(AUDIENCES), "outbound": False,
             }
         finally:
@@ -146,6 +150,7 @@ def register(router, auth, connect):
     def preview(item: GenerateV3):
         if item.scenario not in SCENARIOS or item.goal not in GOALS or item.audience not in AUDIENCES:
             raise HTTPException(422, "invalid_campaign_configuration")
+        stories.validate_selection(item.scenario,item.sales_algorithm,item.channel)
         if item.channel not in {"all", "instagram", "telegram"}:
             raise HTTPException(422, "invalid_channel")
         db = connect()
@@ -166,6 +171,7 @@ def register(router, auth, connect):
     def generate(item: GenerateV3):
         if item.scenario not in SCENARIOS or item.goal not in GOALS or item.audience not in AUDIENCES:
             raise HTTPException(422, "invalid_campaign_configuration")
+        stories.validate_selection(item.scenario,item.sales_algorithm,item.channel)
         if item.channel not in {"all", "instagram", "telegram"}:
             raise HTTPException(422, "invalid_channel")
         db = connect()
@@ -177,7 +183,7 @@ def register(router, auth, connect):
             if item.interest_product_id and item.interest_product_id not in products:
                 raise HTTPException(422, "unknown_interest_product")
             count = eligible(db, item.audience, item.interest_product_id)
-            if count == 0:
+            if count == 0 and not item.sales_algorithm:
                 raise HTTPException(422, "no_matching_contacts")
             key = os.getenv("DEEPSEEK_API_KEY", "").strip()
             if not key:
@@ -213,6 +219,10 @@ def register(router, auth, connect):
                 "prices, calendar slots or guarantees. The graph editor will turn these strategic "
                 "blocks into an adaptive goal-based dialogue. Return the required original JSON schema."
             )
+            if item.sales_algorithm:
+                context["sales_method"]=stories.method()
+                context["sales_offer"]=item.sales_offer
+                system += "\n" + json.dumps(stories.method(),ensure_ascii=False) + "\nFor this algorithm, use the four editorial days 0–3 and the lecture Direct sequence after actual reactions. Do not prescribe counts for days 1–3, a cold CRM outreach, consultation-first, trial, discounts or invented terms. Use sales_offer only for operator-entered campaign terms. Preserve the required eight-block schema and additionally return direct_copy object with exactly opening, offer, question, payment: four short actual customer-facing draft messages. Opening refers to the reaction to the offer and asks about the current request; offer asks if the proposed format suits the request; question acknowledges a specific question without guessing facts; payment after explicit consent arranges verified payment terms, without inventing them. Do not prescribe unsolicited messages or times. IMPORTANT: the generic seven-day plan, consultation-first and cold outreach instructions are superseded for this method only. Return a top-level editorial_plan array with exactly four objects, each having day (integer 0,1,2,3 in order), stage (intrigue, offer, objections, close respectively) and text (nonempty campaign-specific editorial guidance). No invented reactions, evidence, prices or story counts. Do not generate a seven-day plan."
             try:
                 from openai import OpenAI
                 response = OpenAI(api_key=key, base_url=(os.getenv("DEEPSEEK_API_BASE") or os.getenv("DEEPSEEK_BASE_URL") or "https://api.deepseek.com"), timeout=90, max_retries=1).chat.completions.create(
@@ -223,7 +233,10 @@ def register(router, auth, connect):
                 payload = json.loads(response.choices[0].message.content or "{}")
             except Exception as exc:
                 raise HTTPException(502, "AI_generation_failed:" + type(exc).__name__) from exc
-            issues = validate_campaign(payload, product)
+            graph = None
+            if item.sales_algorithm:
+                graph=stories.direct_graph(payload.pop("direct_copy",None) if isinstance(payload,dict) else None)
+            issues = stories.campaign_quality_issues(payload, product, validate_campaign, item.sales_algorithm)
             if issues:
                 # Never persist a nonconforming AI draft.
                 raise HTTPException(422, {"code": "AI_SOFT_SALES_POLICY_FAILED",
@@ -242,6 +255,9 @@ def register(router, auth, connect):
                                  "requires_operator_review": True, "ai_generated": True,
                                  "outbound_messages": 0, "channel_filter_applied": False,
                                  "methodology": METHODOLOGY_VERSION, **audit_metadata()})
+            if item.sales_algorithm:
+                clean_report.update(sales_algorithm=item.sales_algorithm,sales_offer=item.sales_offer,sales_method=stories.method(),
+                                     editorial_plan=[{"day": d["day"], "stage": d["stage"], "text": d["text"][:8000]} for d in payload["editorial_plan"]])
             schema(db)
             cid = uuid.uuid4().hex
             now = datetime.now(timezone.utc).isoformat()
@@ -254,6 +270,10 @@ def register(router, auth, connect):
                      item.interest_product_id,item.channel,"draft",
                      json.dumps(clean,ensure_ascii=False),json.dumps(clean_report,ensure_ascii=False),
                      now,now))
+                if graph is not None:
+                    db.execute("""CREATE TABLE IF NOT EXISTS crm_campaign_technical_graph_v3 (
+                        campaign_id TEXT PRIMARY KEY, graph_json TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+                    db.execute("INSERT INTO crm_campaign_technical_graph_v3 VALUES(?,?,?)",(cid,json.dumps(graph,ensure_ascii=False),now))
             return load(db, cid)
         finally:
             db.close()

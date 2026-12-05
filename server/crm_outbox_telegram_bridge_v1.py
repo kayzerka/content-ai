@@ -28,6 +28,8 @@ def handle_crm_outbox_callback(cb):
             if not run:
                 raise ValueError("campaign run not found")
             result = decide(db, parts[2], actor, "approved" if parts[1] == "y" else "rejected")
+        from crm_instagram_triggers_v1 import record_run_stage
+        record_run_stage(run["snapshot"],"APPROVAL_GRANTED" if result["status"]=="approved" else "BLOCKED","" if result["status"]=="approved" else "operator_rejected")
         if result["status"] == "approved" and run["snapshot"].get("execution_mode") == "adaptive_v1":
             if os.getenv("CRM_CAMPAIGN_AUTORUN_ENABLED") == "1" and os.getenv("CRM_ADAPTIVE_INSTAGRAM_ENABLED") == "1":
                 from crm_campaign_autorun_v1 import tick
@@ -104,6 +106,11 @@ def stage_campaign_and_notify(run_id, snapshot):
     token = (os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN") or os.getenv("TG_BOT_TOKEN") or "").strip()
     if not chat or not token or not os.getenv("CRM_OUTBOX_ADMIN_USER_IDS"):
         raise PermissionError("Content Planner admin chat, users or token missing")
+    # Reserve notification before network I/O; ambiguous Telegram timeouts need review.
+    with _run_db() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS crm_run_notifications_v1(run_id TEXT PRIMARY KEY,status TEXT NOT NULL)")
+        if not db.execute("INSERT OR IGNORE INTO crm_run_notifications_v1 VALUES(?,'sending')",(run_id,)).rowcount:
+            return {**run,"notified":False,"reason":"notification_already_claimed"}
     preview = [str(x.get("text") or x.get("title") or x.get("type") or x.get("step_type") or "")[:160]
                for x in snapshot["steps"]]
     text = ("📋 CRM · погодження всієї кампанії\n"
@@ -124,4 +131,6 @@ def stage_campaign_and_notify(run_id, snapshot):
     body = response.json()
     if not body.get("ok"):
         raise RuntimeError("Telegram campaign notification failed")
+    with _run_db() as db:
+        db.execute("UPDATE crm_run_notifications_v1 SET status='sent' WHERE run_id=?",(run_id,))
     return {**run, "notified": True, "telegram_message_id": (body.get("result") or {}).get("message_id")}

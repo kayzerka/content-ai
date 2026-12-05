@@ -243,7 +243,7 @@ class GeneratedCampaignTests(unittest.TestCase):
                     expected_updated_at="version1", confirm=True))
         self.assertEqual(error.exception.status_code, 409)
         self.assertEqual(error.exception.detail,
-                         "visual_graph_requires_branch_aware_worker_before_staging")
+                         "adaptive_requires_single_instagram_recipient")
 
     def test_saved_edge_only_graph_blocks_linear_staging(self):
         self.build("campaign1", GenerateFunnelInput(channel="telegram", delay_seconds=0))
@@ -269,7 +269,7 @@ class GeneratedCampaignTests(unittest.TestCase):
                 expected_updated_at="version1", confirm=True))
         self.assertEqual(error.exception.status_code, 409)
         self.assertEqual(error.exception.detail,
-                         "visual_graph_edges_not_supported_by_linear_worker")
+                         "adaptive_requires_single_instagram_recipient")
 
     def test_graph_session_persists_and_deduplicates_approved_transition(self):
         db = self.db()

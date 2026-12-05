@@ -86,6 +86,8 @@ def extract_events(payload):
                 ).hexdigest()
 
             yield {
+                "_account_id": str(entry.get("id") or ""),
+                "_recipient_id": str((message_event.get("recipient") or {}).get("id") or ""),
                 "external_user_id": str(
                     (message_event.get("sender") or {}).get("id") or ""
                 ),
@@ -101,7 +103,7 @@ def extract_events(payload):
             }
 
 
-def process_adaptive_dm(event, result, timestamp):
+def process_adaptive_dm(event, result, timestamp, account_id=None):
     """Only fresh, authenticated queue DMs for a single approved active session."""
     import time
     import sqlite3
@@ -126,6 +128,9 @@ def process_adaptive_dm(event, result, timestamp):
             with _run_db() as approvals:
                 run = get_run(approvals, row["run_id"])
             if run and run["status"] == "approved" and run["snapshot"].get("execution_mode") == "adaptive_v1":
+                trigger=run["snapshot"].get("trigger_event")
+                if trigger and trigger.get("account_id")!=account_id:
+                    continue
                 if ts > datetime.fromisoformat(run["approved_at"]).timestamp():
                     matches.append(run)
         if len(matches) != 1:
@@ -133,6 +138,24 @@ def process_adaptive_dm(event, result, timestamp):
         run = matches[0]
         rid = run["run_id"]
         cid = run["snapshot"]["generated_campaign_id"]
+        if run["snapshot"].get("trigger_event"):
+            from datetime import timezone
+            from crm_instagram_triggers_v1 import record_run_stage
+            row=c.execute("SELECT state FROM sessions WHERE run_id=? AND recipient=?",(rid,recipient)).fetchone()
+            state=json.loads(row[0])
+            opened=state.get("opening_accepted_at")
+            if not opened or ts<=datetime.fromisoformat(opened).timestamp(): return
+            stamp=datetime.fromtimestamp(ts,timezone.utc).isoformat()
+            state["last_verified_reply_at"]=max(state.get("last_verified_reply_at",stamp),stamp)
+            with c: c.execute("UPDATE sessions SET state=? WHERE run_id=? AND recipient=?",(json.dumps(state),rid,recipient))
+            record_run_stage(run["snapshot"],"REPLY_RECEIVED",inbound_id)
+            if event["text"].strip().casefold() in {"стоп","stop","відписка","не пишіть","не цікавить","відмовляюсь"}:
+                with c: c.execute("UPDATE sessions SET status='stop' WHERE run_id=? AND recipient=?",(rid,recipient))
+                import funnel_core as funnel
+                contact=funnel.get_contact_by_external(int(run["campaign_id"]),"instagram",recipient)
+                funnel.update_contact_state(contact["id"],{"opted_out":True})
+                record_run_stage(run["snapshot"],"COMPLETED","client_opt_out")
+                return
         authorize_turn(rid, recipient, cid)
         prior = c.execute("SELECT status FROM turns WHERE run_id=? AND recipient=? AND inbound_id=?", (rid, recipient, inbound_id)).fetchone()
         db = sqlite3.connect(os.getenv("CRM_DB_PATH", str(Path(__file__).resolve().parent / "data/crm_v1.sqlite")), timeout=30)
@@ -160,10 +183,17 @@ def sync_once():
         payload = item["payload"]
 
         try:
+            from crm_instagram_triggers_v1 import connect as trigger_connect, ingest_payload
+            trigger_db=trigger_connect()
+            try: ingest_payload(trigger_db,payload,event_id)
+            finally: trigger_db.close()
             for event in extract_events(payload):
                 if event.pop("is_echo"):
                     continue
 
+                account=event.pop("_account_id",None)
+                destination=event.pop("_recipient_id",None)
+                if account and (destination!=account or event["external_user_id"]==account): continue
                 timestamp = event.pop("_timestamp", None)
                 result = ingest_instagram_event(**event)
 
@@ -178,7 +208,7 @@ def sync_once():
                     )
 
                 if result["status"] in ("created", "updated", "duplicate"):
-                    process_adaptive_dm(event, result, timestamp)
+                    process_adaptive_dm(event, result, timestamp, account)
 
             api_call("ack", {
                 "event_id": event_id,

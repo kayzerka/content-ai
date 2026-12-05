@@ -318,6 +318,33 @@ def tick(run_id, *, dry_run=True, max_recipients=1000):
         if delivery != "instagram":
             out.append({"recipient": recipient, "status": "unsupported_delivery", "step": order})
             continue
+        if snap.get("trigger_event"):
+            from crm_instagram_outbox_v1 import _step_text
+            from instagram_private_reply_v1 import send_approved_trigger, check_window
+            from crm_instagram_triggers_v1 import record_run_stage
+            if order!=1 or approved.get("text")!=_step_text(step):
+                out.append({"recipient":recipient,"status":"trigger_opening_mismatch"});continue
+            check_window(snap["trigger_event"])
+            if dry_run:
+                out.append({"recipient":recipient,"status":"ready_to_claim"});continue
+            if not _claim(run_id,recipient,order):
+                out.append({"recipient":recipient,"status":_has_ledger(run_id,recipient,order)});continue
+            try:
+                result=send_approved_trigger(run_id,snap)
+                status="accepted" if result.get("status")=="accepted" and (result.get("result") or {}).get("message_id") else "unknown"
+                _status(run_id,recipient,order,status)
+                record_run_stage(snap,"MESSAGE_SENT" if status=="accepted" else "BLOCKED", "" if status=="accepted" else "transport_outcome_unknown_manual_reconciliation")
+                if status=="accepted":
+                    from crm_adaptive_live_state_v1 import connect, open_session
+                    session_db=connect()
+                    try: open_session(session_db,run_id,recipient,snap["opening_next_node"],snap["steps"][0]["text"])
+                    finally: session_db.close()
+                    record_run_stage(snap,"WAITING_FOR_REPLY")
+                out.append({"recipient":recipient,"status":status});continue
+            except Exception as exc:
+                _status(run_id,recipient,order,"manual_reconciliation",type(exc).__name__)
+                record_run_stage(snap,"BLOCKED",str(exc)[:300])
+                out.append({"recipient":recipient,"status":"manual_reconciliation"});continue
         if not (snap.get("execution_mode") == "adaptive_v1" and snap.get("warm_crm_recipient") is True) and not _explicit_consent(contact):
             out.append({"recipient": recipient, "status": "recipient_consent_unverified"})
             continue

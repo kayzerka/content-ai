@@ -282,6 +282,8 @@ if os.getenv("META_QUEUE_ENABLED", "0").strip() == "1":
 
     app.include_router(meta_receiver_router)
     app.include_router(meta_queue_sync_router)
+    from instagram_private_reply_v1 import router as private_reply_router
+    app.include_router(private_reply_router)
 # /META_QUEUE_ROUTERS_V1
 
 
@@ -501,6 +503,10 @@ async def webhook(req: Request):
             detail="Invalid Meta webhook signature"
         )
 
+
+    if os.getenv("META_QUEUE_ENABLED", "0").strip() == "1":
+        from meta_webhook_receiver_v1 import receive_meta_webhook
+        return await receive_meta_webhook(req)
 
     print("\n==== WEBHOOK HIT ====")
 
