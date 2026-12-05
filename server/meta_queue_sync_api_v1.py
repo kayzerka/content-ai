@@ -408,12 +408,23 @@ def instagram_media(after: str = "", authorization: str | None = Header(default=
         return {"ok":False,"reason":"INVALID_META_RESPONSE"}
     rows = []
     seen = set()
+    skipped_types = {}
     for item in data["data"]:
         if not isinstance(item,dict):
             continue
         ident = str(item.get("id") or "")
-        if not ident.isdigit() or ident in seen or item.get("media_product_type") not in ("FEED","REELS"):
+        if not ident.isdigit() or ident in seen:
             continue
+        kind = item.get("media_product_type")
+        if kind not in ("FEED","REELS"):
+            # Missing product type must not discard confirmed images/carousels
+            # returned by the account's own /media edge (not /stories).
+            if not kind and item.get("media_type") in ("IMAGE","CAROUSEL_ALBUM"):
+                item = dict(item, media_product_type="FEED")
+            else:
+                key = str(kind or "MISSING")[:32]
+                skipped_types[key] = skipped_types.get(key,0)+1
+                continue
         seen.add(ident)
         rows.append({k:item.get(k) for k in ("id","media_type","media_product_type","timestamp","caption","permalink","media_url","thumbnail_url","comments_count")})
     paging = data.get("paging") or {}
@@ -421,4 +432,17 @@ def instagram_media(after: str = "", authorization: str | None = Header(default=
     cursor = (paging.get("cursors") or {}).get("after") if more else None
     if more and (not isinstance(cursor,str) or not cursor or cursor == after):
         return {"ok":False,"reason":"INVALID_META_CURSOR"}
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    counts = {}
+    for row in rows:
+        try:
+            stamp = datetime.fromisoformat(str(row.get("timestamp") or "").replace("Z","+00:00"))
+            day = stamp.astimezone(ZoneInfo("Europe/Berlin")).date().isoformat() if stamp.tzinfo else "undated"
+        except (ValueError,TypeError,OverflowError):
+            day = "undated"
+        key = day + ":" + row["media_product_type"]
+        counts[key] = counts.get(key,0)+1
+    logging.getLogger("uvicorn.error").info("META_MEDIA_RESULT received=%s accepted=%s by_day=%s skipped_types=%s has_more=%s",
+        len(data["data"]),len(rows),counts,skipped_types,more)
     return {"ok":True,"account_id":account,"data":rows,"has_more":more,"next_after":cursor}
