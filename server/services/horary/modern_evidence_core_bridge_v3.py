@@ -431,11 +431,14 @@ def _v85_verify_manual_hypothesis(a,m):
     if c.get("source")!="OPERATOR_SELECTED_HOUSE_HYPOTHESIS":return False
     def require(ok,label):
         if not ok:raise ValueError("CANONICAL_MANUAL_V85: "+label)
+    from horary_engine import manual_intent_role_binding_v1 as manual
+    require(manual.archived(a)==c,"INVALID_MANUAL_CONTRACT_REPLAY")
+    intent=c.get("intent")
     require(c.get("version")=="HORAR_SEMANTIC_CONTRACT_V75" and
-            c.get("status") in ("NON_EVENT_SYMBOLIC_ONLY","MANUAL_EVENT_CONTACT_ONLY") and
-            c.get("intent") in ("STATE","EVENT") and
-            c.get("matter_code")=="OPERATOR_SELECTED_MATTER" and c.get("proposition") is None and
-            c.get("event_kind") in (None,"OCCUR"),"INVALID_MANUAL_CONTRACT")
+            c.get("status")==("MANUAL_EVENT_CONTACT_ONLY" if intent=="EVENT" else "NON_EVENT_SYMBOLIC_ONLY") and
+            intent in ("STATE","EVENT","QUALITY","ADVISABILITY","BENEFIT_HARM","OTHER") and
+            c.get("proposition") is None and c.get("event_judgment_authorized") is False and
+            c.get("semantic_intent_verified") is False,"INVALID_MANUAL_CONTRACT")
     require(m.get("primary_model")=="MODERN_10" and m.get("terminal_authority") is False
             and m.get("judgment") is None and m.get("combined_judgment") is None,
             "INVALID_MANUAL_AUTHORITY")
@@ -495,8 +498,9 @@ def _v85_verify_manual_hypothesis(a,m):
     specs=plan.get("branches") or []
     expected_intent=c.get("intent")
     require(plan.get("question")==a["question"] and plan.get("intent")==expected_intent and
-            plan.get("aggregate")=="SINGLE" and len(specs)==1 and
-            specs[0].get("intent")==expected_intent and
+            ((plan.get("aggregate")=="SINGLE" and len(specs)==1) or
+             (expected_intent=="ADVISABILITY" and plan.get("aggregate")=="JOINT_DECISION" and 2<=len(specs)<=6)) and
+            specs[0].get("id")=="PRIMARY" and specs[0].get("intent")==expected_intent and
             (specs[0].get("subject_house"),specs[0].get("matter_house"))==(owner,target),
             "MANUAL_GRAPH_PLAN_MISMATCH")
     require(graph.get("terminal_authority") is False and graph.get("real_event_date") is None

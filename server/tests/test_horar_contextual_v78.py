@@ -102,11 +102,17 @@ def test_actual_v78_new_archive(name,owner,target,intent,authors,houses):
     value=complex_grounding(payload)
     assert value["primary_model"]=="MODERN_10"
     clauses=_complex_clauses(value)
-    assert any(k.startswith("REGIOMONTANUS_MODERN_PRIMARY_") for k in clauses),clauses
-    assert all(k=="MODERN_PRIMARY_SCOPE" or k.startswith("REGIOMONTANUS_MODERN_") for k in clauses)
-    expected=next(v for k,v in clauses.items() if k.startswith("REGIOMONTANUS_MODERN_PRIMARY_"))
+    blocked=modern.get("consultation_gate",{}).get("blocked") is True
+    if blocked:
+        assert set(clauses)=={"MODERN_VOC_STOP"}
+        expected=clauses["MODERN_VOC_STOP"]
+    else:
+        assert any(k.startswith("REGIOMONTANUS_MODERN_PRIMARY_") for k in clauses),clauses
+        assert all(k=="MODERN_PRIMARY_SCOPE" or k.startswith("REGIOMONTANUS_MODERN_") for k in clauses)
+        expected=next(v for k,v in clauses.items() if k.startswith("REGIOMONTANUS_MODERN_PRIMARY_"))
     class Provider:
         def generate(self,**kwargs):
+            assert not blocked,"VOC STOP must bypass the provider"
             return {"text":expected,"cited_fact_ids":["PARAM:V78:CONTEXTUAL_JUDGMENT"],"comparison_ids":chosen}
     text,ids,sections=generate_checked(Provider(),"fixture",payload,
         lambda raw,p:(raw["text"],raw["cited_fact_ids"]))

@@ -133,6 +133,12 @@ def _complex_clauses(value):
     # Only complete archived primary-system rows are admissible as narration.
     # The transport house and generic V19 facts are not a global event matter.
     rows=value["rows"]
+    if value.get("primary_model")=="MODERN_10":
+        stops=[r for r in rows if r.get("id")=="MODERN_VOC_STOP"]
+        if stops:
+            if len(stops)!=1 or stops[0].get("authority")!="OPERATOR_CONSULTATION_POLICY" or not isinstance(stops[0].get("text"),str) or not stops[0]["text"].strip():
+                raise ValueError("Invalid MODERN VOC STOP clause")
+            return {"MODERN_VOC_STOP":_normalized(stops[0]["text"])}
     clauses={}
     for row in rows:
         i=row.get("id");text=row.get("text")

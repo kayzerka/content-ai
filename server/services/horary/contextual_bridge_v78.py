@@ -100,7 +100,7 @@ def build_report(request,a):
     # Manual house selection can legitimately have no provider graph.  Carry
     # the independently resolved contract intent into this report; the house
     # override supplies geometry only and must not turn an EVENT into STATE.
-    if not g.get("question_intent") and c.get("intent") in ("EVENT","STATE","QUALITY","ADVISABILITY","BENEFIT_HARM","COMPARISON","OTHER"):
+    if (c.get("source")=="OPERATOR_SELECTED_HOUSE_HYPOTHESIS" or not g.get("question_intent")) and c.get("intent") in ("EVENT","STATE","QUALITY","ADVISABILITY","BENEFIT_HARM","COMPARISON","OTHER"):
         g={**g,"question_intent":c.get("intent"),"matter_code":c.get("matter_code"),
            "event_kind":c.get("event_kind"),"timing_intent":c.get("timing_intent") or "NONE"}
     out={"version":VERSION,"revision":REVISION,"complete_doctrine":False,"event_prediction_certified":False,

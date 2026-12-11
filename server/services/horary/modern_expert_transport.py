@@ -11,6 +11,14 @@ def generate_modern_checked(previous, provider, prompt, payload, validate, *, ca
     rows=catalogue(payload)
     required=[r["id"] for r in rows if r["required"]]
     if not required:raise ValueError("Modern comparison catalogue empty")
+    # VOC STOP is an operator policy, not a provider failure or an adverse
+    # event judgment. Return the archived stop statement with no AI call.
+    stops=[r for r in value["rows"] if r.get("id")=="MODERN_VOC_STOP"]
+    if stops:
+        from .comparison_context_v71 import _complex_clauses,V78_FACT_ID
+        text=_complex_clauses(value)["MODERN_VOC_STOP"]
+        if V78_FACT_ID not in payload.fact_ids:raise ValueError("VOC STOP citation missing")
+        return text,[V78_FACT_ID],sections_for(rows,required)
     server_selected=False
     class ServerComparisonProvider:
         model=getattr(provider,"model","configured")

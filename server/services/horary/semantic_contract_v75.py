@@ -283,12 +283,17 @@ def contract(request,metadata,house):
             subject_mode="QUESTIONER" if ctx["subject_mode"]=="SELF" else "OTHER_PERSON",
             subject_name=form.get("subject_name") if isinstance(form,dict) else None,
             relationship=form.get("relationship") if isinstance(form,dict) else None)
-        metadata={**metadata,"semantic_intent_hint":{
-            "question_intent":"EVENT" if entity.proposition_type=="EVENT_OCCURRENCE" else "STATE",
-            "event_kind":"OCCUR" if entity.proposition_type=="EVENT_OCCURRENCE" else "STATE",
-            "timing_intent":entity.timing_intent,
-            "matter_code":entity.matter if entity.matter not in ("UNRESOLVED","OTHER") else "OPERATOR_SELECTED_MATTER"}}
+        from .semantic_intent_hint_v2 import build_hint
+        metadata={**metadata,"semantic_intent_hint":build_hint(request.question,ctx,entity)}
     except (ValueError,TypeError,AttributeError):
-        pass
-    result=manual.resolve(request.question,metadata,ctx,registry())
-    return result if result is not None else previous
+        metadata={k:v for k,v in metadata.items() if k!="semantic_intent_hint"}
+    policy=registry()
+    result=manual.resolve(request.question,metadata,ctx,policy)
+    if result is not None:return result
+    # The native single-role binder refuses comparisons. A comparison can
+    # only be evaluated through the existing confirmed multi-role contract.
+    return {"version":VERSION,"status":"COMPLEX_BINDING_UNRESOLVED",
+            "source":"MANUAL_COMPARISON_REQUIRES_INDEPENDENT_ROLES",
+            "intent":"COMPARISON","proposition":None,"subject_house":None,
+            "matter_house":house.radical_house,
+            "reason":"CONFIRM_DISTINCT_OPTIONS_AND_COMPARISON_AXIS"}
