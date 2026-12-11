@@ -49,7 +49,7 @@ function horarReadHash(){
 import {startLiveChart} from './horary-live-chart.js?v=horar-client-preview-v84-20261211';
 import {resolveLocalTime} from './horary-time.js?v=horar-career-location-v81-2b9fc4a376021cf3';
 // The renderer owns the only versioned report import. Both callers share its state.
-import {node, renderAnalysis, renderError, bootTechnicalReport, invalidateTechnicalReport} from './horary-render.js?v=horar-result-layout-20261211';
+import {node, renderAnalysis, renderError, bootTechnicalReport, invalidateTechnicalReport} from './horary-render.js?v=horar-relocation-comparison-20261211';
 import {mountAuthorContextV64} from './horary-author-context-v64.js?v=horar-career-location-v81-2b9fc4a376021cf3';
 
 const byId = id => document.getElementById(id);
@@ -2354,7 +2354,7 @@ for(const id of ['event-date','event-time','understood-at','occurrence']){
 
 
 // HORAR_MANUAL_MULTI_ROLE_V1
-const mmrCatalogueV1=[{"code": "OWN_RESOURCES", "label": "Власні ресурси", "house": 2, "event": "RECEIVE"}, {"code": "COMMUNICATION", "label": "Повідомлення / комунікація", "house": 3, "event": "OCCUR"}, {"code": "LOCAL_JOURNEY", "label": "Місцева поїздка", "house": 3, "event": "OCCUR"}, {"code": "SIBLING", "label": "Брат / сестра", "house": 3, "event": null}, {"code": "HOME_LAND", "label": "Житло / земля", "house": 4, "event": "ACQUIRE"}, {"code": "CHILD", "label": "Дитина (не вагітність чи пологи)", "house": 5, "event": null}, {"code": "CREATIVE_ACTIVITY", "label": "Творчий проєкт", "house": 5, "event": null}, {"code": "SERVICE", "label": "Робота / послуга", "house": 6, "event": null}, {"code": "PARTNER", "label": "Партнер", "house": 7, "event": null}, {"code": "HIGHER_EDUCATION", "label": "Вища освіта", "house": 9, "event": "BEGIN"}, {"code": "FOREIGN_STUDY", "label": "Навчання за кордоном", "house": 9, "event": "BEGIN"}, {"code": "LONG_JOURNEY", "label": "Далека поїздка", "house": 9, "event": "OCCUR"}, {"code": "RELIGION", "label": "Релігія", "house": 9, "event": null}, {"code": "CAREER_OFFICE", "label": "Кар'єра / посада", "house": 10, "event": "BEGIN"}];
+const mmrCatalogueV1=[{"code": "OWN_RESOURCES", "label": "Власні ресурси", "house": 2, "event": "RECEIVE"}, {"code": "COMMUNICATION", "label": "Повідомлення / комунікація", "house": 3, "event": "OCCUR"}, {"code": "LOCAL_JOURNEY", "label": "Місцева поїздка", "house": 3, "event": "OCCUR"}, {"code": "SIBLING", "label": "Брат / сестра", "house": 3, "event": null}, {"code": "HOME_LAND", "label": "Житло / земля", "house": 4, "event": "ACQUIRE"}, {"code":"RELOCATION_DESTINATION","label":"Нове житло при переїзді","house":7,"event":null}, {"code": "CHILD", "label": "Дитина (не вагітність чи пологи)", "house": 5, "event": null}, {"code": "CREATIVE_ACTIVITY", "label": "Творчий проєкт", "house": 5, "event": null}, {"code": "SERVICE", "label": "Робота / послуга", "house": 6, "event": null}, {"code": "PARTNER", "label": "Партнер", "house": 7, "event": null}, {"code": "HIGHER_EDUCATION", "label": "Вища освіта", "house": 9, "event": "BEGIN"}, {"code": "FOREIGN_STUDY", "label": "Навчання за кордоном", "house": 9, "event": "BEGIN"}, {"code": "LONG_JOURNEY", "label": "Далека поїздка", "house": 9, "event": "OCCUR"}, {"code": "RELIGION", "label": "Релігія", "house": 9, "event": null}, {"code": "CAREER_OFFICE", "label": "Кар'єра / посада", "house": 10, "event": "BEGIN"}];
 const mmrOwnersV1={"ROOT": ["Суб'єкт питання", 1, null, null], "CHILD": ["Дитина суб'єкта", 5, "CHILD", "HAS_CHILD"], "SPOUSE": ["Партнер суб'єкта", 7, "PARTNER", "HAS_SPOUSE"], "EMPLOYEE": ["Працівник суб'єкта", 6, "SERVICE", "HAS_EMPLOYEE"]};
 let mmrStateV1=null;
 let mmrConfirmedV1=null;
@@ -2519,6 +2519,23 @@ function mountManualMultiRoleV1(){
     if(mmrCurrentV1())mmrStatusV1('Підтверджено: професія → дохід. Перевіряються обидві ролі й залежність; розмір і частка фактичного доходу не встановлюються.');
   });
   panel.insertBefore(careerPreset,controls);
+  const movePreset=node('button','Переїзд: порівняти теперішнє H4 і нове житло H7','secondary-action');
+  movePreset.type='button';movePreset.id='relocation-preset-v1';
+  movePreset.addEventListener('click',()=>{
+    if(mmrIdentityV1().subject_mode!=='SELF'){mmrStatusV1('Для власного переїзду оберіть «Про того, хто поставив питання».');return;}
+    check.checked=true;check.dispatchEvent(new Event('change',{bubbles:true}));
+    intent.value='COMPARISON';intent.dispatchEvent(new Event('change',{bubbles:true}));
+    axis.value='GENERAL_CONDITION';axis.dispatchEvent(new Event('change',{bubbles:true}));
+    criterion.value='Символічне зіставлення умов теперішнього та нового житла';
+    criterion.dispatchEvent(new Event('input',{bubbles:true}));
+    mmrStateV1.rows=[
+      {label:'Теперішнє житло',topic:'HOME_LAND',relative_house:4,owner:'ROOT',owner_label:'',event_kind:'STATE'},
+      {label:'Нове житло',topic:'RELOCATION_DESTINATION',relative_house:7,owner:'ROOT',owner_label:'',event_kind:'STATE'}
+    ];
+    mmrRenderRowsV1();mmrInvalidateV1();
+    mmrStatusV1('Перевірте H4/H7 і підтвердьте всю структуру ролей. Питання не змінено.');
+  });
+  panel.insertBefore(movePreset,controls);
   byId('question').addEventListener('input',()=>{careerPreset.hidden=true;careerPreset.disabled=true;});
   refreshCareerPresetV86R2();
 

@@ -621,6 +621,23 @@ export function renderUniversalRoleGraphV1(target,envelope){
             ' · '+b.binding.pair.map(uvjPlanetV1).join(' / ')+' · '+uvjLabelV1(b.status)));
         }
       }
+      const relocation=modern.synthesis?.REGIOMONTANUS?.comparison;
+      if(relocation?.relocation_scope?.version==='HORAR_RELOCATION_COMPARISON_V1'){
+        const r=relocation.relocation_scope,selected=relocation.selected;
+        const preferred=selected?.status==='SYMBOLIC_PREFERENCE'?selected.preferred_id:null;
+        const title=preferred===r.current_id?'За оціненими умовами символічно переважає теперішнє житло.':
+          preferred===r.destination_id?'За оціненими умовами символічно переважає нове житло.':
+          'Однозначної символічної переваги одного житла не встановлено.';
+        concise.append(node('p',title,'neutral-note'));
+        if(r.status==='SYMBOLIC_CONDITIONS_COMPARED')for(const v of relocation.values||[]){
+          if(!Array.isArray(v.positive_families)||!Array.isArray(v.negative_families))continue;
+          const name=g.plan.branches.find(b=>b.id===v.id)?.label||v.id;
+          concise.append(node('p',name+': '+uvjPlanetV1(v.planet)+' · H'+v.occupied_house+
+            ' · достоїнства: '+(v.positive_families.map(k=>uvjFactorsV1[k]||k).join(', ')||'немає')+
+            ' · слабкості: '+(v.negative_families.map(k=>uvjFactorsV1[k]||k).join(', ')||'немає')));
+        }
+        concise.append(node('p','Оцінка афетики, положення та руху не визначає фактичну вартість, зручність або наслідки переїзду.','hint'));
+      }
       const evidence=node('details');evidence.append(node('summary','Підстави основного судження'));
       lazyDetailsV1(evidence,()=>[...uvjEvidenceV1(s,g),...manualSymbolicNotesV1(manual)]);
       p.after(concise,evidence);
