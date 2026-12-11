@@ -290,8 +290,14 @@ def contract(request,metadata,house):
     policy=registry()
     result=manual.resolve(request.question,metadata,ctx,policy)
     if result is not None:return result
-    # The native single-role binder refuses comparisons. A comparison can
-    # only be evaluated through the existing confirmed multi-role contract.
+    # The native binder may refuse protected topics as well as comparison.
+    # Preserve the protected route and never mislabel a rejected matter.
+    current_hint,_origin=manual._hint(request.question,metadata,ctx)
+    intent=current_hint.get("question_intent")
+    if intent not in manual.INTENTS and intent!="COMPARISON":
+        intent=d(metadata.get("semantic_intent_hint")).get("question_intent")
+    if intent!="COMPARISON":return previous
+    # A comparison can only use the confirmed multi-role contract.
     return {"version":VERSION,"status":"COMPLEX_BINDING_UNRESOLVED",
             "source":"MANUAL_COMPARISON_REQUIRES_INDEPENDENT_ROLES",
             "intent":"COMPARISON","proposition":None,"subject_house":None,
