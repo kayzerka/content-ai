@@ -758,6 +758,10 @@ async def _resolve_house_recommendation(payload: HouseAssistantRequest, request:
                         "house_assistant",
                         "Помилка семантичного графа; оберіть дім вручну.",
                     )
+                # Verify explicit career/income coverage before signing the
+                # recommendation. The original question and owner remain intact.
+                from services.horary.employment_income_coverage_v1 import normalize as normalize_employment_income
+                graph = normalize_employment_income(graph, payload)
                 def bind_graph(result):
                     # Preserve question intent and identity in the signed recommendation.
                     return validate_recommendation(result.model_copy(update={

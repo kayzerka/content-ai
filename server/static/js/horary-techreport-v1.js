@@ -908,13 +908,13 @@ export function validateClientDraft(draft){
   if([name,city,question,label,explanation].some(t=>internalWords.test(t)))return 'Приберіть службові терміни з тексту клієнтського документа.';
   return '';
 }
-async function archiveClientPdf(owner,identity,bytes){
+async function archiveClientPdf(owner,identity,bytes,archiveIdentity=null){
   let binary='';
   for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
   const response=await fetch('/api/horary/analyses/'+encodeURIComponent(owner.hash)+'/client-report',{
     method:'POST',credentials:'same-origin',cache:'no-store',
     headers:{'Content-Type':'application/json','X-Horary-Request':'1'},
-    body:JSON.stringify({name:identity.name,city:identity.city,pdf_base64:btoa(binary)})
+    body:JSON.stringify({name:identity.name,city:identity.city,pdf_base64:btoa(binary),...(archiveIdentity?{archive_identity:archiveIdentity}:{})})
   });
   const data=await response.json().catch(()=>({}));
   if(!response.ok||data.status!=='SAVED')throw Error(data.message||'Не вдалося зберегти PDF у папці звітів.');
@@ -947,9 +947,10 @@ function openClientEditor(owner,model,chart,identityLocked){
       label.append(caption,input);form.append(label);fields.push(input);
       return input;
     }
-    const name=field('Ім’я клієнта',model.identity.name,80,false,identityLocked);
-    const city=field('Місто',model.identity.city,80,false,identityLocked);
-    if(identityLocked)form.append(el('p','hce-note','Клієнт прив’язаний до збереженої карти.'));
+    const archiveIdentity=identityLocked?{name:model.identity.name,city:model.identity.city}:null;
+    const name=field('Ім’я клієнта',model.identity.name,80,false);
+    const city=field('Місто',model.identity.city,80,false);
+    if(identityLocked)form.append(el('p','hce-note','Ім’я та місто можна виправити для PDF. Прив’язка карти до клієнта в базі не змінюється.'));
     const question=field('Запитання',model.question,1000,true);
     const blocked=model.summary.code==='VOC';
     const answer=field('Коротка відповідь',model.summary.label,100,false,false);
@@ -1100,7 +1101,7 @@ function openClientEditor(owner,model,chart,identityLocked){
       setBusy(true);message.textContent='Збереження PDF…';
       try{
         // Persist exactly the PDF bytes represented by the displayed pages.
-        const result=await archiveClientPdf(owner,approved.draft.identity,approved.bytes);
+        const result=await archiveClientPdf(owner,approved.draft.identity,approved.bytes,archiveIdentity);
         finish();window.alert('Звіт збережено:\n'+result.path);
       }catch(err){if(!closed)message.textContent=err?.message||'Не вдалося зберегти документ.';}
       finally{if(!closed)setBusy(false);}

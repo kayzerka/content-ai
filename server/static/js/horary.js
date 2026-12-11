@@ -27,7 +27,7 @@ function horarFixedReleaseV7(){
   if(d.horarViewMode==='ARCHIVE'){d.horarViewMode='LIVE';d.horarViewEpoch=String(Number(d.horarViewEpoch||0)+1);}
 }
 
-import {bootTechnicalReport, invalidateTechnicalReport} from './horary-techreport-v1.js?v=horar-client-edit-save-20261211';
+import {bootTechnicalReport, invalidateTechnicalReport} from './horary-techreport-v1.js?v=horar-pdf-identity-edit-20261211';
 
 // HORAR_RESTORE_ANALYSIS_V7
 const horarRestoreKey='horary.last-analysis.v7';

@@ -65,7 +65,7 @@ def atomic_new_file(path, data):
     finally:
         Path(temporary).unlink(missing_ok=True)
 
-def archive_pdf(root, name, city, analysis_hash, moment, pdf):
+def archive_pdf(root, name, city, analysis_hash, moment, pdf, *, document_identity=None):
     name,city=identity_value(name),identity_value(city)
     if not HASH.fullmatch(analysis_hash):
         raise ValueError("Некоректний ідентифікатор карти.")
@@ -73,6 +73,9 @@ def archive_pdf(root, name, city, analysis_hash, moment, pdf):
         raise ValueError("Некоректний PDF або перевищено розмір файлу.")
     key = [normalized(name),normalized(city)]
     label=component(name+" "+city)
+    document_label=label
+    if document_identity is not None:
+        document_label=component(identity_value(document_identity["name"])+" "+identity_value(document_identity["city"]))
     ensure_directory(root)
     lock_fd=os.open(root/".archive.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
     try:
@@ -107,7 +110,7 @@ def archive_pdf(root, name, city, analysis_hash, moment, pdf):
                 raise
         ensure_directory(folder)
         date_label=moment.strftime("%Y-%m-%d_%H-%M-%S")
-        stem="Карта питання для "+label+" "+date_label+" "+analysis_hash[:12]
+        stem="Карта питання для "+document_label+" "+date_label+" "+analysis_hash[:12]
         # Distinct questions never overwrite. Identical repeat exports reuse
         # their exact file; a changed report gets a numbered suffix.
         n=1
@@ -197,15 +200,26 @@ async def save_report(request,analysis_hash):
                 return error(413,"Звіт перевищує дозволений розмір.")
             body.extend(chunk)
         payload=json.loads(body)
-        if not isinstance(payload,dict) or set(payload)!={"name","city","pdf_base64"}:
+        if not isinstance(payload,dict) or set(payload) not in ({"name","city","pdf_base64"},{"name","city","pdf_base64","archive_identity"}):
             return error(400,"Некоректні дані звіту.")
         name,city=identity_value(payload["name"]),identity_value(payload["city"])
         rows=await run_in_threadpool(matching_identities,getattr(request.app.state,"case_database",None),analysis_hash)
-        if rows and not any((normalized(x["name"]),normalized(x["city"]))==(normalized(name),normalized(city)) for x in rows):
-            return error(409,"Ім’я або місто не відповідає збереженій карті.")
-        if rows:
-            matched=next(x for x in rows if (normalized(x["name"]),normalized(x["city"]))==(normalized(name),normalized(city)))
-            name,city=matched["name"],matched["city"]
+        document_identity={"name":name,"city":city}
+        original=payload.get("archive_identity")
+        if "archive_identity" in payload:
+            if not isinstance(original,dict) or set(original)!={"name","city"}:
+                return error(400,"Некоректна прив’язка документа до клієнта.")
+            original_key=(normalized(identity_value(original["name"])),normalized(identity_value(original["city"])))
+            # The edit is permitted only for an unambiguous original client.
+            # Neither the CRM record nor the original chart is modified.
+            if len(rows)!=1 or original_key!=(normalized(rows[0]["name"]),normalized(rows[0]["city"])):
+                return error(409,"Прив’язка клієнта змінилась. Відкрийте звіт повторно.")
+            name,city=rows[0]["name"],rows[0]["city"]
+        elif rows:
+            matches=[x for x in rows if (normalized(x["name"]),normalized(x["city"]))==(normalized(name),normalized(city))]
+            if not matches:return error(409,"Ім’я або місто не відповідає збереженій карті.")
+            name,city=matches[0]["name"],matches[0]["city"]
+            document_identity=None
         encoded=payload["pdf_base64"]
         if not isinstance(encoded,str) or len(encoded)>((MAX_PDF+2)//3)*4:
             return error(413,"Звіт перевищує дозволений розмір.")
@@ -215,7 +229,7 @@ async def save_report(request,analysis_hash):
         event=analysis.get("event") or analysis.get("chart",{}).get("event") or {}
         raw=event.get("local_datetime") or event.get("datetime") or event.get("utc_datetime")
         moment=datetime.fromisoformat(raw.replace("Z","+00:00")) if isinstance(raw,str) else datetime.now()
-        path,reused=await run_in_threadpool(archive_pdf,ARCHIVE_ROOT,name,city,analysis_hash,moment,pdf)
+        path,reused=await run_in_threadpool(archive_pdf,ARCHIVE_ROOT,name,city,analysis_hash,moment,pdf,document_identity=document_identity)
         return {"status":"SAVED","path":str(path),"reused":reused}
     except (ValueError,TypeError,binascii.Error,UnicodeError):
         return error(400,"Некоректні дані PDF або назва клієнта.")
