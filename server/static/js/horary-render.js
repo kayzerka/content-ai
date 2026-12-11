@@ -343,8 +343,44 @@ function horarModernVocGate(a) {
   if(states.size===1&&states.has('NOT_VOC'))return {blocked:false,status:'NOT_VOC'};
   return {blocked:false,status:'UNKNOWN',warning:'Місяць без курсу: статус не підтверджено. Не вдалося завершити перевірку місячної хронології.'};
 }
+// HORAR_MANUAL_SYMBOLIC_JUDGMENT_VISIBLE_V1
+function manualSymbolicContactV1(m,system='REGIOMONTANUS'){
+  if(m?.primary_model!=='MODERN_10'||m.terminal_authority!==false||
+     m.status==='CALCULATION_ERROR'||m.consultation_gate?.blocked===true||
+     m.manual_intent_role_binding_v1?.status!=='MANUAL_EVENT_CONTACT_ONLY')return null;
+  const n=m.systems?.[system]?.PRIMARY;
+  const c=m.canonical_evidence_v3?.systems?.[system];
+  const g=m.universal_role_graph_v1?.systems?.[system];
+  const l=c?.synthesis?.manual_contact_result_v1;
+  const j=l?.assessment;
+  if(!j||l.contact_evaluation_status!=='EVALUATED'||l.event_status!=='NOT_AUTHORIZED'||
+     l.event_judgment!==null||l.terminal_authority!==false||
+     j.terminal_authority!==false||j.real_event_date!==null||
+     l.contact_status!==j.status||!['YES','NO','CONDITIONAL','CONFLICTING','INDETERMINATE','SUPPORTING','OBSTRUCTIVE'].includes(j.status)||
+     !uvjEqualV1(l.pair,n?.binding?.pair)||!uvjEqualV1(j,n?.manual_pair_contact_assessment)||
+     !uvjEqualV1(l,g?.synthesis?.manual_contact_result_v1)||
+     !uvjEqualV1(l,c?.branches?.PRIMARY?.manual_contact_result_v1))return null;
+  return j;
+}
+function manualSymbolicNotesV1(j){
+  if(!j)return [];
+  const aspects={TRINE:'трин',SEXTILE:'секстиль',SQUARE:'квадрат',OPPOSITION:'опозиція',CONJUNCTION:'з’єднання'};
+  const out=[],seen=new Set();
+  for(const [key,label] of [['support','Сприятливий контакт'],['obstacles','Перешкода']]){
+    for(const e of j[key]||[]){
+      if(!Array.isArray(e.bodies)||e.bodies.length!==2)continue;
+      const text=label+': '+e.bodies.map(uvjPlanetV1).join(' — ')+', '+(aspects[e.aspect]||e.aspect||'контакт')+'.';
+      if(!seen.has(text)){seen.add(text);out.push(node('p',text,'neutral-note'));}
+    }
+  }
+  out.push(node('p','Символічне судження щодо вибраної пари домів; не підтвердження фактичної події.','neutral-note'));
+  return out;
+}
 // HORAR_ARCHIVED_SCOPED_READINESS_V1
 function archivedScopedReadinessV1(m){
+  const manual=manualSymbolicContactV1(m);
+  if(manual)return {kind:'MANUAL_SYMBOLIC_CONTACT',headline:'Символічне судження сформовано',
+    text:'MODERN_10: '+uvjLabelV1(manual.status)+'. Оцінка вибраних домів; фактична подія не підтверджена.'};
   if(m?.primary_model!=='MODERN_10'||m.terminal_authority!==false||m.judgment!=null||
      !['MODERN_SOURCE_BOUNDED_EVIDENCE','MODERN_MEDICAL_SYMBOLIC_GEOMETRY'].includes(m.status))return null;
   const rows=m.systems?.REGIOMONTANUS;
@@ -381,6 +417,8 @@ function archivedScopedReadinessV1(m){
 
 // HORAR_PRIMARY_STATUS_CAPTION_V2
 function primaryReportCaptionV2(modern,report){
+  const manual=manualSymbolicContactV1(modern);
+  if(manual)return {title:'Символічне судження MODERN_10',status:uvjLabelV1(manual.status),reason:null};
   const canonical=modern?.canonical_evidence_v3?.primary?.synthesis;
   if(canonical)return {title:'Символічна оцінка MODERN_10',status:uvjLabelV1(canonical.status),reason:null};
   const graph=uvjGraphV1(modern);
@@ -515,7 +553,12 @@ export function renderUniversalRoleGraphV1(target,envelope){
   if(projected&&(projected.model!=='MODERN_10'||projected.status==='CALCULATION_ERROR'||
       projected.decision_scope!==uvjVersionV1||projected.universal_symbolic_status!==g.primary.synthesis.status||
       !uvjEqualV1(projected.universal_role_graph,raw)))return false;
-  const s=g.primary.synthesis,status=s.status,caption=uvjLabelV1(status);
+  const s=g.primary.synthesis;
+  const manual=manualSymbolicContactV1(modern);
+  // Canonical audit status is still validated above. Display the calculated
+  // symbolic judgment, not the unrelated event-authorization status.
+  if(manual&&projected&&(!uvjEqualV1(projected.symbolic_judgment,manual)||projected.judgment_kind!=='MANUAL_SYMBOLIC_CONTACT'))return false;
+  const status=manual?.status||s.status,caption=uvjLabelV1(status);
   if(s.intent==='ADVISABILITY'&&projected&&['SINGLE','JOINT_DECISION'].includes(s.mode)&&projected.advisability_status!==status)return false;
   let compare=target.querySelector('#horary-house-comparison-v70');
   if(!compare){compare=card('Порівняння систем домів — MODERN_10');compare.id='horary-house-comparison-v70';target.prepend(compare);}
@@ -525,12 +568,13 @@ export function renderUniversalRoleGraphV1(target,envelope){
   compare.dataset.universalGraph='1';compare.dataset.status=status;
   compare.append(node('p','Regiomontanus — основне судження. Інші системи — порівняльні оцінки; не голосування.','neutral-note'));
   const present=uvjSystemsV1.filter(k=>g.systems[k]);
-  compare.append(node('p','Розраховано систем: '+present.length+' із 3. '+(present.length===3?(present.every(k=>g.systems[k].synthesis.status===status)?'Статуси узгоджені.':'Статуси різняться.'):'Невибрані або відсутні системи не оцінюються.'),'neutral-note'));
+  compare.append(node('p','Розраховано систем: '+present.length+' із 3. '+(present.length===3?(present.every(k=>(manualSymbolicContactV1(modern,k)?.status||g.systems[k].synthesis.status)===status)?'Статуси узгоджені.':'Статуси різняться.'):'Невибрані або відсутні системи не оцінюються.'),'neutral-note'));
   for(const sys of present){
     const row=g.systems[sys],judgment=row.synthesis;
-    const d=node('details');d.open=sys==='REGIOMONTANUS';d.dataset.system=sys;d.dataset.status=judgment.status;
-    d.append(node('summary',uvjSystemNamesV1[sys]+' — '+uvjLabelV1(judgment.status)));
-    d.append(...uvjEvidenceV1(judgment,g));
+    const local=manualSymbolicContactV1(modern,sys),visibleStatus=local?.status||judgment.status;
+    const d=node('details');d.open=sys==='REGIOMONTANUS';d.dataset.system=sys;d.dataset.status=visibleStatus;
+    d.append(node('summary',uvjSystemNamesV1[sys]+' — '+uvjLabelV1(visibleStatus)));
+    d.append(...uvjEvidenceV1(judgment,g),...manualSymbolicNotesV1(local));
     if(modern.canonical_evidence_v3)d.append(...uvjCanonicalComparisonV3(judgment,g));
     for(const spec of g.plan.branches)d.append(uvjBranchV1(row.branches[spec.id]));
     compare.append(d);
@@ -555,7 +599,7 @@ export function renderUniversalRoleGraphV1(target,envelope){
     const p=node('p','MODERN_10: '+caption+'.','status-tag');p.dataset.status=status;
     if(old)old.replaceWith(p);else panel.querySelector('h2')?.after(p);
     panel.dataset.status=status;
-    p.after(...uvjEvidenceV1(s,g));
+    p.after(...uvjEvidenceV1(s,g),...manualSymbolicNotesV1(manual));
   }
   // Change only the legacy calculation-status caption, not raw audit data,
   // technical reports, the actual doctrine status, or previous archives.
@@ -1494,7 +1538,8 @@ function renderAnalysisBeforeUniversalV1(target, envelope) {
   expertV22.append(node('h3','Експертне трактування карти'));
   const engineV22=card(modern ? 'Символічне судження MODERN_10' : 'Формальне судження Engine');
   engineV22.id='horary-universal-engine-judgment-v1';
-  const statusV22=modern ? modern.judgment?.status : a.final_judgment?.status;
+  const manualV22=manualSymbolicContactV1(modern);
+  const statusV22=modern ? (manualV22?.status||modern.judgment?.status) : a.final_judgment?.status;
   const labelsV22={YES:'Так',NO:'Ні',INDETERMINATE:'Не визначено',NOT_EVALUABLE:'Не оцінено',CONDITIONAL:'Умовно',MIXED:'Змішано'};
   engineV22.append(node('p',archivedScopedReadinessV1(modern)?.text||labelsV22[statusV22]||statusV22||'Судження відсутнє'));
   const bodyV22=node('div');

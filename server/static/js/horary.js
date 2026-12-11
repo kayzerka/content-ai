@@ -49,7 +49,7 @@ function horarReadHash(){
 
 import {startLiveChart} from './horary-live-chart.js?v=horar-client-preview-v84-20261211';
 import {resolveLocalTime} from './horary-time.js?v=horar-career-location-v81-2b9fc4a376021cf3';
-import {node, renderAnalysis, renderError} from './horary-render.js?v=horar-client-edit-save-20261211';
+import {node, renderAnalysis, renderError} from './horary-render.js?v=horar-symbolic-judgment-visible-20261211';
 import {mountAuthorContextV64} from './horary-author-context-v64.js?v=horar-career-location-v81-2b9fc4a376021cf3';
 
 const byId = id => document.getElementById(id);
