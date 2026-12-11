@@ -409,10 +409,10 @@ def _manual_house_context(a,request):
     """Only explicit validated request roles, never a failed AI graph's owner."""
     from .models import SubjectPerspective
     from horary_engine.houses import resolve_radical_house,resolve_turned_house
-    md=request.semantic_metadata or {}
+    md=getattr(request,"semantic_metadata",None) or {}
     archived=a.get("semantic_metadata") or {}
     contract=archived.get("semantic_contract_v75") or {}
-    if request.house_selection_source not in ("MANUAL","AI_RECOMMENDED_MODIFIED") or request.question!=a.get("question"):return None
+    if getattr(request,"house_selection_source",None) not in ("MANUAL","AI_RECOMMENDED_MODIFIED") or getattr(request,"question",a.get("question"))!=a.get("question"):return None
     if contract.get("status") in ("COMPLEX_ROLE_GRAPH_SYMBOLIC","COMPLEX_BINDING_UNRESOLVED","MEDICAL_SYMBOLIC_ONLY"):return None
     if (a.get("proposition") or {}).get("role_bindings") or (md.get("proposition") or {}).get("role_bindings"):return None
     rec=md.get("house_assistant") or {}
