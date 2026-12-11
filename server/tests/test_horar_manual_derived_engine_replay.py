@@ -44,7 +44,16 @@ def test_manual_derived_engine_real_chart():
     m=r["modern_primary"]
     assert m["status"]=="MODERN_SOURCE_BOUNDED_EVIDENCE",m.get("reason")
     assert set(m["systems"])=={"REGIOMONTANUS","PLACIDUS","WHOLE_SIGN"}
+    # Raw event-policy slot is not the user-facing primary judgment.
     assert m["judgment"] is None
+    projection=loaded.model_dump(mode="json")["primary_result"]
+    assert projection["status"]=="MODERN_SOURCE_BOUNDED_JUDGMENT"
+    assert projection["judgment_kind"]=="MANUAL_SYMBOLIC_CONTACT"
+    assert projection["judgment"]["status"]=="CONDITIONAL"
+    assert projection["judgment"]==projection["symbolic_judgment"]
+    assert projection["judgment"]==m["systems"]["REGIOMONTANUS"]["PRIMARY"]["manual_pair_contact_assessment"]
+    assert projection["event_judgment"] is None
+    assert projection["event_prediction_certified"] is False
     for system,expected in (("REGIOMONTANUS",["Jupiter","Mars"]),
                             ("PLACIDUS",["Jupiter","Mars"]),("WHOLE_SIGN",["Jupiter","Venus"])):
         b=m["systems"][system]["PRIMARY"]
