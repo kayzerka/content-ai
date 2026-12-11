@@ -27,7 +27,6 @@ function horarFixedReleaseV7(){
   if(d.horarViewMode==='ARCHIVE'){d.horarViewMode='LIVE';d.horarViewEpoch=String(Number(d.horarViewEpoch||0)+1);}
 }
 
-import {bootTechnicalReport, invalidateTechnicalReport} from './horary-techreport-v1.js?v=horar-pdf-identity-edit-20261211';
 
 // HORAR_RESTORE_ANALYSIS_V7
 const horarRestoreKey='horary.last-analysis.v7';
@@ -49,7 +48,8 @@ function horarReadHash(){
 
 import {startLiveChart} from './horary-live-chart.js?v=horar-client-preview-v84-20261211';
 import {resolveLocalTime} from './horary-time.js?v=horar-career-location-v81-2b9fc4a376021cf3';
-import {node, renderAnalysis, renderError} from './horary-render.js?v=horar-symbolic-judgment-visible-20261211';
+// The renderer owns the only versioned report import. Both callers share its state.
+import {node, renderAnalysis, renderError, bootTechnicalReport, invalidateTechnicalReport} from './horary-render.js?v=horar-single-report-module-20261211';
 import {mountAuthorContextV64} from './horary-author-context-v64.js?v=horar-career-location-v81-2b9fc4a376021cf3';
 
 const byId = id => document.getElementById(id);

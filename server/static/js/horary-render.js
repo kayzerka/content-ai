@@ -69,7 +69,9 @@ function horarServerSummaryBeforeV84(body,v){
   body.append(d);
 }
 
-import {startTechnicalReport, fetchForReport} from './horary-techreport-v1.js?v=horar-client-edit-save-20261211';
+import {startTechnicalReport, fetchForReport, bootTechnicalReport, invalidateTechnicalReport} from './horary-techreport-v1.js?v=horar-pdf-identity-edit-20261211';
+// One report instance: never import it independently in the entrypoint.
+export {bootTechnicalReport, invalidateTechnicalReport};
 const horaryExplanationCache = new Map();
 import AstroNatalChart from '../vendor/astro-natal-chart.js';
 // All engine/user values are inserted with textContent, never parsed as HTML.
