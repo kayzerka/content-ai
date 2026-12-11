@@ -100,7 +100,7 @@ def build_report(request,a):
     # Manual house selection can legitimately have no provider graph.  Carry
     # the independently resolved contract intent into this report; the house
     # override supplies geometry only and must not turn an EVENT into STATE.
-    if not g.get("question_intent") and c.get("intent") in ("EVENT","STATE","QUALITY","ADVISABILITY","BENEFIT_HARM","COMPARISON","OTHER"):
+    if (c.get("source")=="OPERATOR_SELECTED_HOUSE_HYPOTHESIS" or not g.get("question_intent")) and c.get("intent") in ("EVENT","STATE","QUALITY","ADVISABILITY","BENEFIT_HARM","COMPARISON","OTHER"):
         g={**g,"question_intent":c.get("intent"),"matter_code":c.get("matter_code"),
            "event_kind":c.get("event_kind"),"timing_intent":c.get("timing_intent") or "NONE"}
     out={"version":VERSION,"revision":REVISION,"complete_doctrine":False,"event_prediction_certified":False,
@@ -111,6 +111,8 @@ def build_report(request,a):
     except ValueError as exc:
         return {**out,"status":"INPUT_UNRESOLVED","reason":str(exc)}
     intent=g.get("question_intent")
+    manual_event=(c.get("status")=="MANUAL_EVENT_CONTACT_ONLY"
+                  and c.get("source")=="OPERATOR_SELECTED_HOUSE_HYPOTHESIS")
     if intent not in ("EVENT","STATE","QUALITY","ADVISABILITY","BENEFIT_HARM","COMPARISON","OTHER"):
         return {**out,"status":"INPUT_UNRESOLVED","reason":"TYPED_INTENT_REQUIRED"}
     # If a specialized old payload was evaluated, the new report does not
@@ -153,17 +155,43 @@ def build_report(request,a):
         # confirmed distinct pair, invoke the same native kernel as the other
         # house systems. Never replace conflicting archived identities.
         pair=rulers(ch,owner,target)
-        if bound and intent=="EVENT" and scope in ("GENERIC_OCCURRENCE","OWN_RESOURCE_RECEIPT_ONLY") and pair[0]!=pair[1] and not j and not full:
+        manual_route=None
+        if manual_event:
+            # Always derive from the explicit owner and matter, never from
+            # the radical querent or an unrelated legacy matrix. Formal
+            # traditional geometry is not the primary MODERN_10 verdict.
+            if request.include_doctrine_comparison:
+                manual_route=serialize_structure(evaluate_owner_route(ch,owner,target))
+                if (manual_route["subject_house"],manual_route["event_house"])!=(owner,target) or list(manual_route["principals"])!=list(pair):
+                    raise ValueError("MANUAL_OWNER_ROUTE_IDENTITY")
+                j=d(manual_route.get("matrix_judgment"));full=d(manual_route.get("perfection"))
+            else:j,full={},{}
+        elif bound and intent=="EVENT" and scope in ("GENERIC_OCCURRENCE","OWN_RESOURCE_RECEIPT_ONLY") and pair[0]!=pair[1] and not j and not full:
             route=serialize_structure(evaluate_owner_route(ch,owner,target))
             j=d(route.get("matrix_judgment"));full=d(route.get("perfection"))
         p=d(full.get("perfection_of_matter"))
         r=evaluate(ch,canonical=j,perfection=p,**kwargs)
+        if manual_event:
+            r["semantic_intent_verified"]=False
+            r["event_judgment_authorized"]=False
+            r["binding_scope"]="EXPLICIT_OPERATOR_HOUSES_ONLY"
+            r["manual_owner_route"]=manual_route if manual_route is not None else {
+                "status":"NOT_REQUESTED","subject_house":owner,"event_house":target,
+                "principals":list(pair),"event_interpretation_allowed":False}
+            # The legacy engine row must not imply that computed geometry was
+            # missing or that this contact-only hypothesis predicted an event.
+            r["models"]["ENGINE"].update(status="IMPLEMENTATION_LIMIT",
+                reason="MANUAL_EVENT_POLICY_NOT_AUTHORIZED",
+                symbolic_outcome=None,event_prediction_certified=False)
         if intent=="EVENT" and requested not in ("NONE","AMBIGUOUS"):
             attach_contact_timing(r,full,ch.jd_ut,requested)
         out["systems"][k]=r
     primary=out["systems"]["REGIOMONTANUS"]
     out.update(status="EVALUATED_WITH_EXPLICIT_SCOPE",owner=owner,target=target,
         models=primary["models"],binding=primary["binding"],scope=scope)
+    if manual_event:
+        out.update(semantic_intent_verified=False,event_judgment_authorized=False,
+                   binding_scope="EXPLICIT_OPERATOR_HOUSES_ONLY")
     if intent=="EVENT" and requested not in ("NONE","AMBIGUOUS"):
         out["timing"].update(requested=requested,contact_authority="ASTRONOMICAL_CONTACTS_ONLY",
             models={n:m.get("contact_timing") for n,m in primary["models"].items()},real_event_date=None)
@@ -515,7 +543,7 @@ def _manual_alternatives_v1(request, result):
     # Preserve the old canonical output and modern primary object verbatim.
     report["manual_alternative_context"]={"version":"HORAR_MANUAL_ALTERNATIVES_V1",
         "subject_house":owner,"matter_house":target,"selection_source":ctx["selection_source"],
-        "semantic_intent_verified":bool(reuse),"event_prediction_certified":False,
+        "semantic_intent_verified":bool(reuse) and report.get("semantic_intent_verified") is not False,"event_prediction_certified":False,
         "mode":"EXISTING_VERIFIED_SCOPE" if reuse else "MANUAL_ROLE_SYMBOLIC_ONLY",
         "systems":{k:{n:v["models"][n] for n in ("LILLY","FRAWLEY")} for k,v in systems.items()}}
     if not reuse and not report.get("models"):

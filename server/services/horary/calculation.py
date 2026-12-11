@@ -228,11 +228,11 @@ def calculate(request: ChartCalculationRequest):
     v75 = semantic_contract_v75(request, metadata, house)
     if v75 is not None:
         metadata["semantic_contract_v75"] = v75
-        # A manual house override may carry a verified question intent while
-        # deliberately withholding terminal event authority.  Let the native
-        # MODERN_10/contact path consume that scoped contract; only unresolved
-        # or non-event contracts take the symbolic short circuit.
-        if v75["status"] != "BOUND_SINGLE_TARGET" and v75["status"] != "MANUAL_EVENT_CONTACT_ONLY":
+        # Manual event geometry is evaluated by the explicit owner route and
+        # MODERN_10 in V78. The generic legacy adapter binds H1, which is not
+        # the event owner for a third-party question. Do not run that adapter
+        # or its generic house-system verdict on an unverified proposition.
+        if v75["status"] != "BOUND_SINGLE_TARGET":
             return symbolic_payload(request, metadata, event, chart, house, v75)
     bridge_error = None
     try:
