@@ -370,8 +370,9 @@ from . import modern_relationship_client_v1 as relationship_client
 _previous_relationship_binding=modern_binding
 def modern_binding(graph,request):
     if graph is not None:
+        from .employment_income_coverage_v1 import VERSION as coverage_version
         from .complex_role_graph_v78 import is_complex
-        if is_complex(graph):return None
+        if coverage_version+":EMPLOYMENT_AND_INCOME" in graph.qualifiers and is_complex(graph):return None
     b=_previous_relationship_binding(graph,request)
     if graph is not None and not relationship_client.check_binding(graph.model_dump(mode="json"),b):return None
     return b

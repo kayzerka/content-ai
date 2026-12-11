@@ -12,7 +12,7 @@ import json
 VERSION="EMPLOYMENT_INCOME_COVERAGE_V1"
 JOB=re.compile(r"\b(?:робот(?:у|и|а|і|ою)|працевлаштуван\w*|посад\w*|работ(?:у|а|ы|е)|трудоустройств\w*|job|employment|position|arbeit(?:sstelle|splatz)?|stelle)\b",re.I)
 ACQUIRE=re.compile(r"\b(?:знайд\w*|знаход\w*|отрима\w*|влашту\w*|працевлашту\w*|найд\w*|получ\w*|устро\w*|find|land|get|secure|finden|bekommen|erhalten)\b",re.I)
-PAY=re.compile(r"\b(?:високооплачуван\w*|високооплачиваем\w*|зарплат\w*|заробітн\w*\s+плат\w*|оплат\w*\s+прац\w*|оплат\w*\s+труд\w*|salary|wages?|well[- ]paid|high[- ]paying|higher[- ]paid|pay\s+level|gehalt|lohn|gut\s+bezahlt\w*|hochbezahlt\w*)\b",re.I)
+PAY=re.compile(r"\b(?:високооплачуван\w*|высокооплачиваем\w*|(?:добре|краще|високо)\s+оплачуван\w*|хорошо\s+оплачиваем\w*|зарплат\w*|заробітн\w*\s+плат\w*|оплат\w*\s+прац\w*|оплат\w*\s+труд\w*|salary|wages?|well[- ]paid|high[- ]paying|higher[- ]paid|higher[- ]paying|better[- ]paid|better[- ]paying|pay\s+level|gehalt|lohn|gut\s+bezahlt\w*|hochbezahlt\w*)\b",re.I)
 INCOME=re.compile(r"\b(?:доход\w*|дохід\w*|заробітк\w*|заробіток|заробля\w*|заработ\w*|income|earnings?|earn|einkommen|verdienst|verdien\w*)\b",re.I)
 GROWTH=re.compile(r"\b(?:збільш\w*|зрост\w*|вирост\w*|підвищ\w*|більш\w*|вищ\w*|увелич\w*|возраст\w*|выраст\w*|повыс\w*|больше|выше|increas\w*|grow\w*|higher|more|rise|steig\w*|erhöh\w*|mehr|höher\w*)\b",re.I)
 EXCLUDED=re.compile(r"\b(?:борг\w*|заборг\w*|задолж\w*|невиплачен\w*|невыплачен\w*|arrears|unpaid|outstanding|ausstehend\w*|кредит\w*|позик\w*|спадщин\w*|долг\w*|кредит\w*|прибуток\s+(?:бізнесу|підприємства)|чистий\s+прибуток|debt|loan|inheritance|net\s+profit|schulden|kredit|erbschaft|unternehmensgewinn)\b",re.I)
@@ -21,11 +21,15 @@ COMPARISON=re.compile(r"\b(?:чи\s+варто|чи\s+краще|який\s+з|�
 def dimensions(question):
     q=" ".join(question.casefold().split())
     if EXCLUDED.search(q) or COMPARISON.search(q):return None
-    job=bool(JOB.search(q) and ACQUIRE.search(q))
+    # Receipt verbs alone do not turn salary payment at an existing job
+    # into job acquisition. Only explicit search/acquisition phrasing.
+    finding=re.search(r"\b(?:знайд\w*|знаход\w*|влашту\w*|працевлашту\w*|найд\w*|устро\w*|find|land|secure|finden)\b",q,re.I)
+    obtaining=re.search(r"\b(?:отрима\w*|получ\w*|get|bekommen|erhalten)\s+(?:(?:\w+[- ]?){0,3})?(?:роботу|посаду|работу|должность|job|position|stelle|arbeit)\b",q,re.I)
+    job=bool(JOB.search(q) and (finding or obtaining))
     pay=bool(PAY.search(q))
     income=bool(INCOME.search(q))
     growth=bool(GROWTH.search(q) and (income or pay))
-    if job and (pay or income):
+    if job and (pay or growth):
         return {"employment":True,"salary":pay,"income":income,"growth":growth}
     # A payment/receipt of an existing salary is not its level or growth.
     if not job and (growth or (pay and not ACQUIRE.search(q))):
@@ -49,6 +53,10 @@ def _simple_owned_graph(graph,request):
             form.subject_name.casefold().strip()==graph.subject_label.casefold().strip()
             and form.relationship==graph.subject_relationship):return None
     else:return None
+    if not graph.entities and not graph.relations and not graph.knowledge_path:
+        # A provider may omit redundant leaf entities for a direct matter.
+        # The already verified person identity still supplies the root.
+        return {"entity_id":"root","label":graph.subject_label,"kind":"PERSON","role":"SUBJECT"}
     roots=[x for x in graph.entities if x.kind=="PERSON" and x.role.upper()=="SUBJECT"]
     if len(roots)!=1 or roots[0].label.casefold().strip()!=graph.subject_label.casefold().strip():return None
     root=roots[0]
@@ -60,7 +68,7 @@ def _simple_owned_graph(graph,request):
     steps=graph.knowledge_path or []
     if steps and (len(steps)!=len(expected) or {(x.owner_id,x.target_id) for x in steps}!=expected
         or any(x.topic not in {"CAREER_OFFICE","OWN_RESOURCES"} for x in steps)):return None
-    return root
+    return root.model_dump(mode="json")
 
 def normalize(graph,request):
     scope=dimensions(request.question)
@@ -91,11 +99,12 @@ def normalize(graph,request):
     leaves=[]
     if scope["employment"]:leaves.append(("employment","Працевлаштування","CAREER_OFFICE","EVENT","OCCUR"))
     leaves.append(("personal_income",label,"OWN_RESOURCES","QUALITY","STATE"))
-    if root.entity_id in {x[0] for x in leaves}:return graph
-    raw.update(entities=[root.model_dump(mode="json")]+[
+    root_id=root["entity_id"]
+    if root_id in {x[0] for x in leaves}:return graph
+    raw.update(entities=[root]+[
             {"entity_id":i,"label":name,"kind":"OTHER","role":"MATTER"} for i,name,*_ in leaves],
-        relations=[{"source_id":root.entity_id,"target_id":i,"relation":"HAS_MATTER"} for i,*_ in leaves],
-        knowledge_path=[{"topic":topic,"owner_id":root.entity_id,"target_id":i} for i,_,topic,*_ in leaves])
+        relations=[{"source_id":root_id,"target_id":i,"relation":"HAS_MATTER"} for i,*_ in leaves],
+        knowledge_path=[{"topic":topic,"owner_id":root_id,"target_id":i} for i,_,topic,*_ in leaves])
     if scope["employment"]:
         raw.update(matter_code="CAREER",matter_description="Працевлаштування та "+label.lower(),
             question_intent="OTHER",event_kind="OCCUR",complex_logic="INDEPENDENT",

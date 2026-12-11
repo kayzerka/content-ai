@@ -29,6 +29,9 @@ def fixture(question,other=False,matter="CAREER"):
     ("Чи знайду високооплачувану роботу зі збільшеним доходом у 2027 році?",False,[(1,10),(1,2)]),
     ("Чи знайде мій чоловік високооплачувану роботу зі збільшеним доходом у 2027 році?",True,[(7,4),(7,8)]),
     ("Will I find a higher-paying job with increased income?",False,[(1,10),(1,2)]),
+    ("Will I find a higher-paying job?",False,[(1,10),(1,2)]),
+    ("Чи знайду краще оплачувану роботу?",False,[(1,10),(1,2)]),
+    ("Найду ли я высокооплачиваемую работу?",False,[(1,10),(1,2)]),
     ("Найду ли я высокооплачиваемую работу с увеличенным доходом?",False,[(1,10),(1,2)]),
     ("Werde ich eine gut bezahlte Arbeit finden?",False,[(1,10),(1,2)]),
 ])
@@ -55,7 +58,7 @@ def test_income_scope(question):
     assert n.knowledge_path[0].topic=="OWN_RESOURCES"
     assert n.event_kind=="STATE"
 
-@pytest.mark.parametrize("question",["Чи знайду я роботу?","Чи повернуть борг?","Чи отримаю зарплату, яку мені заборгували?","Чи отримаю зарплату цього місяця?","Чи варто змінити роботу заради зарплати?"])
+@pytest.mark.parametrize("question",["Чи знайду я роботу?","Чи повернуть борг?","Чи отримаю зарплату, яку мені заборгували?","Чи отримаю зарплату цього місяця?","Чи отримаю зарплату на роботі?","Чи варто змінити роботу заради зарплати?"])
 def test_unchanged_other_routes(question):
     g,q,_=fixture(question)
     assert normalize(g,q)==g
@@ -89,3 +92,15 @@ def test_real_derived_employment_income():
     from services.horary import modern_completion_v1 as completion
     packet=completion.scoped_packet(a,completion.build(a))
     assert set(packet["facts"][completion.FID]["primary_branches"])=={"employment","personal_income"}
+
+
+def test_empty_provider_leaves_resolved_from_verified_owner():
+    g,q,_=fixture("Чи знайде мій чоловік високооплачувану роботу?",True)
+    g=g.model_copy(update={"entities":[],"relations":[],"knowledge_path":[]})
+    n=normalize(g,q)
+    assert [(b["subject_house"],b["matter_house"]) for b in plan(n,q)["branches"]]==[(7,4),(7,8)]
+
+def test_owner_conflict_not_rewritten():
+    g,q,_=fixture("Чи знайде мій чоловік високооплачувану роботу?",True)
+    wrong=g.model_copy(update={"subject_label":"Different person"})
+    assert normalize(wrong,q)==wrong
