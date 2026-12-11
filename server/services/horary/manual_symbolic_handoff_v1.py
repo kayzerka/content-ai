@@ -39,7 +39,7 @@ def answer(j):
                 v=" — ".join(NAMES[x] for x in pair)+", "+aspect
                 if v not in rows:rows.append(v)
         if rows:parts.append(label+": "+"; ".join(rows[:3]))
-    return text+(". "+"; ".join(parts).capitalize() if parts else "")+". Це оцінка вибраних домів, а не підтвердження фактичної події."
+    return text+(". "+("; ".join(parts))[0].upper()+("; ".join(parts))[1:] if parts else "")+". Це оцінка вибраних домів, а не підтвердження фактичної події."
 
 def projection_rows(analysis,projection):
     if projection.get("judgment_kind")!=KIND:return {}
