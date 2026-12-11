@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Хорарна астрологія · Content AI</title>
+  <link rel="stylesheet" href="/static/css/horary.css?v=horar-career-location-v81-2b9fc4a376021cf3">
+  <script type="module" src="/static/js/horary.js?v=horar-evidence-pdf-integration-20261211"></script>
+  <link rel="stylesheet" href="/static/css/horary-live-chart.css?v=horar-career-location-v81-2b9fc4a376021cf3">
+</head>
+<body>
+  <a class="skip-link" href="#workspace">Перейти до робочої області</a>
+  <header class="workspace-header">
+    <div><p class="eyebrow">REGRESOLOG · ХОРАРНА АСТРОЛОГІЯ</p><h1>Хорарний аналіз</h1>
+      <p>Розрахунок хорарної карти та аналіз астрологічних показників в одному просторі.</p></div>
+    <span class="header-badge">Розрахунок Horar Engine</span>
+  </header>
+  <nav class="workspace-nav" aria-label="Головна навігація">
+    <a href="/">Content AI</a><a href="/horary" aria-current="page">Horary</a>
+    <span>Хорарний модуль</span>
+  </nav>
+  <main id="workspace" class="workspace-grid">
+    <aside class="input-panel" aria-label="Параметри аналізу">
+      <div class="tabs" role="tablist" aria-label="Режим роботи">
+        <button id="new-tab" role="tab" aria-selected="true" aria-controls="new-panel" type="button">Новий аналіз</button>
+        <button id="retrieve-tab" role="tab" aria-selected="false" aria-controls="retrieve-panel" tabindex="-1" type="button">Збережений аналіз</button>
+      </div>
+      <section id="new-panel" role="tabpanel" aria-labelledby="new-tab">
+        <form id="analysis-form" novalidate>
+          <fieldset><legend>01 · Хто поставив питання?</legend>
+            <label for="questioner-perspective">Хто ставить питання?</label>
+            <select id="questioner-perspective">
+              <option value="ASTROLOGER_IS_QUERENT">Я / астролог</option>
+              <option value="CLIENT_IS_QUERENT">Клієнт</option>
+              <option value="THIRD_PERSON_SUBJECT">Інша людина</option>
+              <!-- Legacy compatibility marker; normal users use the visible option above. -->
+              <option value="THIRD_PERSON_SUBJECT" hidden></option>
+              <option value="UNRESOLVED" hidden>Потрібне уточнення</option>
+            </select>
+            <details id="client-details"><summary>Дані клієнта <span class="optional">необов’язково</span></summary>
+              <label for="client-name">Ім’я клієнта</label><input id="client-name" autocomplete="name">
+              <label for="client-city">Місто клієнта</label><input id="client-city" autocomplete="address-level2">
+              <label for="client-country">Країна клієнта</label><input id="client-country" autocomplete="country-name">
+              <!-- HORAR_CLIENT_PLACE_MOMENT_V1 -->
+              <button id="client-use-chart-place" type="button" class="secondary-action">Використати вказане місце</button>
+              <p id="client-chart-place-status" class="hint" role="status" aria-live="polite"></p>
+              <div id="client-chart-place-choices" hidden></div>
+              <section id="client-chart-moment" hidden aria-labelledby="client-chart-moment-title">
+                <h3 id="client-chart-moment-title">Момент виникнення питання</h3>
+                <p id="client-chart-moment-zone" class="hint"></p>
+                <div class="field-row">
+                  <div><label for="client-chart-date">Дата питання</label><input id="client-chart-date" type="date"></div>
+                  <div><label for="client-chart-time">Місцевий час</label><input id="client-chart-time" type="time" step="1"></div>
+                </div>
+                <div id="client-chart-occurrence-panel" hidden>
+                  <label for="client-chart-occurrence">Виберіть зміщення UTC</label>
+                  <select id="client-chart-occurrence"></select>
+                </div>
+                <p id="client-chart-time-status" class="hint" aria-live="polite"></p>
+              </section>
+
+              <p class="hint">Дані клієнта зберігаються як метадані. Місце карти змінюється лише за явним натисканням кнопки.</p>
+            </details>
+          </fieldset>
+          <fieldset id="subject-section"><legend>Про кого питання?</legend>
+            <p id="subject-clarification" class="neutral-note">Людина, яка поставила це хорарне питання. У термінології хорару — кверент.</p>
+            <div class="radio-row" aria-label="Суб’єкт питання">
+              <label><input id="subject-mode-querent" name="subject-mode" type="radio" value="SELF" checked> Про того, хто поставив питання</label>
+              <label><input id="subject-mode-other" name="subject-mode" type="radio" value="OTHER_PERSON"> Про іншу людину</label>
+              <label><input id="subject-mode-nonperson" name="subject-mode" type="radio" value="OTHER"> Інше</label>
+            </div>
+            <div id="subject-entity-hint-wrap" hidden>
+              <label for="subject-entity-hint">Про кого / про що?</label>
+              <input id="subject-entity-hint" placeholder="Наприклад: Німеччина, моя компанія, квартира, судова справа, вибори">
+              <p class="hint">Це семантична підказка, а не вибір дому.</p>
+            </div>
+            <input id="subject-enabled" type="checkbox" hidden>
+            <div id="subject-controls" hidden>
+              <select id="subject-querent-role" hidden><option value="UNRESOLVED">Виберіть…</option><option value="ASTROLOGER">Астролог</option><option value="CLIENT">Клієнт</option></select>
+              <label id="querent-name-label" for="querent-name">Ім’я людини, яка ставить питання <span class="optional">необов’язково</span></label><input id="querent-name">
+              <p id="querent-name-help" class="hint">Це людина, яка поставила хорарне питання і представляє H1.</p>
+              <label for="subject-name">Ім’я / позначення особи</label><input id="subject-name">
+              <label for="subject-relationship">Ким ця людина є відносно кверента?</label>
+              <select id="subject-relationship"><option value="">Виберіть…</option><option value="SPOUSE">Дружина / чоловік</option><option value="CHILD">Дитина</option><option value="MOTHER">Мати</option><option value="FATHER">Батько</option><option value="SIBLING">Брат або сестра</option><option value="BROTHER">Брат</option><option value="SISTER">Сестра</option><option value="PARENT">Один із батьків</option><option value="FRIEND">Друг / подруга</option><option value="BUSINESS_PARTNER">Бізнес-партнер</option><option value="EMPLOYEE">Працівник</option><option value="EMPLOYER">Роботодавець</option><option value="FOREIGN_RULER">Правитель іноземної держави</option><option value="RULER">Правитель держави</option><option value="UNRELATED_NAMED_PERSON">Стороння людина</option><option value="OTHER">Інше — визначить AI</option></select>
+              <div id="subject-base-house-wrap" hidden><label for="subject-base-house">Базовий дім особи</label><select id="subject-base-house" data-house-select aria-describedby="subject-base-house-help"><option value="">Потрібне явне визначення</option></select><p id="subject-base-house-help" class="hint">Необов’язковий експертний вибір H1–H12. Для «Інше» спочатку використайте AI-рекомендацію.</p></div>
+              <p class="hint">Дружина/чоловік автоматично → H7, дитина → H5. Для інших ролей спочатку використайте AI-помічник. Ручний вибір дому — експертна альтернатива. Місто особи не визначає геометрію карти.</p>
+            </div>
+          </fieldset>
+          <fieldset><legend>02 · Питання</legend>
+            <label for="question">Ваше хорарне питання</label>
+            <textarea id="question" name="question" rows="4" required placeholder="Введіть питання, яке хочете дослідити"></textarea>
+<details class="horar-csp-v15-1" id="horary-question-help"
+        >
+  <summary class="horar-csp-v15-2">
+    Як правильно поставити хорарне питання?
+  </summary>
+
+  <div class="horar-csp-v15-3">
+    <p>
+      Поставте одне конкретне питання про реальну ситуацію.
+      Вкажіть, кого воно стосується та що саме має відбутися.
+    </p>
+
+    <p><strong>Приклади правильних питань:</strong></p>
+    <ul>
+      <li>Чи отримаю я нову роботу?</li>
+      <li>Чи отримає мій чоловік підвищення?</li>
+      <li>Чи продам я свою квартиру?</li>
+      <li>Чи поверне мені брат борг?</li>
+      <li>Чи отримає моя дитина стипендію?</li>
+    </ul>
+
+    <p><strong>Уникайте нечітких питань:</strong>
+      «Що буде далі?», «Чи все буде добре?»,
+      «Чи пощастить мені?»
+    </p>
+
+    <p class="hint">
+      HORAR V3 визначає доми автоматично, якщо зміст питання
+      однозначний та існує підтверджене правило Lilly.
+      Якщо правило відсутнє, дім не призначається.
+    </p>
+  </div>
+</details>
+            <p id="semantic-status" class="hint" aria-live="polite">Після введення система визначить предмет, timing intent і дім, якщо це дозволяє doctrine.</p>
+            <details id="provenance-details"><summary>Додаткові дані / provenance</summary>
+              <label for="question-channel">Як надійшло питання?</label>
+              <select id="question-channel"><option>TELEGRAM</option><option>INSTAGRAM</option><option>WHATSAPP</option><option>EMAIL</option><option>PHONE</option><option>IN_PERSON</option><option>OTHER</option></select>
+              <label for="message-sent-at">Коли клієнт його надіслав/поставив? <span class="optional">необов’язково</span></label><input id="message-sent-at" type="datetime-local">
+              <label for="first-seen-at">Коли ви вперше прочитали/почули питання? <span class="optional">необов’язково</span></label><input id="first-seen-at" type="datetime-local">
+              <label for="understood-at">Коли питання стало зрозумілим? <span class="optional">для ручного моменту</span></label><input id="understood-at" type="datetime-local" step="1">
+              <label for="clarified-question">Уточнене питання <span class="optional">необов’язково</span></label><textarea id="clarified-question" rows="2"></textarea>
+              <label for="trigger-event-at">Коли сталася подія, що спричинила питання? <span class="optional">необов’язково</span></label><input id="trigger-event-at" type="datetime-local">
+              <label for="learned-event-at">Коли клієнт дізнався про неї? <span class="optional">необов’язково</span></label><input id="learned-event-at" type="datetime-local">
+              <label for="first-asking">Це перше запитання про цю ситуацію?</label><select id="first-asking"><option value="UNKNOWN">Невідомо</option><option value="YES">Так</option><option value="NO">Ні</option></select>
+              <label for="previous-reference">Посилання на попереднє питання <span class="optional">необов’язково</span></label><input id="previous-reference">
+            </details>
+          </fieldset>
+          <fieldset><legend>04 · Момент і місце карти</legend>
+            <p id="moment-summary" class="neutral-note">Момент карти: зараз · місце астролога</p>
+            <div id="chart-clock-display" class="neutral-note">
+              <strong>Місцевий час карти</strong><div id="chart-clock-time">--:--:--</div>
+              <div id="chart-clock-date">—</div><div id="chart-clock-zone">Визначте місце карти</div>
+              <div id="chart-clock-mode" class="hint">Поточний момент</div>
+            </div>
+            <div class="chart-clock-actions">
+              <button id="lock-chart-moment" type="button">Зафіксувати момент</button>
+              <button id="unlock-chart-moment" type="button" hidden>Скасувати фіксацію</button>
+              <button id="new-chart-question" type="button">Нове питання</button>
+            </div>
+            <button id="change-moment" type="button">Змінити момент або місце</button>
+            <details id="moment-details"><summary>Налаштування моменту і місця</summary>
+            <fieldset class="moment-mode"><legend>Момент розуміння питання</legend>
+              <label><input name="chart-time-source" type="radio" value="SERVER_NOW" checked> Зараз</label>
+              <p class="hint">Зафіксувати в момент натискання «Розрахувати».</p>
+              <label><input name="chart-time-source" type="radio" value="MANUAL"> Вказати вручну</label>
+            </fieldset>
+            <div id="manual-time-controls" hidden>
+            <div class="field-row"><div><label for="event-date">Дата</label><input id="event-date" type="date" required></div>
+              <div><label for="event-time">Час</label><input id="event-time" type="time" required step="1"></div></div>
+            <div id="occurrence-panel" hidden>
+              <label for="occurrence">Цей місцевий час трапляється двічі. Виберіть варіант</label>
+              <select id="occurrence"><option value="">Виберіть зміщення UTC…</option></select>
+            </div>
+            </div>
+            <label for="timezone">Часовий пояс IANA</label>
+            <input id="timezone" list="timezones" placeholder="Europe/Berlin" autocomplete="off">
+            <datalist id="timezones"></datalist>
+            <p id="time-status" class="hint" aria-live="polite">Виберіть дату, час і часовий пояс.</p>
+            <p class="hint">Місце хорарного запиту — це місце астролога в момент розуміння питання, а не місто клієнта.</p>
+            <div class="field-row"><div><label for="chart-country">Країна</label><input id="chart-country" placeholder="Німеччина" autocomplete="country-name"></div>
+              <div><label for="chart-city">Місто</label><input id="chart-city" placeholder="Wesel" autocomplete="address-level2"></div></div>
+            <button id="resolve-location" type="button">Знайти місце</button>
+            <div id="location-candidates" hidden></div>
+            <p id="location-status" class="hint" aria-live="polite">Введіть країну та місто й знайдіть координати.</p>
+            <label for="location">Канонічне місце</label>
+            <input id="location" placeholder="Буде визначено автоматично" readonly>
+            <div class="field-row"><div><label for="latitude">Широта</label><input id="latitude" type="number" min="-90" max="90" step="any" readonly placeholder="—"></div>
+              <div><label for="longitude">Довгота</label><input id="longitude" type="number" min="-180" max="180" step="any" readonly placeholder="—"></div></div>
+            </details>
+          </fieldset>
+          <fieldset><legend>03 · Визначення дому <button id="house-help-open" class="help-button" type="button" aria-haspopup="dialog">ⓘ</button></legend>
+            <p id="house-resolution-summary" class="neutral-note">Оберіть дім вручну або окремо попросіть House Assistant про рекомендацію.</p>
+            <section id="manual-house-workflow" aria-labelledby="manual-house-title">
+              <h3 id="manual-house-title">Визначити вручну</h3>
+              <div class="radio-row"><label><input name="house-mode" type="radio" value="RADICAL" checked> Радикальний</label>
+                <label><input name="house-mode" type="radio" value="TURNED"> Похідний</label></div>
+              <div id="radical-controls"><label for="radical-house">Радикальний дім</label><select id="radical-house" data-house-select></select></div>
+              <div id="turned-controls" hidden>
+                <label for="reference-house">Базовий дім</label><select id="reference-house" data-house-select disabled></select>
+                <label for="turned-house">Похідний дім від базового</label><select id="turned-house" data-house-select disabled></select>
+              </div>
+              <p class="hint">Похідний дім обчислює і перевіряє Horar Engine.</p>
+            </section>
+            <section id="ai-house-workflow" aria-labelledby="ai-house-title">
+              <h3 id="ai-house-title">Визначити за допомогою AI</h3>
+              <button id="house-assistant-open" type="button" class="secondary-action">Визначити за допомогою AI</button>
+            </section>
+            <div id="house-assistant-status" class="hint" role="status" hidden></div>
+            <div id="house-assistant-card" class="help-card" hidden>
+              <h3>АІ рекомендує</h3>
+              <div id="house-assistant-recommendation"></div>
+              <section id="house-clarification" aria-labelledby="house-clarification-title" hidden>
+                <h4 id="house-clarification-title">Уточнення для AI</h4>
+                <div id="house-clarification-history" role="log" aria-live="polite" aria-relevant="additions text" aria-label="Історія уточнень"></div>
+                <p id="house-clarification-progress" class="hint"></p>
+                <div id="house-clarification-controls">
+                  <label for="house-clarification-input">Ваша відповідь</label>
+                  <textarea id="house-clarification-input" rows="3" maxlength="2000" placeholder="Уточніть зміст питання…"></textarea>
+                  <button id="house-clarification-send" type="button" class="secondary-action">Надіслати</button>
+                </div>
+                <p id="house-clarification-error" role="alert"></p>
+              </section>
+
+              <div id="armed-contact-perspective" class="neutral-note" hidden>
+                <p><strong>З позиції якої сторони поставлено питання?</strong></p>
+                <p class="hint">Для питання про збройний конфлікт система не визначає H1/H7 за порядком назв країн. Оберіть сторону, інтерес якої представляє кверент.</p>
+                <div class="radio-row" id="armed-contact-perspective-options"></div>
+              </div>
+
+              <div class="house-assistant-actions"><button id="house-assistant-apply" class="primary" type="button">Застосувати</button><button id="house-assistant-reject" type="button">Не застосовувати</button></div>
+            </div>
+            <details id="house-advanced"><summary>Технічні деталі визначення дому</summary>
+              <p class="hint">Тут доступні службові дані рекомендації та джерело структури дому.</p>
+            </details>
+          </fieldset>
+          <fieldset><legend>05 · Часовий горизонт <span class="optional">визначається автоматично, якщо вказаний</span></legend>
+            <p id="horizon-summary" class="neutral-note">Горизонт у питанні не визначено.</p>
+            <details id="horizon-advanced"><summary>Переглянути / змінити горизонт</summary>
+            <label for="horizon-mode">Конкретний період або дедлайн</label>
+            <select id="horizon-mode"><option value="NONE">Немає</option><option value="RELATIVE">Відносний період</option><option value="DEADLINE">Конкретний дедлайн</option></select>
+            <div id="relative-horizon-controls" hidden><input id="horizon-amount" type="number" min="0" step="any" placeholder="Кількість"><select id="horizon-unit"><option>MINUTE</option><option>HOUR</option><option>DAY</option><option>WEEK</option></select></div>
+            <input id="horizon-deadline" type="datetime-local" step="1" hidden disabled>
+            <p class="hint">Горизонт оцінює прогноз; він не обирає символічну одиницю часу.</p>
+            <div id="natural-scale-panel" class="timing-context-panel">
+              <label for="natural-scale">Який природний масштаб цієї справи?</label>
+              <select id="natural-scale"><option value="">Не визначено</option><option value="VERY_SHORT">Дуже коротка справа</option><option value="SHORT">Коротка справа</option><option value="MEDIUM">Середня за тривалістю справа</option><option value="LONG">Тривала справа</option><option value="VERY_LONG">Дуже тривала справа</option></select>
+              <p class="hint">Оберіть, скільки за своєю природою зазвичай може тривати така справа. Це не прогноз строку, а контекст для хорарного розрахунку.</p>
+              <div id="natural-scale-recommendation" class="hint" hidden></div>
+              <button id="natural-scale-apply" type="button" hidden>Застосувати рекомендацію</button>
+            </div>
+            </details>
+          </fieldset>
+          <fieldset id="timing-judgment-section" hidden><legend>06 · Уточнення астролога для часу</legend>
+            <p class="hint">Ці поля з’являються лише тоді, коли конкретній системі справді потрібне судження.</p>
+            <details id="timing-judgment-details"><summary>Уточнити судження</summary>
+            <div class="timing-judgment-grid">
+              <section><h3>Вільям Ліллі</h3>
+                <input id="timing-route-id" type="hidden">
+                <label for="lilly-matter-scale">Який природний масштаб цієї справи?</label><input id="lilly-matter-scale" placeholder="Наприклад: робота або проєкт">
+                <label for="lilly-unit">Яку одиницю часу ви приймаєте?</label><select id="lilly-unit"><option value="">Потрібне судження</option><option value="MINUTES">Хвилини</option><option value="HOURS">Години</option><option value="DAYS">Дні</option><option value="WEEKS">Тижні</option><option value="MONTHS">Місяці</option><option value="YEARS">Роки</option></select>
+                <label for="lilly-mixed">Як трактувати змішані показники? <span class="optional">необов’язково</span></label><input id="lilly-mixed" placeholder="Коротка примітка">
+                <label for="lilly-reason">Пояснення судження <span class="optional">необов’язково</span></label><textarea id="lilly-reason" rows="2"></textarea>
+                <label class="check-row"><input id="lilly-accepted" type="checkbox"> Підтвердити судження Ліллі</label>
+              </section>
+              <section><h3>Джон Фроулі</h3>
+                <label for="frawley-planet">Планета, що застосовується</label><input id="frawley-planet" placeholder="Буде запропоновано Engine, якщо визначено">
+                <label for="frawley-preset">Послідовність одиниць</label><select id="frawley-preset"><option value="">Оберіть доктринально валідний preset</option><option value="MINUTES,HOURS,DAYS">Хвилини · години · дні</option><option value="HOURS,DAYS,WEEKS">Години · дні · тижні</option><option value="DAYS,WEEKS,MONTHS">Дні · тижні · місяці</option><option value="WEEKS,MONTHS,YEARS">Тижні · місяці · роки</option></select>
+                <div class="field-row"><div><label for="frawley-short">Коротка одиниця</label><select id="frawley-short"><option value="">—</option><option>MINUTES</option><option>HOURS</option><option>DAYS</option><option>WEEKS</option><option>MONTHS</option><option>YEARS</option></select></div><div><label for="frawley-middle">Середня одиниця</label><select id="frawley-middle"><option value="">—</option><option>MINUTES</option><option>HOURS</option><option>DAYS</option><option>WEEKS</option><option>MONTHS</option><option>YEARS</option></select></div><div><label for="frawley-long">Довга одиниця</label><select id="frawley-long"><option value="">—</option><option>MINUTES</option><option>HOURS</option><option>DAYS</option><option>WEEKS</option><option>MONTHS</option><option>YEARS</option></select></div></div>
+                <label for="frawley-volition">Як діє суб’єкт?</label><select id="frawley-volition"><option value="UNKNOWN">Потрібне уточнення</option><option value="NATURAL_PROCESS">Природний процес, без активної волі</option><option value="HAS_POWER_AND_WILL">Має можливість і волю діяти</option><option value="LACKS_POWER_TO_ACT">Не має достатньої можливості діяти</option><option value="CONFLICTING">Показники суперечливі</option></select>
+                <label for="frawley-reason">Пояснення судження <span class="optional">необов’язково</span></label><textarea id="frawley-reason" rows="2"></textarea>
+                <label class="check-row"><input id="frawley-accepted" type="checkbox"> Підтвердити судження Фроулі</label>
+              </section>
+            </div>
+            <p class="hint">Після першого розрахунку ідентифікатор маршруту видно в технічних даних. Для повторного розрахунку ці поля застосовуються до цього маршруту.</p>
+            </details>
+          </fieldset>
+          <button id="calculate" class="primary wide" type="submit">Розрахувати і зберегти</button>
+          <button id="saved-calculations" type="button" class="wide">Збережені розрахунки</button>
+        </form>
+      </section>
+      <section id="house-help-panel" class="saved-modal" hidden aria-modal="true" role="dialog" aria-labelledby="house-help-title">
+        <div class="saved-modal-card help-card">
+          <div class="saved-modal-header"><h2 id="house-help-title">Як правильно визначити дім?</h2><button id="house-help-close" type="button" aria-label="Закрити">×</button></div>
+          <div class="help-warning"><strong>У цьому пункті визначається дім квезиту — людини, предмета або теми, про яку поставлено питання.</strong><br>Не обирайте H1 лише тому, що питання ставите ви. Якщо питання ставить кверент про себе, H1 уже представляє кверента. Тут потрібно визначити дім того, <strong>про кого або про що</strong> поставлене питання.</div>
+          <section><h3>Кверент і квезит</h3><h4>Кверент</h4><p>Людина, яка ставить питання. У звичайному особистому хорарному питанні кверент представлений H1 та його управителем.</p><h4>Квезит</h4><p>Людина, предмет, подія або тема, про яку поставлено питання. Саме дім квезиту потрібно визначити у цьому пункті.</p><p class="help-example"><strong>«Чи отримаю я гроші?»</strong><br>Я = кверент → H1<br>Мої гроші = квезит → H2<br><strong>Вибір: Радикальний → H2.</strong> Не H1 лише тому, що в питанні є «я».</p></section>
+          <section><h3>Радикальний чи похідний?</h3><h4>Оберіть «Радикальний»</h4><p>Коли квезит представлений безпосередньо радикальним домом карти.</p><p>Наприклад, власні гроші → H2. Введіть: <strong>Радикальний → H2</strong>.</p><h4>Оберіть «Похідний»</h4><p>Коли питання стосується чогось, що належить або відноситься до особи чи предмета, представленого іншим домом.</p><p>Наприклад, гроші чоловіка: чоловік → H7; його гроші → 2-й від H7. Введіть: <strong>Похідний, базовий дім H7, номер 2</strong>. Horar Engine розрахує H8.</p></section>
+          <section><h3>Швидка шпаргалка домів</h3><p class="hint">Це практична довідка з традиційної хорарної практики, а не автоматичні правила двигуна. Остаточний вибір залежить від конкретного питання та доктрини. Калькулятор не перетворює ці значення на автоматичні семантичні відповідності.</p><div class="house-reference"><div><strong>H1</strong><span>кверент, сама людина, тіло, особистий стан</span></div><div><strong>H2</strong><span>власні гроші, доходи, рухоме майно</span></div><div><strong>H3</strong><span>брати/сестри, листування, короткі поїздки, сусідство</span></div><div><strong>H4</strong><span>дім, житло, земля, нерухомість, кінець справи</span></div><div><strong>H5</strong><span>діти, вагітність, романтичні справи, задоволення, спекулятивні справи</span></div><div><strong>H6</strong><span>хвороба, повсякденна служба/працівники, дрібні домашні тварини</span></div><div><strong>H7</strong><span>чоловік/дружина, партнер, інша сторона, опонент</span></div><div><strong>H8</strong><span>ресурси іншої сторони, смерть та інші традиційні теми H8</span></div><div><strong>H9</strong><span>далекі подорожі, вища освіта, релігія, духовенство, публікації</span></div><div><strong>H10</strong><span>кар'єра, професія, посада, статус, керівництво</span></div><div><strong>H11</strong><span>друзі та підтримка</span></div><div><strong>H12</strong><span>ув'язнення, ізоляція, приховані вороги та інші традиційні теми H12</span></div></div><p class="hint">Батьків та інші спірні категорії не наведено як фіксовані правила, оскільки їхня конвенція не сертифікована поточним контрактом проєкту.</p></section>
+          <section><h3>Як визначити похідний дім</h3><ol><li>Визначте людину або об'єкт, від якого потрібно рахувати.</li><li>Знайдіть його радикальний дім — це <strong>базовий дім</strong>.</li><li>Визначте, який тематичний дім потрібен <strong>відносно</strong> цієї людини.</li><li>Введіть його номер у «Номер похідного дому».</li><li>Horar Engine сам виконає відлік і визначить підсумковий радикальний дім.</li></ol><p class="help-warning"><strong>Базовий дім рахується як 1-й.</strong> Не вводьте підсумковий радикальний H8 як номер похідного дому у прикладі з грошима чоловіка: введіть H7 і 2.</p></section>
+          <section><h3>Практичні приклади</h3><div class="help-example"><h4>1. Мої гроші</h4><p>Я → H1<br>Мої гроші → H2</p><p><strong>Вводимо: Радикальний → H2</strong></p></div><div class="help-example"><h4>2. Гроші чоловіка</h4><p>Чоловік → H7<br>Його гроші → 2-й від H7</p><p><strong>Вводимо: Похідний, H7, 2 → Engine: H8</strong></p></div><div class="help-example"><h4>3. Брат чоловіка</h4><p>Чоловік → H7<br>Його брат → 3-й від H7</p><p><strong>Вводимо: Похідний, H7, 3 → Engine: H9</strong></p></div><div class="help-example"><h4>4. Кар'єра чоловіка</h4><p>Чоловік → H7<br>Його кар'єра → 10-й від H7</p><p><strong>Вводимо: Похідний, H7, 10 → Engine: H4</strong></p></div><p class="hint">Приклади показують арифметику після того, як астролог визначив базову особу та відносну тему. Калькулятор не читає текст питання й не вибирає будинки самостійно.</p></section>
+          <section><h3>Важливий приклад із калькулятора</h3><p><strong>«Чи принесе мені прибуток криптобот, який я зараз розробляю?»</strong></p><p>У попередньому розрахунку було обрано <strong>Радикальний → H1</strong>. Через це кверент і квезит отримали одного сигніфікатора — Венеру — і двигун правильно не створив аспект людини із самою собою: <strong>NO_PRIMARY_PERFECTION</strong>.</p><p>Це <strong>не доводить автоматично відповідь «ні»</strong>. Спочатку потрібно визначити, що саме оцінюється: мої гроші/прибуток, сам проєкт, спекулятивна діяльність чи професійна/ділова справа. Не кодуйте правило «криптобот = H2». Якщо фактичний квезит — «мої гроші / мій прибуток», традиційний радикальний дім для розгляду — H2.</p></section>
+          <section><h3>Якщо сигніфікатор збігається</h3><p>Якщо після вибору дому кверент і квезит отримують одного й того самого сигніфікатора, перевірте вибір дому ще раз.</p><p>Це не означає автоматично, що дім обрано неправильно, але потребує уваги перед інтерпретацією.</p></section>
+          <section><h3>Що означають поля</h3><p><strong>Радикальний дім</strong> — фінальний дім, що представляє квезит. Наприклад, мої гроші → H2.</p><p><strong>Базовий дім</strong> — радикальний дім особи або об'єкта, від якого ми рахуємо.</p><p><strong>Номер похідного дому</strong> — тематичний дім, порахований від базового. Для грошей чоловіка: H7 + 2, а не H8 як номер.</p><p class="hint">Поточний контракт підтримує один рівень похідного розрахунку. Вкладені ланцюжки потребують окремого підтвердження кожного кроку.</p></section>
+          <section><h3>Що зберігається</h3><p>Для похідного дому зберігаються базовий дім, номер похідного дому, підсумковий радикальний дім і пояснення розрахунку.</p></section>
+        </div>
+      </section>
+      <section id="delete-case-panel" class="saved-modal" hidden aria-modal="true" role="dialog" aria-labelledby="delete-case-title">
+        <div class="saved-modal-card delete-confirm-card">
+          <div class="saved-modal-header"><h2 id="delete-case-title">Видалити хорарний розрахунок?</h2><button id="delete-case-close" type="button" aria-label="Закрити">×</button></div>
+          <div id="delete-case-summary" class="delete-case-summary"></div>
+          <p><strong>Цю дію неможливо скасувати.</strong></p>
+          <p id="delete-case-error" class="delete-case-error" role="alert" hidden></p>
+          <div class="delete-confirm-actions"><button id="delete-case-cancel" type="button">Скасувати</button><button id="delete-case-confirm" class="danger" type="button">Видалити назавжди</button></div>
+        </div>
+      </section>
+      <section id="retrieve-panel" role="tabpanel" aria-labelledby="retrieve-tab" hidden>
+        <form id="retrieve-form" novalidate>
+          <fieldset><legend>Завантажити збережений аналіз</legend>
+            <label for="analysis-hash">SHA-256 аналізу</label>
+            <input id="analysis-hash" class="hash-input" minlength="64" maxlength="64" pattern="[0-9a-f]{64}" required spellcheck="false" autocomplete="off">
+            <p class="hint">Вставте 64-символьний хеш. Перед показом збережений аналіз перевіряється на цілісність.</p>
+          </fieldset>
+          <button id="load-analysis" class="primary wide" type="submit">Завантажити аналіз</button>
+        </form>
+      </section>
+    </aside>
+    <div class="output-panel">
+      <section id="horary-live-panel" class="card" aria-labelledby="horary-live-title">
+        <div class="horary-live-top"><h2 id="horary-live-title" style="flex:1 1 320px;min-width:0;overflow-wrap:anywhere;white-space:normal;line-height:1.35">Хорарна карта · наживо</h2><div class="horary-live-actions"><button id="horary-live-location" type="button">Підтвердити / змінити місце</button> <button id="horary-live-refresh" type="button">Оновити</button></div></div>
+        <p id="horary-live-status" class="hint" role="status">Вкажіть місце карти.</p>
+        <p id="horary-live-moment" class="hint"></p>
+        <p id="horary-live-selection"></p>
+        <div class="horary-live-layout">
+          <div id="horary-live-wheel-host"></div>
+          
+        </div>
+        <p class="hint">Синя позначка — базовий дім; золота — вибраний дім. Лінії аспектів — візуальний огляд. Попередня карта не є збереженим хораром; остаточний момент фіксується під час розрахунку.</p>
+      </section>
+
+      <section id="saved-panel" class="saved-modal" hidden aria-modal="true" role="dialog" aria-labelledby="saved-title">
+        <div class="saved-modal-card">
+          <div class="saved-modal-header"><h2 id="saved-title">Збережені хорарні розрахунки</h2><button id="saved-close" type="button" aria-label="Закрити">×</button></div>
+          <div class="saved-toolbar"><input id="saved-search" placeholder="Пошук клієнта, міста або питання"><select id="saved-monitor-filter"><option value="">Усі статуси моніторингу</option><option value="WAITING">Очікує</option><option value="DUE_FOR_REVIEW">Потребує перевірки</option><option value="FULFILLED">Подія відбулася</option><option value="NOT_FULFILLED">Не відбулася</option><option value="UNKNOWN">Невідомо</option><option value="CANCELLED">Скасовано</option></select><button id="saved-refresh" type="button">Пошук</button><button id="saved-due" type="button">Потребують перевірки</button></div><p id="saved-status" class="hint" role="status" hidden></p>
+          <div id="saved-list" class="saved-results"></div>
+          <article id="case-detail" class="case-detail" hidden></article>
+        </div>
+      </section>
+      <div id="progress" class="progress card" role="status" hidden><span class="activity" aria-hidden="true"></span><span id="progress-text"></span></div>
+      <div id="error" class="notice" role="alert" hidden></div>
+      <div id="empty-state" class="card empty-state">
+        <p class="eyebrow">ХОРАРНИЙ АНАЛІЗ</p><h2>Від питання до астрологічних показників</h2>
+        <p>Введіть момент питання та виберіть дім, щоб побудувати карту, визначити сигніфікатори та проаналізувати механізми перфекції.</p>
+        <div class="availability"><span>Карта</span><span>Сигніфікатори</span><span>Перфекція</span></div>
+        <p class="hint">На цьому етапі Horar Engine показує розраховані астрологічні дані. AI-інтерпретація буде підключена окремим модулем.</p>
+      </div>
+      <article id="result" aria-label="Результат хорарного аналізу" hidden></article>
+    </div>
+  </main>
+  <footer>Horar Engine · Хорарна астрологія · Content AI</footer>
+</body>
+</html>
