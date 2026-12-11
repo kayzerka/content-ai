@@ -83,7 +83,11 @@ def test_real_dobczyce_relocation():
         assert cmp["criterion"]=="GENERAL_CONDITION" and cmp["real_world_winner"] is None
         assert cmp["status"] in {"SYMBOLIC_PREFERENCE","NO_UNIQUE_SYMBOLIC_PREFERENCE","EQUAL_EVALUATED_AXIS"}
         assert len(cmp["pairs"])==1
-        assert packet["synthesis"]["terminal_authority"] is False
+        assert m["canonical_evidence_v3"]["terminal_authority"] is False
+        if system in {"REGIOMONTANUS","PLACIDUS"}:
+            assert cmp["status"]=="SYMBOLIC_PREFERENCE" and cmp["selected"]=="new_home",cmp
+        else:
+            assert cmp["status"]=="NO_UNIQUE_SYMBOLIC_PREFERENCE" and cmp["selected"] is None,cmp
     assert m["systems"]["REGIOMONTANUS"]["current_home"]["binding"]["pair"]==["Mercury","Sun"]
     assert m["systems"]["REGIOMONTANUS"]["new_home"]["binding"]["pair"]==["Mercury","Jupiter"]
     from horary_engine.modern_universal_role_graph_v1 import validate
