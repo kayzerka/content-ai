@@ -77,6 +77,10 @@ def attach(a,result,plan):
     scope=plan.get(KEY) or {}
     profiles=a["doctrine_comparison"]["profile_evidence_v31"]["systems"]
     epoch=a["chart"]["jd_ut"]
+    from horary_engine.modern_benefit_harm_v1 import checked_table
+    reference=profiles["REGIOMONTANUS"]
+    reference_table=reference.get("native_affetics_v6") or {}
+    sect=reference_table.get("sect")
     for system,rows in result["systems"].items():
         c=result["synthesis"][system]["comparison"]
         if not isinstance(c,dict):raise ValueError("RELOCATION_COMPARISON_MISSING")
@@ -92,28 +96,36 @@ def attach(a,result,plan):
         if plan.get("axis")!="GENERAL_CONDITION":
             context["status"]="SELECTED_AXIS_ONLY"
             continue
-        profile=profiles[system];table=profile.get("native_affetics_v6") or {}
-        if table.get("epoch_jd")!=epoch or table.get("model")!="MODERN_10":
+        profile=profiles[system]
+        if (reference_table.get("epoch_jd")!=epoch or reference_table.get("model")!="MODERN_10"
+            or sect not in ("DAY","NIGHT")):
             context["status"]="AFFETICS_UNAVAILABLE"
             continue
+        # The profile producer stores V6 on Regiomontanus only. Recompute
+        # degree factors through the existing checked-table contract for
+        # the same epoch. The other systems keep their own native houses.
+        checked_table(reference,epoch,sect)
+        table=checked_table(profile,epoch,sect)
         values=[]
         for b in branches:
             row=rows[b["id"]];subject,planet=row["binding"]["pair"]
             condition=row["conditions"][planet]
-            t=(table.get("rows") or {}).get(planet) or {}
-            own=t.get("own") or {}
+            t=table[planet];own=t.get("own") or {}
             factors={"domicile","exaltation","triplicity","term","face","detriment","fall"}
-            if (t.get("planet")!=planet or t.get("longitude")!=profile["planet_facts"][planet]["longitude"] or
+            pf=profile["planet_facts"][planet];rf=reference["planet_facts"][planet]
+            if (t.get("longitude")!=pf["longitude"] or pf["longitude"]!=rf["longitude"]
+                or pf["speed_longitude"]!=rf["speed_longitude"] or t["sign"]!=condition["sign"] or
                 set(own)!=factors or any(v is not None and type(v) is not bool for v in own.values()) or
-                t.get("accidental",{}).get("house_class")!=condition["house_class"] or
-                t.get("accidental",{}).get("motion")!=condition["motion"]):
+                any(own[k]!=condition["dignity_context"].get(k) for k in ("domicile","exaltation","detriment","fall"))):
                 break
             values.append(dict(id=b["id"],planet=planet,essential_band="CONFIGURED",
                 positive_families=sorted(k for k in factors-{"detriment","fall"} if own[k] is True),
                 negative_families=sorted(k for k in {"detriment","fall"} if own[k] is True),
                 unevaluated_families=sorted(k for k in factors if own[k] is None),
                 house_class=condition["house_class"],occupied_house=condition["occupied_house"],
-                motion=condition["motion"],owner_reception=row["reception"]))
+                motion=condition["motion"],owner_reception=row["reception"],
+                affetics_source="VERIFIED_NATIVE_V6_DEGREE_FACTORS",
+                geometry_source="SYSTEM_NATIVE_HOUSE_CONDITION"))
         if len(values)!=2:
             context["status"]="AFFETICS_UNAVAILABLE"
             continue
