@@ -78,10 +78,26 @@ def test_real_dobczyce_relocation():
         assert set(rows)=={"current_home","new_home"}
         assert rows["current_home"]["binding"]["roles"]["matter"]["radical_house"]==4
         assert rows["new_home"]["binding"]["roles"]["matter"]["radical_house"]==7
-        cmp=m["synthesis"][system]["comparison"];assert cmp["relocation_scope"]["status"]=="SYMBOLIC_CONDITIONS_COMPARED",cmp
-        assert cmp["selected"]["criterion"]=="GENERAL_CONDITION" and cmp["real_world_winner"] is None
-        assert cmp["relocation_scope"]["terminal_authority"] is False
+        packet=m["canonical_evidence_v3"]["systems"][system]
+        cmp=packet["synthesis"]["existing_policy_result"]
+        assert cmp["criterion"]=="GENERAL_CONDITION" and cmp["real_world_winner"] is None
+        assert cmp["status"] in {"SYMBOLIC_PREFERENCE","NO_UNIQUE_SYMBOLIC_PREFERENCE","EQUAL_EVALUATED_AXIS"}
+        assert len(cmp["pairs"])==1
+        assert packet["synthesis"]["terminal_authority"] is False
     assert m["systems"]["REGIOMONTANUS"]["current_home"]["binding"]["pair"]==["Mercury","Sun"]
     assert m["systems"]["REGIOMONTANUS"]["new_home"]["binding"]["pair"]==["Mercury","Jupiter"]
     from horary_engine.modern_universal_role_graph_v1 import validate
     validate(a,m,m["universal_role_graph_v1"])
+
+def test_financial_criterion_not_replaced_by_general_rank():
+    g,q=fixture("Чи варто переїхати в іншу квартиру, щоб платити дешевше?")
+    n=normalize(g,q);p=plan(n,q)
+    assert p["axis"] is None
+    assert p["decision_comparison_v80"]["status"]=="FINANCIAL_CRITERION_NOT_MAPPED"
+
+def test_destination_not_single_property():
+    from services.horary.expert_knowledge_v1 import resolve_topic_path
+    g,q=fixture()
+    step=g.knowledge_path[0].model_copy(update={"topic":TOPIC})
+    n=g.model_copy(update={"knowledge_path":[step]})
+    with pytest.raises(ValueError):resolve_topic_path(n,1)

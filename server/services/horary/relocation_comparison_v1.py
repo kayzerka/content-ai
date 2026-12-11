@@ -64,73 +64,14 @@ def validate_plan(p,question):
         len(branches)!=2 or [(b.get("topic"),b.get("subject_house"),b.get("matter_house"),b.get("intent"))
           for b in branches]!=[("HOME_LAND",1,4,"QUALITY"),(TOPIC,1,7,"QUALITY")]):
         raise ValueError("RELOCATION_REQUIRES_SELF_CURRENT_HOME_AND_DESTINATION")
+    # Keep cost questions unranked by symbolic condition. The native
+    # canonical comparator uses this exact axis, not an independently
+    # constructed winner.
+    if FIN.search(question) or FIN.search(str(p.get("criterion") or "")):
+        from .decision_comparison_v80 import KEY
+        scope=p.get(KEY)
+        if scope is not None:
+            scope.update(kind="FINANCIAL",status="FINANCIAL_CRITERION_NOT_MAPPED",
+                         requested_symbolic_axis=p.get("axis"),real_world_winner=None)
+        p["axis"]=None
     return p
-
-def attach(a,result,plan):
-    # Only new calculations, before native graph attachment. Reuse the
-    # existing unweighted comparator and actual chart-bound affetics.
-    branches=plan.get("branches") or []
-    if not any(b.get("topic")==TOPIC for b in branches):return result
-    validate_plan(plan,a["question"])
-    from .decision_comparison_v80 import KEY
-    from .complex_synthesis_v78 import compare_options
-    scope=plan.get(KEY) or {}
-    profiles=a["doctrine_comparison"]["profile_evidence_v31"]["systems"]
-    epoch=a["chart"]["jd_ut"]
-    from horary_engine.modern_benefit_harm_v1 import checked_table
-    reference=profiles["REGIOMONTANUS"]
-    reference_table=reference.get("native_affetics_v6") or {}
-    sect=reference_table.get("sect")
-    for system,rows in result["systems"].items():
-        c=result["synthesis"][system]["comparison"]
-        if not isinstance(c,dict):raise ValueError("RELOCATION_COMPARISON_MISSING")
-        context={"version":VERSION,"current_id":branches[0]["id"],"destination_id":branches[1]["id"],
-            "requested_intent":"RESIDENTIAL_DECISION","status":"CONTEXT_ONLY",
-            "real_world_winner":None,"terminal_authority":False}
-        c["relocation_scope"]=context
-        if (scope.get("status")!="SYMBOLIC_AXIS_READY" or FIN.search(a["question"]) or
-            FIN.search(str(plan.get("criterion") or ""))):
-            c.update(axis=None,selected=None,status="DOCTRINE_UNRESOLVED",real_world_winner=None)
-            context["status"]="PRACTICAL_CRITERION_NOT_MAPPED"
-            continue
-        if plan.get("axis")!="GENERAL_CONDITION":
-            context["status"]="SELECTED_AXIS_ONLY"
-            continue
-        profile=profiles[system]
-        if (reference_table.get("epoch_jd")!=epoch or reference_table.get("model")!="MODERN_10"
-            or sect not in ("DAY","NIGHT")):
-            context["status"]="AFFETICS_UNAVAILABLE"
-            continue
-        # The profile producer stores V6 on Regiomontanus only. Recompute
-        # degree factors through the existing checked-table contract for
-        # the same epoch. The other systems keep their own native houses.
-        checked_table(reference,epoch,sect)
-        table=checked_table(profile,epoch,sect)
-        values=[]
-        for b in branches:
-            row=rows[b["id"]];subject,planet=row["binding"]["pair"]
-            condition=row["conditions"][planet]
-            t=table[planet];own=t.get("own") or {}
-            factors={"domicile","exaltation","triplicity","term","face","detriment","fall"}
-            pf=profile["planet_facts"][planet];rf=reference["planet_facts"][planet]
-            if (t.get("longitude")!=pf["longitude"] or pf["longitude"]!=rf["longitude"]
-                or pf["speed_longitude"]!=rf["speed_longitude"] or t["sign"]!=condition["sign"] or
-                set(own)!=factors or any(v is not None and type(v) is not bool for v in own.values()) or
-                any(own[k]!=condition["dignity_context"].get(k) for k in ("domicile","exaltation","detriment","fall"))):
-                break
-            values.append(dict(id=b["id"],planet=planet,essential_band="CONFIGURED",
-                positive_families=sorted(k for k in factors-{"detriment","fall"} if own[k] is True),
-                negative_families=sorted(k for k in {"detriment","fall"} if own[k] is True),
-                unevaluated_families=sorted(k for k in factors if own[k] is None),
-                house_class=condition["house_class"],occupied_house=condition["occupied_house"],
-                motion=condition["motion"],owner_reception=row["reception"],
-                affetics_source="VERIFIED_NATIVE_V6_DEGREE_FACTORS",
-                geometry_source="SYSTEM_NATIVE_HOUSE_CONDITION"))
-        if len(values)!=2:
-            context["status"]="AFFETICS_UNAVAILABLE"
-            continue
-        selected=compare_options(values,"GENERAL_CONDITION","MODERN_10")
-        c.update(values=values,axis="GENERAL_CONDITION",selected=selected,
-                 status="DESCRIPTIVE_AXIS_ONLY",real_world_winner=None)
-        context["status"]="SYMBOLIC_CONDITIONS_COMPARED"
-    return result

@@ -158,8 +158,6 @@ def build(a,report):
     if report.get('complex') and 'logic' in report['plan']:
         result['synthesis']={name:synthesize(rows,report['plan'],views[name].jd_ut)
                              for name,rows in result['systems'].items()}
-        from .relocation_comparison_v1 import attach as attach_relocation
-        result=attach_relocation(a,result,report['plan'])
     result['status']='MODERN_SOURCE_BOUNDED_EVIDENCE'
     result['combined_judgment']=None
     if not report.get('complex'):
