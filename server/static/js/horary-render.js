@@ -115,6 +115,14 @@ function dataList(values) {
   }
   return list;
 }
+function lazyDetailsV1(detail,build){
+  let loaded=false;
+  detail.addEventListener('toggle',()=>{
+    if(!detail.open||loaded)return;
+    loaded=true;detail.append(...build());
+  });
+  return detail;
+}
 function tree(value) {
   if (value === null || typeof value !== 'object') return node('p', scalar(value));
   const group = node('div');
@@ -122,7 +130,9 @@ function tree(value) {
   for (const [key, item] of Object.entries(value)) {
     if (item !== null && typeof item === 'object') {
       const detail = node('details');
-      detail.append(node('summary', `${label(key)}${Array.isArray(item) ? ` · ${item.length} entries` : ''}`), tree(item));
+      detail.append(node('summary', `${label(key)}${Array.isArray(item) ? ` · ${item.length} записів` : ''}`));
+      // Closed diagnostic branches must not allocate a recursive DOM tree.
+      lazyDetailsV1(detail,()=>[tree(item)]);
       group.append(detail);
     } else values[key] = item;
   }
@@ -601,7 +611,23 @@ export function renderUniversalRoleGraphV1(target,envelope){
     const p=node('p','MODERN_10: '+caption+'.','status-tag');p.dataset.status=status;
     if(old)old.replaceWith(p);else panel.querySelector('h2')?.after(p);
     panel.dataset.status=status;
-    p.after(...uvjEvidenceV1(s,g),...manualSymbolicNotesV1(manual));
+    if(panel===engine){
+      // A compound question retains the individual statuses in the main view.
+      const concise=node('div',undefined,'horar-primary-branches-v1');
+      if(g.plan.branches.length>1){
+        for(const spec of g.plan.branches){
+          const b=g.primary.branches[spec.id],r=b.binding.roles;
+          concise.append(node('p',spec.label+': H'+r.subject.radical_house+' → H'+r.matter.radical_house+
+            ' · '+b.binding.pair.map(uvjPlanetV1).join(' / ')+' · '+uvjLabelV1(b.status)));
+        }
+      }
+      const evidence=node('details');evidence.append(node('summary','Підстави основного судження'));
+      lazyDetailsV1(evidence,()=>[...uvjEvidenceV1(s,g),...manualSymbolicNotesV1(manual)]);
+      p.after(concise,evidence);
+    }else{
+      const evidence=node('details');evidence.append(node('summary','Підстави основного судження'));
+      lazyDetailsV1(evidence,()=>[...uvjEvidenceV1(s,g),...manualSymbolicNotesV1(manual)]);p.after(evidence);
+    }
   }
   // Change only the legacy calculation-status caption, not raw audit data,
   // technical reports, the actual doctrine status, or previous archives.
@@ -1004,6 +1030,7 @@ function renderAnalysisBeforeUniversalV1(target, envelope) {
     capabilities.append(judgment);
   }
   const explanation = card('Відповідь на питання');
+  explanation.id='horary-answer-main-v1';
   if(modernVocGate.status==='UNKNOWN'){
     const warning=node('p',modernVocGate.warning,'neutral-note');
     warning.setAttribute('role','status');explanation.append(warning);
@@ -1398,16 +1425,11 @@ function renderAnalysisBeforeUniversalV1(target, envelope) {
   details.append(dataList({schema_version: a.schema_version, analysis_kind: a.analysis_kind, analysis_sha256: envelope.analysis_sha256}), tree(a.engine));
   const evidence = node('details'); evidence.append(node('summary', 'Повні структуровані дані перфекції'), tree(a.perfection));
   details.append(evidence, node('h3', 'Обмеження'), tree(a.limitations));
-  const raw = node('details'); raw.append(node('summary', 'JSON аналізу · формат відображення'), node('pre', JSON.stringify(a, null, 2)));
+  const raw = node('details'); raw.append(node('summary', 'JSON аналізу · формат відображення'));
+  lazyDetailsV1(raw,()=>[node('pre', JSON.stringify(a, null, 2))]);
   details.append(raw); technical.append(details); target.append(technical);
-  // The concise answer is primary; full Engine data remains below.
-  // HORAR_COMPARISON_V70: the compact result layout hides sibling legacy cards.
-  // Move original evidence panels to the same visible container as Expert AI.
-  // No duplicate panels, no rewritten data and no CSS unhide in the test.
-  for(const id of ['horary-author-terminal-v63','horary-house-comparison-v70']){
-    const panel=target.querySelector('#'+id);
-    if(panel)explanation.append(panel);
-  }
+  // Comparison and traditional model panels stay outside the main answer.
+  // They are consolidated into the closed evidence archive below.
 
   // HORAR_JUDGMENT_READINESS_V72. This is a separate read-only archive
   // diagnostic, not another astronomical calculation or paid AI request.
@@ -1415,7 +1437,7 @@ function renderAnalysisBeforeUniversalV1(target, envelope) {
   readiness72.id='horary-judgment-readiness-v72';
   const state72=node('p','Перевіряється покриття правил…','neutral-note');
   readiness72.append(state72);
-  explanation.prepend(readiness72);
+  target.append(readiness72);
   fetch('/api/horary/analyses/'+encodeURIComponent(envelope.analysis_sha256)+'/judgment-readiness')
     .then(async r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json();})
     .then(v=>{
@@ -1440,10 +1462,10 @@ function renderAnalysisBeforeUniversalV1(target, envelope) {
         'Потрібна ручна перевірка астрологом. Невизначеність програми не означає відповідь «ні».':
         'Результат у межах реалізованих правил; це не науково підтверджений прогноз.','neutral-note'));
       if(v.implementation_gaps?.length){
-        const d=node('details');d.open=v.primary_result?.model!=='MODERN_10';d.append(node('summary','Обмеження коду'),tree(v.implementation_gaps));readiness72.append(d);
+        const d=node('details');d.append(node('summary','Обмеження коду'));lazyDetailsV1(d,()=>[tree(v.implementation_gaps)]);readiness72.append(d);
       }
       if(v.input_gaps?.length){
-        const d=node('details');d.open=true;d.append(node('summary','Невирішені вихідні дані'),tree(v.input_gaps));readiness72.append(d);
+        const d=node('details');d.append(node('summary','Невирішені вихідні дані'));lazyDetailsV1(d,()=>[tree(v.input_gaps)]);readiness72.append(d);
       }
 
       // HORAR_UNIVERSAL_SYMBOLIC_V73: deterministic source-specific reading.
@@ -1460,13 +1482,7 @@ function renderAnalysisBeforeUniversalV1(target, envelope) {
         if(caption){
           if(caption.reason)results73.append(node('p',caption.reason,'neutral-note'));
         }else if(result?.reason)results73.append(node('p',result.reason,'neutral-note'));
-        for(const section of result?.sections||[]){
-          // HORAR_PRIMARY_REPORT_AUTHORITY_V1
-          const detail=node('details');detail.open=result?.primary_model!=='MODERN_10'||['MODERN_10 — загальна оцінка','MODERN_10 — ролі та розташування','MODERN_10 — контекст H1/H5/H7'].includes(section.title);
-          detail.append(node('summary',section.title));
-          for(const paragraph of section.paragraphs||[])detail.append(node('p',paragraph));
-          results73.append(detail);
-        }
+        appendReadinessSectionsV1(results73,result?.sections||[]);
       }
       draw73(v.universal_symbolic_v73);
       symbolic73.append(results73);
@@ -1499,7 +1515,8 @@ function renderAnalysisBeforeUniversalV1(target, envelope) {
         controls.append(compare);symbolic73.append(controls);
       }
       readiness72.append(symbolic73);
-      const d=node('details');d.append(node('summary','Свідчення, маршрути й обмеження для ручної перевірки'),tree(v));readiness72.append(d);
+      const d=node('details');d.append(node('summary','Свідчення, маршрути й обмеження для ручної перевірки'));
+      lazyDetailsV1(d,()=>[tree(v)]);readiness72.append(d);
       const copy=node('button','Копіювати пакет перевірки');copy.type='button';
       copy.addEventListener('click',async()=>{
         try{await navigator.clipboard.writeText(JSON.stringify(v,null,2));copy.textContent='Пакет скопійовано';}
@@ -1514,7 +1531,7 @@ function renderAnalysisBeforeUniversalV1(target, envelope) {
 
   // HORAR_CLEAN_RESULT_V18
   const evidenceArchive=node('details');evidenceArchive.className='horar-result-evidence-v18';
-  evidenceArchive.append(node('summary','Розрахункові докази та технічні дані'));
+  evidenceArchive.append(node('summary','Детальні розрахунки, порівняння та технічні дані'));
   for(const child of [...target.children])if(child!==explanation)evidenceArchive.append(child);
   target.append(evidenceArchive);
 
@@ -1547,7 +1564,7 @@ function renderAnalysisBeforeUniversalV1(target, envelope) {
   const bodyV22=node('div');
   const buttonV22=node('button','Згенерувати експертне трактування');buttonV22.type='button';
   expertV22.append(buttonV22,bodyV22);
-  const oldV22=node('details');
+  const oldV22=node('details');oldV22.id='horary-legacy-explanation-v1';
   oldV22.append(node('summary',modern ? 'Технічне пояснення попереднього традиційного Engine' : 'Технічне AI-пояснення Engine'),explainButton,explanationOutput);
   explanation.append(engineV22,expertV22,oldV22);
   // HORAR_EXPERT_ARCHIVE_PERSISTENCE_V1
@@ -1756,6 +1773,7 @@ function historicalMedicalRenderExitV1(target,envelope){
 export function renderAnalysis(target,envelope,...args){
   const result=renderAnalysisBeforeHistoricalExitV1(target,envelope,...args);
   historicalMedicalRenderExitV1(target,envelope);
+  organizeResultDetailsV1(target);
   return result;
 }
 
@@ -1916,4 +1934,63 @@ function horarServerSummaryV2(body,v){
   audit.append(node('summary','Технічні дані для астролога та причина відхилення'));
   horarServerSummaryBeforeV84(audit,v);
   body.append(audit);
+}
+
+
+// HORAR_RESULT_LAYOUT_V1. Keep all original evidence and event listeners.
+function closedGroupV1(title,key){
+  const d=node('details');d.dataset.horarResultGroup=key;
+  d.append(node('summary',title));return d;
+}
+export function appendReadinessSectionsV1(root,sections){
+  const groups=new Map();
+  const labels={primary:'Основна модель MODERN_10',comparison:'Порівняння систем MODERN_10',
+    REGIOMONTANUS:'Альтернативні школи · Regiomontanus',PLACIDUS:'Альтернативні школи · Placidus',
+    WHOLE_SIGN:'Альтернативні школи · Whole Sign',other:'Інші альтернативні оцінки'};
+  for(const section of sections){
+    const title=String(section.title||'Свідчення');
+    const key=title.startsWith('MODERN_10')?(/порівняння/i.test(title)?'comparison':'primary'):
+      (['REGIOMONTANUS','PLACIDUS','WHOLE_SIGN'].find(k=>title.includes(k))||'other');
+    if(!groups.has(key))groups.set(key,closedGroupV1(labels[key],key));
+    const d=node('details');d.append(node('summary',title));
+    lazyDetailsV1(d,()=>Array.from(section.paragraphs||[],p=>node('p',p)));
+    groups.get(key).append(d);
+  }
+  for(const key of Object.keys(labels))if(groups.has(key))root.append(groups.get(key));
+}
+export function organizeResultDetailsV1(target){
+  const main=target.querySelector('#horary-answer-main-v1');
+  const archive=Array.from(target.children).find(e=>e.classList.contains('horar-result-evidence-v18'));
+  if(!archive||archive.dataset.horarOrganized==='1')return;
+  archive.dataset.horarOrganized='1';archive.open=false;
+  const labels={primary:'01 · Основна модель та ролі',systems:'02 · Порівняння систем домів',
+    schools:'03 · Альтернативні доктрини',calculation:'04 · Карта, афетика, аспекти та хронологія',
+    audit:'05 · Перевірка готовності, обмеження та повний JSON'};
+  const groups=Object.fromEntries(Object.entries(labels).map(([k,v])=>[k,closedGroupV1(v,k)]));
+  // Older explanation controls belong to the same immutable snapshot.
+  // Move, rather than clone, so their original closures and IDs survive.
+  const legacy=main?.querySelector('#horary-legacy-explanation-v1');
+  if(legacy)archive.append(legacy);
+  for(const id of ['horary-house-comparison-v70','horary-author-terminal-v63','horary-manual-alternatives-v1']){
+    const panel=main?.querySelector('#'+id);
+    if(panel)archive.append(panel);
+  }
+  for(const child of Array.from(target.children)){
+    if(child!==main&&child!==archive&&child.id!=='horary-historical-medical-result-v1')archive.append(child);
+  }
+  for(const child of Array.from(archive.children)){
+    if(child.tagName==='SUMMARY')continue;
+    const title=child.querySelector('h2,h3,summary')?.textContent||'';
+    const id=child.id;
+    const key=id==='horary-house-comparison-v70'?'systems':
+      ['horary-author-terminal-v63','horary-manual-alternatives-v1','horary-native-author-comparison-v1'].includes(id)?'schools':
+      ['horary-judgment-readiness-v72','horary-legacy-explanation-v1'].includes(id)||/Технічні деталі|Готовність судження/.test(title)?'audit':
+      id==='horary-modern-primary'||/^(Результат хорарного аналізу|Визначення дому|Сигніфікатори)/.test(title)?'primary':
+      'calculation';
+    groups[key].append(child);
+  }
+  for(const key of Object.keys(labels))if(groups[key].children.length>1)archive.append(groups[key]);
+  // Comparison and readiness may append their async children later; their
+  // parent remains inside the collapsed archive. No observer or reparent loop.
+  target.append(archive);
 }

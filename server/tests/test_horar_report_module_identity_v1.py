@@ -13,8 +13,8 @@ def test_report_module_has_one_production_import():
     assert re.findall(pattern,app)==[]
     assert re.findall(pattern,renderer)==["./horary-techreport-v1.js?v=horar-pdf-identity-edit-20261211"]
     assert re.search(r"export\s*\{\s*bootTechnicalReport,\s*invalidateTechnicalReport\s*\}",renderer)
-    assert re.search(r"import\s*\{[^}]*bootTechnicalReport[^}]*invalidateTechnicalReport[^}]*\}\s*from\s*['\"]\./horary-render\.js\?v=horar-single-report-module-20261211",app)
-    assert "horary.js?v=horar-single-report-module-20261211" in template
+    assert re.search(r"import\s*\{[^}]*bootTechnicalReport[^}]*invalidateTechnicalReport[^}]*\}\s*from\s*['\"]\./horary-render\.js\?v=horar-result-layout-20261211",app)
+    assert "horary.js?v=horar-result-layout-20261211" in template
 
 def test_report_module_imports_are_not_independently_versioned():
     pattern=r"(?:from\s*|import\s*\(\s*)['\"]([^'\"]*horary-techreport-v1\.js[^'\"]*)['\"]"

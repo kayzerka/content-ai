@@ -49,7 +49,7 @@ function horarReadHash(){
 import {startLiveChart} from './horary-live-chart.js?v=horar-client-preview-v84-20261211';
 import {resolveLocalTime} from './horary-time.js?v=horar-career-location-v81-2b9fc4a376021cf3';
 // The renderer owns the only versioned report import. Both callers share its state.
-import {node, renderAnalysis, renderError, bootTechnicalReport, invalidateTechnicalReport} from './horary-render.js?v=horar-single-report-module-20261211';
+import {node, renderAnalysis, renderError, bootTechnicalReport, invalidateTechnicalReport} from './horary-render.js?v=horar-result-layout-20261211';
 import {mountAuthorContextV64} from './horary-author-context-v64.js?v=horar-career-location-v81-2b9fc4a376021cf3';
 
 const byId = id => document.getElementById(id);
@@ -2129,13 +2129,16 @@ function placeManualAlternativesV4(root,envelope){
   if(manual?.version!=='HORAR_MANUAL_ALTERNATIVES_V1')return;
   const panel=root.querySelector('#horary-manual-alternatives-v1');
   if(!panel)return; // never bypass the renderer's explicit STOP decision
-  // The legacy consolidation can move unknown cards into closed details.
-  // Move the existing node, preserving all its listeners and evidence.
-  const primary=[...root.querySelectorAll('h2,h3')].find(e=>e.textContent.trim()==='Символічне судження MODERN_10');
-  let anchor=primary;
-  while(anchor&&anchor.parentElement!==root)anchor=anchor.parentElement;
-  if(anchor&&anchor!==panel)anchor.after(panel);
-  else root.prepend(panel);
+  // Keep alternative doctrines below the main answer, never promote them.
+  const archive=root.querySelector('.horar-result-evidence-v18');
+  if(archive&&!archive.contains(panel)){
+    let group=archive.querySelector('[data-horar-result-group="schools"]');
+    if(!group){
+      group=node('details');group.dataset.horarResultGroup='schools';
+      group.append(node('summary','03 · Альтернативні доктрини'));archive.append(group);
+    }
+    group.append(panel);
+  }
   panel.hidden=false;
 }
 
