@@ -11,7 +11,8 @@ def test_manual_derived_engine_real_chart():
     q="Чи відбудеться запланована подія для мого чоловіка у 2027 році?"
     perspective={"questioner_perspective":"CLIENT_IS_QUERENT","querent_role":"CLIENT",
         "subject_name":"Test subject","relationship":"SPOUSE","subject_base_house":7,
-        "base_house_source":"EXPLICIT_BASE_HOUSE","accepted":True,"explicit":True}
+        "base_house_source":"EXPLICIT_BASE_HOUSE","accepted":True,"explicit":True,
+        "perspective_resolved":True,"reason":"Explicit role regression fixture"}
     advisory={"source":"WITHDRAWN_RECOMMENDATION_ADVISORY_ONLY","question":q,
         "subject_house":7,"subject_mode":"OTHER_PERSON","questioner_perspective":"CLIENT_IS_QUERENT",
         "question_intent":"EVENT","matter_code":"NO_CERTIFIED_RULE","event_kind":"OCCUR","timing_intent":"WITHIN_PERIOD"}
