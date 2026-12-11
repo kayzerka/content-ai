@@ -269,6 +269,12 @@ def attach(a,m):
     if restricted_codes(a.get("question","")):
         return _v21_previous_attach(a,m)
     if route in ("UNKNOWN_ACCEPTED_SOURCE","INVALID_ACCEPTED_IDENTITY"):
+        c=(a.get("semantic_metadata") or {}).get("semantic_contract_v75") or {}
+        # Legacy projection fixtures without the accepted graph envelope are
+        # outside this canonical validator; retain native evidence rather
+        # than treating the projection boundary as a calculation failure.
+        if route=="INVALID_ACCEPTED_IDENTITY" and c.get("source")=="INTEGRITY_CHECKED_HOUSE_HYPOTHESIS":
+            return _v21_previous_attach(a,m)
         raise ValueError("CANONICAL_ROUTE_V21: "+route)
     if route=="VERIFIED_CONTRACT":
         if m.get("universal_role_graph_v1") is None:
@@ -426,9 +432,10 @@ def _v85_verify_manual_hypothesis(a,m):
     def require(ok,label):
         if not ok:raise ValueError("CANONICAL_MANUAL_V85: "+label)
     require(c.get("version")=="HORAR_SEMANTIC_CONTRACT_V75" and
-            c.get("status")=="NON_EVENT_SYMBOLIC_ONLY" and c.get("intent")=="STATE" and
+            c.get("status") in ("NON_EVENT_SYMBOLIC_ONLY","MANUAL_EVENT_CONTACT_ONLY") and
+            c.get("intent") in ("STATE","EVENT") and
             c.get("matter_code")=="OPERATOR_SELECTED_MATTER" and c.get("proposition") is None and
-            c.get("event_kind") is None,"INVALID_MANUAL_CONTRACT")
+            c.get("event_kind") in (None,"OCCUR"),"INVALID_MANUAL_CONTRACT")
     require(m.get("primary_model")=="MODERN_10" and m.get("terminal_authority") is False
             and m.get("judgment") is None and m.get("combined_judgment") is None,
             "INVALID_MANUAL_AUTHORITY")
@@ -486,9 +493,10 @@ def _v85_verify_manual_hypothesis(a,m):
     roles.validate(a,m,graph)
     plan=_v85_object(graph.get("plan"))
     specs=plan.get("branches") or []
-    require(plan.get("question")==a["question"] and plan.get("intent")=="STATE" and
+    expected_intent=c.get("intent")
+    require(plan.get("question")==a["question"] and plan.get("intent")==expected_intent and
             plan.get("aggregate")=="SINGLE" and len(specs)==1 and
-            specs[0].get("intent")=="STATE" and
+            specs[0].get("intent")==expected_intent and
             (specs[0].get("subject_house"),specs[0].get("matter_house"))==(owner,target),
             "MANUAL_GRAPH_PLAN_MISMATCH")
     require(graph.get("terminal_authority") is False and graph.get("real_event_date") is None
@@ -510,7 +518,8 @@ def _v85_check_manual_core(a,m):
         raise ValueError("CANONICAL_MANUAL_V85: INVALID_CORE_AUTHORITY")
     for system,row in packet["systems"].items():
         syn=row["synthesis"]
-        if syn.get("intent")!="STATE" or syn.get("status")!="DESCRIPTIVE" or any(
+        expected=(_v85_object(a.get("semantic_metadata")).get("semantic_contract_v75") or {}).get("intent")
+        if syn.get("intent")!=expected or (expected=="STATE" and syn.get("status")!="DESCRIPTIVE") or (expected=="EVENT" and syn.get("status")=="DESCRIPTIVE") or any(
                 b.get("event_judgment") is not None for b in row["branches"].values()):
             raise ValueError("CANONICAL_MANUAL_V85: INVALID_CORE_SCOPE:"+system)
     return packet

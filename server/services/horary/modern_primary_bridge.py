@@ -324,6 +324,8 @@ def summary_rows(report):
                 dispositions.update(SUPPORTING='сприятливі свідчення',OBSTRUCTIVE='несприятливі свідчення')
                 subject='повернення речі' if judgment['scope']=='LOST_PROPERTY_RECOVERY' else 'типізованого предмета'
                 text+='Судження в межах правил '+subject+': '+dispositions[judgment['status']]+'. '
+                if judgment['status']=='CONDITIONAL':
+                    text+='Є сприятливі свідчення, але реалізація залежить від контексту. '
                 text+='Підстава: '+judgment['reason']+'. '
                 rules=judgment['support']+judgment['obstacles']
                 if rules:text+='Правила: '+', '.join(dict.fromkeys(x['rule'] for x in rules))+'. '
