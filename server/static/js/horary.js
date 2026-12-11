@@ -559,6 +559,10 @@ function houseRecommendationReady(rec) {
         Boolean(certifiedMultiRoleHouseBinding(rec))
         || Boolean(armedContactHouseBinding(rec))
         || rec.house_source === 'RADICAL'
+        || (rec.house_source === 'DERIVED'
+          && [rec.base_house, rec.turned_house, rec.resulting_radical_house]
+            .every(h => Number.isInteger(h) && h >= 1 && h <= 12)
+          && ((rec.base_house + rec.turned_house - 2) % 12) + 1 === rec.resulting_radical_house)
       )
     );
 }
@@ -994,7 +998,15 @@ function subjectPerspectiveBeforeV85() {
       : 'Особу та базовий дім явно визначено астрологом.',
   };
 }
+function clearAcceptedHouseSelection() {
+  if (houseSelectionSource !== 'AI_RECOMMENDED_ACCEPTED' && !acceptedMultiRoleHouseBinding) return;
+  acceptedMultiRoleHouseBinding = null;
+  for (const id of ['radical-house', 'reference-house', 'turned-house']) byId(id).value = '';
+  houseSelectionSource = 'MANUAL';
+  byId('house-resolution-summary').textContent = 'Для актуального питання доми ще не визначено.';
+}
 function invalidateSubjectRecommendation() {
+  clearAcceptedHouseSelection();
   openHouseOperatorConfirmed = false;
   houseAssistantRequestSequence++;
   houseAssistantRequestContext = null;
@@ -1047,21 +1059,13 @@ function assistantSubjectPerspective() {
 async function requestHouseRecommendationOriginalV1() {
   const question = byId('question').value.trim();
   if (!question) { localError('Спочатку введіть хорарне питання.'); return; }
-  const selectedMode = selectedSubjectMode();
   const relationship = byId('subject-relationship')?.value || '';
-  const subjectName = byId('subject-name')?.value.trim() || '';
-  const selectedBaseHouse = Number(byId('subject-base-house')?.value) || null;
   // Let House Assistant inspect unrelated named people before requiring an
   // optional expert house override. Backend doctrine gates remain authoritative.
   const requestIdentity = JSON.stringify({question, questioner_perspective: byId('questioner-perspective').value, subject_mode: (selectedSubjectMode() === 'OTHER' && byId('subject-name')?.value.trim() ? 'OTHER_PERSON' : selectedSubjectMode()), subject_perspective: assistantSubjectPerspective(), subject_entity_hint: activeSubjectEntityHint(), armed_contact_home_side: armedContactHomeSide || null, known_subject_role: ['RULER','FOREIGN_RULER','UNRELATED_NAMED_PERSON'].includes(relationship) ? relationship : null});
-  if (selectedMode === 'OTHER_PERSON') {
-    acceptedMultiRoleHouseBinding = null;
-    document.querySelector('[name="house-mode"][value="TURNED"]').checked = true;
-    houseMode();
-    byId('reference-house').value = selectedBaseHouse ? String(selectedBaseHouse) : '';
-    byId('turned-house').value = '';
-    houseSelectionSource = 'MANUAL';
-  }
+  // A fresh recommendation must not inherit accepted houses from an earlier
+  // response. Keep an explicit manual fallback intact until a new binding applies.
+  clearAcceptedHouseSelection();
   const sequence = ++houseAssistantRequestSequence;
   openHouseOperatorConfirmed = false;
   houseAssistantRequestContext = requestIdentity;
@@ -1083,6 +1087,7 @@ async function requestHouseRecommendationOriginalV1() {
       applyHouseRecommendation();
       renderHouseRecommendation(rec);
     }
+    const appliedAutomatically = autoApply && houseSelectionSource === 'AI_RECOMMENDED_ACCEPTED' && !houseAssistantStale;
     const semanticStatus = rec.semantic_status || (rec.house_source === 'AMBIGUOUS' ? 'SEMANTICALLY_UNCLEAR' : 'HOUSE_RECOMMENDATION_READY');
     showHouseAssistantStatus(
       rec.reason_codes?.includes('PROVIDER_RESPONSE_REJECTED')
@@ -1097,7 +1102,7 @@ async function requestHouseRecommendationOriginalV1() {
             ? 'Потрібно уточнити предмет питання.'
         : rec.house_source === 'UNSUPPORTED'
           ? 'АІ не може сформувати підтримувану структуру дому для цього питання.'
-          : autoApply ? 'Доми визначено та застосовано автоматично.' : 'Перевірте рекомендацію перед застосуванням.'
+          : appliedAutomatically ? 'Доми визначено та застосовано автоматично.' : 'Перевірте рекомендацію перед застосуванням.'
     );
     if (!rec.clarification && rec.house_source === 'AMBIGUOUS' && rec.reason_codes?.includes('PERSPECTIVE_REQUIRED')) showSubjectClarification();
     return rec;
@@ -1540,7 +1545,7 @@ for (const id of ['question','questioner-perspective','subject-mode-querent','su
 }
 for (const radio of document.querySelectorAll('[name="house-mode"]')) radio.addEventListener('change',authorContextV64.reset);
 byId('analysis-form').addEventListener('submit', async event => {
-  event.preventDefault(); if (busy || capturingChart) return;
+  event.preventDefault(); if (busy || capturingChart || horarHouseRequestBusyV1) return;
   const retained=retainedChart();
   if(retained&&!matchingChart(retained)){localError('Місце зафіксованої карти змінено. Скасуйте фіксацію або відновіть місце.');return;}
   if (!event.currentTarget.reportValidity()) { localError('Перевірте дані клієнта, моменту питання та дому.'); return; }
@@ -1549,6 +1554,17 @@ byId('analysis-form').addEventListener('submit', async event => {
   if (!retained && timeSource() === 'MANUAL' && (timeError || !occurrences.length)) { localError(timeError || 'Введіть повні дату, час і часовий пояс питання.'); return; }
   if (!resolvedLocation || !byId('latitude').value || !byId('longitude').value || !byId('timezone').value) { localError('Не вдалося визначити координати місця хорарного запиту. Уточніть місто та країну.'); return; }
   syncSubjectReferenceV85();
+  if (!houseSelectionReady() && !histActiveV3() && !mmrActiveV1()
+      && (!houseAssistantRecommendation || houseAssistantStale)) {
+    const form = event.currentTarget;
+    const recommendation = await requestHouseRecommendation();
+    // Re-enter the normal submit path to revalidate current chart, identity,
+    // location and timing after the asynchronous recommendation request.
+    if (recommendation && houseSelectionSource === 'AI_RECOMMENDED_ACCEPTED'
+        && !houseAssistantStale && houseSelectionReady()) form.requestSubmit();
+    else if (!houseSelectionReady()) requireHouseSelection();
+    return;
+  }
   if (!requireHouseSelection()) return;
   let selected;
   try {
@@ -2163,7 +2179,8 @@ async function requestHouseRecommendation(){
         horarHouseButtonStatusV1(rec.modern_house_recommendation?.expert_advisory?.source==='HISTORICAL_ROLE_MAP_V2'?'Історична схема ролей. Потрібне ручне підтвердження.':'DeepSeek запропонував доми. Потрібне ручне підтвердження.');
       }else if(houseRecommendationReady(rec)){
         const valid=Number.isInteger(house)&&house>=1&&house<=12;
-        horarHouseButtonStatusV1(valid?'Рекомендація готова: H'+house+'. Перевірте та застосуйте.':'Рекомендація готова. Перевірте структуру ролей та застосуйте.');
+        const applied=houseSelectionSource==='AI_RECOMMENDED_ACCEPTED'&&!houseAssistantStale&&houseSelectionReady();
+        horarHouseButtonStatusV1(applied?(valid?'Доми визначено та застосовано автоматично: H'+house+'.':'Рольові доми застосовано автоматично.'):(valid?'Рекомендація готова: H'+house+'. Перевірте та застосуйте.':'Рекомендація готова. Перевірте структуру ролей та застосуйте.'));
         const card=byId('house-assistant-card');
         if(card)card.hidden=false;
       }else{
