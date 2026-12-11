@@ -93,6 +93,13 @@ def policy(p,*,review=False,final=False):
 # Only the already verified projection may supply a financial direction.
 def fallback_text(primary):
     if not isinstance(primary,dict) or primary.get("model")!="MODERN_10":return "Перевірене трактування недоступне. Технічний розбір наведено окремо."
+    if primary.get("judgment_kind")=="MANUAL_SYMBOLIC_CONTACT":
+        j=primary.get("symbolic_judgment")
+        if (isinstance(j,dict) and j==primary.get("judgment") and
+            j.get("terminal_authority") is False and j.get("real_event_date") is None and
+            primary.get("event_judgment") is None and primary.get("event_prediction_certified") is False):
+            from .manual_symbolic_handoff_v1 import answer,LABELS
+            if j.get("status") in LABELS:return answer(j)
     data=primary.get("financial_comparison")
     if not isinstance(data,dict) or data.get("version")!=FIN_VERSION or data.get("terminal_authority") is not False or data.get("real_world_winner") is not None:
         return "Перевірене трактування недоступне. Технічний розбір наведено окремо."

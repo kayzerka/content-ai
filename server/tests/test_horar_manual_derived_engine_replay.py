@@ -73,3 +73,30 @@ def test_manual_derived_engine_real_chart():
         assert core["contact_evaluation_status"]=="EVALUATED"
     assert m["canonical_evidence_v3"]["primary"]["synthesis"]["manual_contact_result_v1"]["contact_status"]=="CONDITIONAL"
     assert r["manual_alternative_context"]["semantic_intent_verified"] is False
+
+
+    # Exercise the actual scoped expert data producer and compact provider
+    # payload without invoking the paid provider or altering its validator.
+    from services.horary import modern_completion_v1 as completion
+    from services.horary.modern_expert_prose import compact_payload
+    from services.horary.modern_unified_expert_v1 import fixed_rows
+    from services.horary.modern_evidence_core_bridge_v3 import implementation_limit_text_v81
+    from services.horary.chart_explanation import parameter_only_payload
+    cview=completion.build(a)
+    packet=completion.scoped_packet(a,cview)
+    assert packet["primary_status"]=="CONDITIONAL"
+    assert implementation_limit_text_v81(packet) is None
+    assert "сприятливі свідчення" in fixed_rows(packet)["ANSWER"]
+    j=projection["judgment"]
+    prefix="PARAM:MODERN_EXPERT:"
+    assert packet["facts"][prefix+"PRIMARY_JUDGMENT"]["symbolic_judgment"]==j
+    core=packet["facts"][prefix+"CANONICAL_EVIDENCE_V3"]["systems"]["REGIOMONTANUS"]["synthesis"]
+    assert core["status"]=="CONDITIONAL" and core["event_policy_status"]=="IMPLEMENTATION_LIMIT"
+    assert core["symbolic_support"]==j["support"]
+    assert packet["facts"][prefix+"UNIVERSAL_ROLE_GRAPH_V1"]["synthesis"]["status"]=="CONDITIONAL"
+    assert packet["facts"][prefix+"SCOPED_BRANCH_0"]["judgment_status"]=="CONDITIONAL"
+    provider_payload=compact_payload(parameter_only_payload(loaded),packet)
+    assert provider_payload.final_judgment["status"]=="CONDITIONAL"
+    fact=next(x for x in provider_payload.decisive_evidence if x.fact_id==prefix+"PRIMARY_JUDGMENT")
+    assert fact.value["value"]["symbolic_judgment"]==j
+    assert loaded.analysis.model_dump(mode="json")==a

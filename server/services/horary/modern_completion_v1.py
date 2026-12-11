@@ -198,7 +198,9 @@ def reception_scope(b):
         return {"evaluated_family":"DOMICILE","subject_hosts_matter":a,"matter_hosts_subject":other,"mutual":m,"other_families_evaluated":False,"server_text":text+" Інші форми рецепції цим розрахунком не визначено."}
     return {"evaluated_family":None,"subject_hosts_matter":None,"matter_hosts_subject":None,"mutual":None,"other_families_evaluated":False,"server_text":"Окрему рецепцію двох управителів не оцінено."}
 def contact_scope(b):
-    evaluated=b.get("intent")=="EVENT" and b.get("bound") is True and len(set(b["pair"]))==2 and b.get("contact_evaluation")=="SOURCE_BOUNDED_TESTIMONY"
+    local=b.get("manual_contact_result_v1") or {}
+    evaluated=b.get("intent")=="EVENT" and (b.get("bound") is True or
+        (local.get("contact_evaluation_status")=="EVALUATED" and local.get("pair")==b.get("pair"))) and len(set(b["pair"]))==2 and b.get("contact_evaluation")=="SOURCE_BOUNDED_TESTIMONY"
     return {"status":"BOUNDED_SEARCH" if evaluated else "NOT_EVALUATED_OR_INCOMPLETE",
             "candidate_count":b["direct_count"] if evaluated else None,
             "server_text":("Прямих контактних кандидатів у межах пошуку: "+str(b["direct_count"])+". Це не доказ відсутності будь-якого аспекту." if evaluated else "Повний подієвий пошук прямих контактів для цієї гілки не виконано або не завершено; відсутність аспекту не встановлено.")}
@@ -374,7 +376,7 @@ def scoped_interpret(completed,payload,provider,previous,*,coverage,compact_payl
     paragraphs.append(paragraph(SCOPE_NOTE,[J]))
     answer="\n\n".join(r["text"] for r in paragraphs)
     out={"version":"HORAR_EXPERT_PROSE_V24","mode":"AI_VALIDATED_PROSE" if draft else "SERVER_GROUNDED_CLIENT_SUMMARY",
-         "prose_contract":SCOPED,"scope_contract":VERSION,"scope_kind":coverage["scope"],"primary_status":"INDETERMINATE",
+         "prose_contract":SCOPED,"scope_contract":VERSION,"scope_kind":coverage["scope"],"primary_status":p["primary_status"],
          "client_answer":answer,"factual_authority":"ARCHIVE_GROUNDED_SERVER",
          "narrative_authority":"AI_REVIEWED_SYMBOLIC_INTERPRETATION" if draft else "ARCHIVE_GROUNDED_SERVER",
          "expert_evidence":p,"completion_evidence":coverage,"expert_model_evidence":scoped_model_view(coverage),
@@ -746,3 +748,25 @@ _before_medical_boundary_packet_v1=scoped_packet
 def scoped_packet(analysis,c):
     from .medical_client_boundary_v1 import packet
     return packet(analysis,_before_medical_boundary_packet_v1(analysis,c))
+
+
+# HORAR_MANUAL_SYMBOLIC_EXPERT_HANDOFF_V1
+_before_manual_symbolic_coverage=build
+_before_manual_symbolic_packet=scoped_packet
+
+def _manual_symbolic_rows(analysis):
+    c=(analysis.get("semantic_metadata") or {}).get("semantic_contract_v75") or {}
+    if c.get("status")!="MANUAL_EVENT_CONTACT_ONLY":return {}
+    from horary_engine.doctrine_profiles import project_primary_result
+    from .manual_symbolic_handoff_v1 import projection_rows
+    return projection_rows(analysis,project_primary_result(analysis))
+
+def build(analysis):
+    c=_before_manual_symbolic_coverage(analysis)
+    from .manual_symbolic_handoff_v1 import apply_coverage
+    return apply_coverage(c,_manual_symbolic_rows(analysis))
+
+def scoped_packet(analysis,c):
+    p=_before_manual_symbolic_packet(analysis,c)
+    from .manual_symbolic_handoff_v1 import apply_packet
+    return apply_packet(p,_manual_symbolic_rows(analysis))
