@@ -1971,9 +1971,9 @@ export function organizeResultDetailsV1(target){
   // Move, rather than clone, so their original closures and IDs survive.
   const legacy=main?.querySelector('#horary-legacy-explanation-v1');
   if(legacy)archive.append(legacy);
-  for(const id of ['horary-house-comparison-v70','horary-author-terminal-v63','horary-manual-alternatives-v1']){
-    const panel=main?.querySelector('#'+id);
-    if(panel)archive.append(panel);
+  for(const id of ['horary-house-comparison-v70','horary-author-terminal-v63','horary-manual-alternatives-v1','horary-native-author-comparison-v1']){
+    const panel=target.querySelector('#'+id);
+    if(panel&&panel.parentElement!==archive)archive.append(panel);
   }
   for(const child of Array.from(target.children)){
     if(child!==main&&child!==archive&&child.id!=='horary-historical-medical-result-v1')archive.append(child);
