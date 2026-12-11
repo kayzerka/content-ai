@@ -458,7 +458,8 @@ def contract(request,metadata,house):
 from . import decision_comparison_v80 as _decision_v80
 _v80_previous_plan=plan
 def plan(g,q):
-    return _decision_v80.annotate(_v80_previous_plan(g,q),q.question)
+    from .relocation_comparison_v1 import validate_plan
+    return _decision_v80.annotate(validate_plan(_v80_previous_plan(g,q),q.question),q.question)
 
 _v80_previous_contract=contract
 def contract(request,metadata,house):

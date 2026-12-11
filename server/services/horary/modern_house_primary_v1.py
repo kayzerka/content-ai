@@ -373,6 +373,7 @@ def modern_binding(graph,request):
         from .employment_income_coverage_v1 import VERSION as coverage_version
         from .complex_role_graph_v78 import is_complex
         if coverage_version+":EMPLOYMENT_AND_INCOME" in graph.qualifiers and is_complex(graph):return None
+        if any(s.topic=="RELOCATION_DESTINATION" for s in graph.knowledge_path or []):return None
     b=_previous_relationship_binding(graph,request)
     if graph is not None and not relationship_client.check_binding(graph.model_dump(mode="json"),b):return None
     return b

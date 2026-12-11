@@ -13,6 +13,7 @@ CANDIDATES={
     "LOCAL_JOURNEY":("Місцева поїздка",3,"OCCUR"),
     "SIBLING":("Брат / сестра",3,None),
     "HOME_LAND":("Житло / земля",4,"ACQUIRE"),
+    "RELOCATION_DESTINATION":("Нове житло при переїзді",7,None),
     "CHILD":("Дитина (не вагітність чи пологи)",5,None),
     "CREATIVE_ACTIVITY":("Творчий проєкт",5,None),
     "SERVICE":("Робота / послуга",6,None),

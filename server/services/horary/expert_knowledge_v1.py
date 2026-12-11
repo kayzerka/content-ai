@@ -18,7 +18,7 @@ TopicCode = Literal[
     "ILLNESS", "SERVICE", "PARTNER", "OPPONENT", "DEATH_TOPIC",
     "OTHER_PARTY_RESOURCES", "HIGHER_EDUCATION", "FOREIGN_STUDY",
     "LONG_JOURNEY", "RELIGION", "CAREER_OFFICE", "FRIEND", "SUPPORT",
-    "CONFINEMENT", "HIDDEN_ADVERSITY",
+    "CONFINEMENT", "HIDDEN_ADVERSITY", "RELOCATION_DESTINATION",
 ]
 
 @dataclass(frozen=True)
@@ -67,12 +67,16 @@ RULES = (
     TopicRule("CONFINEMENT",12,"Confinement as a historical house topic","Predictions of captivity, health or legal outcomes"),
     TopicRule("HIDDEN_ADVERSITY",12,"Hidden adversity as a historical house topic","Claims that a real person is an enemy or supernatural accusations"),
 )
-INDEX = {r.code:r for r in RULES}
+# Only allowed inside the checked current/destination residence comparison.
+RELOCATION_RULE = TopicRule("RELOCATION_DESTINATION",7,
+    "Destination residence in an explicit stay-versus-move decision",
+    "Single property, partner, foreign journey or unrelated third party")
+INDEX = {r.code:r for r in (*RULES,RELOCATION_RULE)}
 
 def validate_registry():
     from .house_doctrine import target_catalog
     catalogue = {t.code:t for t in target_catalog()}
-    if len(INDEX)!=len(RULES) or {r.relative_house for r in RULES}!=set(range(1,13)):
+    if len(INDEX)!=len(RULES)+1 or INDEX.get("RELOCATION_DESTINATION")!=RELOCATION_RULE or {r.relative_house for r in RULES}!=set(range(1,13)):
         raise ValueError("Incomplete or duplicate advisory topic registry")
     for rule in RULES:
         if rule.existing_catalogue_code:
@@ -228,7 +232,7 @@ def resolve_topic_path(graph, base_house):
             raise ValueError("KNOWLEDGE_PATH_DISCONNECTED_OR_CYCLIC")
         target=entities.get(step.target_id)
         rule=INDEX.get(step.topic)
-        if target is None or rule is None:
+        if target is None or rule is None or step.topic=="RELOCATION_DESTINATION":
             raise ValueError("KNOWLEDGE_PATH_UNKNOWN_ENTITY_OR_TOPIC")
         final=i==len(steps)-1
         relation="HAS_MATTER" if final else rule.intermediate_relation
