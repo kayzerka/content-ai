@@ -103,6 +103,7 @@ class QuestionTargetRecommendation(AssistantModel):
     judgment_status: str = 'JUDGMENT_NOT_CERTIFIED'
     timing_status: str = 'TIMING_NOT_CERTIFIED'
     semantic_result: SubjectEntityV21 | None = Field(default=None, exclude_if=lambda value: value is None)
+    semantic_graph: dict[str, Any] | None = Field(default=None, exclude_if=lambda value: value is None)
     clarification: ClarificationConversation | None = Field(default=None, exclude_if=lambda value: value is None)
     doctrine_fallback_triggered: bool = Field(default=False, exclude_if=lambda value: value is False)
     doctrine_proposal_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -117,12 +118,14 @@ class QuestionTargetRecommendation(AssistantModel):
     # C154-F56: doctrine-specific projections are kept separate from the
     # canonical recommendation.  A control doctrine may be unresolved;
     # it must never be silently substituted for Lilly.
-    primary_doctrine: Literal['WILLIAM_LILLY'] = 'WILLIAM_LILLY'
+    primary_doctrine: Literal['WILLIAM_LILLY', 'MODERN_10'] = 'WILLIAM_LILLY'
     control_doctrine: Literal['JOHN_FRAWLEY'] = 'JOHN_FRAWLEY'
+    # HORAR_MODERN_HOUSE_PRIMARY_V1
+    modern_house_recommendation: dict[str, Any] = Field(default_factory=dict, exclude_if=lambda value: not value)
     lilly_house_recommendation: dict[str, Any] = Field(default_factory=dict)
     frawley_house_recommendation: dict[str, Any] = Field(default_factory=dict)
     doctrine_comparison: dict[str, Any] = Field(default_factory=dict)
-    selected_frontend_doctrine: Literal['WILLIAM_LILLY', 'JOHN_FRAWLEY', 'MANUAL'] = 'WILLIAM_LILLY'
+    selected_frontend_doctrine: Literal['WILLIAM_LILLY', 'JOHN_FRAWLEY', 'MANUAL', 'MODERN_10'] = 'WILLIAM_LILLY'
     manual_override: bool = False
 
 def recommendation_from_subject_entity(entity: SubjectEntityV2) -> QuestionTargetRecommendation:
@@ -475,6 +478,7 @@ def attach_dual_doctrine_recommendations(rec: QuestionTargetRecommendation) -> Q
         question=getattr(rec, 'question', '') or '',
         subject_role=rec.subject_role,
         proposition_type=rec.proposition_type,
+        matter_role=rec.matter_role,
         foreign_context=rec.subject_role == 'FOREIGN_RULER',
     )
     control = {
@@ -490,17 +494,28 @@ def attach_dual_doctrine_recommendations(rec: QuestionTargetRecommendation) -> Q
         'provenance': ['JOHN_FRAWLEY', *frawley.provenance],
         'status': frawley.status,
         'explanation': (
-            'Незалежний Frawley house resolver: '
-            'сертифіковане правило для цього питання відсутнє.'
+            # HORAR_SOURCE_DOCTRINE_V12
+            ('Фроулі: правило вибору домів підтверджено текстом першого видання. '
+             'Контрольний контекст не є допуском судження.'
+             if frawley.status == 'SOURCE_RULE_CONFIRMED'
+             else 'Окреме правило вибору дому для цього контексту не підтверджено.')
         ),
         'apply_allowed': frawley.apply_allowed,
     }
+    # HORAR_CONTEXT_EVIDENCE_V14: separate house comparison from judgment.
+    comparison={'house_agreement':False,'status':'CONTROL_DOCTRINE_UNRESOLVED',
+                'reason':'FRAWLEY_HOUSE_SELECTION_NOT_CERTIFIED'}
+    if frawley.status=='SOURCE_RULE_CONFIRMED' and frawley.base_house is not None:
+        agreement=(payload['base_house'],payload['radical_house'])==(frawley.base_house,frawley.resulting_radical_house)
+        comparison={'house_agreement':agreement,'status':'HOUSE_RULES_COMPARED',
+                    'reason':'SAME_HOUSE_BINDINGS' if agreement else 'INDEPENDENT_HOUSE_BINDINGS_DIFFER',
+                    'event_judgment_status':'JUDGMENT_NOT_CERTIFIED'}
     enriched = rec.model_copy(update={
         'primary_doctrine': 'WILLIAM_LILLY',
         'control_doctrine': 'JOHN_FRAWLEY',
         'lilly_house_recommendation': {'doctrine': 'WILLIAM_LILLY', **payload},
         'frawley_house_recommendation': {'doctrine': 'JOHN_FRAWLEY', **control},
-        'doctrine_comparison': {'house_agreement': False, 'status': 'CONTROL_DOCTRINE_UNRESOLVED', 'reason': 'FRAWLEY_HOUSE_SELECTION_NOT_CERTIFIED'},
+        'doctrine_comparison': comparison,
         'selected_frontend_doctrine': 'WILLIAM_LILLY',
     })
     # The doctrine projections are part of the signed recommendation payload;
@@ -527,7 +542,7 @@ def apply_explicit_lilly_role(rec: QuestionTargetRecommendation, role: str | Non
         'subject_role': role, 'semantic_status': 'HOUSE_RECOMMENDATION_READY',
         'confidence_class': 'DETERMINISTIC', 'reason_codes': [*rec.reason_codes, 'LILLY_EXPLICIT_RULER_H10'],
         'doctrine_refs': [*rec.doctrine_refs, 'WILLIAM_LILLY_RULER_ROLE_H10', 'C154_F33_DERIVED_DEATH_HOUSE_V1'],
-        'explanation': 'Ліллі: роль правителя явно підтверджена оператором; H10 є базовим домом, а восьмий похідний дім — H5. Для Фроулі окрема незалежна кандидатна схема, яка потребує підтвердження.',
+        'explanation': 'Ліллі: роль правителя явно підтверджена оператором; H10 є базовим домом, а восьмий похідний дім — H5. Контекст Фроулі розглядається окремо; його статус наведено в порівнянні доктрин.',
     })
 
 def _deterministic_recommendation(question: str, known_proposition_type: str | None=None, questioner_perspective: str='UNRESOLVED', subject_perspective: SubjectPerspective | None=None, subject_mode: str='SELF') -> QuestionTargetRecommendation | None:
@@ -561,7 +576,7 @@ def _deterministic_recommendation(question: str, known_proposition_type: str | N
     # This is lexical grouping only; it does not establish relationship,
     # political office, querent perspective, or house authority.
     _name_tokens = re.findall(
-        r"\\b[А-ЯІЇЄҐA-Z][а-яіїєґa-z]+(?:[-’'][А-ЯІЇЄҐA-Z][а-яіїєґa-z]+)*\\b",
+        "\\b[А-ЯІЇЄҐA-Z][а-яіїєґa-z]+(?:[-’'][А-ЯІЇЄҐA-Z][а-яіїєґa-z]+)*\\b",
         question,
     )
     _name_stopwords = {
@@ -608,7 +623,7 @@ def _deterministic_recommendation(question: str, known_proposition_type: str | N
         and explicit.subject_base_house is not None
         and explicit.source == 'EXPLICIT_ASTROLOGER_SELECTION'
         and explicit.subject_name
-        and re.search(r'помр|помер|смерт|die|death', text)
+        and re.search(r'помр|помер|здохн|сдохн|смерт|die|death', text)
     ):
         from horary_engine.houses import resolve_turned_house
 
@@ -641,7 +656,7 @@ def _deterministic_recommendation(question: str, known_proposition_type: str | N
     if explicit and explicit.perspective_resolved and explicit.relationship == 'OTHER' and explicit.subject_base_house is None:
         named_matter = (
             'DEATH_MATTER_OF_PERSON'
-            if re.search(r'помр|помер|смерт|die|death', text)
+            if re.search(r'помр|помер|здохн|сдохн|смерт|die|death', text)
             else 'NAMED_PERSON_MATTER'
         )
         named_reason = [

@@ -402,9 +402,38 @@ class DurationRequestInput(StrictModel):
         return self
 
 
+# HORAR_AUTHOR_TERMINAL_V63
+class AuthorMediatorContextV63(StrictModel):
+    radical_house: HouseNumber
+    role: Literal["INTERMEDIARY","COLLECTOR"]
+    reason: Annotated[str, Field(min_length=1,max_length=500)]
+    @field_validator("reason")
+    @classmethod
+    def nonblank_reason(cls,v):
+        if not v.strip():raise ValueError("mediator context reason required")
+        return v
+
+class AuthorEventContextV63(StrictModel):
+    source: Literal["EXPLICIT_ASTROLOGER_SELECTION"]
+    subject_house: HouseNumber
+    matter_house: HouseNumber
+    matter: Literal["OWN_MONEY","JOB_OR_CAREER","JOB_WAGES","CUSTOMER_OR_COUNTERPARTY","COUNTERPARTY_MONEY","MARRIAGE"]
+    reason: Annotated[str, Field(min_length=1,max_length=500)]
+    # HORAR_FINAL_V64
+    marriage_intended: bool = Field(default=False, strict=True, exclude_if=lambda v:not v)
+    mediators: Annotated[list[AuthorMediatorContextV63],Field(max_length=5)] = Field(default_factory=list)
+    @field_validator("reason")
+    @classmethod
+    def nonblank_reason(cls,v):
+        if not v.strip():raise ValueError("event context reason required")
+        return v
+
 class HoraryAnalysisRequest(StrictModel):
+    author_event_context_v63: AuthorEventContextV63 | None = Field(default=None, exclude_if=lambda v:v is None)
+
     # HORAR_THREE_HOUSE_BRIDGE_V1
     include_house_system_comparison: bool = Field(default=False, exclude_if=lambda v: not v)
+    include_doctrine_comparison: bool = Field(default=False, exclude_if=lambda v: not v)
     question: NonemptyText
     event: EventRequest
     house: Annotated[RadicalHouseRequest | TurnedHouseRequest, Field(discriminator="mode")]
@@ -551,6 +580,7 @@ SEMANTIC_INPUT_FIELDS = frozenset({
     "natural_scale_decision", "lilly_timing_inputs", "frawley_timing_inputs",
     "armed_contact_home_side", "semantic_status",
     "matter_target_context", "matter_identity_choice",
+    "author_event_context_v63", # HORAR_FINAL_V64
 })
 
 
@@ -805,12 +835,27 @@ class CompletedAnalysis(StrictModel):
     analysis_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
     # Envelope metadata is deliberately outside the immutable analysis hash.
     analysis_authority: dict[str, JsonValue] | None = None
+    # Derived envelope metadata only; never included in the analysis SHA.
+    # Omit for historical snapshots to preserve their serialization contract.
+    primary_result: dict[str, JsonValue] | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def verify_hash(self):
         from .serialization import analysis_sha256
         if self.analysis_sha256 != analysis_sha256(self.analysis):
             raise ValueError("Analysis hash mismatch")
+        from horary_engine.doctrine_profiles import project_primary_result
+        # HORAR_WORKER_PROJECTION_WIRE_V83
+        # The transport contract is JSON. Normalize native tuples/containers
+        # before comparing against an independently parsed JSON envelope.
+        # Do not discard any field or change the strict primary matcher.
+        from .serialization import serialize_structure
+        projection = serialize_structure(project_primary_result(self.analysis))
+        primary = None if projection["historical"] else projection
+        from horary_engine.doctrine_profiles import primary_projection_matches  # HORAR_PRIMARY_ADVISABILITY_PROJECTION_V1
+        if self.primary_result is not None and not primary_projection_matches(self.analysis,self.primary_result,primary):
+            raise ValueError("Primary result does not match immutable analysis")
+        object.__setattr__(self, "primary_result", freeze_json(primary))
         if self.analysis_authority is None:
             object.__setattr__(self, "analysis_authority", freeze_json({
                 "type": "CURRENT_RECALCULATION",

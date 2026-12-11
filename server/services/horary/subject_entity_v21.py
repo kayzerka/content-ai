@@ -761,8 +761,24 @@ def classify_subject_entity_v21(
         low,
         flags=re.IGNORECASE,
     ))
-    if war_end_requested and symmetric_war_relation and len(mentioned_countries) == 2:
-        first_name, second_name = mentioned_countries
+    # HORAR_SEMANTIC_TRANSPORT_V231: WAR_END supports explicit two-side
+    # labels even if neither appears in the legacy country-name dictionary.
+    # An unordered pair never establishes HOME_SIDE by sentence order.
+    war_end_labels = list(mentioned_countries) if len(mentioned_countries)==2 else []
+    war_end_entity_kind = "COUNTRY"
+    if war_end_requested and symmetric_war_relation and len(mentioned_countries)<2:
+        pair = re.search(
+            r"\bвійна\s+між\s+([^?!.;,]+?)\s+(?:та|і|й)\s+([^?!.;,]+?)(?:\?|$)",
+            text, flags=re.IGNORECASE,
+        )
+        if pair:
+            labels=[_generic_war_entity_label(pair.group(i)) for i in (1,2)]
+            if (all(labels) and labels[0].casefold()!=labels[1].casefold()
+                    and not any(re.search(r"\s+(?:та|і|й|або|чи)\s+",x,re.I) for x in labels)):
+                war_end_labels=labels
+                war_end_entity_kind="CONFLICT_SIDE"
+    if war_end_requested and symmetric_war_relation and len(war_end_labels)==2:
+        first_name, second_name = war_end_labels
         selected_home = (armed_contact_home_side or "").strip().casefold()
         first_is_home = selected_home in {first_name.casefold(), "first", "primary"}
         second_is_home = selected_home in {second_name.casefold(), "second", "counterparty"}
@@ -778,11 +794,11 @@ def classify_subject_entity_v21(
         return SubjectEntityV21(
             **{k: v for k, v in common.items() if k != "proposition_type"},
             primary_subject=EntityRefV21(
-                kind="COUNTRY", name=home_name, role=home_role,
+                kind=war_end_entity_kind, name=home_name, role=home_role,
                 proposition_role="CONFLICT_SIDE",
             ),
             counterparty=EntityRefV21(
-                kind="COUNTRY", name=opposing_name, role=opposing_role,
+                kind=war_end_entity_kind, name=opposing_name, role=opposing_role,
                 proposition_role="CONFLICT_SIDE",
             ),
             object_entity=EntityRefV21(kind="PUBLIC_EVENT", role="ARMED_CONFLICT"),

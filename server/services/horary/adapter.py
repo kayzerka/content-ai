@@ -382,7 +382,10 @@ def _c154_f57_doctrine_engine_context(chart, *, doctrine, subject_house, event_h
         )
         evidence = evaluate_chart_perfection(chart, pair)
         serialized = serialize_structure(evidence)
+        relationship = resolve_significator_aspect(chart, pair)
         return {
+            "aspect_geometry": relationship.geometry.to_dict() if relationship.geometry else {},
+            "aspect_motion": relationship.motion.to_dict() if relationship.motion else {},
             "doctrine": doctrine,
             "status": "MATHEMATICAL_EVALUATED",
             "subject_house": subject_house,
@@ -451,9 +454,16 @@ def _c154_f60_aspect_diagnostic(chart, context, event):
     direct = (context.get("perfection") or {}).get("direct") or {}
     a = (sig.get("querent") or {}).get("planet")
     b = (sig.get("quesited") or {}).get("planet")
+    # HORAR_INTEGRATED_PIPELINE_V11: actual relationship, no fixed square.
+    geometry = context.get("aspect_geometry") or {}
+    motion = context.get("aspect_motion") or {}
+    name = geometry.get("aspect_name")
+    angle = geometry.get("aspect_angle_deg")
     result = {
-        "aspect_name": "SQUARE",
-        "aspect_angle_deg": 90.0,
+        "aspect_name": name,
+        "aspect_angle_deg": angle,
+        "authority": "ASTRONOMICAL_EVIDENCE_ONLY",
+        "search_horizon_days": 30.0,
         "planet_a": a,
         "planet_b": b,
         "astronomical_aspect_date": None,
@@ -462,7 +472,8 @@ def _c154_f60_aspect_diagnostic(chart, context, event):
         "degrees_to_exactness": direct.get("primary_remaining_angular_distance_deg"),
         "applying": bool(direct.get("mathematical_applying")),
         "application_in_orb": bool(direct.get("application_in_orb")),
-        "perfection_admitted": bool(direct.get("direct_perfection_verified")),
+        "perfection_admitted": False,
+        "mathematical_direct_perfection_verified": bool(direct.get("direct_perfection_verified")),
         "horary_event_timing_candidate": None,
         "timing_rejection_reason": None,
         "retrograde_station": [],
@@ -485,19 +496,19 @@ def _c154_f60_aspect_diagnostic(chart, context, event):
                 key=lambda item: str(item.get("planet", ""))
             )
         return result
-    # Use the actual canonical significator pair.  The F60 control map is
-    # Mercury/Mars, but production questions must never inherit that fixture
-    # or a pre-selected planet pair.
-    exact = find_dynamic_exact_aspect(
-        chart, a, b, aspect_name="SQUARE", aspect_angle_deg=90.0,
-        max_days=365.0,
-    )
-    if exact is None:
-        result["timing_rejection_reason"] = "NO_FUTURE_EXACT_SQUARE_IN_HORIZON"
-        for diagnostic_key in ("retrograde_station", "sign_ingress"):
-            result[diagnostic_key].sort(
-                key=lambda item: str(item.get("planet", ""))
-            )
+    angles={"CONJUNCTION":0.0,"SEXTILE":60.0,"SQUARE":90.0,"TRINE":120.0,"OPPOSITION":180.0}
+    if name not in angles or angle!=angles[name]:
+        result["timing_rejection_reason"]="ASPECT_GEOMETRY_UNAVAILABLE"
+        return result
+    result["degrees_to_exactness"]=geometry.get("absolute_delta_deg")
+    result["applying"]=bool(motion.get("mathematical_applying"))
+    if motion.get("state")!="APPLYING":
+        result["timing_rejection_reason"]="NO_APPLYING_PRIMARY_CONTACT"
+        return result
+    exact = find_dynamic_exact_aspect(chart,a,b,aspect_name=name,
+                                      aspect_angle_deg=angle,max_days=30.0)
+    if exact is None or not exact.dynamically_verified:
+        result["timing_rejection_reason"]="NO_VERIFIED_CONTACT_IN_30_DAY_HORIZON"
         return result
     exact_utc = event.utc_datetime + timedelta(days=exact.time_from_chart_days)
     try:
@@ -513,15 +524,8 @@ def _c154_f60_aspect_diagnostic(chart, context, event):
         "signed_error_deg": exact.signed_error_deg,
         "dynamic_ephemeris_verified": exact.dynamically_verified,
     })
-    # The direct evaluator is authoritative for horary admissibility.  The
-    # future exact contact is therefore evidence, not a certified event date.
-    if not result["perfection_admitted"]:
-        result["timing_rejection_reason"] = (
-            "APPLICATION_OUTSIDE_LILLY_PLANETARY_MOIETY_V1_OR_NO_VERIFIED_PERFECTION"
-        )
-    else:
-        result["horary_event_timing_candidate"] = exact_utc.isoformat()
-        result["timing_rejection_reason"] = None
+    # The doctrine context is explicitly diagnostic, not an admitted event.
+    result["timing_rejection_reason"]="EVENT_INTERPRETATION_NOT_ADMITTED"
     horizon = max(exact.time_from_chart_days, 1e-6)
     for planet in {a, b}:
         station = find_first_dynamic_station(chart, planet, max_days=horizon)
@@ -672,6 +676,8 @@ def analyze(
                     semantic_entity_v21 = semantic_entity_v21.model_copy(
                         update={"proposition_type": recommendation.proposition_type}
                     )
+        from .semantic_contract_v75 import select_legacy
+        semantic_entity_v21 = select_legacy(semantic_entity_v21, request)
         if semantic_entity_v21 is not None:
             
             
@@ -1457,6 +1463,32 @@ def analyze(
         if proposition_type == "WAR_END":
             selected_route_type = None
             selected_candidate = None
+        # Third-person derived eighth-house EVENT_OCCURRENCE currently has
+        # only F51/F53 diagnostic authority. Do not bind a generic H1/Hx
+        # outcome or timing route to that event.
+        subject = request.subject_perspective
+        named_event_scope = (
+            proposition_type == "EVENT_OCCURRENCE"
+            and subject is not None and subject.accepted
+            and subject.subject_base_house not in (None,1)
+            and getattr(request.house,"turned_house_number",None)==8
+            and not canonical_pair_family
+        )
+        generic_judgment = None
+        if named_event_scope:
+            generic_judgment = dict(final_judgment or {})
+            selected_route_type = None
+            selected_candidate = None
+            proposition_status = "INDETERMINATE"
+            final_judgment = {
+                "status":"INDETERMINATE","determinacy":"INDETERMINATE",
+                "proposition_type":"EVENT_OCCURRENCE","outcome_status":"INDETERMINATE",
+                "reason_codes":["EVENT_SPECIFIC_DOCTRINE_NOT_CERTIFIED"],
+                "deterministic_reason":"EVENT_SPECIFIC_DOCTRINE_NOT_CERTIFIED",
+                "perfection_verified":False,"perfection_mechanisms":[],
+                "supporting_factors":[],"obstructing_factors":[],"modifying_factors":[],
+                "evidence":[],"authority_scope":"EVENT_SPECIFIC_DOCTRINE_UNRESOLVED",
+            }
         # Build the route-owned raw evidence once, before the canonical event
         # is admitted.  This is evidence production only; route selection has
         # already been determined by the certified Engine result above.
@@ -1572,22 +1604,22 @@ def analyze(
             source_provenance=tuple((multi_role_snapshot or {}).get("source_provenance") or ()),
             allowed_perfection_routes=("DIRECT_PERFECTION", "TRANSLATION_OF_LIGHT", "COLLECTION_OF_LIGHT"),
             selected_perfection_route=selected_route_type,
-            perfection_status=("DIRECT_PERFECTION_VERIFIED" if direct_verified else ("CERTIFIED" if selected_route_type else resolution_status)),
+            perfection_status=("NOT_EVALUABLE" if named_event_scope else ("DIRECT_PERFECTION_VERIFIED" if direct_verified else ("CERTIFIED" if selected_route_type else resolution_status))),
             perfection_candidate=selected_candidate,
-            blockers=normalize_blockers(perfection_dict),
+            blockers=(() if named_event_scope else normalize_blockers(perfection_dict)),
             judgment_status=proposition_status or "NOT_EVALUABLE",
             judgment_reason=(multi_role_snapshot or {}).get("reason", ""),
             # Only the existing certified direct timing doctrine is admitted.
             # Translation/collection evidence remains canonical audit input,
             # but their timing doctrines are not certified in this project.
             timing_allowed=(
-                proposition_type != "WAR_END"
+                not named_event_scope and proposition_type != "WAR_END"
                 and selected_route_type == "DIRECT_PERFECTION"
                 and bool(selected_timing_evidence)
                 and selected_timing_evidence.get("status") == "TIMING_INPUT_READY"
             ),
             timing_distance_source=selected_route_type,
-            astronomical_exact_datetime=(direct_timing.exact_astronomical_contact_utc if direct_verified else None),
+            astronomical_exact_datetime=(direct_timing.exact_astronomical_contact_utc if direct_verified and not named_event_scope else None),
             timing_context={"raw_timing_evidence": selected_timing_evidence or {}},
         )
         event_timing_ok, event_timing_reason = timing_admission(event_contract_obj)
@@ -1819,14 +1851,18 @@ def analyze(
             "COLLECTION_OF_LIGHT": "COLLECTION",
         }.get(event_contract_obj.selected_perfection_route)
         if event_timing_ok and selected_mechanism:
+            _owned_route_v37=(selected_timing_evidence or {}).get("route_id")
             for candidate in timing_candidates:
-                if candidate.get("mechanism") == selected_mechanism:
+                if _owned_route_v37 and candidate.get("mechanism") == selected_mechanism and candidate.get("route_id")==_owned_route_v37:
                     candidate["source_event_id"] = event_contract_obj.event_id
                     candidate["timing_event_id"] = f"TIMING:{event_contract_obj.event_id}:{event_contract_obj.selected_perfection_route}"
                     candidate["horary_timing_authority"] = "CANONICAL_EVENT_ROUTE"
+                else:
+                    candidate["horary_timing_authority"]="ASTRONOMICAL_EVIDENCE_ONLY"
+                    candidate.pop("fact_ids",None)
             eligible_candidates = [
                 item for item in eligible_candidates
-                if item.get("mechanism") == selected_mechanism
+                if _owned_route_v37 and item.get("mechanism") == selected_mechanism and item.get("route_id")==_owned_route_v37
             ]
             if timing_requested and selected_mechanism:
                 canonical_projection = _canonical_timing_projection(event_contract_obj)
@@ -1849,7 +1885,10 @@ def analyze(
         # F53 blocks event interpretation, not mathematical timing diagnosis.
         # Run the canonical doctrine evaluators against the available direct
         # aspect evidence even when no admitted TimingEvent exists.
-        if timing_requested and not event_timing_ok:
+        if timing_requested and named_event_scope:
+            dual_lilly_result = _TimingUnavailable("LILLY",status="LILLY_TIMING_NOT_ELIGIBLE")
+            dual_frawley_result = _TimingUnavailable("FRAWLEY",status="FRAWLEY_TIMING_NOT_ELIGIBLE")
+        elif timing_requested and not event_timing_ok:
             diagnostic_evidence = direct_timing.to_dict()
             if dual_lilly_result is None:
                 supplied = _lilly_inputs(request, diagnostic_evidence, timing_intent.value, event)
@@ -1869,7 +1908,7 @@ def analyze(
             # Astronomical candidates remain diagnostic evidence, but cannot
             # become horary timing without the certified event route.
             eligible_candidates = []
-            if proposition_type == "WAR_END":
+            if proposition_type == "WAR_END" or named_event_scope:
                 timing_candidates = []
         # Every requested timing analysis exposes an independent, typed result
         # for both source systems.  An absent route is not an empty branch:
@@ -1956,7 +1995,8 @@ def analyze(
             "lilly": _c154_f57_doctrine_engine_context(
                 chart, doctrine="WILLIAM_LILLY", subject_house=lilly_base,
                 event_house=lilly_event,
-                reason="F53 event interpretation remains unadmitted; mathematical evidence is diagnostic.",
+                reason=("F53 event interpretation remains unadmitted; mathematical evidence is diagnostic."
+                        if named_event_scope else "INDEPENDENT_HOUSE_CONTEXT_DIAGNOSTIC"),
             ),
             "frawley": {
                 "doctrine": "JOHN_FRAWLEY",
@@ -1964,19 +2004,48 @@ def analyze(
                 "mathematical_calculation_allowed": False,
                 "event_interpretation_allowed": False,
                 "prediction_certified": False,
-                "reason": "FRAWLEY_FOREIGN_CONTEXT_REQUIRED",
+                "reason": ("FRAWLEY_FOREIGN_CONTEXT_REQUIRED"
+                           if named_event_scope and doctrine_input.get("frawley_subject_role") == "FOREIGN_RULER"
+                           else "FRAWLEY_HOUSE_SELECTION_NOT_CERTIFIED"),
             },
         }
-        if doctrine_input.get("frawley_subject_role") == "FOREIGN_RULER" and doctrine_input.get("foreign_context_confirmed") is True:
+        # HORAR_SOURCE_DOCTRINE_V12
+        from .source_doctrine import ruler_house_plan, method_scope
+        _role=doctrine_input.get("frawley_subject_role")
+        _source_plan=ruler_house_plan(_role)
+        _explicit_context=(
+            named_event_scope and _source_plan is not None
+            and subject_perspective is not None and subject_perspective.accepted
+            and subject_perspective.subject_base_house==10
+            and (_role!="FOREIGN_RULER" or doctrine_input.get("foreign_context_confirmed") is True)
+        )
+        if _explicit_context:
+            for _key,_label in (("lilly","WILLIAM_LILLY"),("frawley","JOHN_FRAWLEY")):
+                _rule=_source_plan[_key]
+                _base=_rule["subject_house"]
+                _houses=_rule["event_houses"]
+                _ctx=_c154_f57_doctrine_engine_context(
+                    chart,doctrine=_label,subject_house=_base,event_house=_houses[0],
+                    additional_event_houses=tuple(_houses[1:]),
+                    reason="Historical house rule verified; event judgment not admitted.")
+                _ctx["source_rule"]=_rule
+                _ctx["method_scope"]=method_scope(timing_intent.value)
+                _ctx["additional_event_results"]=[
+                    _c154_f57_doctrine_engine_context(
+                        chart,doctrine=_label,subject_house=_base,event_house=_h,
+                        reason="Independent radical-house diagnostic; not event judgment.")
+                    for _h in _houses[1:]]
+                doctrine_engine_results[_key]=_ctx
+        elif named_event_scope and doctrine_input.get("frawley_subject_role") == "FOREIGN_RULER" and doctrine_input.get("foreign_context_confirmed") is True:
             doctrine_engine_results["frawley"] = _c154_f57_doctrine_engine_context(
                 chart, doctrine="JOHN_FRAWLEY", subject_house=6, event_house=1,
                 additional_event_houses=(8,),
-                reason="Frawley candidate requires separate event interpretation certification.",
+                reason="Frawley historical house selection; event interpretation not admitted.",
             )
             doctrine_engine_results["frawley"]["additional_event_results"] = [
                 _c154_f57_doctrine_engine_context(
                     chart, doctrine="JOHN_FRAWLEY", subject_house=6, event_house=8,
-                    reason="Frawley additional radical H8 consideration; not merged with primary H1.",
+                    reason="Independent radical H8 diagnostic; not event judgment.",
                 )
             ]
         timing_system_results_payload = (
@@ -2030,11 +2099,138 @@ def analyze(
                     timing_intent=timing_intent.value,
                 ),
             }
+        # HORAR_CONTEXT_EVIDENCE_V14
+        comparison_report={"status":"INDEPENDENT_CONTEXTS","event_interpretation_certified":False}
+        # HORAR_AUDIT_INTEGRATION_V50
+        if getattr(request,"include_doctrine_comparison",False):
+            from .audit_integration_v50 import build as _audit_build_v50
+            comparison_report["audit_integration_v50"]=_audit_build_v50(
+                chart,request,house,doctrine_engine_results["frawley"],
+                getattr(semantic_entity_v21,"matter",None))
+            # HORAR_AUTHOR_INTEGRATION_V55
+            from .author_integration_v55 import build as _author_build_v55
+            comparison_report["author_integration_v55"]=_author_build_v55(
+                chart,perfection_significators,doctrine_engine_results["frawley"],
+                comparison_report["audit_integration_v50"],doctrine_input,request_context=request,resolved_proposition=proposition_type) # HORAR_AUTHOR_TERMINAL_V63
+
+
+        if named_event_scope and (doctrine_engine_results["lilly"].get("source_rule") or
+                                  doctrine_engine_results["frawley"].get("source_rule")):
+            from .context_evidence import context_report
+            comparison_report["context_evidence"]=context_report(
+                serialize_structure(chart),doctrine_engine_results,
+                {"status":"GENERIC_QUERY_DIAGNOSTIC","perfection":perfection_dict,
+                 "significators":serialize_structure(perfection_significators)})
+        # HORAR_EVENT_DOCTRINE_V20: source-scoped proposition diagnostics.
+        from .event_specific_doctrine_v20 import (scope as event_scope_v20,
+            party_pair, frawley_contact_research, report as event_report_v20)
+        _matter_v20=getattr(semantic_entity_v21,"matter",None)
+        if _matter_v20!="DEATH" and getattr(request.subject_entity_v2,"matter",None)=="DEATH":
+            _matter_v20="DEATH"
+        _kind_v20=event_scope_v20(proposition_type,_matter_v20,timing_intent.value)
+        if _kind_v20:
+            _snapshot_v20=multi_role_snapshot or {}
+            _pair_v20=party_pair(_kind_v20,_snapshot_v20) if _kind_v20.startswith("WAR") else None
+            _war_context_v20=None
+            if _pair_v20:
+                _war_context_v20=_c154_f57_doctrine_engine_context(chart,
+                    doctrine=_kind_v20+"_PARTIES",
+                    subject_house=_pair_v20[0]["radical_house"],
+                    event_house=_pair_v20[1]["radical_house"],
+                    reason="Party contact is diagnostic, not proof of war commencement or termination.")
+                _war_context_v20["aspect_diagnostics"]=_c154_f60_aspect_diagnostic(chart,_war_context_v20,event)
+            _checks_v20=[]
+            if _kind_v20=="DEATH_TIMING":
+                for _row_v20 in (comparison_report.get("context_evidence") or {}).get("contexts",[]):
+                    if str(_row_v20.get("context_id","")).startswith("FRAWLEY"):
+                        _checks_v20.append({"context_id":_row_v20["context_id"],**frawley_contact_research(
+                            chart,_row_v20.get("subject_planet"),_row_v20.get("event_planet"),
+                            exact=find_dynamic_exact_aspect,station=find_first_dynamic_station)})
+            comparison_report["event_specific_doctrine"]=event_report_v20(_kind_v20,
+                snapshot=_snapshot_v20,contexts=comparison_report.get("context_evidence") or {},
+                contact_checks=_checks_v20,war_context=_war_context_v20,
+                event=serialize_structure(asdict(event_contract_obj)),
+                timing_answer=timing_answer or {},timing_candidates=timing_candidates)
+        # HORAR_SOURCE_RESEARCH_V23: frozen source-scoped report.
+        if _kind_v20:
+            from .source_research_v23 import research
+            _report_v23=comparison_report["event_specific_doctrine"]
+            _report_v23["source_research_v23"]=research(
+                serialize_structure(chart),_report_v23,
+                comparison_report.get("context_evidence") or {},_snapshot_v20,
+                contact_evaluator=lambda a,b:frawley_contact_research(chart,a,b,
+                    exact=find_dynamic_exact_aspect,station=find_first_dynamic_station))
+        # HORAR_FRAWLEY_DIAGNOSTIC_V24
+        if _kind_v20:
+            from .frawley_diagnostic_v24 import evaluate as _frawley_v24
+            _report_v23["frawley_diagnostic_v24"]=_frawley_v24(
+                serialize_structure(chart),comparison_report.get("context_evidence") or {},
+                exact=lambda a,b,**kw:find_dynamic_exact_aspect(chart,a,b,**kw),
+                station=lambda p,**kw:find_first_dynamic_station(chart,p,**kw),
+                ingress=lambda p,**kw:find_first_dynamic_sign_ingress(chart,p,**kw))
+        # HORAR_ALTERNATIVE_RESEARCH_V25
+        if _kind_v20:
+            from .alternative_research_v25 import review as _alternatives_v25
+            _report_v23["alternative_research_v25"]=_alternatives_v25(
+                serialize_structure(chart),_report_v23,comparison_report.get("context_evidence") or {},
+                contact_evaluator=lambda a,b:frawley_contact_research(chart,a,b,
+                    exact=find_dynamic_exact_aspect,station=find_first_dynamic_station))
+        # HORAR_INTEGRATION_V26_V29
+        from .integrated_doctrine_v26_v29 import conflict as _conflict_v26, timing as _timing_v27
+        if _kind_v20 and _kind_v20.startswith("WAR"):
+            _report_v23["conflict_doctrine_v26"]=_conflict_v26(
+                serialize_structure(chart),_report_v23,_snapshot_v20,
+                comparison_report.get("context_evidence") or {},
+                exact=lambda a,b,**kw:find_dynamic_exact_aspect(chart,a,b,**kw),
+                station=lambda p,**kw:find_first_dynamic_station(chart,p,**kw),
+                ingress=lambda p,**kw:find_first_dynamic_sign_ingress(chart,p,**kw))
+        _timing_report_v27=_timing_v27(serialize_structure(chart),kind=_kind_v20,
+            proposition=proposition_type,intent=timing_intent.value,
+            event=serialize_structure(asdict(event_contract_obj)),answer=timing_answer,
+            candidates=timing_candidates,system_results=timing_system_results_payload,
+            frawley_inputs=[x.model_dump(mode="json") for x in request.frawley_timing_inputs],
+            lilly_inputs=[x.model_dump(mode="json") for x in request.lilly_timing_inputs])
+        if _timing_report_v27 is not None:
+            comparison_report["symbolic_timing_research_v27"]=_timing_report_v27
+        # HORAR_CHRONOLOGY_V30_V32
+        from .chronology_v30_v32 import report as _chrono_v30,timing_gate as _gate_v31
+        comparison_report["frawley_chronology_v30"]=_chrono_v30(
+            serialize_structure(chart),comparison_report,serialize_structure(perfection_significators),kind=_kind_v20)
+        if timing_requested:
+            comparison_report["timing_gate_v31"]=_gate_v31(
+                serialize_structure(asdict(event_contract_obj)),timing_answer,event_timing_reason)
+        # HORAR_ROUTE_AUTHORITY_V37
+        if timing_requested:
+            from .route_authority_v37 import gate as _gate_v33,author_review as _author_v34
+            _event_v37=serialize_structure(asdict(event_contract_obj))
+            comparison_report["timing_admission_v33"]=_gate_v33(
+                _event_v37,timing_answer,_kind_v20,event_timing_reason)
+            comparison_report["author_timing_v34"]=_author_v34(
+                serialize_structure(chart),_event_v37,timing_answer,timing_system_results_payload,
+                kind=_kind_v20,proposition=proposition_type,intent=timing_intent.value,
+                frawley_inputs=[x.model_dump(mode="json") for x in request.frawley_timing_inputs],
+                lilly_inputs=[x.model_dump(mode="json") for x in request.lilly_timing_inputs])
+        # HORAR_WAR_SETTLEMENT_V38
+        if _kind_v20=="WAR_END":
+            from .war_settlement_v38 import evaluate as _settlement_v38
+            _report_v23["war_settlement_v38"]=_settlement_v38(serialize_structure(chart),comparison_report)
         stage = "serialization"
         dual_engine_diagnostics = None
         if __import__("os").environ.get("HORAR_DUAL_DIAGNOSTICS_V1") == "1":
             from horary_engine.production_adapter_boundary import build_adapter_dual_diagnostics
             dual_engine_diagnostics = build_adapter_dual_diagnostics(event, house)
+        # HORAR_COMPARISON_PROFILES_V25
+        from .comparison_profiles_v25 import report as profile_report_v25
+        comparison_report["profiles_v25"]=profile_report_v25(
+            serialize_structure(chart),request.include_doctrine_comparison,doctrine_engine_results)
+        # HORAR_PROFILE_EVIDENCE_V31
+        from .profile_evidence_v31 import build as build_profile_v31
+        try:
+            comparison_report["profile_evidence_v31"]=build_profile_v31(
+                event,chart,house,perfection_significators,request.include_house_system_comparison)
+        except Exception as exc:
+            __import__("logging").getLogger(__name__).exception("V31 profile evidence unavailable")
+            comparison_report["profile_evidence_v31"]={"status":"UNAVAILABLE","reason":type(exc).__name__}
         payload = HoraryAnalysisPayloadV1(
             dual_engine_diagnostics=dual_engine_diagnostics,
             engine=engine_identity(),
@@ -2081,6 +2277,8 @@ def analyze(
             chart=serialize_structure(chart),
             significators={
                 **serialize_structure(perfection_significators),
+                **({"generic_query_judgment_diagnostic":generic_judgment}
+                   if generic_judgment is not None else {}),
                 **({"named_person_ownership": _c154_f50_ownership_evidence(chart, request, house)}
                    if _c154_f50_ownership_evidence(chart, request, house) is not None
                    else {}),
@@ -2106,7 +2304,7 @@ def analyze(
             timing_system_results=timing_system_results_payload,
             lilly={"engine_result": doctrine_engine_results["lilly"], "timing_diagnostics": doctrine_engine_results["lilly"].get("timing_diagnostics")},
             frawley={"engine_result": doctrine_engine_results["frawley"], "timing_diagnostics": doctrine_engine_results["frawley"].get("timing_diagnostics")},
-            doctrine_comparison={"status": "INDEPENDENT_CONTEXTS", "event_interpretation_certified": False},
+            doctrine_comparison=comparison_report,
             timing_comparison=timing_comparison,
             doctrine_engine_results=doctrine_engine_results,
             timing_answer=timing_answer,
@@ -2130,7 +2328,7 @@ def analyze(
         # HORAR_THREE_HOUSE_BRIDGE_V1
         if request.include_house_system_comparison:
             from .house_system_bridge import compare_house_systems
-            _raw = request.proposition_type or "EVENT_OCCURRENCE"
+            _raw = proposition_type or request.proposition_type or "EVENT_OCCURRENCE"
             try:
                 _kind = PropositionType(_raw)
             except ValueError:

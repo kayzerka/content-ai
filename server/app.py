@@ -1,3 +1,6 @@
+# HORAR_RUNTIME_EXPERT_SEMANTICS_V1
+from horar_runtime_pin_v1 import pin_engine as _horar_pin_engine_v1
+_horar_pin_engine_v1()
 from fastapi import Request
 from routes.astranova_reports_api import router as astranova_reports_router
 from routes.astranova_backup_api import router as astranova_backup_router
@@ -1670,7 +1673,29 @@ async def ai_content_theme_batch_detect(request: Request):
 
 
 
-app.mount("/static", StaticFiles(directory="static"), name="static")
+# HORAR_FRONTEND_DELIVERY_V1
+class _HorarFrontendStaticV1(StaticFiles):
+    async def get_response(self, path, scope):
+        name = path.replace("\\", "/")
+        targeted = (
+            name.startswith(("js/horary", "css/horary"))
+            and name.endswith((".js", ".css"))
+        )
+        if targeted:
+            scope = dict(scope)
+            scope["headers"] = [
+                (k, v) for k, v in scope.get("headers", [])
+                if k.lower() not in (b"if-none-match", b"if-modified-since")
+            ]
+        response = await super().get_response(path, scope)
+        if targeted:
+            response.headers["Cache-Control"] = "no-store, max-age=0, must-revalidate"
+            response.headers["Pragma"] = "no-cache"
+        return response
+
+app.mount("/static", _HorarFrontendStaticV1(
+    directory=str(Path(__file__).resolve().parent / "static")
+), name="static")
 
 
 @app.get("/ui")

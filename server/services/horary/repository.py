@@ -222,3 +222,15 @@ class HoraryRepository:
         finally:
             if connection is not None:
                 connection.close()
+
+# HORAR_EXPERT_ARCHIVE_PERSISTENCE_V1
+from .expert_archive_v1 import SCHEMA as _EXPERT_ARCHIVE_SCHEMA_V1
+SCHEMA += _EXPERT_ARCHIVE_SCHEMA_V1
+
+# HORAR_ARCHIVE_REPAIR_V2
+from .archive_repair_v2 import SCHEMA as _ARCHIVE_REPAIR_SCHEMA_V2
+SCHEMA += _ARCHIVE_REPAIR_SCHEMA_V2
+
+# HORAR_VOC_CLIENT_EXPLANATION_V1
+from .voc_client_explanation_v1 import SCHEMA as _VOC_CLIENT_SCHEMA_V1
+SCHEMA += _VOC_CLIENT_SCHEMA_V1

@@ -86,8 +86,8 @@ def explanation_provider_prompt(payload: GroundedHoraryExplanationPayload, *, co
         "TIMING_AVAILABLE": bool(timing_facts),
         "FINAL_JUDGMENT_AVAILABLE": bool(payload.final_judgment) and not multi_role,
         "PERFECTION_AVAILABLE": payload.perfection_of_matter.get("status") == "CERTIFIED",
-        "LILLY_AVAILABLE": any(str(x.get("status", "")).endswith("CERTIFIED") for x in (dual.get("lilly") or []) if isinstance(x, dict)),
-        "FRAWLEY_AVAILABLE": any(str(x.get("status", "")).endswith("CERTIFIED") for x in (dual.get("frawley") or []) if isinstance(x, dict)),
+        "LILLY_AVAILABLE": any(str(x.get("status", "")) in {"CERTIFIED","LILLY_TIMING_CERTIFIED","FRAWLEY_TIMING_CERTIFIED"} for x in (dual.get("lilly") or []) if isinstance(x, dict)),
+        "FRAWLEY_AVAILABLE": any(str(x.get("status", "")) in {"CERTIFIED","LILLY_TIMING_CERTIFIED","FRAWLEY_TIMING_CERTIFIED"} for x in (dual.get("frawley") or []) if isinstance(x, dict)),
         "ENGINE_AVAILABLE": any(
             isinstance(f.value, dict)
             and f.value.get("status") in {"UNIT_CERTIFIED", "PROJECTED_POINT", "PROJECTED_WINDOW"}
@@ -241,6 +241,10 @@ class HoraryAIExplanation(ExplanationModel):
     # Optional compatibility field: it is never required and is checked when
     # a provider sends it despite the prompt asking it not to.
     declared_status: str | None = None
+    # HORAR_CONTEXT_VALIDATION_V17
+    context_claims: dict[str, Any] | None = None
+    # HORAR_EVENT_INTERPRETATION_V22
+    event_references: dict[str, Any] | None = None
 
 
 class ExplanationRecord(ExplanationModel):
@@ -256,6 +260,7 @@ class ExplanationRecord(ExplanationModel):
     final_judgment_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     explanation: HoraryAIExplanation
     validation_status: str = "VALIDATED"
+    claim_evidence: dict[str, list[str]] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ExplanationProvider(Protocol):
@@ -275,6 +280,25 @@ class DeepSeekExplanationProvider:
         self.api_key, self.model, self.base_url = api_key, model, base_url.rstrip("/")
 
     def generate(self, *, system_prompt: str, payload: GroundedHoraryExplanationPayload) -> Any:
+        # Private course knowledge is only sent to a cloud provider with explicit opt-in.
+        from .knowledge_rag_v45 import prompt_context, payload_matter
+        system_prompt += prompt_context(payload.question,matter=payload_matter(payload),interpretation=True,cloud=True)
+        from .afetics_evidence_v46 import guidance as afetics_guidance
+        system_prompt += afetics_guidance(payload)
+        # HORAR_CITATION_CONTRACT_V3
+        wire=payload.model_dump(mode="json")
+        tokens={}
+        if "CHART PARAMETER CATALOGUE" in system_prompt and "CITATION CONTRACT:" in system_prompt:
+            from .chart_explanation import chart_citation_tokens
+            tokens=chart_citation_tokens(payload)
+            reverse={fact_id:token for token,fact_id in tokens.items()}
+            for group in ("qualifying_evidence","decisive_evidence"):
+                for fact in wire.get(group,[]):
+                    fact["citation_token"]=reverse[fact["fact_id"]]
+        from time import monotonic
+        import logging
+        import os
+        started = monotonic()
         response = requests.post(
             self.base_url + "/chat/completions",
             headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
@@ -282,7 +306,7 @@ class DeepSeekExplanationProvider:
                 "model": self.model,
                 "messages": [
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": json.dumps(payload.model_dump(mode="json"), ensure_ascii=False)},
+                    {"role": "user", "content": json.dumps(wire, ensure_ascii=False)},
                 ],
                 "temperature": 0,
                 "stream": False,
@@ -291,13 +315,85 @@ class DeepSeekExplanationProvider:
             timeout=90,
         )
         response.raise_for_status()
-        content = response.json()["choices"][0]["message"]["content"]
+        result_json = response.json()
+        usage = result_json.get("usage") or {}
+        logging.getLogger(__name__).info("HORAR_PROVIDER model=%s operation=%s duration_s=%.3f prompt_tokens=%s completion_tokens=%s",
+            self.model, "expert_interpretation" if "HORAR_EXPERT_EVIDENCE_V1" in system_prompt else "explanation",
+            monotonic()-started, usage.get("prompt_tokens"),usage.get("completion_tokens"))
+        content = result_json["choices"][0]["message"]["content"]
         if isinstance(content, str):
-            return json.loads(content)
+            content=json.loads(content)
+        if tokens:
+            from .chart_explanation import normalize_chart_citations
+            content=normalize_chart_citations(content,payload)
+        if "HORAR_EXPERT_COMPACT_CONTRACT_V28" in system_prompt:
+            return content
+        # HORAR_CONTEXT_RECOVERY_V18: bounded, independent reference-only repair.
+        if isinstance(content,dict) and "HORAR_EXPERT_EVIDENCE_V1" not in system_prompt:
+            from .context_claims_v17 import (context_reference_catalogue,
+                resolve_context_references,validate_context_claims,trace_context,context_repair_prompt)
+            catalogue=context_reference_catalogue(payload)
+            ids=content.get("cited_fact_ids")
+            # HORAR_SOURCE_RESEARCH_V23: event-only catalogue supported.
+            from .event_interpretation_v22 import catalogue as _v23_event_catalogue
+            if (catalogue or _v23_event_catalogue(payload)) and isinstance(ids,list) and all(type(i) is str for i in ids):
+                # HORAR_CONTEXT_TRACE_V19
+                trace_context("provider_claims",payload,content.get("context_claims"))
+                trace_context("provider_references",payload,content.get("context_references"))
+                accepted=validate_context_claims(content.get("context_claims"),payload,ids)
+                refs,ref_ids=resolve_context_references(content.get("context_references"),payload)
+                accepted.update(refs)
+                trace_context("initial_accepted",payload,accepted)
+                missing={cid:row["fact_id"] for cid,row in catalogue.items() if cid not in accepted}
+                from .event_interpretation_v22 import catalogue as event_catalogue,resolve as resolve_event,template as event_template
+                event_refs=resolve_event(content.get("event_references"),payload)
+                event_missing={k:v for k,v in event_catalogue(payload).items() if k not in event_refs}
+                if (missing or event_missing) and os.getenv("HORAR_ALLOW_PAID_CONTEXT_REPAIR","0") == "1":
+                    logging.getLogger(__name__).info("HORAR_PROVIDER retry=context_repair model=%s reason=missing_context_references",self.model)
+                    try:
+                        repair=requests.post(self.base_url+"/chat/completions",
+                            headers={"Authorization":f"Bearer {self.api_key}","Content-Type":"application/json"},
+                            json={"model":self.model,"temperature":0,"stream":False,
+                                  "response_format":{"type":"json_object"},
+                                  "messages":[{"role":"system","content":
+                                      ("Return JSON object with context_references and event_references. " if event_missing else "Return JSON object with context_references only. ") +
+                                      "For each supplied context id select its exact fact_id and a focus "
+                                      "RECEPTION, GEOMETRY or MECHANISMS. No event predictions or prose."},
+                                      {"role":"user","content":"Return this exact JSON shape; keep every key and fact_id. "
+                                   "You may choose a different allowed focus. "+context_repair_prompt(missing)+
+                                   (" Also include the event_references field with each allowed emphasis: "+
+                                    json.dumps(event_template(event_missing),ensure_ascii=False) if event_missing else "")}]},
+                            timeout=30)
+                        repair.raise_for_status()
+                        raw=repair.json()["choices"][0]["message"]["content"]
+                        raw=json.loads(raw) if isinstance(raw,str) else raw
+                        if isinstance(raw,dict):
+                            event_refs.update({k:v for k,v in resolve_event(raw.get("event_references"),payload).items() if k in event_missing})
+                        extra,extra_ids=resolve_context_references(
+                            raw.get("context_references") if isinstance(raw,dict) else None,payload)
+                        trace_context("repair_accepted",payload,extra)
+                        accepted.update({cid:value for cid,value in extra.items() if cid in missing})
+                        ref_ids.extend(i for i in extra_ids if i in missing.values())
+                    except (requests.RequestException,ValueError,TypeError,KeyError,IndexError):
+                        import logging
+                        logging.getLogger(__name__).warning("HORAR_V18_CONTEXT_REPAIR_FAILED")
+                content={**content,"context_claims":accepted,
+                         "cited_fact_ids":list(dict.fromkeys(ids+ref_ids))}
+                if event_catalogue(payload):
+                    content["event_references"]=event_refs
+                content.pop("context_references",None)
+                trace_context("provider_final",payload,accepted)
         return content
 
 
 def configured_explanation_provider() -> ExplanationProvider | None:
+    from .hybrid_v3_transport import provider_mode
+    mode = provider_mode()
+    if mode == "disabled":
+        return None
+    if mode == "hybrid_v3_trial":
+        from .hybrid_v3_provider import configured_hybrid_provider
+        return configured_hybrid_provider()
     settings = deepseek_settings()
     if not settings["api_key"]:
         return None
@@ -310,6 +406,30 @@ class ExplanationError(Exception):
     def __init__(self, code: str, message: str):
         self.code, self.message = code, message
         super().__init__(message)
+
+
+
+# HORAR_RESULT_SCOPE_V9
+def _result_timing_requested(analysis):
+    answer=getattr(analysis,"timing_answer",None) or {}
+    intent=getattr(analysis,"timing_intent",None) or answer.get("intent")
+    intent=getattr(intent,"value",intent)
+    if intent and intent!="NONE":
+        return True
+    if answer.get("status")=="TIMING_NOT_REQUESTED":
+        return False
+    return bool(getattr(analysis,"timing_requested",False))
+
+def _unadmitted_named_event(analysis):
+    sig=getattr(analysis,"significators",None) or {}
+    diagnostic=sig.get("named_person_event_perfection_diagnostic") or {}
+    admission=diagnostic.get("event_admission") or {}
+    if (getattr(analysis,"proposition_type",None)=="EVENT_OCCURRENCE"
+        and diagnostic.get("event_occurrence_certified") is False
+        and admission.get("status")=="NOT_ADMITTED"
+        and diagnostic.get("ownership_status")=="DISTINCT_HOUSE_OWNERSHIP"):
+        return diagnostic
+    return None
 
 
 def deterministic_safe_summary(completed: CompletedAnalysis, *, reason: str | None = None) -> dict[str, Any]:
@@ -388,7 +508,7 @@ def deterministic_safe_summary(completed: CompletedAnalysis, *, reason: str | No
     if isinstance(dual, dict):
         for key in ("lilly", "frawley"):
             timing_items.extend(dual.get(key) or [])
-    certified_timing = any(str(item.get("status", "")).endswith("CERTIFIED") for item in timing_items if isinstance(item, dict))
+    certified_timing = any(str(item.get("status", "")) in {"CERTIFIED","LILLY_TIMING_CERTIFIED","FRAWLEY_TIMING_CERTIFIED"} for item in timing_items if isinstance(item, dict))
     timing_text = (
         "Сертифікований строк наведено окремо в даних timing systems."
         if certified_timing else
@@ -402,6 +522,13 @@ def deterministic_safe_summary(completed: CompletedAnalysis, *, reason: str | No
         timing_text=timing_text,
         certified_timing=certified_timing,
     )
+    if _unadmitted_named_event(analysis) is not None:
+        summary_text=user_result["answer_summary"]
+        judgment_text=user_result["judgment_reason"]
+        timing_text=user_result["timing"]["human_range"]
+        perfection_text="Окреме судження про подію не допущено; основна перфекція є загальним розрахунком."
+    elif not _result_timing_requested(analysis):
+        timing_text="Строк не запитувався для цього питання."
     explanation = HoraryAIExplanation(
         summary=summary_text,
         judgment_explanation=" ".join((judgment_text, house_text)),
@@ -410,7 +537,7 @@ def deterministic_safe_summary(completed: CompletedAnalysis, *, reason: str | No
         limitations=["AI-пояснення недоступне; наведено лише детерміновані дані Engine."],
         cited_fact_ids=[], unsupported_claims=[],
     )
-    requested = bool(getattr(analysis, "timing_requested", False))
+    requested = _result_timing_requested(analysis)
     if not requested:
         timing_text = "Строк не запитувався для цього питання."
     return {
@@ -443,7 +570,7 @@ def build_user_result(
     leaking an internal enum as the primary answer.
     """
     analysis = completed.analysis
-    requested = bool(getattr(analysis, "timing_requested", False))
+    requested = _result_timing_requested(analysis)
     judgment = dict(judgment if judgment is not None else (analysis.final_judgment or {}))
     # Specialized financial assessments are serialized under a terminal
     # envelope.  Flatten only for presentation; the immutable technical
@@ -580,7 +707,7 @@ def build_user_result(
             for key in ("lilly", "frawley"):
                 items.extend(dual.get(key) or [])
         certified_timing = any(
-            isinstance(item, dict) and str(item.get("status", "")).endswith("CERTIFIED")
+            isinstance(item, dict) and str(item.get("status", "")) in {"CERTIFIED","LILLY_TIMING_CERTIFIED","FRAWLEY_TIMING_CERTIFIED"}
             for item in items
         )
         timing_text = (
@@ -601,16 +728,48 @@ def build_user_result(
     elif requested and qualifier:
         deadline_status = "TIMING_CERTIFIED_UNCOMPARED"
         deadline_text = f"Сертифікований строк можна порівняти з інтервалом {qualifier} року."
+    elif requested:
+        deadline_status = "TIMING_CERTIFIED_UNCOMPARED" if certified_timing else "TIMING_UNAVAILABLE"
+        deadline_text = timing_text if certified_timing else "Строк запитано, але підтвердженого часового результату немає."
     else:
         deadline_status = "NOT_REQUESTED"
         deadline_text = "Строк не був частиною запиту."
+    # The canonical event status is separate from the generic query result.
+    # This projection never overwrites the saved Engine judgment.
+    diagnostic=_unadmitted_named_event(analysis)
+    if diagnostic is not None:
+        answer_status="CANNOT_DETERMINE"
+        answer_label="Правило судження про подію не реалізовано"
+        answer_summary=("Астрономічну карту розраховано. Для цієї події окремої особи "
+                        "Horar не має допущеного правила остаточного судження; "
+                        "відповідь і строк не встановлено.")
+        roles=(getattr(analysis,"significators",None) or {}).get("named_person_ownership") or {}
+        q=roles.get("querent") or {}
+        person=roles.get("named_person") or {}
+        event_role=roles.get("event_house") or {}
+        names={"Sun":"Сонце","Moon":"Місяць","Mercury":"Меркурій","Venus":"Венера",
+               "Mars":"Марс","Jupiter":"Юпітер","Saturn":"Сатурн"}
+        def describe(role):
+            p=role.get("planet")
+            h=role.get("radical_house")
+            return (names.get(p,p) or "невизначено")+(f" (H{h})" if h else "")
+        reason=("Кверент: "+describe(q)+". Суб’єкт: "+describe(person)+
+                ". Дім події: "+describe(event_role)+
+                ". Загальна перфекція кверента і дому події не є судженням "
+                "про окремого суб’єкта. Математичні контакти не встановлюють "
+                "результат або строк події.")
+        perfection_status="DOCTRINE_UNRESOLVED"
+        certified_timing=False
+        timing_text="Строк не встановлено: правило судження про подію не допущено." if requested else "Строк не запитувався."
+        deadline_status="TIMING_UNAVAILABLE" if requested else "NOT_REQUESTED"
+        deadline_text=timing_text
     return {
         "answer_status": answer_status,
         "answer_label": answer_label,
         "answer_summary": answer_summary,
         "judgment": status,
         "judgment_reason": reason,
-        "reason_summary": str(judgment.get("reason_summary") or reason),
+        "reason_summary": reason if diagnostic is not None else str(judgment.get("reason_summary") or reason),
         "supporting_evidence": list(judgment.get("supporting_evidence") or []),
         "blocking_evidence": list(judgment.get("blocking_evidence") or []),
         "missing_requirements": list(judgment.get("missing_requirements") or []),
@@ -630,6 +789,8 @@ def build_user_result(
         "technical_details": {
             "engine_status": status,
             "reason_codes": list(reason_codes),
+            **({"event_admission": diagnostic.get("event_admission"),
+                "event_scope": "DIAGNOSTIC_ONLY"} if diagnostic is not None else {}),
             "deterministic_reason": str(judgment.get("deterministic_reason") or ""),
             "route_evidence": judgment.get("route_evidence") or {},
             "valid_future_event_route": judgment.get("valid_future_event_route") or {},
@@ -708,8 +869,13 @@ def _contract_facts(analysis, pom: dict, judgment: dict) -> list[GroundedFact]:
             if isinstance(record, dict):
                 identity = hashlib.sha256(canonical_json(record).encode()).hexdigest()
                 facts.extend(_evidence_facts(f"EVIDENCE:{family.upper()}:{identity}", record, f"perfection.{family}[sha256={identity}]"))
+    _v37_records=analysis.timing_system_results
+    if (analysis.doctrine_comparison or {}).get("timing_admission_v33"):
+        from .route_authority_v37 import safe_author_records
+        _v37_records=safe_author_records(analysis.event_contract or {},_v37_records,
+            None if analysis.timing_intent is None else analysis.timing_intent.value)
     for system in ("lilly", "frawley"):
-        for record in (analysis.timing_system_results or {}).get(system, []):
+        for record in (_v37_records or {}).get(system, []):
             if isinstance(record, dict):
                 identity = hashlib.sha256(canonical_json(record).encode()).hexdigest()
                 facts.extend(_evidence_facts(f"TIMING_STATUS:{system.upper()}:{identity}", record, f"timing_system_results.{system}"))
@@ -718,15 +884,22 @@ def _contract_facts(analysis, pom: dict, judgment: dict) -> list[GroundedFact]:
     return facts
 
 
-def build_grounding_payload(completed: CompletedAnalysis) -> GroundedHoraryExplanationPayload:
+def build_grounding_payload(completed: CompletedAnalysis, *, allow_expert: bool = False) -> GroundedHoraryExplanationPayload:
     """Project only explanation evidence from an immutable completed snapshot."""
     a = completed.analysis
+    # HORAR_ROUTE_AUTHORITY_V37: keep old snapshot presentation compatible.
+    _v37_active=bool((a.doctrine_comparison or {}).get("timing_admission_v33"))
+    from .route_authority_v37 import owned,safe_author_records,safe_comparison
+    _v37_event=a.event_contract or {}
+    _v37_intent=None if a.timing_intent is None else a.timing_intent.value
+    _v37_dual=safe_author_records(_v37_event,a.timing_system_results,_v37_intent) if _v37_active else a.timing_system_results
+    _v37_comparison=safe_comparison(_v37_event,a.timing_comparison,_v37_intent) if _v37_active else a.timing_comparison
     multi_role = isinstance(a.proposition, dict) and a.proposition.get("proposition_family") == "MULTI_ROLE_DIRECTIONAL"
-    if not a.final_judgment and not multi_role:
+    if not a.final_judgment and not multi_role and not allow_expert:
         raise ExplanationError("FINAL_JUDGMENT_REQUIRED", "A deterministic FinalJudgment is required before explanation.")
-    judgment = dict(a.final_judgment or {"status": "MULTI_ROLE_JUDGMENT_NOT_CERTIFIED", "reason_codes": ["MULTI_ROLE_FINAL_JUDGMENT_NOT_CERTIFIED"], "unresolved_gates": ["MULTI_ROLE_COMPOSITE_DOCTRINE"]})
+    judgment = dict(a.final_judgment or ({"status": "MULTI_ROLE_JUDGMENT_NOT_CERTIFIED", "reason_codes": ["MULTI_ROLE_FINAL_JUDGMENT_NOT_CERTIFIED"], "unresolved_gates": ["MULTI_ROLE_COMPOSITE_DOCTRINE"]} if multi_role else {}))
     status = judgment.get("status")
-    if not isinstance(status, str):
+    if not isinstance(status, str) and not (allow_expert and not judgment):
         raise ExplanationError("FINAL_JUDGMENT_REQUIRED", "FinalJudgment has no certified status.")
     significators = dict(a.significators or {})
     querent = significators.get("querent")
@@ -778,10 +951,12 @@ def build_grounding_payload(completed: CompletedAnalysis) -> GroundedHoraryExpla
             translator = _first_planet(item.get("translator") or item.get("intermediary")) or str(item.get("translator", "UNKNOWN")).upper()
             if item.get("status"):
                 facts.append(_fact(f"PERF:TRANSLATION:{translator}", "MECHANISM", item["status"], "perfection.translations"))
+    # HORAR_INTEGRATED_PIPELINE_V11
+    event_scope_unresolved=(a.final_judgment or {}).get("authority_scope")=="EVENT_SPECIFIC_DOCTRINE_UNRESOLVED"
     # Timing facts are emitted only for persisted, route-bound, certified
     # symbolic timing.  Raw/non-eligible candidates never become grounding
     # facts, so the model cannot invent a duration or calendar window.
-    for candidate in (() if a.timing_intent in {"DURATION", "REMAINING_DURATION"} else (a.timing_candidates or ())):
+    for candidate in (() if event_scope_unresolved or a.timing_intent in {"DURATION", "REMAINING_DURATION"} else (a.timing_candidates or ())):
         if not isinstance(candidate, dict):
             continue
         route_id = candidate.get("route_id")
@@ -789,6 +964,11 @@ def build_grounding_payload(completed: CompletedAnalysis) -> GroundedHoraryExpla
         if not isinstance(route_id, str) or not route_id or not isinstance(symbolic, dict):
             continue
         if symbolic.get("status") != "UNIT_CERTIFIED":
+            continue
+        if _v37_active and (_v37_intent not in {"WHEN","TIME_UNTIL"}
+                or (a.timing_answer or {}).get("status")!="TIMING_CERTIFIED"
+                or route_id not in ((a.timing_answer or {}).get("candidate_route_ids") or [])
+                or not owned(_v37_event,candidate,require_mechanism=True)):
             continue
         prefix = f"TIMING:{route_id}"
         mechanism = str(candidate.get("mechanism") or symbolic.get("mechanism") or "UNKNOWN")
@@ -804,7 +984,7 @@ def build_grounding_payload(completed: CompletedAnalysis) -> GroundedHoraryExpla
     # New dual doctrine snapshots are authoritative when present.  Status
     # facts are retained for fail-closed explanations; duration/window facts
     # are emitted only for certified predictions.
-    dual_results = a.timing_system_results
+    dual_results = _v37_dual
     if isinstance(dual_results, dict):
         for system_key, label in (("lilly", "LILLY"), ("frawley", "FRAWLEY")):
             for item in dual_results.get(system_key) or ():
@@ -818,7 +998,7 @@ def build_grounding_payload(completed: CompletedAnalysis) -> GroundedHoraryExpla
                     "timing_system_results",
                 ))
                 status_text = str(item.get("status") or "")
-                if status_text.endswith("CERTIFIED"):
+                if not event_scope_unresolved and status_text in {"CERTIFIED","LILLY_TIMING_CERTIFIED","FRAWLEY_TIMING_CERTIFIED"} and (not _v37_active or status_text==f"{label}_TIMING_CERTIFIED"):
                     value = item.get("symbolic_value", item.get("symbolic_duration_value"))
                     unit = item.get("symbolic_unit", item.get("symbolic_duration_unit"))
                     if value is not None and unit is not None:
@@ -834,8 +1014,8 @@ def build_grounding_payload(completed: CompletedAnalysis) -> GroundedHoraryExpla
                             {"timing_system": label, "doctrine_version": item.get("doctrine_version"), "route_id": item.get("route_id"), "window_start": projection.get("window_start_local"), "window_end": projection.get("window_end_local")},
                             "timing_system_results",
                         ))
-    dual_comparison = a.timing_comparison
-    if isinstance(dual_comparison, dict):
+    dual_comparison = _v37_comparison
+    if not event_scope_unresolved and isinstance(dual_comparison, dict):
         for candidate in dual_comparison.get("candidates") or ():
             if not isinstance(candidate, dict):
                 continue
@@ -875,7 +1055,13 @@ def build_grounding_payload(completed: CompletedAnalysis) -> GroundedHoraryExpla
                     for family in families:
                         facts.append(_fact(f"REC:{receiver}->{received}:{str(family).upper()}", "RECEPTION", family, "reception.reception_matrix"))
     # Ensure the deterministic judgment itself is traceable.
-    facts.append(_fact("JUDGMENT:STATUS", "JUDGMENT", status, "final_judgment.status"))
+    if status is not None:
+        facts.append(_fact("JUDGMENT:STATUS", "JUDGMENT", status, "final_judgment.status"))
+    else:
+        facts.append(_fact("INTERPRETATION:JUDGMENT_ABSENT", "LIMITATION", True, "final_judgment"))
+        if allow_expert and not judgment and not pom:
+            facts.append(_fact("INTERPRETATION:CANONICAL_POM_ABSENT", "LIMITATION", True,
+                               "perfection.perfection_of_matter"))
     facts.extend(_contract_facts(a, pom, judgment))
     unique = {f.fact_id: f for f in facts}
     qualifiers = tuple(f for f in unique.values() if f.category in {"CONDITION", "RECEPTION"})
@@ -888,8 +1074,8 @@ def build_grounding_payload(completed: CompletedAnalysis) -> GroundedHoraryExpla
         proposition_type=a.proposition_type,
         timing_intent=None if a.timing_intent is None else a.timing_intent.value,
         timing_answer=dict(a.timing_answer) if a.timing_answer is not None else None,
-        timing_comparison=dict(a.timing_comparison) if a.timing_comparison is not None else None,
-        timing_system_results=dict(a.timing_system_results) if a.timing_system_results is not None else None,
+        timing_comparison=dict(_v37_comparison) if _v37_comparison is not None else None,
+        timing_system_results=dict(_v37_dual) if _v37_dual is not None else None,
         house_resolution=dict(a.house_resolution),
         querent=dict(querent) if isinstance(querent, dict) else None,
         quesited=dict(quesited) if isinstance(quesited, dict) else None,
@@ -1097,7 +1283,20 @@ def validate_provider_response(raw: Any, payload: GroundedHoraryExplanationPaylo
         raise ExplanationError("AI_EXPLANATION_STATUS_CONFLICT", "AI attempted to replace the Engine judgment status.")
     unknown = set(response.cited_fact_ids) - payload.fact_ids
     if unknown:
+        if not payload.final_judgment:
+            raise ExplanationError("AI_EXPLANATION_GROUNDING_REJECTED", "Unknown evidence citation in expert interpretation.")
         response = response.model_copy(update={"cited_fact_ids": [item for item in response.cited_fact_ids if item in payload.fact_ids]})
+    if response.context_claims is not None:
+        from .context_claims_v17 import validate_context_claims
+        response = response.model_copy(update={"context_claims":validate_context_claims(
+            response.context_claims,payload,response.cited_fact_ids)})
+        from .context_claims_v17 import trace_context
+        trace_context("validator_accepted",payload,response.context_claims)
+    if response.event_references is not None:
+        from .event_interpretation_v22 import resolve
+        event_refs=resolve(response.event_references,payload)
+        ids=list(dict.fromkeys(response.cited_fact_ids+[r["fact_id"] for r in event_refs.values()]))
+        response=response.model_copy(update={"event_references":event_refs,"cited_fact_ids":ids})
     # C46.2J: canonical FinalJudgment is a fail-closed authority boundary.
     # It must be validated before claim-level sanitization can remove a
     # contradictory verdict sentence. Other semantic authority checks retain
@@ -1118,7 +1317,11 @@ def validate_provider_response(raw: Any, payload: GroundedHoraryExplanationPaylo
         )
         raise ExplanationError("AI_EXPLANATION_GROUNDING_REJECTED", str(exc)) from exc
 
+    if not payload.final_judgment and response.unsupported_claims:
+        raise ExplanationError("AI_EXPLANATION_GROUNDING_REJECTED", "Unsupported claims in expert interpretation.")
     response, sanitized = _sanitize_claims(response, payload)
+    if not payload.final_judgment and sanitized:
+        raise ExplanationError("AI_EXPLANATION_GROUNDING_REJECTED", "Expert interpretation contains unsafe claims.")
     if sanitized:
         import logging
         logging.getLogger(__name__).warning("C39 claim-level sanitization analysis=%s claims=%s", payload.analysis_sha256, ",".join(sanitized))
@@ -1210,7 +1413,7 @@ def validate_provider_response(raw: Any, payload: GroundedHoraryExplanationPaylo
         certified = (
             any(
                 isinstance(item, dict)
-                and str(item.get("status", "")).endswith("_TIMING_CERTIFIED")
+                and str(item.get("status", "")) in {"LILLY_TIMING_CERTIFIED","FRAWLEY_TIMING_CERTIFIED"}
                 for records in (payload.timing_system_results or {}).values()
                 if isinstance(records, list)
                 for item in records
@@ -1259,7 +1462,7 @@ def validate_provider_response(raw: Any, payload: GroundedHoraryExplanationPaylo
         certified = (
             any(
                 isinstance(item, dict)
-                and str(item.get("status", "")).endswith("_TIMING_CERTIFIED")
+                and str(item.get("status", "")) in {"LILLY_TIMING_CERTIFIED","FRAWLEY_TIMING_CERTIFIED"}
                 for records in (payload.timing_system_results or {}).values()
                 if isinstance(records, list)
                 for item in records
@@ -1307,3 +1510,48 @@ def create_record(payload: GroundedHoraryExplanationPayload, response: HoraryAIE
         final_judgment_sha256=hashlib.sha256(canonical_json(payload.final_judgment).encode()).hexdigest(),
         explanation=response,
     )
+
+# HORAR_EXPERT_SYNTHESIS_V20_V21
+_v21_previous_validate_provider_response=validate_provider_response
+def validate_provider_response(raw,payload):
+    response=_v21_previous_validate_provider_response(raw,payload)
+    from .expert_synthesis_v20 import check
+    check(response,payload)
+    return response
+
+# HORAR_DEEPSEEK_JSON_TRANSPORT_V5
+# Every call to this JSON-only adapter must explicitly request JSON.
+# Keep the existing provider, model, authentication, and validation contract.
+_deepseek_previous_generate_v5=DeepSeekExplanationProvider.generate
+def _deepseek_generate_v5(self, *, system_prompt, payload):
+    if not isinstance(system_prompt,str):
+        raise TypeError("DeepSeek system prompt must be text")
+    if "json" not in system_prompt.casefold():
+        system_prompt += "\nReturn exactly one valid JSON object, following the requested response schema; no Markdown."
+    try:
+        return _deepseek_previous_generate_v5(self,system_prompt=system_prompt,payload=payload)
+    except requests.HTTPError as exc:
+        # Keep the real HTTP failure. Only extract bounded error metadata,
+        # never headers, credentials, the entire response, or request payload.
+        response=exc.response
+        if response is None:raise
+        err={}
+        try:
+            body=response.json()
+            if isinstance(body,dict) and isinstance(body.get("error"),dict):err=body["error"]
+        except (ValueError,TypeError):
+            pass
+        def safe(value):
+            if not isinstance(value,(str,int)):return ""
+            value=str(value)
+            if self.api_key:value=value.replace(self.api_key,"[REDACTED]")
+            import re
+            value=re.sub(r"(?i)\b(?:bearer\s+|sk-)[A-Za-z0-9._-]+","[REDACTED]",value)
+            return " ".join(value.split())[:600]
+        message=safe(err.get("message")) or "Provider returned no structured error message"
+        kind=safe(err.get("type"));code=safe(err.get("code"))
+        detail=f"DeepSeek HTTP {response.status_code}: {message}"
+        if kind:detail+="; type="+kind
+        if code:detail+="; code="+code
+        raise requests.HTTPError(detail,response=response,request=exc.request) from None
+DeepSeekExplanationProvider.generate=_deepseek_generate_v5

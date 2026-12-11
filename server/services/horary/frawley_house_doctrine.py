@@ -27,22 +27,26 @@ def resolve_frawley_house(
     subject_role: str = "UNRESOLVED",
     proposition_type: str = "EVENT_OCCURRENCE",
     foreign_context: bool = False,
+    matter_role: str | None = None,
 ) -> FrawleyHouseDecision:
     """Resolve the explicitly supplied foreign-ruler control route.
 
     ``foreign_context`` is deliberately explicit: a name or public office
-    cannot infer it.  The rule remains a candidate requiring confirmation.
+    cannot infer it.  The source confirms the house rule, not event judgment.
     """
-    if subject_role == "FOREIGN_RULER" and foreign_context:
+    # HORAR_SOURCE_DOCTRINE_V12
+    if (subject_role == "FOREIGN_RULER" and foreign_context
+            and proposition_type == "EVENT_OCCURRENCE"
+            and matter_role in {None, "DEATH", "DEATH_MATTER_OF_PERSON"}):
         return FrawleyHouseDecision(
             doctrine="JOHN_FRAWLEY",
-            status="NEEDS_CONFIRMATION",
+            status="SOURCE_RULE_CONFIRMED",
             base_house=6,
             turned_house=8,
             resulting_radical_house=1,
             apply_allowed=False,
-            reason_code="FRAWLEY_FOREIGN_RULER_CANDIDATE_REQUIRES_CONFIRMATION",
-            provenance=("FRAWLEY_FOREIGN_RULER_H9_H10_H6_CANDIDATE_V1",),
+            reason_code="FRAWLEY_2005_RULER_AND_BOTH_EIGHTH_HOUSES",
+            provenance=("FRAWLEY_2005_HOUSE_MEANINGS_PP27_28","FRAWLEY_2005_EIGHTH_HOUSE_PP182_185"),
             additional_death_houses=(8,),
         )
     return FrawleyHouseDecision(

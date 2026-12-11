@@ -170,7 +170,7 @@ def classify_subject_entity(question: str, *, questioner_role: str = "UNRESOLVED
         # is still classified from the wording below; a name alone never
         # selects a house.
         kind = EntityKind.PERSON
-        if re.search(r"помр|помер|смерт|помират|помру|die|death|died", low):
+        if re.search(r"помр|помер|здохн|сдохн|смерт|помират|помру|die|death|died", low):
             matter = "DEATH"
         elif re.search(r"суд|позов|справ[аи]|юрист|судит", low):
             matter = "LEGAL_OUTCOME"
@@ -194,7 +194,7 @@ def classify_subject_entity(question: str, *, questioner_role: str = "UNRESOLVED
             matter = "RELATIONSHIP"
         else:
             matter = "UNRESOLVED"
-    elif re.search(r"помр|помер|смерт|помират|помру|die|death|died", low):
+    elif re.search(r"помр|помер|здохн|сдохн|смерт|помират|помру|die|death|died", low):
         kind, matter = EntityKind.PERSON, "DEATH"
     elif re.search(r"квартир|будин|дім|земл|нерухом|ремонт", low) and context:
         kind, matter = EntityKind.PROPERTY, "PROPERTY_SAFETY_OR_DAMAGE"

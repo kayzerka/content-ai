@@ -356,3 +356,29 @@ def test_c46_2i_actual_final_yes_override_is_rejected():
         raise AssertionError(
             "Final YES override was accepted against canonical NOT_EVALUABLE"
         )
+
+
+def test_expert_grounding_preserves_absent_judgment(horary_completed):
+    legacy = horary_completed.model_copy(update={"analysis": horary_completed.analysis.model_copy(update={"final_judgment": None})})
+    payload = build_grounding_payload(legacy, allow_expert=True)
+    assert payload.final_judgment == {}
+    assert "JUDGMENT:STATUS" not in payload.fact_ids
+    assert "INTERPRETATION:JUDGMENT_ABSENT" in payload.fact_ids
+    assert legacy.analysis.final_judgment is None
+
+def test_expert_rejects_unknown_local_evidence():
+    from services.horary.expert_interpretation import validate_expert
+    p = _payload().model_copy(update={"final_judgment": {}})
+    raw = {"summary": "Текст", "judgment_explanation": "Текст", "practical_interpretation": "Текст",
+           "supporting_factors": [], "qualifying_factors": [], "blocking_factors": [], "limitations": [],
+           "cited_fact_ids": ["COND:VENUS:DETRIMENT"], "unsupported_claims": [],
+           "claim_evidence": {"summary": ["BOGUS"], "judgment_explanation": ["COND:VENUS:DETRIMENT"],
+                              "practical_interpretation": ["COND:VENUS:DETRIMENT"]}}
+    with pytest.raises(ExplanationError):
+        validate_expert(raw, p)
+
+def test_expert_never_replaces_certified_judgment():
+    from services.horary.expert_interpretation import validate_expert
+    p = _payload()
+    with pytest.raises(ExplanationError):
+        validate_expert({}, p)

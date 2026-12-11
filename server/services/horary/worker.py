@@ -8,6 +8,10 @@ import sys
 
 from pydantic import TypeAdapter
 
+# HORAR_RUNTIME_EXPERT_SEMANTICS_V1
+from horar_runtime_pin_v1 import pin_engine as _horar_pin_engine_v1, ENGINE_ROOT as _HORAR_ENGINE_ROOT
+_horar_pin_engine_v1()
+
 from .config import HorarySettings
 from .models import HoraryAnalysisRequest, HoraryAnalysisResult, ChartCalculationRequest, parse_stored_request
 
@@ -112,7 +116,7 @@ class HoraryWorker:
         environment = os.environ.copy()
         server = str(Path(__file__).resolve().parents[2])
         environment["PYTHONPATH"] = os.pathsep.join(
-            part for part in (server, environment.get("PYTHONPATH")) if part
+            part for part in (str(_HORAR_ENGINE_ROOT), server, environment.get("PYTHONPATH")) if part
         )
         process = None
         spawn = asyncio.create_task(asyncio.create_subprocess_exec(
@@ -136,6 +140,11 @@ class HoraryWorker:
             try:
                 return TypeAdapter(HoraryAnalysisResult).validate_json(stdout)
             except Exception as exc:
+                # HORAR_WORKER_PROJECTION_WIRE_V83
+                # Explain a failed strict comparison without dumping private
+                # request/analysis contents or accepting an invalid result.
+                from .worker_projection_diagnostics_v83 import diagnose
+                logger.error("HORAR_WIRE_V83 %s", diagnose(stdout))
                 logger.exception("Invalid horary child response")
                 raise WorkerFailure("Invalid horary calculation response") from exc
         except OSError as exc:
@@ -163,6 +172,7 @@ class HoraryWorker:
 
 
 def _child_main():
+    _horar_pin_engine_v1()
     from .adapter import analyze
 
     from .calculation import calculate

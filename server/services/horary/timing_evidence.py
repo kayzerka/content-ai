@@ -6,7 +6,8 @@ does not select a route, convert degrees to units, or project a date.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
+from math import isfinite
 import hashlib
 from typing import Any
 
@@ -97,22 +98,30 @@ def _event_index(value: Any, result: dict[str, dict[str, Any]] | None = None):
     return result
 
 
-def _event_datetime(event: dict[str, Any] | None):
-    if not event:
-        return None
-
-
 def _event_jd(event: dict[str, Any] | None):
-    if not event:
-        return None
-    return event.get("exact_jd_ut", event.get("jd_ut"))
-    value = event.get("exact_datetime")
-    if not isinstance(value, str):
-        return None
+    if not event:return None
+    value=event.get("exact_jd_ut",event.get("jd_ut"))
+    return float(value) if type(value) in (float,int) and isfinite(value) else None
+
+
+def _event_datetime(event: dict[str, Any] | None):
+    if not event:return None
+    # An archived exact UTC timestamp is preferred. JD is an astronomical
+    # coordinate, not a symbolic event date. Reject naive or contradictory data.
+    value=event.get("exact_datetime",event.get("exact_datetime_utc"))
+    jd=_event_jd(event)
+    derived=None
+    if jd is not None:
+        try:derived=datetime(1970,1,1,tzinfo=timezone.utc)+timedelta(days=jd-2440587.5)
+        except (OverflowError,ValueError):return None
+    if value is None:return derived
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
+        dt=value if isinstance(value,datetime) else datetime.fromisoformat(value.replace("Z","+00:00"))
+        if dt.tzinfo is None or dt.utcoffset() is None:return None
+        dt=dt.astimezone(timezone.utc)
+        if derived is not None and abs((dt-derived).total_seconds())>1:return None
+        return dt
+    except (ValueError,TypeError,AttributeError,OverflowError):return None
 
 
 def _planet_fact(chart: dict[str, Any], planet: str | None):
@@ -132,11 +141,70 @@ def _route_id(item: dict[str, Any], index: int) -> str:
     return f"{mechanism}:{actor}:{source}:{target}:{event}"
 
 
+def _build_modern_timing_evidence(completed, payload, primary):
+    """Only archived modern contacts, never a traditional timing substitute."""
+    chart=payload["chart"]; event=payload["event"]; epoch=chart["jd_ut"]
+    modern=payload["doctrine_comparison"]["contextual_judgment_v78"]["modern_primary"]
+    routes=[]; ids=[]; unresolved=["MODERN_SYMBOLIC_TIMING_NOT_FULLY_CERTIFIED"]
+    lunar={}; symbolic={}; point_context={}
+    if primary["status"]=="CALCULATION_ERROR":
+        unresolved.append("MODERN_PRIMARY_CALCULATION_ERROR")
+    else:
+        branches=(modern.get("systems") or {}).get("REGIOMONTANUS") or {}
+        for branch_id, branch in sorted(branches.items()):
+            if branch.get("lunar") is not None:lunar[branch_id]=branch["lunar"]
+            if branch.get("symbolic_timing_context") is not None:symbolic[branch_id]=branch["symbolic_timing_context"]
+            context={k:branch[k] for k in ("role_timing_context","timing_profile","transit_timing_context","point_context") if branch.get(k) is not None}
+            if context:point_context[branch_id]=context
+            event_map=_event_index(branch)
+            for row in (branch.get("contact_timing") or {}).get("contacts",[]):
+                contacts=row["contact_ids"]; jd=row["completion_jd"]
+                if (not contacts or len(set(contacts))!=len(contacts) or not all(i in event_map for i in contacts)
+                    or type(jd) not in (int,float) or not isfinite(jd) or jd<epoch
+                    or abs(row["days_from_chart"]-(jd-epoch))>1e-7):
+                    raise ValueError("Invalid archived modern contact timing")
+                from horary_engine.event_identity import make_exact_aspect_event_reference
+                for identity in contacts:
+                    ref=event_map[identity];dt=_event_datetime(ref)
+                    if dt is None or make_exact_aspect_event_reference(ref["body_1"],ref["body_2"],ref["aspect"],dt).event_id!=identity:
+                        raise ValueError("Invalid modern exact contact identity")
+                exact=_event_datetime(event_map[contacts[-1]])
+                derived=_event_datetime({"jd_ut":jd})
+                if exact is None or derived is None or abs((exact-derived).total_seconds())>1:
+                    raise ValueError("Modern completion timestamp mismatch")
+                rid="MODERN_10:"+branch_id+":"+row["kind"]+":"+":".join(contacts)
+                routes.append(TimingRouteEvidence(route_id=rid,mechanism=row["kind"],
+                    certification_status="ASTRONOMICAL_CONTACT_ONLY",
+                    source_event_id=contacts[0],target_event_id=contacts[-1],completion_event_id=contacts[-1],
+                    astronomical_exact_jd=jd,astronomical_exact_datetime_utc=exact,
+                    astronomical_time_from_chart_days=jd-epoch,evidence_ids=tuple(contacts),
+                    qualification_codes=(row["status"],),unresolved_fields=("SYMBOLIC_UNIT_UNRESOLVED",),
+                    provenance={"source":"saved_analysis.doctrine_comparison.contextual_judgment_v78.modern_primary",
+                        "model":"MODERN_10","house_system":"REGIOMONTANUS","branch_id":branch_id}))
+                ids.extend(contacts)
+    if not routes:unresolved.append("NO_MODERN_CONTACT_TIMING_EVIDENCE")
+    result=HoraryTimingEvidence(analysis_sha256=completed.analysis_sha256,
+        chart_datetime_utc=datetime.fromisoformat(event["utc_datetime"].replace("Z","+00:00")),
+        chart_jd=epoch,timing_requested=payload.get("timing_requested"),timing_intent=payload.get("timing_intent"),
+        final_judgment_status=(primary.get("judgment") or {}).get("status"),
+        perfection_status=None,decisive_mechanism=(),routes=tuple(routes),moon_chronology=lunar or None,
+        unresolved_evidence=tuple(unresolved),evidence_ids=tuple(dict.fromkeys(ids)),
+        provenance={"source":"immutable_saved_analysis","model":"MODERN_10",
+            "authority":"ASTRONOMICAL_CONTACTS_ONLY","symbolic_context":symbolic,"chart_relative_context":point_context,"real_event_date":None},
+        evidence_sha256="0"*64)
+    body=result.model_dump(mode="python");body["evidence_sha256"]=None
+    return result.model_copy(update={"evidence_sha256":hashlib.sha256(canonical_json(body).encode()).hexdigest()})
+
+
 def build_timing_evidence(completed: CompletedAnalysis) -> HoraryTimingEvidence:
     """Project one saved analysis without adding timing doctrine."""
     if not isinstance(completed, CompletedAnalysis):
         raise TypeError("completed must be CompletedAnalysis")
     payload = completed.analysis.model_dump(mode="python")
+    from horary_engine.doctrine_profiles import project_primary_result
+    primary=project_primary_result(payload)
+    if not primary["historical"]:
+        return _build_modern_timing_evidence(completed,payload,primary)
     chart = payload["chart"]
     event = payload["event"]
     perfection = payload.get("perfection", {})
@@ -239,8 +307,8 @@ def build_timing_evidence(completed: CompletedAnalysis) -> HoraryTimingEvidence:
                 degrees_to_completion=direct.get("primary_remaining_angular_distance_deg"),
                 astronomical_exact_jd=_event_jd(primary_ref),
                 astronomical_exact_datetime_utc=_event_datetime(primary_ref),
-                astronomical_time_from_chart_days=primary_ref.get("time_from_chart_days") or direct.get("projected_primary_time_days"),
-                unresolved_fields=("DIRECT_EXACT_EVENT_PROJECTION_UNAVAILABLE",), evidence_ids=ids,
+                astronomical_time_from_chart_days=primary_ref.get("time_from_chart_days") if primary_ref.get("time_from_chart_days") is not None else direct.get("projected_primary_time_days"),
+                unresolved_fields=(() if _event_datetime(primary_ref) is not None and _event_jd(primary_ref) is not None else ("DIRECT_EXACT_EVENT_PROJECTION_UNAVAILABLE",)), evidence_ids=ids,
                 provenance={"source": "saved_analysis.perfection.aggregation.direct"},
             )); evidence_ids.extend(ids)
         else:
