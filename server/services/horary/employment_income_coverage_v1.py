@@ -15,7 +15,7 @@ ACQUIRE=re.compile(r"\b(?:знайд\w*|знаход\w*|отрима\w*|влаш
 PAY=re.compile(r"\b(?:високооплачуван\w*|високооплачиваем\w*|зарплат\w*|заробітн\w*\s+плат\w*|оплат\w*\s+прац\w*|оплат\w*\s+труд\w*|salary|wages?|well[- ]paid|high[- ]paying|higher[- ]paid|pay\s+level|gehalt|lohn|gut\s+bezahlt\w*|hochbezahlt\w*)\b",re.I)
 INCOME=re.compile(r"\b(?:доход\w*|дохід\w*|заробітк\w*|заробіток|заробля\w*|заработ\w*|income|earnings?|earn|einkommen|verdienst|verdien\w*)\b",re.I)
 GROWTH=re.compile(r"\b(?:збільш\w*|зрост\w*|вирост\w*|підвищ\w*|більш\w*|вищ\w*|увелич\w*|возраст\w*|выраст\w*|повыс\w*|больше|выше|increas\w*|grow\w*|higher|more|rise|steig\w*|erhöh\w*|mehr|höher\w*)\b",re.I)
-EXCLUDED=re.compile(r"\b(?:борг\w*|кредит\w*|позик\w*|спадщин\w*|долг\w*|кредит\w*|прибуток\s+(?:бізнесу|підприємства)|чистий\s+прибуток|debt|loan|inheritance|net\s+profit|schulden|kredit|erbschaft|unternehmensgewinn)\b",re.I)
+EXCLUDED=re.compile(r"\b(?:борг\w*|заборг\w*|задолж\w*|невиплачен\w*|невыплачен\w*|arrears|unpaid|outstanding|ausstehend\w*|кредит\w*|позик\w*|спадщин\w*|долг\w*|кредит\w*|прибуток\s+(?:бізнесу|підприємства)|чистий\s+прибуток|debt|loan|inheritance|net\s+profit|schulden|kredit|erbschaft|unternehmensgewinn)\b",re.I)
 COMPARISON=re.compile(r"\b(?:чи\s+варто|чи\s+краще|який\s+з|яка\s+з|або|стоит\s+ли|или|which|whether\s+to|should|or|oder|lohnt\s+sich)\b",re.I)
 
 def dimensions(question):
@@ -27,7 +27,8 @@ def dimensions(question):
     growth=bool(GROWTH.search(q) and (income or pay))
     if job and (pay or income):
         return {"employment":True,"salary":pay,"income":income,"growth":growth}
-    if not job and (pay or (income and growth)):
+    # A payment/receipt of an existing salary is not its level or growth.
+    if not job and (growth or (pay and not ACQUIRE.search(q))):
         return {"employment":False,"salary":pay,"income":income,"growth":growth}
     return None
 
@@ -67,6 +68,7 @@ def normalize(graph,request):
     root=_simple_owned_graph(graph,request)
     if root is None:return graph
     if scope["employment"] and graph.question_intent!="EVENT":return graph
+    if not scope["employment"] and graph.event_kind=="RECEIVE" and not scope["growth"]:return graph
     # Retain exact question, explicit subject and all existing time qualifiers.
     # Income growth is a requested comparison to current earnings, not a
     # certified RECEIPT event. Use QUALITY for its symbolic resource context.
@@ -78,6 +80,9 @@ def normalize(graph,request):
     qualifiers=list(dict.fromkeys([*raw["qualifiers"],qualifier,
         "INCOME_GROWTH_REQUESTED_NOT_CERTIFIED" if scope["growth"] else "PAY_LEVEL_NOT_AMOUNT",
         "FINANCIAL_QUALITY_NOT_RECEIPT_OR_SALARY_FORECAST"]))
+    if len(qualifiers)>24:return graph
+    if not scope["employment"] and graph.question_intent=="EVENT":
+        qualifiers.append("REQUESTED_INTENT:EVENT")
     if len(qualifiers)>24:return graph
     raw["qualifiers"]=qualifiers
     raw["decision_criterion"]=("Зростання доходу відносно теперішнього рівня; окреме порівняння суми не сертифіковане."

@@ -55,7 +55,7 @@ def test_income_scope(question):
     assert n.knowledge_path[0].topic=="OWN_RESOURCES"
     assert n.event_kind=="STATE"
 
-@pytest.mark.parametrize("question",["Чи знайду я роботу?","Чи повернуть борг?","Чи отримаю зарплату, яку мені заборгували?","Чи варто змінити роботу заради зарплати?"])
+@pytest.mark.parametrize("question",["Чи знайду я роботу?","Чи повернуть борг?","Чи отримаю зарплату, яку мені заборгували?","Чи отримаю зарплату цього місяця?","Чи варто змінити роботу заради зарплати?"])
 def test_unchanged_other_routes(question):
     g,q,_=fixture(question)
     assert normalize(g,q)==g

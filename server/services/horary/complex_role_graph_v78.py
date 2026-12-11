@@ -177,7 +177,7 @@ def recommendation(g,q):
         "radical_house":None,"resulting_radical_house":None,"base_house":None,"turned_house":None,
         "reason_codes":[MARKER,"OPEN_HOUSE_ADVISORY_V1"],"alternatives":[proposal],
         "subject_role":g.subject_label,"matter_role":"COMPLEX_ROLE_GRAPH",
-        "explanation":"Кілька незалежних предметів на одній карті. Підтвердьте весь граф; поле дому використовується лише для транспорту карти.",
+        "explanation":"Кілька окремих предметів на одній карті. Підтвердьте весь граф; поле дому використовується лише для транспорту карти.",
         "clarification":None,"clarification_required":False,"recommendation_hash":None}))
 
 def contract(request,metadata,house):

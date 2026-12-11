@@ -369,6 +369,9 @@ def apply_primary(rec,request):
 from . import modern_relationship_client_v1 as relationship_client
 _previous_relationship_binding=modern_binding
 def modern_binding(graph,request):
+    if graph is not None:
+        from .complex_role_graph_v78 import is_complex
+        if is_complex(graph):return None
     b=_previous_relationship_binding(graph,request)
     if graph is not None and not relationship_client.check_binding(graph.model_dump(mode="json"),b):return None
     return b
