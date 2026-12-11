@@ -92,7 +92,9 @@ def test_manual_derived_engine_real_chart():
     assert packet["facts"][prefix+"PRIMARY_JUDGMENT"]["symbolic_judgment"]==j
     core=packet["facts"][prefix+"CANONICAL_EVIDENCE_V3"]["systems"]["REGIOMONTANUS"]["synthesis"]
     assert core["status"]=="CONDITIONAL" and core["event_policy_status"]=="IMPLEMENTATION_LIMIT"
-    assert core["symbolic_support"]==j["support"]
+    from services.horary.manual_symbolic_handoff_v1 import compact_witnesses
+    assert core["symbolic_support"]==compact_witnesses(j["support"])
+    assert [x["evidence_ids"] for x in core["symbolic_support"]]==[x["evidence_ids"] for x in j["support"]]
     assert packet["facts"][prefix+"UNIVERSAL_ROLE_GRAPH_V1"]["synthesis"]["status"]=="CONDITIONAL"
     assert packet["facts"][prefix+"SCOPED_BRANCH_0"]["judgment_status"]=="CONDITIONAL"
     provider_payload=compact_payload(parameter_only_payload(loaded),packet)

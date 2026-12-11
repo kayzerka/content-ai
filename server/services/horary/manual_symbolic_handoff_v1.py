@@ -95,6 +95,32 @@ def apply_coverage(coverage,rows):
     c["symbolic_status"]=rows["REGIOMONTANUS"]["assessment"]["status"]
     return c
 
+def compact_witnesses(witnesses):
+    """Retain exact native IDs, aspect, polarity and chronology.
+
+    Long intervening-contact inventories stay in the full primary assessment
+    and original archive; repeated transport views carry counts, not copies.
+    """
+    out=[]
+    for x in witnesses:
+        r={k:deepcopy(v) for k,v in x.items() if k not in ("intervening_contacts","ingress_station")}
+        for key in ("intervening_contacts","ingress_station"):
+            if key in x:r[key+"_count"]=len(x[key])
+        out.append(r)
+    return out
+
+def compact_assessment(j):
+    keys=("scope","source","authority","policy_authority","status","reason","unresolved","conditions",
+          "evidence_ids","symbolic_outcome","real_event_date","terminal_authority","limitations")
+    return {**{k:deepcopy(j[k]) for k in keys if k in j},
+            "support":compact_witnesses(j["support"]),
+            "obstacles":compact_witnesses(j["obstacles"]),
+            "projection":"COMPACT_NATIVE_WITNESSES"}
+
+def compact_local(item):
+    return {**{k:deepcopy(v) for k,v in item["local"].items() if k!="assessment"},
+            "assessment":compact_assessment(item["assessment"])}
+
 def _direction(row,item,*,synthesis=False):
     """A provider-facing symbolic projection, not a rewrite of raw evidence."""
     j=item["assessment"];status=j["status"]
@@ -102,8 +128,10 @@ def _direction(row,item,*,synthesis=False):
     row["event_policy_reason"]=row.get("reason")
     row.update(status=status,reason=j["reason"],symbolic_status=status,
         judgment_kind=KIND,event_judgment=None,event_judgment_authorized=False,
-        symbolic_judgment=deepcopy(j),symbolic_support=deepcopy(j["support"]),
-        symbolic_cautions=deepcopy(j["obstacles"]),manual_contact_result_v1=deepcopy(item["local"]))
+        symbolic_judgment=compact_assessment(j),symbolic_support=compact_witnesses(j["support"]),
+        symbolic_cautions=compact_witnesses(j["obstacles"]),manual_contact_result_v1=compact_local(item))
+    if "manual_pair_contact_assessment" in row:
+        row["manual_pair_contact_assessment"]=compact_assessment(j)
     if synthesis:
         row["event_policy_branch_statuses"]=deepcopy(row.get("branch_statuses"))
         row["event_policy_unresolved_branches"]=deepcopy(row.get("unresolved_branches"))
@@ -134,7 +162,7 @@ def apply_packet(packet,rows):
     def witnesses(bucket):
         return [{**deepcopy(x),"code":x["rule"],"component":"PRIMARY",
                  "component_ids":["PRIMARY"],"planets":deepcopy(x.get("bodies") or [])}
-                for x in j[bucket]]
+                for x in compact_witnesses(j[bucket])]
     for target in (graph["synthesis"],graph["branches"]["PRIMARY"]):
         target["event_policy_support"]=deepcopy(target.get("support",[]))
         target["event_policy_cautions"]=deepcopy(target.get("cautions",[]))
@@ -144,14 +172,14 @@ def apply_packet(packet,rows):
         if system!="REGIOMONTANUS":graph["alternative_statuses"][system]={"PRIMARY":it["assessment"]["status"]}
     completion=facts[C]
     completion["symbolic_status"]=j["status"]
-    completion["symbolic_judgment"]=deepcopy(j)
+    completion["symbolic_judgment"]=compact_assessment(j)
     for system,it in rows.items():
         completion["geometry_statuses"][system]["PRIMARY"]=it["assessment"]["status"]
     for row in (completion["primary_branches"]["PRIMARY"],facts[PREFIX+"SCOPED_BRANCH_0"]):
         if row.get("pair")!=item["local"]["pair"]:raise ValueError("Manual provider role mismatch")
         row.update(judgment_status=j["status"],canonical_status=j["status"],
-                   symbolic_judgment=deepcopy(j),support=deepcopy(j["support"]),
-                   obstacles=deepcopy(j["obstacles"]),manual_contact_result_v1=deepcopy(item["local"]))
+                   symbolic_judgment=compact_assessment(j),support=compact_witnesses(j["support"]),
+                   obstacles=compact_witnesses(j["obstacles"]),manual_contact_result_v1=compact_local(item))
     for section,ids in p["sections"].items():
         if section.startswith("BRANCH_") or section in ("ANSWER","ARGUMENTS","PRIORITY","SYNTHESIS","CLIENT_EXPLANATION"):
             for fid in (J,F,G):
