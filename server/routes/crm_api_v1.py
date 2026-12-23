@@ -1094,3 +1094,19 @@ def crm_courses_overview(_: None = Depends(admin_auth)):
         return overview(db)
     finally:
         db.close()
+
+
+class CourseFormatsIn(BaseModel):
+    individual_enabled: bool
+    cohort_enabled: bool
+
+@router.put("/courses/{course_key}/formats")
+def crm_course_formats(course_key: str, item: CourseFormatsIn, _: None = Depends(admin_auth)):
+    from crm_course_configuration_v1 import configure_formats
+    db = db_connect()
+    try:
+        return configure_formats(db, course_key, **item.model_dump())
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    finally:
+        db.close()
