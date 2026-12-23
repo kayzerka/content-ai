@@ -33,4 +33,8 @@ def tick(db, *, now=None, publisher=None):
             results.append((order,step,'OK'))
         except Exception as exc:
             results.append((order,step,type(exc).__name__))
+    if os.getenv('CRM_COURSE_AUTO_PUBLISH_ENABLED')=='1':
+        from pathlib import Path
+        from crm_course_progress_v1 import reconcile_progress
+        reconcile_progress(db,Path(__file__).resolve().parent/'data'/'content.db',now)
     return results
