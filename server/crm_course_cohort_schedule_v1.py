@@ -81,7 +81,7 @@ def tick_cohorts(db, content_path, now, publisher=None):
                     JOIN crm_course_delivery_v1 d ON d.order_id=e.order_id AND d.step='CHANNEL_ACCESS'
                     JOIN crm_course_join_receipts_v1 j ON j.order_id=e.order_id AND j.step=d.step AND j.chat_id=d.target_id AND j.user_id=d.chat_id
                     WHERE e.cohort_id=? AND e.course_key=? AND e.mode='COHORT'
-                    AND e.status='PENDING_DELIVERY' AND d.status='OUTBOX_SENT'""",(cohort,course)).fetchall()
+                    AND e.status='PENDING_DELIVERY' AND d.status='OUTBOX_SENT' AND d.target_id=?""",(cohort,course,str(channel))).fetchall()
                 for (order,) in orders:
                     db.execute("""INSERT INTO crm_course_progress_v1 VALUES(?,?,?,?)
                         ON CONFLICT(order_id) DO UPDATE SET published_count=excluded.published_count,
