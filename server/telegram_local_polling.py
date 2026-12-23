@@ -34,7 +34,7 @@ def run():
     while True:
         try:
             params = {"timeout": 25}
-            if os.getenv("CRM_WARM_GROUP_CHAT_ID", "").strip():
+            if os.getenv("CRM_WARM_GROUP_CHAT_ID", "").strip() or os.getenv("CRM_COURSE_INVITES_ENABLED") == "1":
                 params["allowed_updates"] = json.dumps(["message","edited_message","callback_query","my_chat_member","chat_member","chat_join_request"])
             if offset is not None:
                 params["offset"] = offset
@@ -52,6 +52,19 @@ def run():
 
             for update in result.get("result", []):
                 update_id = update["update_id"]
+
+                if "chat_join_request" in update and os.getenv("CRM_COURSE_INVITES_ENABLED") == "1":
+                    from crm_course_telegram_v1 import handle_join
+                    from routes.crm_api_v1 import db_connect
+                    db = db_connect()
+                    try:
+                        handled = handle_join(db, update["chat_join_request"])
+                    finally:
+                        db.close()
+                    if handled:
+                        offset = update_id + 1
+                        offset_file.write_text(str(offset), encoding="utf-8")
+                        continue
 
                 intake = process_group_update(update)
                 if intake.get("handled") and "chat_member" in update:
