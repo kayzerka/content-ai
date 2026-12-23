@@ -46,4 +46,6 @@ def tick(db, *, now=None, publisher=None):
         enqueue_completed(db,now)
         from crm_course_postcourse_ai_v1 import tick_assessment
         results.extend(tick_assessment(db))
+        from crm_course_postcourse_products_v1 import tick_products
+        results.extend(tick_products(db))
     return results
