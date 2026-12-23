@@ -94,6 +94,14 @@ def cancel(db, *, draft_id):
         raise ValueError("cannot cancel message in this state")
 
 
+def _sync_course_step(db, draft_id, status):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='crm_course_outbox_links_v1'").fetchone():
+        return
+    db.execute("""UPDATE crm_course_delivery_v1 SET status=?
+        WHERE (order_id,step) IN (SELECT order_id,step FROM crm_course_outbox_links_v1 WHERE draft_id=?)""",
+        ('OUTBOX_' + status.upper(), draft_id))
+
+
 def claim_send(db, *, draft_id, operator_id):
     """Claim one approved item for an explicit send request.
 
@@ -111,6 +119,7 @@ def claim_send(db, *, draft_id, operator_id):
         row = db.execute(
             "SELECT * FROM crm_telegram_outbox WHERE id=?", (draft_id,)
         ).fetchone()
+        _sync_course_step(db, draft_id, 'sending')
     return dict(row)
 
 
@@ -125,8 +134,9 @@ def finish_send(db, *, draft_id, telegram_message_id=None, error=None,
         """, (status, str(telegram_message_id) if telegram_message_id else None,
               (str(error)[:1000] if error else None),
               _now() if status == "sent" else None, _now(), draft_id)).rowcount
-    if changed != 1:
-        raise ValueError("message was not in sending state")
+        if changed != 1:
+            raise ValueError("message was not in sending state")
+        _sync_course_step(db, draft_id, status)
     return status
 
 
