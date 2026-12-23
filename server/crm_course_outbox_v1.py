@@ -37,8 +37,13 @@ def stage_message(db, *, order_id, step, message_text, operator_id, now=None):
             return existing[0]
         if status!='PENDING_APPROVAL':
             raise ValueError('delivery not pending')
-        if step not in ('WELCOME_GIFT','LESSON_1'):
-            raise ValueError('access steps require verified invite adapter')
+        if step in ('CHANNEL_ACCESS','GROUP_ACCESS'):
+            from crm_course_invites_v1 import _eligible
+            invite=db.execute("SELECT invite_link,expires_at FROM crm_course_invites_v1 WHERE order_id=? AND step=?",(order_id,step)).fetchone()
+            if not invite or datetime.fromisoformat(invite[1])<=now or not _eligible(db,order_id,step) or message_text!=invite[0]:
+                raise PermissionError('valid registered invite required')
+        elif step not in ('WELCOME_GIFT','LESSON_1'):
+            raise ValueError('unknown step')
         mid=uuid4().hex
         stamp=now.isoformat()
         db.execute("""INSERT INTO crm_telegram_outbox
