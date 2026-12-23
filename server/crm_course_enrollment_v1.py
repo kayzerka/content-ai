@@ -42,7 +42,8 @@ def bind_order(db, *, order_id, product_id, mode, cohort_id=None):
         raise ValueError('invalid delivery format')
     if mode=='INDIVIDUAL' and cohort_id is not None:
         raise ValueError('individual cannot have cohort')
-    with db:
+    from crm_course_delivery_v1 import delivery_transaction
+    with delivery_transaction(db):
         ensure_schema(db)
         mapping = db.execute("""SELECT course_key,individual_enabled,cohort_enabled
             FROM crm_course_catalog_v1 WHERE product_id=?""",(product_id,)).fetchone()
@@ -60,3 +61,25 @@ def bind_order(db, *, order_id, product_id, mode, cohort_id=None):
             (order_id,course_key,product_id,mode,cohort_id) VALUES(?,?,?,?,?)""",
             (order_id,*contract))
         return reconcile_order(db,order_id)
+
+
+def create_course_order(db, *, contact_id, description, amount_minor, currency,
+                        product_id=None, mode=None, cohort_id=None):
+    from crm_core_v1 import create_order
+    from crm_course_delivery_v1 import delivery_transaction, init_delivery
+    if not product_id and (mode or cohort_id):
+        raise ValueError('course product required')
+    if product_id and mode not in ('INDIVIDUAL','COHORT'):
+        raise ValueError('course format required')
+    with delivery_transaction(db):
+        if product_id:
+            init_delivery(db)
+            if mode=='COHORT' and not db.execute("""SELECT 1 FROM crm_course_cohorts_v1 c
+                JOIN crm_course_catalog_v1 m ON m.course_key=c.course_key
+                WHERE c.id=? AND m.product_id=? AND c.active=1""",(cohort_id,product_id)).fetchone():
+                raise ValueError('active matching cohort required')
+        order_id=create_order(db,contact_id=contact_id,description=description,
+                              amount_minor=amount_minor,currency=currency)
+        if product_id:
+            bind_order(db,order_id=order_id,product_id=product_id,mode=mode,cohort_id=cohort_id)
+        return order_id

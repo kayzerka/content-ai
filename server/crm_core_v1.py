@@ -136,7 +136,8 @@ def create_order(db, *, contact_id: str, description: str,
     if amount_minor <= 0 or not currency:
         raise ValueError("valid amount and currency required")
     order_id = uuid4().hex
-    with db:
+    from crm_course_delivery_v1 import delivery_transaction
+    with delivery_transaction(db):
         db.execute(
             "INSERT INTO crm_orders(id,contact_id,description,amount_minor,currency,created_at) VALUES(?,?,?,?,?,?)",
             (order_id, contact_id, description, amount_minor, currency, _now()))

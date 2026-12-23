@@ -123,6 +123,9 @@ class LeadIn(BaseModel):
 
 
 class OrderIn(BaseModel):
+    product_id: Optional[str] = None
+    mode: Optional[str] = None
+    cohort_id: Optional[str] = None
     contact_id: str = Field(min_length=1, max_length=64)
     description: str = Field(min_length=1, max_length=500)
     amount_minor: int = Field(gt=0)
@@ -412,7 +415,8 @@ def add_lead(item: LeadIn, _: None = Depends(admin_auth)):
 def add_order(item: OrderIn, _: None = Depends(admin_auth)):
     db = db_connect()
     try:
-        return {"order_id": create_order(db, **item.model_dump())}
+        from crm_course_enrollment_v1 import create_course_order
+        return {"order_id": create_course_order(db, **item.model_dump())}
     except Exception as exc:
         if isinstance(exc, (ValueError,)):
             raise HTTPException(422, str(exc)) from exc
