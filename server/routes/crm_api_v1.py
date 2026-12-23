@@ -1084,3 +1084,13 @@ def crm_publish_first_lesson(order_id: str, _: None = Depends(admin_auth)):
         raise HTTPException(409, str(exc)) from exc
     finally:
         db.close()
+
+
+@router.get("/courses/overview")
+def crm_courses_overview(_: None = Depends(admin_auth)):
+    from crm_course_overview_v1 import overview
+    db = db_connect()
+    try:
+        return overview(db)
+    finally:
+        db.close()
