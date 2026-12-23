@@ -11,7 +11,7 @@ def tick(db, *, now=None, publisher=None):
     if now.tzinfo is None or db.in_transaction:
         raise ValueError('independent transaction and timezone required')
     rows=db.execute("""SELECT order_id,step,due_at FROM crm_course_delivery_v1
-        WHERE status='PENDING_APPROVAL' AND step IN ('WELCOME_GIFT','LESSON_1','CHANNEL_ACCESS','GROUP_ACCESS')
+        WHERE status='PENDING_APPROVAL' AND (step IN ('WELCOME_GIFT','CHANNEL_ACCESS','GROUP_ACCESS') OR step GLOB 'LESSON_[0-9]*')
         ORDER BY due_at,order_id""").fetchall()
     results=[]
     for order,step,due in rows:
@@ -27,7 +27,7 @@ def tick(db, *, now=None, publisher=None):
                 from crm_course_telegram_v1 import telegram_api
                 prepare_invite(db,order_id=order,step=step,api=telegram_api,now=now)
             elif os.getenv('CRM_COURSE_AUTO_PUBLISH_ENABLED')=='1':
-                publish_due_lesson(db,order,publisher=publisher,now=now)
+                publish_due_lesson(db,order,publisher=publisher,now=now,lesson_no=int(step.split('_')[1]))
             else:
                 continue
             results.append((order,step,'OK'))
