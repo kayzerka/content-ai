@@ -52,4 +52,6 @@ def tick(db, *, now=None, publisher=None):
         results.extend(tick_assessment(db))
         from crm_course_postcourse_products_v1 import tick_products
         results.extend(tick_products(db))
+        from crm_course_postcourse_scheduler_v1 import tick_routes
+        results.extend(tick_routes(db))
     return results
