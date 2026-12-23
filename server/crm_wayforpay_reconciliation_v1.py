@@ -27,6 +27,25 @@ def reconcile_signed_callback(db, payload: dict, *, merchant_account: str,
     reference = str(payload["orderReference"])
     currency = str(payload["currency"])
     amount_minor = amount_to_minor(payload["amount"])
+    # Individually issued course invoices use the signed order reference.
+    link = db.execute("""SELECT l.order_id,l.contact_id,o.contact_id,o.amount_minor,o.currency
+        FROM crm_payment_links l JOIN crm_orders o ON o.id=l.order_id
+        WHERE l.provider='wayforpay' AND l.link_kind='individual' AND l.provider_link_ref=?""",
+        (reference,)).fetchone()
+    if link and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='crm_course_orders_v1'").fetchone():
+        if db.execute("SELECT 1 FROM crm_course_orders_v1 WHERE order_id=?",(link[0],)).fetchone():
+            if link[1]!=link[2] or amount_minor!=link[3] or currency!=link[4]:
+                raise ValueError("course invoice mismatch")
+            if str(payload["reasonCode"])!="1100":
+                raise ValueError("payment reason not successful")
+            # Ignore unsigned transactionId for individual invoices.
+            previous=db.execute("""SELECT order_id,amount_minor,currency FROM crm_payments
+                WHERE provider='wayforpay' AND provider_payment_id=?""",(reference,)).fetchone()
+            if previous and tuple(previous)!=(link[0],amount_minor,currency):
+                raise ValueError("conflicting payment reference")
+            created=confirm_payment(db,order_id=link[0],provider="wayforpay",
+                provider_payment_id=reference,amount_minor=amount_minor,currency=currency,verified=True)
+            return {"status":"recorded" if created else "duplicate","order_id":link[0]}
     # Distinguish separate transactions on a reusable service link.
     transaction_id = payload.get("transactionId")
     if transaction_id is None or not str(transaction_id).strip():
