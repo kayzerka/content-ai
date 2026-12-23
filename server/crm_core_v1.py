@@ -182,6 +182,8 @@ def confirm_payment(db, *, order_id: str, provider: str,
                 "INSERT INTO crm_status_history(id,contact_id,old_status,new_status,reason,changed_at) VALUES(?,?,?,?,?,?)",
                 (uuid4().hex, order["contact_id"], "cold", "warm",
                  "first_verified_payment:" + order_id, _now()))
+        from crm_course_enrollment_v1 import reconcile_order
+        reconcile_order(db, order_id)
     return True
 
 
