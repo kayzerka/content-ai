@@ -20,6 +20,7 @@ class CohortScheduleTest(unittest.TestCase):
             db.execute("INSERT INTO crm_course_cohorts_v1(id,course_key,channel_id,starts_at,active) VALUES('g','a','-100123',?,1)",(now.isoformat(),))
             for order in ('o1','o2'):
                 db.execute("INSERT INTO crm_course_enrollments_v1(order_id,contact_id,course_key,mode,cohort_id,created_at) VALUES(?,?,'a','COHORT','g',?)",(order,order,now.isoformat()))
+            db.execute("INSERT INTO crm_course_delivery_v1(order_id,step,chat_id,due_at,status) VALUES('o1','CHANNEL_ACCESS','123',?,'OUTBOX_SENT')",(now.isoformat(),))
             db.commit()
             pub=Mock(return_value={'ok':True,'completed':True})
             with patch.dict('os.environ',{'CRM_COURSE_COHORT_PUBLISH_ENABLED':'1','CRM_CLIENT_SEND_ENABLED':'1','CLIENT_TELEGRAM_BOT_TOKEN':'test','CRM_CLIENT_ALLOWED_CHAT_IDS':'-100123'}):
@@ -28,4 +29,8 @@ class CohortScheduleTest(unittest.TestCase):
                 self.assertEqual(pub.call_count,1)
                 tick_cohorts(db,path,now+timedelta(days=1),pub)
                 self.assertEqual(pub.call_count,2)
+                tick_cohorts(db,path,now+timedelta(days=2),pub)
+                self.assertEqual(pub.call_count,2)
+                self.assertEqual(db.execute("SELECT order_id,status FROM crm_course_enrollments_v1 ORDER BY order_id").fetchall(),[('o1','COMPLETED'),('o2','PENDING_DELIVERY')])
+                self.assertEqual(db.execute("SELECT order_id,course_key,status FROM crm_course_completion_v1").fetchall(),[('o1','a','PENDING')])
             db.close()

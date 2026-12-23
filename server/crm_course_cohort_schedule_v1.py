@@ -57,6 +57,35 @@ def tick_cohorts(db, content_path, now, publisher=None):
                         db.execute("UPDATE crm_course_cohort_publications_v1 SET status='PUBLISHED',published_at=? WHERE cohort_id=? AND lesson_no=?",(now.isoformat(),cohort,n))
                     results.append((cohort,n,'PUBLISHED'))
                 break
+        with delivery_transaction(db):
+            db.execute("""CREATE TABLE IF NOT EXISTS crm_course_progress_v1 (
+                order_id TEXT PRIMARY KEY, published_count INTEGER NOT NULL,
+                total_lessons INTEGER NOT NULL, updated_at TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS crm_course_completion_v1 (
+                order_id TEXT PRIMARY KEY, course_key TEXT NOT NULL,
+                completed_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING')""")
+            for cohort,course,channel,start in cohorts:
+                numbers=[r[0] for r in source.execute('SELECT DISTINCT lesson_no FROM course_lessons WHERE course_key=? ORDER BY lesson_no',(course,))]
+                if not numbers or numbers!=list(range(1,len(numbers)+1)):
+                    continue
+                published={r[0] for r in db.execute("SELECT lesson_no FROM crm_course_cohort_publications_v1 WHERE cohort_id=? AND status='PUBLISHED'",(cohort,))}
+                count=0
+                for n in numbers:
+                    if n not in published:
+                        break
+                    count+=1
+                orders=db.execute("""SELECT e.order_id FROM crm_course_enrollments_v1 e
+                    JOIN crm_course_delivery_v1 d ON d.order_id=e.order_id AND d.step='CHANNEL_ACCESS'
+                    WHERE e.cohort_id=? AND e.course_key=? AND e.mode='COHORT'
+                    AND e.status='PENDING_DELIVERY' AND d.status='OUTBOX_SENT'""",(cohort,course)).fetchall()
+                for (order,) in orders:
+                    db.execute("""INSERT INTO crm_course_progress_v1 VALUES(?,?,?,?)
+                        ON CONFLICT(order_id) DO UPDATE SET published_count=excluded.published_count,
+                        total_lessons=excluded.total_lessons,updated_at=excluded.updated_at""",
+                        (order,count,len(numbers),now.isoformat()))
+                    if count==len(numbers):
+                        db.execute("INSERT OR IGNORE INTO crm_course_completion_v1(order_id,course_key,completed_at) VALUES(?,?,?)",(order,course,now.isoformat()))
+                        db.execute("UPDATE crm_course_enrollments_v1 SET status='COMPLETED' WHERE order_id=? AND status='PENDING_DELIVERY'",(order,))
     finally:
         source.close()
     return results
