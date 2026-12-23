@@ -69,3 +69,20 @@ def plan_delivery(db, order_id, now=None):
                 (order_id,step,chat,target,due.isoformat()))
         return [tuple(r) for r in db.execute("""SELECT step,chat_id,target_id,due_at,status
             FROM crm_course_delivery_v1 WHERE order_id=? ORDER BY due_at,step""",(order_id,))]
+
+
+def try_plan_paid_order(db, order_id):
+    """Missing binding or inactive cohort is a deferred delivery, not a payment failure."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='crm_telegram_bindings'").fetchone():
+        return False
+    try:
+        plan_delivery(db, order_id)
+    except (PermissionError, ValueError):
+        return False
+    return True
+
+def plan_contact_orders(db, contact_id):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='crm_course_enrollments_v1'").fetchone():
+        return 0
+    orders=db.execute("SELECT order_id FROM crm_course_enrollments_v1 WHERE contact_id=? AND status='PENDING_DELIVERY'",(contact_id,)).fetchall()
+    return sum(try_plan_paid_order(db,row[0]) for row in orders)

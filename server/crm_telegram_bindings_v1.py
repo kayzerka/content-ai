@@ -54,6 +54,9 @@ def bind_chat(db, *, contact_id: str, destination_kind: str, chat_id: str,
                           evidence=excluded.evidence,confirmed_at=excluded.confirmed_at
         """, (contact_id, destination_kind, chat_id, business_connection_id,
               confirmed_by, evidence[:500], datetime.now(timezone.utc).isoformat()))
+        if destination_kind == 'bot':
+            from crm_course_delivery_v1 import plan_contact_orders
+            plan_contact_orders(db, contact_id)
 
 
 def ensure_bound(db, *, contact_id, destination_kind, chat_id,

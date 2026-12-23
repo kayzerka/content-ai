@@ -34,6 +34,8 @@ def reconcile_order(db, order_id):
         (order_id,contact_id,course_key,mode,cohort_id,created_at)
         VALUES(?,?,?,?,?,?)""",
         (order_id,contact,course,mode,cohort,datetime.now(timezone.utc).isoformat()))
+    from crm_course_delivery_v1 import try_plan_paid_order
+    try_plan_paid_order(db, order_id)
     return True
 
 def bind_order(db, *, order_id, product_id, mode, cohort_id=None):
