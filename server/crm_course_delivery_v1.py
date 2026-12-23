@@ -1,6 +1,21 @@
 """R3 delivery planning. Explicit approval; no network calls or automatic sends."""
 from crm_course_enrollment_v1 import ensure_schema
 from datetime import datetime, timezone, timedelta
+from contextlib import contextmanager
+from uuid import uuid4
+
+@contextmanager
+def delivery_transaction(db):
+    name = 'delivery_' + uuid4().hex
+    db.execute('SAVEPOINT ' + name)
+    try:
+        yield
+    except BaseException:
+        db.execute('ROLLBACK TO ' + name)
+        raise
+    finally:
+        db.execute('RELEASE ' + name)
+
 
 def init_delivery(db):
     ensure_schema(db)
@@ -17,7 +32,7 @@ def plan_delivery(db, order_id, now=None):
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         raise ValueError('timezone required')
-    with db:
+    with delivery_transaction(db):
         init_delivery(db)
         row=db.execute("""SELECT contact_id,course_key,mode,cohort_id
             FROM crm_course_enrollments_v1 WHERE order_id=?""",(order_id,)).fetchone()
