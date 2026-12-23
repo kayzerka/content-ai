@@ -1724,6 +1724,13 @@
       const individual=checkbox('Індивідуальний',c.individual_enabled),cohort=checkbox('Груповий',c.cohort_enabled);
       const action=(label,fn)=>{const b=el('button',label,'btn');b.type='button';b.addEventListener('click',async()=>{b.disabled=true;try{await fn();await refresh();}catch(e){status(e.message,true);}finally{b.disabled=false;}});card.append(b);};
       action('Зберегти формати',()=>api(path+'/formats',{individual_enabled:individual.checked,cohort_enabled:cohort.checked},'PUT'));
+      card.append(el('h4','Вітальний подарунок'));
+      const gift=el('textarea');gift.rows=5;gift.maxLength=4096;gift.style.cssText='display:block;width:100%;margin:8px 0';
+      gift.value=(data.gifts||[]).find(x=>x.course_key===c.course_key)?.message_text||'';
+      gift.placeholder='Привітання та посилання на медитацію';
+      gift.setAttribute('aria-label','Текст вітального подарунка');
+      card.append(gift);
+      action('Зберегти подарунок',()=>{if(!gift.value.trim())throw Error('Вкажіть текст подарунка');return api(path+'/gift',{message_text:gift.value},'PUT');});
       card.append(el('h4','Навчальні потоки'));
       for(const x of (data.cohorts||[]).filter(x=>x.course_key===c.course_key)){
         card.append(el('p',x.id+' · '+x.starts_at+' · '+(x.active?'Активний':'Неактивний')+' · '+x.channel_id+(x.group_id?' / '+x.group_id:'')));

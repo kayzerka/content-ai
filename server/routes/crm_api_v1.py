@@ -1140,3 +1140,19 @@ def crm_activate_course_cohort(course_key: str, cohort_id: str, _: None = Depend
         raise HTTPException(409, str(exc)) from exc
     finally:
         db.close()
+
+
+class CourseGiftIn(BaseModel):
+    message_text: str
+
+@router.put("/courses/{course_key}/gift")
+def crm_course_gift(course_key: str, item: CourseGiftIn, _: None = Depends(admin_auth)):
+    from crm_course_materials_v1 import configure_material
+    db = db_connect()
+    try:
+        configure_material(db, course_key, "WELCOME_GIFT", item.message_text)
+        return {"ok": True}
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    finally:
+        db.close()
