@@ -1741,10 +1741,21 @@
         const channel=field('ID каналу','text'),group=field('ID групи (необов’язково)','text'),start=field('Старт (локальний час браузера)','datetime-local');
         action('Створити неактивний потік',()=>{if(!channel.value.trim()||!start.value)throw Error('Вкажіть канал і дату старту');return api(path+'/cohorts',{channel_id:channel.value.trim(),group_id:group.value.trim()||null,starts_at:new Date(start.value).toISOString(),active:false});});
       }
+      card.append(el('h4','Післякурсова воронка'));
+      const segment=el('select');
+      for(const [v,label] of [['NURTURE','Догрівання'],['LOW_TICKET','Низький чек'],['HIGH_TICKET','Високий чек']]){const o=el('option',label);o.value=v;segment.append(o);}
+      const campaign=el('select');
+      const updateCampaigns=()=>{campaign.replaceChildren();for(const x of (data.campaigns||[]).filter(x=>Boolean(x.product_id)===(segment.value!=='NURTURE'))){const o=el('option',x.id+' · '+(x.product_id||'Без продукту'));o.value=x.id;campaign.append(o);}};
+      segment.addEventListener('change',updateCampaigns);updateCampaigns();
+      card.append(segment,campaign);
+      action('Зберегти маршрут',()=>{const x=(data.campaigns||[]).find(x=>x.id===campaign.value);if(!x)throw Error('Оберіть кампанію');return api(path+'/postcourse-route',{segment:segment.value,product_id:x.product_id||null,campaign_id:x.id},'PUT');});
+      for(const r of (data.routes||[]).filter(r=>r.course_key===c.course_key))card.append(el('p',r.segment+' · '+(r.product_id||'Без продукту')+' → '+r.campaign_id));
       card.append(el('h4','Останні зарахування'));
       for(const x of (data.enrollments||[]).filter(x=>x.course_key===c.course_key)){
         const p=(data.postcourse||[]).find(p=>p.order_id===x.order_id);
-        card.append(el('p',x.order_id+' · '+x.mode+' · '+x.status+(p?' · '+(p.segment||'')+' '+p.status:'')));
+        const selection=(data.selections||[]).find(s=>s.order_id===x.order_id);
+        card.append(el('p',x.order_id+' · '+x.mode+' · '+x.status+(p?' · '+(p.segment||'')+' '+p.status:'')+(selection?' · '+(selection.product_id||'Без продукту'):'')));
+        if(p?.status==='READY_FOR_FUNNEL')action('Підготувати воронку '+x.order_id,()=>{if(!window.confirm('Підготувати воронку для цього клієнта? Надсилання потребує окремого затвердження.'))return;return api('/api/crm/courses/orders/'+encodeURIComponent(x.order_id)+'/stage-postcourse',{confirm:true});});
       }
       target.append(card);
     }

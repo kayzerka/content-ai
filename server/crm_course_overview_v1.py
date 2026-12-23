@@ -15,6 +15,9 @@ def overview(db):
         'gifts': rows("SELECT course_key,message_text FROM crm_course_materials_v1 WHERE step='WELCOME_GIFT'") if exists('crm_course_materials_v1') else [],
         'enrollments': rows("""SELECT order_id,contact_id,course_key,mode,cohort_id,status,created_at
             FROM crm_course_enrollments_v1 ORDER BY created_at DESC LIMIT 200""") if exists('crm_course_enrollments_v1') else [],
+        'routes': rows("SELECT course_key,segment,product_id,campaign_id FROM crm_course_postcourse_routes_v1") if exists('crm_course_postcourse_routes_v1') else [],
+        'campaigns': rows("SELECT id,product_id,channel FROM crm_marketing_campaign_drafts_v3 WHERE channel IN ('telegram','all')") if exists('crm_marketing_campaign_drafts_v3') else [],
+        'selections': rows("SELECT order_id,segment,product_id FROM crm_course_postcourse_selection_v1") if exists('crm_course_postcourse_selection_v1') else [],
         'postcourse': rows("""SELECT order_id,segment,status FROM crm_course_postcourse_v1
             ORDER BY created_at DESC LIMIT 200""") if exists('crm_course_postcourse_v1') else [],
     }

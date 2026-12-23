@@ -1156,3 +1156,39 @@ def crm_course_gift(course_key: str, item: CourseGiftIn, _: None = Depends(admin
         raise HTTPException(409, str(exc)) from exc
     finally:
         db.close()
+
+
+class CoursePostcourseRouteIn(BaseModel):
+    segment: str
+    product_id: str | None = None
+    campaign_id: str
+
+@router.put("/courses/{course_key}/postcourse-route")
+def crm_course_postcourse_route(course_key: str, item: CoursePostcourseRouteIn, _: None = Depends(admin_auth)):
+    from crm_course_postcourse_routes_v1 import configure_route
+    db = db_connect()
+    try:
+        if not db.execute("SELECT 1 FROM crm_course_catalog_v1 WHERE course_key=?", (course_key,)).fetchone():
+            raise ValueError("unknown course")
+        configure_route(db, course_key=course_key, **item.model_dump())
+        return {"ok": True}
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    finally:
+        db.close()
+
+class CoursePostcourseStageIn(BaseModel):
+    confirm: bool = False
+
+@router.post("/courses/orders/{order_id}/stage-postcourse")
+def crm_course_stage_postcourse(order_id: str, item: CoursePostcourseStageIn, _: None = Depends(admin_auth)):
+    from crm_course_postcourse_routes_v1 import stage_routed
+    db = db_connect()
+    try:
+        return stage_routed(db, order_id, connect=db_connect, confirm=item.confirm)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    finally:
+        db.close()
