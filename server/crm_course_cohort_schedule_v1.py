@@ -64,6 +64,9 @@ def tick_cohorts(db, content_path, now, publisher=None):
             db.execute("""CREATE TABLE IF NOT EXISTS crm_course_completion_v1 (
                 order_id TEXT PRIMARY KEY, course_key TEXT NOT NULL,
                 completed_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING')""")
+            db.execute("""CREATE TABLE IF NOT EXISTS crm_course_join_receipts_v1(
+                order_id TEXT NOT NULL, step TEXT NOT NULL, chat_id TEXT NOT NULL,
+                user_id TEXT NOT NULL, approved_at TEXT NOT NULL, PRIMARY KEY(order_id,step))""")
             for cohort,course,channel,start in cohorts:
                 numbers=[r[0] for r in source.execute('SELECT DISTINCT lesson_no FROM course_lessons WHERE course_key=? ORDER BY lesson_no',(course,))]
                 if not numbers or numbers!=list(range(1,len(numbers)+1)):
@@ -76,6 +79,7 @@ def tick_cohorts(db, content_path, now, publisher=None):
                     count+=1
                 orders=db.execute("""SELECT e.order_id FROM crm_course_enrollments_v1 e
                     JOIN crm_course_delivery_v1 d ON d.order_id=e.order_id AND d.step='CHANNEL_ACCESS'
+                    JOIN crm_course_join_receipts_v1 j ON j.order_id=e.order_id AND j.step=d.step AND j.chat_id=d.target_id AND j.user_id=d.chat_id
                     WHERE e.cohort_id=? AND e.course_key=? AND e.mode='COHORT'
                     AND e.status='PENDING_DELIVERY' AND d.status='OUTBOX_SENT'""",(cohort,course)).fetchall()
                 for (order,) in orders:
