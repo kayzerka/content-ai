@@ -1070,3 +1070,17 @@ _register_marketing_preflight_v1(router, admin_auth, db_connect)
 # CRM_CAMPAIGN_FUNNEL_INTEGRATION_V1
 from crm_campaign_funnel_integration_v1 import register as _register_campaign_funnel_v1
 _register_campaign_funnel_v1(router, admin_auth, db_connect)
+
+
+@router.post("/courses/orders/{order_id}/publish-first-lesson")
+def crm_publish_first_lesson(order_id: str, _: None = Depends(admin_auth)):
+    from crm_course_publisher_v1 import publish_due_lesson
+    db = db_connect()
+    try:
+        return publish_due_lesson(db, order_id)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    finally:
+        db.close()
