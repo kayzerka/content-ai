@@ -1110,3 +1110,21 @@ def crm_course_formats(course_key: str, item: CourseFormatsIn, _: None = Depends
         raise HTTPException(409, str(exc)) from exc
     finally:
         db.close()
+
+
+class CourseCohortIn(BaseModel):
+    channel_id: str
+    group_id: str | None = None
+    starts_at: str
+    active: bool = False
+
+@router.post("/courses/{course_key}/cohorts")
+def crm_create_course_cohort(course_key: str, item: CourseCohortIn, _: None = Depends(admin_auth)):
+    from crm_course_configuration_v1 import create_cohort
+    db = db_connect()
+    try:
+        return create_cohort(db, course_key, **item.model_dump())
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    finally:
+        db.close()
