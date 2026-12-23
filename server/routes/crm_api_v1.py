@@ -578,6 +578,8 @@ def crm_product_save(item: CRMProductIn, _: None = Depends(admin_auth)):
 def crm_products(_: None = Depends(admin_auth)):
     db=db_connect()
     try:
+        from crm_course_catalog_v1 import sync_catalog
+        sync_catalog(db, Path(__file__).resolve().parent.parent / "data" / "content.db")
         rows=[dict(r) for r in db.execute("SELECT * FROM crm_products ORDER BY name")]
         for row in rows:
             row["tags"]=json.loads(row.pop("tags_json"))
