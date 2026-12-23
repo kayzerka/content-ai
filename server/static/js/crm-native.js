@@ -7,6 +7,7 @@
   let sessionReady = false;
   let active = 'cold';
   let items = [];
+  let courseOverview = null;
   let sortColumn = null;
   let sortAscending = true;
   let page = 0;
@@ -23,6 +24,7 @@
     ['guidance', 'CRM · рекомендації', '/api/crm/unified/guidance?limit=100'],
     ['consultations', 'Консультації', '/api/crm/consultations/overview?limit=100'],
     ['products', 'Каталог продуктів', '/api/crm/products'],
+    ['courses', 'Навчальні курси', '/api/crm/courses/overview'],
     ['funnels', '🧲 Воронки', null]
   ];
   const el = (tag, text, cls) => {
@@ -47,10 +49,10 @@
     }
     return crmSessionRenewal;
   };
-  const api = async (path, payload) => {
+  const api = async (path, payload, method = 'POST') => {
     const isGet = payload === undefined;
     const request = () => fetch(path, {
-      method: isGet ? 'GET' : 'POST',
+      method: isGet ? 'GET' : method,
       headers: {'X-CRM-Local-Session': '1', ...(isGet ? {} : {'Content-Type':'application/json'})},
       credentials: 'same-origin',
       ...(isGet ? {} : {body: JSON.stringify(payload)}),
@@ -1708,10 +1710,40 @@
     }
   }
 
+  function renderCourses(target) {
+    if (!courseOverview) {target.append(el('p','Дані курсів недоступні'));return;}
+    const data=courseOverview;
+    const term=(document.getElementById('crm_native_search')?.value||'').toLowerCase();
+    const courses=data.courses||[];
+    if(!courses.length) target.append(el('p','Курсів немає. Спочатку відкрийте каталог продуктів для синхронізації.'));
+    for(const c of courses.filter(c=>JSON.stringify(c).toLowerCase().includes(term))){
+      const card=el('section');card.style.cssText='border:1px solid #cbd5e1;border-radius:12px;padding:16px;margin:12px 0';
+      card.append(el('h3',c.name),el('p',c.course_key+' · '+(c.active?'Активний продукт':'Неактивний продукт')));
+      const path='/api/crm/courses/'+encodeURIComponent(c.course_key);
+      const checkbox=(label,checked)=>{const l=el('label');l.style.marginRight='16px';const i=el('input');i.type='checkbox';i.checked=Boolean(checked);l.append(i,document.createTextNode(' '+label));card.append(l);return i;};
+      const individual=checkbox('Індивідуальний',c.individual_enabled),cohort=checkbox('Груповий',c.cohort_enabled);
+      const action=(label,fn)=>{const b=el('button',label,'btn');b.type='button';b.addEventListener('click',async()=>{b.disabled=true;try{await fn();await refresh();}catch(e){status(e.message,true);}finally{b.disabled=false;}});card.append(b);};
+      action('Зберегти формати',()=>api(path+'/formats',{individual_enabled:individual.checked,cohort_enabled:cohort.checked},'PUT'));
+      card.append(el('h4','Навчальні потоки'));
+      for(const x of (data.cohorts||[]).filter(x=>x.course_key===c.course_key))card.append(el('p',x.id+' · '+x.starts_at+' · '+(x.active?'Активний':'Неактивний')));
+      if(c.cohort_enabled){
+        const field=(label,type)=>{const l=el('label',label+' ');l.style.cssText='display:block;margin:8px 0';const i=el('input');i.type=type;l.append(i);card.append(l);return i;};
+        const channel=field('ID каналу','text'),group=field('ID групи (необов’язково)','text'),start=field('Старт (локальний час браузера)','datetime-local');
+        action('Створити неактивний потік',()=>{if(!channel.value.trim()||!start.value)throw Error('Вкажіть канал і дату старту');return api(path+'/cohorts',{channel_id:channel.value.trim(),group_id:group.value.trim()||null,starts_at:new Date(start.value).toISOString(),active:false});});
+      }
+      card.append(el('h4','Останні зарахування'));
+      for(const x of (data.enrollments||[]).filter(x=>x.course_key===c.course_key)){
+        const p=(data.postcourse||[]).find(p=>p.order_id===x.order_id);
+        card.append(el('p',x.order_id+' · '+x.mode+' · '+x.status+(p?' · '+(p.segment||'')+' '+p.status:'')));
+      }
+      target.append(card);
+    }
+  }
   function renderRows() {
     const target = document.getElementById('crm_native_table');
     if (!target) return;
     target.replaceChildren();
+    if(active==='courses'){renderCourses(target);return;}
     if(active==='products'){renderProductCards(target);return;}
     if(['cold','warm'].includes(active)) {
       document.getElementById('crm_ai_status_controls')?.remove();
@@ -1964,10 +1996,13 @@
         sessionReady = true;
       }
       const entry=tabs.find(row=>row[0]===active);
+      const requested=active;
       const data=await api(entry[2]);
+      if(active!==requested)return;
+      if(active==='courses'){courseOverview=data;renderRows();status('Курсів: '+(data.courses||[]).length);return;}
       items=Array.isArray(data.items) ? data.items : [];
       renderRows();status('Записів: '+items.length);
-    } catch(error) {sessionReady=false;items=[];renderRows();status('Не вдалося завантажити CRM: '+error.message,true);}
+    } catch(error) {sessionReady=false;items=[];courseOverview=null;renderRows();status('Не вдалося завантажити CRM: '+error.message,true);}
   }
   window.crmNativeLoad=()=>{if(!document.getElementById('crm_native_table')) layout();refresh();};
 })();
