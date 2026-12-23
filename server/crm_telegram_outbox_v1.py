@@ -4,7 +4,7 @@ Never calls Telegram from create/approve. Sending requires a distinct explicit
 operator action, exact approved payload and configured delivery transport.
 """
 from __future__ import annotations
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import hashlib
 import json
 import sqlite3
@@ -100,6 +100,11 @@ def _sync_course_step(db, draft_id, status):
     db.execute("""UPDATE crm_course_delivery_v1 SET status=?
         WHERE (order_id,step) IN (SELECT order_id,step FROM crm_course_outbox_links_v1 WHERE draft_id=?)""",
         ('OUTBOX_' + status.upper(), draft_id))
+    if status == 'sent':
+        db.execute("""UPDATE crm_course_delivery_v1 SET due_at=?
+            WHERE step='LESSON_1' AND status='PENDING_APPROVAL' AND order_id IN
+            (SELECT order_id FROM crm_course_outbox_links_v1 WHERE draft_id=? AND step='WELCOME_GIFT')""",
+            ((datetime.now(timezone.utc)+timedelta(days=1)).isoformat(), draft_id))
 
 
 def claim_send(db, *, draft_id, operator_id):
