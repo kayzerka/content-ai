@@ -1725,7 +1725,10 @@
       const action=(label,fn)=>{const b=el('button',label,'btn');b.type='button';b.addEventListener('click',async()=>{b.disabled=true;try{await fn();await refresh();}catch(e){status(e.message,true);}finally{b.disabled=false;}});card.append(b);};
       action('Зберегти формати',()=>api(path+'/formats',{individual_enabled:individual.checked,cohort_enabled:cohort.checked},'PUT'));
       card.append(el('h4','Навчальні потоки'));
-      for(const x of (data.cohorts||[]).filter(x=>x.course_key===c.course_key))card.append(el('p',x.id+' · '+x.starts_at+' · '+(x.active?'Активний':'Неактивний')));
+      for(const x of (data.cohorts||[]).filter(x=>x.course_key===c.course_key)){
+        card.append(el('p',x.id+' · '+x.starts_at+' · '+(x.active?'Активний':'Неактивний')+' · '+x.channel_id+(x.group_id?' / '+x.group_id:'')));
+        if(!x.active && c.cohort_enabled)action('Активувати потік '+x.id.slice(0,8),()=>{if(!window.confirm('Активувати цей потік? Активний worker може почати доставку.'))return;return api(path+'/cohorts/'+encodeURIComponent(x.id)+'/activate',{});});
+      }
       if(c.cohort_enabled){
         const field=(label,type)=>{const l=el('label',label+' ');l.style.cssText='display:block;margin:8px 0';const i=el('input');i.type=type;l.append(i);card.append(l);return i;};
         const channel=field('ID каналу','text'),group=field('ID групи (необов’язково)','text'),start=field('Старт (локальний час браузера)','datetime-local');

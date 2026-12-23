@@ -47,3 +47,17 @@ def create_cohort(db, course_key, *, channel_id, group_id=None, starts_at, activ
             (cohort_id,course_key,channel_id,group_id,start,int(active)))
     return dict(id=cohort_id,course_key=course_key,channel_id=channel_id,
                 group_id=group_id,starts_at=start,active=active)
+
+
+def activate_cohort(db, course_key, cohort_id):
+    from crm_course_delivery_v1 import init_delivery
+    with delivery_transaction(db):
+        init_delivery(db)
+        changed=db.execute("""UPDATE crm_course_cohorts_v1 SET active=1
+            WHERE id=? AND course_key=? AND EXISTS (
+                SELECT 1 FROM crm_course_catalog_v1 c
+                WHERE c.course_key=? AND c.cohort_enabled=1)""",
+            (cohort_id,course_key,course_key)).rowcount
+        if changed != 1:
+            raise ValueError('unknown cohort or disabled cohort format')
+    return dict(id=cohort_id,active=True)

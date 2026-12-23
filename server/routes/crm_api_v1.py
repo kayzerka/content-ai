@@ -1128,3 +1128,15 @@ def crm_create_course_cohort(course_key: str, item: CourseCohortIn, _: None = De
         raise HTTPException(409, str(exc)) from exc
     finally:
         db.close()
+
+
+@router.post("/courses/{course_key}/cohorts/{cohort_id}/activate")
+def crm_activate_course_cohort(course_key: str, cohort_id: str, _: None = Depends(admin_auth)):
+    from crm_course_configuration_v1 import activate_cohort
+    db = db_connect()
+    try:
+        return activate_cohort(db, course_key, cohort_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    finally:
+        db.close()
