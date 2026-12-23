@@ -44,6 +44,8 @@ def tick(db, *, now=None, publisher=None):
     if os.getenv('CRM_COURSE_POSTCOURSE_ENABLED')=='1':
         from crm_course_postcourse_v1 import enqueue_completed
         enqueue_completed(db,now)
+        from crm_course_postcourse_events_v1 import tick_reactions
+        results.extend(tick_reactions(db))
         from crm_course_postcourse_ai_v1 import tick_assessment
         results.extend(tick_assessment(db))
         from crm_course_postcourse_products_v1 import tick_products
