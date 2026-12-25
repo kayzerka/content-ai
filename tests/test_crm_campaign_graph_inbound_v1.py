@@ -76,6 +76,34 @@ class VerifiedInboundTests(unittest.TestCase):
             provider_sender_id="9999",provider_event_id="u77",verified_by_adapter=True)
         self.assertEqual(result["advanced"],0)
 
+    def test_paused_session_does_not_advance(self):
+        db=self.connect()
+        db.execute("UPDATE crm_campaign_graph_sessions_v1 SET status='paused:waiting_for_verified_inbound' WHERE channel='telegram'")
+        db.commit()
+        db.close()
+        result=accept_verified_inbound(self.connect, channel="telegram",
+            provider_sender_id="1001",provider_event_id="paused1",verified_by_adapter=True)
+        self.assertEqual(result["advanced"],0)
+        db=self.connect()
+        row=db.execute("SELECT node_id,status,revision FROM crm_campaign_graph_sessions_v1 WHERE channel='telegram'").fetchone()
+        self.assertEqual(tuple(row),("campaign_1","paused:waiting_for_verified_inbound",0))
+        db.close()
+
+    def test_wait_can_transition_directly_to_end(self):
+        graph={"start":"wait","nodes":[{"id":"wait","kind":"wait"},{"id":"finish","kind":"end"}],
+               "edges":[{"from":"wait","to":"finish","label":"response"}]}
+        db=self.connect()
+        db.execute("UPDATE crm_campaign_graph_sessions_v1 SET graph_json=?,node_id='wait' WHERE channel='telegram'",(json.dumps(graph),))
+        db.commit()
+        db.close()
+        result=accept_verified_inbound(self.connect, channel="telegram",
+            provider_sender_id="1001",provider_event_id="direct1",verified_by_adapter=True)
+        self.assertEqual(result["advanced"],1)
+        db=self.connect()
+        row=db.execute("SELECT node_id,revision FROM crm_campaign_graph_sessions_v1 WHERE channel='telegram'").fetchone()
+        self.assertEqual(tuple(row),("finish",1))
+        db.close()
+
 
 if __name__ == "__main__":
     unittest.main()
