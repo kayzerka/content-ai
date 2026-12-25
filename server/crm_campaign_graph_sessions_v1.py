@@ -1,4 +1,4 @@
-from crm_graph_takeover_v1 import hold_if_specialist
+from crm_graph_takeover_v1 import hold_if_specialist, blocked, release
 """Durable, operator-controlled CRM campaign graph sessions.
 
 This is a manual event bridge, NOT a webhook or outbound sender.
@@ -439,6 +439,7 @@ def register_graph_sessions(router, auth, connect):
                 item = _view(session)
                 compiled = compile_graph(json.loads(session["graph_json"]))
                 node = compiled["nodes"][session["node_id"]]
+                item["automation_blocked"] = blocked(db, session["contact_id"], session["channel"])
                 item["node_kind"] = node["kind"]
                 item["ai_mode"] = node.get("config", {}).get("ai_mode", "off")
                 item["ai_provider"] = node.get("config", {}).get("ai_provider", "system")
@@ -500,7 +501,7 @@ def register_graph_sessions(router, auth, connect):
                  dependencies=[Depends(auth)])
     def apply_graph_event(cid: str, body: OperatorEvent):
         if body.event_type not in (
-            "pause", "resume", "manual_start", "specialist_completed", "confirm_telegram_delivery", "approved_delivery", "operator_classification", "verified_inbound", "operator_approval", "verify_course_payment", "reconcile_course_enrollment", "prepare_course_access", "confirm_course_access"
+            "pause", "resume", "release_automation", "manual_start", "specialist_completed", "confirm_telegram_delivery", "approved_delivery", "operator_classification", "verified_inbound", "operator_approval", "verify_course_payment", "reconcile_course_enrollment", "prepare_course_access", "confirm_course_access"
         ):
             raise HTTPException(422, "unsupported_event_type")
         # This endpoint is operator-authenticated, not a verified webhook.
@@ -525,6 +526,16 @@ def register_graph_sessions(router, auth, connect):
                 return {**_view(session), "duplicate": True, "outbound": False}
             if session["revision"] != body.expected_revision:
                 raise HTTPException(409, "graph_session_revision_changed")
+            if body.event_type == "release_automation":
+                try:
+                    release(db, body.contact_id, body.channel)
+                except ValueError as exc:
+                    raise HTTPException(409, str(exc)) from exc
+                stamp = _now()
+                db.execute("UPDATE crm_campaign_graph_sessions_v1 SET revision=revision+1,updated_at=? WHERE campaign_id=? AND contact_id=? AND channel=?", (stamp,cid,body.contact_id,body.channel))
+                db.execute("INSERT INTO crm_campaign_graph_events_v1 VALUES (?,?,?,?,?,?,?,?)", (cid,body.contact_id,body.channel,body.event_id,body.event_type,session["node_id"],session["node_id"],stamp))
+                db.commit()
+                return {**_view(session), "revision":session["revision"]+1,"automation_blocked":False,"outbound":False}
             if body.event_type in ("pause", "resume"):
                 paused = session["status"].startswith("paused:")
                 if body.event_type == "pause":

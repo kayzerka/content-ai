@@ -1968,6 +1968,18 @@
             });
             row.append(complete);
           }
+          if(item.automation_blocked){
+            row.append(el('p','Автоматичні відповіді заблоковано спеціалістом'));
+            const release=el('button','Дозволити автоматичні відповіді','btn');
+            release.disabled=String(item.status).endsWith('awaiting_specialist');
+            release.addEventListener('click',async()=>{
+              if(!confirm('Дозволити автоматизацію для цього контакту та каналу в усіх сценаріях?'))return;
+              release.disabled=true;
+              try{await api(base+'/graph-events',{contact_id:item.contact_id,channel:item.channel,event_id:'release:'+crypto.randomUUID(),event_type:'release_automation',expected_revision:item.revision,approved:true});if(select.value===cid)await loadRuns();}
+              catch(e){status(String(e.message||e),true);release.disabled=false;}
+            });
+            row.append(release);
+          }
           if(item.node_text)row.append(el('p',item.node_text));
           if(!paused&&item.status!=='completed'&&item.ai_mode&&item.ai_mode!=='off'){
             const aiPanel=el('div');

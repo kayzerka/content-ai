@@ -43,3 +43,16 @@ def automation_allowed(channel, recipient):
         return True
     except (PermissionError, sqlite3.Error):
         return False
+
+def release(db, contact_id, channel):
+    """Explicit operator action only; caller owns immediate transaction."""
+    active = db.execute("""SELECT 1 FROM crm_campaign_graph_sessions_v1
+        WHERE contact_id=? AND channel=? AND status IN
+        ('awaiting_specialist','paused:awaiting_specialist') LIMIT 1""",
+        (str(contact_id), channel)).fetchone()
+    if active:
+        raise ValueError("specialist_stage_still_active")
+    if not blocked(db, contact_id, channel):
+        return False
+    return bool(db.execute("DELETE FROM crm_graph_takeover_v1 WHERE contact_id=? AND channel=?",
+                           (str(contact_id), channel)).rowcount)
