@@ -44,6 +44,7 @@ class UpdateV3(BaseModel):
 
 
 class CampaignTechnicalGraphV3(BaseModel):
+    entries: dict[str, str] | None = None
     start: str | None = Field(default=None, min_length=1, max_length=120)
     nodes: list[dict]
     edges: list[dict]
@@ -464,16 +465,21 @@ def register(router, auth, connect):
             raise HTTPException(422, "invalid_edge_reference")
         # Persist only graphs that satisfy the SAME adaptive interpreter
         # contract used by Sandbox and live draft generation.
-        from crm_campaign_graph_engine_v1 import compile_graph, GraphContractError
+        from crm_campaign_graph_engine_v1 import compile_graph, compile_channel_routes, GraphContractError
         graph={"nodes":payload.nodes,"edges":payload.edges,
                "execution_enabled":False,"media_files_embedded":False,
                "conversation_mode":"adaptive_v1"}
         if payload.start is not None:
             graph["start"] = payload.start
         try:
-            compiled=compile_graph(graph)
-            if not any(node["kind"]=="end" for node in compiled["nodes"].values()):
-                raise GraphContractError("terminal_required")
+            if payload.entries is not None:
+                if payload.channel != 'all':
+                    raise GraphContractError('multi_channel_requires_all')
+                graph['entries'] = payload.entries
+                graph['conversation_mode'] = 'multi_channel_draft_v1'
+                compile_channel_routes(graph)
+            else:
+                compile_graph(graph)
         except (GraphContractError, ValueError, TypeError) as exc:
             raise HTTPException(422, "adaptive_graph_invalid:"+str(exc)) from exc
         db=connect()
@@ -492,8 +498,8 @@ def register(router, auth, connect):
                     (cid,json.dumps(graph,ensure_ascii=False),datetime.now(timezone.utc).isoformat()))
             return {"campaign_id":cid,"saved":True,"execution_enabled":False,
                     "media_files_embedded":False,"conversation_mode":"adaptive_v1",
-                    "node_count":len(compiled["nodes"]),
-                    "edge_count":sum(len(x) for x in compiled["outgoing"].values())}
+                    "node_count":len(payload.nodes),
+                    "edge_count":len(payload.edges)}
         finally:
             db.close()
 
