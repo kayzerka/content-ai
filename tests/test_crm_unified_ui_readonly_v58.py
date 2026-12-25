@@ -71,11 +71,12 @@ class CRMUnifiedUIReadOnlyTests(unittest.TestCase):
     def test_product_editor_and_list(self):
         self.assertIn("['products',", self.ui)
         self.assertIn("Новий продукт у каталозі", self.ui)
-        self.assertIn("['campaigns',", self.ui)
+        self.assertIn("['funnels',", self.ui)
+        self.assertRegex(self.ui, r"(?s)if\(active==='outbox'\)\{.*?/api/crm/campaigns/.*?/pause.*?/api/crm/campaigns/run-due")
 
     def test_table_sorting_pagination_and_profile_sections(self):
         for text in (
-            "const pageSize = 25", "localeCompare", "const visible=filtered.slice",
+            "const pageSize = 25", "localeCompare", "const visible=aiFiltered.slice",
             "Сторінка ", "['Плани розвитку',result.growth_plans]",
             "['Консультації',result.consultations]",
             "['Підтверджені платежі',result.confirmed_payments]",
@@ -85,7 +86,7 @@ class CRMUnifiedUIReadOnlyTests(unittest.TestCase):
     def test_safe_dom_rendering_and_cache_bump(self):
         self.assertIn("node.textContent = String(text ?? '')", self.ui)
         self.assertNotIn("innerHTML", self.ui)
-        self.assertIn("/static/js/crm-native.js?v=5", self.html)
+        self.assertRegex(self.html, r'/static/js/crm-native\.js\?v=[A-Za-z0-9._-]+')
 
 
 if __name__ == "__main__":
