@@ -1969,6 +1969,29 @@
             row.append(complete);
           }
           if(item.node_text)row.append(el('p',item.node_text));
+          if(!paused&&item.status!=='completed'&&item.ai_mode&&item.ai_mode!=='off'){
+            const aiPanel=el('div');
+            aiPanel.append(el('p','AI: '+item.ai_provider+' · '+item.ai_mode+' (без надсилання)'));
+            const check=el('button','Перевірити конфігурацію AI','btn');
+            const configStatus=el('p');
+            check.addEventListener('click',async()=>{
+              check.disabled=true;
+              try{const r=await api('/api/crm/marketing-wizard/v3/graph-ai-providers');configStatus.textContent=Object.entries(r.providers||{}).map(([k,v])=>k+': '+(v?'налаштовано':'не налаштовано')).join(' · ');}
+              catch(e){configStatus.textContent=String(e.message||e);}finally{check.disabled=false;}
+            });
+            const message=el('textarea');message.placeholder='Текст для аналізу або підготовки чернетки';message.maxLength=8000;
+            const external=el('input');external.type='checkbox';
+            const permission=el('label');permission.append(external,document.createTextNode(' Дозволити передачу тексту зовнішньому AI API (можлива оплата)'));
+            const preview=el('button','Виконати AI без надсилання','btn');
+            const output=el('pre');output.style.whiteSpace='pre-wrap';
+            preview.addEventListener('click',async()=>{
+              if(!message.value.trim()||!confirm('Виконати AI-запит? Клієнту нічого не надсилається.'))return;
+              preview.disabled=true;output.textContent='Виконується…';
+              try{const r=await api(base+'/graph-ai-preview',{contact_id:item.contact_id,channel:item.channel,expected_revision:item.revision,message:message.value.trim(),approved:true,allow_external:external.checked});output.textContent=r.provider+' · '+r.mode+'\n'+r.output;}
+              catch(e){output.textContent=String(e.message||e);}finally{preview.disabled=false;}
+            });
+            aiPanel.append(check,configStatus,message,permission,preview,output);row.append(aiPanel);
+          }
           if(!paused&&['payment','enroll','course_access'].includes(item.node_kind)){
             const orders=el('select');orders.append(new Option('Оберіть підтверджене оплачене замовлення',''));
             for(const id of item.order_options||[])orders.append(new Option(id,id));

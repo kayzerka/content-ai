@@ -438,6 +438,8 @@ def register_graph_sessions(router, auth, connect):
                 compiled = compile_graph(json.loads(session["graph_json"]))
                 node = compiled["nodes"][session["node_id"]]
                 item["node_kind"] = node["kind"]
+                item["ai_mode"] = node.get("config", {}).get("ai_mode", "off")
+                item["ai_provider"] = node.get("config", {}).get("ai_provider", "system")
                 item["node_text"] = node.get("text", "")
                 item["branch_options"] = [
                     edge["label"] for edge in compiled["outgoing"][session["node_id"]]
