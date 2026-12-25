@@ -383,6 +383,12 @@ const renderEditor=()=>{editor.replaceChildren();const n=nodes.find(x=>x.id===ch
    resourcePanel.append(field(labels[key]||key,input(String(n.config?.[key]||''),v=>{n.config={...(n.config||{}),[key]:v};dirty=true})));
  }
  if(!universal||required.length||blockMeta.get(n.kind)?.simulation_only)editor.append(resourcePanel);
+ if(universal){
+  const specialist=['human_handoff','manual_sale'].includes(n.kind);
+  const modes=[['off','Вимкнено'],['analysis','Лише аналіз'],['draft','Чернетка для спеціаліста'],...(!specialist?[['hybrid','Гібридний'],['auto','Автоматичний']]:[])];
+  editor.append(field('Режим AI',select(modes,n.config?.ai_mode||'off',v=>{n.config={...(n.config||{}),ai_mode:v};dirty=true})));
+  editor.append($('small','Політика чернетки: AI-виконання ще не підключене. Автоматичні відповіді не запускаються.'));
+ }
  editor.append(btn('Дублювати блок',()=>{if(nodes.length>=100)return notify('Ліміт 100 блоків');const copy={...JSON.parse(JSON.stringify(n)),id:allocateId(),x:Math.min(1550,n.x+35),y:Math.min(950,n.y+35)};nodes.push(copy);chosen=copy.id;dirty=true;renderEditor();draw()}));
  editor.append(btn('🗑 Видалити блок',()=>{if(!confirm('Видалити блок та його зв’язки?'))return;nodes=nodes.filter(x=>x.id!==n.id);edges=edges.filter(x=>x.from!==n.id&&x.to!==n.id);chosen=nodes[0]?.id||'';dirty=true;renderEditor();draw()}));
 };

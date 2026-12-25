@@ -133,6 +133,11 @@ def compile_graph(graph):
         config = node.get("config", {})
         if not isinstance(config, dict):
             raise GraphContractError("invalid_node_config")
+        mode = config.get("ai_mode", "off")
+        if mode not in ("off", "analysis", "draft", "hybrid", "auto"):
+            raise GraphContractError("invalid_ai_mode")
+        if node["kind"] in ("human_handoff", "manual_sale") and mode not in ("off", "analysis", "draft"):
+            raise GraphContractError("specialist_auto_reply_forbidden")
         for field in allowed[node["kind"]].get("required_config", []):
             if not isinstance(config.get(field), str) or not config[field].strip():
                 raise GraphContractError("required_config:" + field)
