@@ -1896,8 +1896,29 @@
       }catch(e){status(String(e.message||e),true);}
       finally{open.disabled=false;}
     });
-    target.append(select,open,workspace);
-    if(!items.length)target.append(el('p','Створіть чернетку в розділі «Воронки», потім поверніться сюди.'));
+    const title=el('input');title.placeholder='Назва нового сценарію';title.maxLength=200;
+    const channel=el('select');
+    for(const [value,label] of [['all','Усі канали'],['telegram','Telegram'],['instagram','Instagram']])channel.append(new Option(label,value));
+    const create=el('button','Новий сценарій','btn primary');
+    create.addEventListener('click',async()=>{
+      if(title.value.trim().length<3){status('Введіть назву сценарію',true);return;}
+      create.disabled=true;
+      try{
+        const draft=await api('/api/crm/marketing-wizard/v3/constructor-drafts',{title:title.value.trim(),channel:channel.value});
+        if(active!=='constructor'||!target.isConnected)return;
+        items.unshift(draft);
+        select.append(new Option(draft.title,String(draft.id)));
+        select.value=String(draft.id);title.value='';open.click();
+      }catch(e){status(String(e.message||e),true);}
+      finally{create.disabled=false;}
+    });
+    const full=el('button','Повноекранний режим','btn');
+    full.addEventListener('click',async()=>{
+      try{if(document.fullscreenElement)await document.exitFullscreen();else await workspace.requestFullscreen();}
+      catch(e){status('Повноекранний режим: '+e.message,true);}
+    });
+    workspace.style.cssText='background:white;color:#172033;overflow:auto;min-width:0';
+    target.append(title,channel,create,select,open,full,workspace);
   }
   function renderRows() {
     const target = document.getElementById('crm_native_table');

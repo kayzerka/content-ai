@@ -18,6 +18,11 @@ BLOCK_NAMES = ["Сегмент і гіпотеза", "Стратегія", "Оф
 MAX_BLOCKS = 12
 
 
+class ConstructorDraftV3(BaseModel):
+    title: str = Field(min_length=3, max_length=200)
+    channel: str = "all"
+
+
 class GenerateV3(BaseModel):
     title: str = Field(min_length=3, max_length=200)
     product_id: str = Field(min_length=1, max_length=100)
@@ -144,6 +149,34 @@ def register(router, auth, connect):
                 "sales_algorithms": [stories.method()],
                 "audiences": sorted(AUDIENCES), "outbound": False,
             }
+        finally:
+            db.close()
+
+    @router.post("/marketing-wizard/v3/constructor-drafts", dependencies=[Depends(auth)])
+    def create_constructor_draft(item: ConstructorDraftV3):
+        title = item.title.strip()
+        if len(title) < 3 or item.channel not in {"all", "telegram", "instagram"}:
+            raise HTTPException(422, "invalid_constructor_draft")
+        cid = uuid.uuid4().hex
+        now = datetime.now(timezone.utc).isoformat()
+        graph = {"start": "end_1", "nodes": [{"id": "end_1", "kind": "end",
+                 "x": 400, "y": 180, "text": ""}], "edges": [],
+                 "execution_enabled": False, "channel": item.channel}
+        db = connect()
+        try:
+            schema(db)
+            with db:
+                db.execute("""INSERT INTO crm_marketing_campaign_drafts_v3
+                    (id,title,product_id,scenario,audience,goal,channel,status,
+                     blocks_json,report_json,created_at,updated_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (cid,title,"","constructor","all","constructor",item.channel,
+                     "draft","[]","{}",now,now))
+                db.execute("""CREATE TABLE IF NOT EXISTS crm_campaign_technical_graph_v3 (
+                    campaign_id TEXT PRIMARY KEY, graph_json TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+                db.execute("INSERT INTO crm_campaign_technical_graph_v3 VALUES(?,?,?)",
+                           (cid,json.dumps(graph,ensure_ascii=False),now))
+            return load(db,cid)
         finally:
             db.close()
 
