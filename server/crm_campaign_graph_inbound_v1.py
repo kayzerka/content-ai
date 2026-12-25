@@ -2,7 +2,7 @@
 
 Call ONLY after the existing Telegram/Instagram webhook signature or bot-update
 authentication has succeeded. This module never trusts a user-supplied CRM
-contact ID, never classifies reply text, and never sends outbound messages.
+contact ID, classifies eligible local AI branches, and never sends outbound messages.
 """
 import json
 from datetime import datetime, timezone
@@ -48,6 +48,7 @@ def accept_verified_inbound(connect, *, channel, provider_sender_id, provider_ev
             "WHERE contact_id=? AND channel=?",
             (contact_id, channel)
         ).fetchall()
+        owned = blocked(db, contact_id, channel) or any(row['status'] != 'completed' for row in sessions)
         advanced = 0
         duplicates = 0
         for session in sessions:
@@ -90,7 +91,7 @@ def accept_verified_inbound(connect, *, channel, provider_sender_id, provider_ev
             classified = classify_inbound_local(connect, contact_id, channel, event_id, message_text[:8000])
             advanced += classified
         return {"status": "processed", "advanced": advanced, "duplicates": duplicates,
-                "contact_id": contact_id, "outbound": False}
+                "contact_id": contact_id, "outbound": False, "graph_owned": owned or bool(duplicates)}
     except Exception:
         db.rollback()
         raise

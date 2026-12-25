@@ -84,6 +84,7 @@ class VerifiedInboundTests(unittest.TestCase):
         result=accept_verified_inbound(self.connect, channel="telegram",
             provider_sender_id="1001",provider_event_id="paused1",verified_by_adapter=True)
         self.assertEqual(result["advanced"],0)
+        self.assertTrue(result["graph_owned"])
         db=self.connect()
         row=db.execute("SELECT node_id,status,revision FROM crm_campaign_graph_sessions_v1 WHERE channel='telegram'").fetchone()
         self.assertEqual(tuple(row),("campaign_1","paused:waiting_for_verified_inbound",0))
@@ -137,6 +138,15 @@ class VerifiedInboundTests(unittest.TestCase):
             result = accept_verified_inbound(self.connect,channel="telegram",provider_sender_id="1001",provider_event_id="held1",verified_by_adapter=True,message_text="Interested")
             self.assertEqual(result["advanced"],0)
             classify.assert_not_called()
+
+    def test_graph_ownership_without_transition(self):
+        db = self.connect()
+        db.execute("UPDATE crm_campaign_graph_sessions_v1 SET node_id='campaign_2',status='awaiting_operator_classification' WHERE channel='telegram'")
+        db.commit()
+        db.close()
+        result = accept_verified_inbound(self.connect,channel="telegram",provider_sender_id="1001",provider_event_id="owned",verified_by_adapter=True)
+        self.assertEqual(result["advanced"],0)
+        self.assertTrue(result["graph_owned"])
 
 
 if __name__ == "__main__":

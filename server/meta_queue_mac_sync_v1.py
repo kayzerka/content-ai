@@ -221,7 +221,7 @@ def sync_once():
                         graph_result = accept_verified_inbound(db_connect,channel="instagram",
                             provider_sender_id=event["external_user_id"],provider_event_id="instagram:"+event["external_event_id"],
                             verified_by_adapter=True,message_text=event["text"])
-                        if graph_result.get("advanced") or graph_result.get("duplicates"):
+                        if graph_result.get("graph_owned"):
                             continue
                         from crm_graph_takeover_v1 import blocked
                         db = db_connect()
