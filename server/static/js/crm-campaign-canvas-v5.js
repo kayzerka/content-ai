@@ -752,10 +752,17 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
     const observer=new MutationObserver(refreshEntry);observer.observe(canvas,{childList:true});refreshEntry();
     entry.addEventListener('change',()=>{graphEntry=entry.value;dirty=true;controls.replaceChildren();output.replaceChildren($('p','Точку входу змінено. Почніть тест заново.'));});
     host.append(field('Точка входу графа',entry));
-    let events=[], snapshot='', current=null, busy=false;
+    let events=[], snapshot='', current=null, busy=false, automatic=false, timer=null, generation=0;
+    const stopAuto=()=>{automatic=false;generation++;clearTimeout(timer);timer=null;};
+    const autoButton=btn('▶ Автоматична симуляція',()=>{if(busy)return;stopAuto();automatic=true;void run(true);});autoButton.id='crm-graph-auto';
+    const stopButton=btn('■ Зупинити симуляцію',()=>{stopAuto();output.append($('p','Автоматичний режим зупинено. Можна продовжити покроково.'));});
+    host.append(autoButton,stopButton);
+    host.querySelector('button').addEventListener('click',stopAuto);
+    entry.addEventListener('change',stopAuto);
+    const sessionKey=()=>panel.dataset.campaignId;
     const run=async(reset=false)=>{
       if(busy)return;
-      busy=true;controls.replaceChildren();
+      busy=true;controls.replaceChildren();const token=generation,campaign=sessionKey();
       try{
         const graph={start:effectiveEntry(),nodes,edges};
         const fingerprint=JSON.stringify(graph);
@@ -764,24 +771,27 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
         const result=await ccFetchJson('/api/crm/marketing-wizard/v3/graph-simulate','POST',{graph,events});
         if(result.simulation!==true||result.external_effects!==false)throw Error('Непідтверджений режим симуляції');
         if(JSON.stringify({start:effectiveEntry(),nodes,edges})!==fingerprint)throw Error('Граф змінено під час тесту.');
+        if(token!==generation||campaign!==sessionKey()||host.style.display==='none')return;
         current=result.node_id;
         simulationView={...result,fingerprint};draw();
         output.replaceChildren($('strong','Поточний блок: '+simTitle(current)+' · '+simStatus(result.status)));
         for(const row of result.trace){const detail=$('details');detail.append($('summary',simTitle(row.node_id)+' → '+simStatus(row.outcome.status)+(row.outcome.next_node?' → '+simTitle(row.outcome.next_node):'')),style($('pre',JSON.stringify({input:row.input,outcome:row.outcome},null,2)),'white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px'));output.append(detail);}
         const node=nodes.find(n=>n.id===current);
-        if(result.step_limit_reached){output.append($('p','Досягнуто ліміту кроків симуляції.'));return;}
-        if(!node||result.status==='completed')return;
-        const add=(label,event)=>controls.append(btn(label,()=>{if(busy)return;events.push(event);void run()}));
+        if(result.step_limit_reached||events.length>=100){stopAuto();output.append($('p','Досягнуто ліміту 100 кроків симуляції.'));return;}
+        if(!node||result.status==='completed'){stopAuto();return;}
+        const choices=[];
+        const add=(label,event)=>{choices.push(event);controls.append(btn(label,()=>{if(busy)return;const resume=automatic;stopAuto();automatic=resume;events.push(event);void run()}));};
         if(node.kind==='message'||node.kind==='question')add('Імітувати погоджену доставку',{event:'approved_delivery',approved:true});
         if(node.kind==='wait')add('Імітувати вхідну відповідь',{event:'verified_inbound'});
         if(node.kind==='manual_trigger')add('Імітувати ручний запуск',{event:'manual_start',approved:true});
         if(node.kind==='approval')add('Імітувати погодження',{event:'operator_approval',approved:true});
         if(blockMeta.get(node.kind)?.simulation_only)add('Імітувати успіх бізнес-операції',{event:'mock_business_success',approved:true});
         if(node.kind==='branch')for(const edge of edges.filter(e=>e.from===current))add(edge.label,{event:'operator_classification',approved:true,branch_label:edge.label});
-      }catch(e){simulationView=null;draw();output.replaceChildren($('p','Тест зупинено: '+e.message))}
+        if(automatic){if(choices.length===1&&node.kind!=='branch'){timer=setTimeout(()=>{if(!automatic||token!==generation||campaign!==sessionKey()||host.style.display==='none'||!host.isConnected)return;if(snapshot!==simFingerprint()){stopAuto();output.append($('p','Граф змінено. Почніть тест заново.'));return;}events.push(choices[0]);void run();},650);}else if(choices.length>0){output.append($('p','Оберіть тестову гілку. Після вибору автоматична симуляція продовжиться.'));}else{stopAuto();output.append($('p','Для цього блока немає доступної тестової події.'));}}
+      }catch(e){stopAuto();simulationView=null;draw();output.replaceChildren($('p','Тест зупинено: '+e.message))}
       finally{busy=false}
     };
-    const validateButton=btn('Перевірити структуру',async()=>{if(busy)return;busy=true;try{const result=await ccFetchJson('/api/crm/marketing-wizard/v3/graph-simulate','POST',{graph:{start:effectiveEntry(),nodes,edges},events:[]});output.replaceChildren($('p','Структура валідна · '+result.status));}catch(e){output.replaceChildren($('p','Помилка структури: '+e.message));}finally{busy=false;controls.replaceChildren();}});validateButton.id='crm-graph-validate';const testButton=btn('Почати тест заново',()=>void run(true));testButton.id='crm-graph-test';host.append(validateButton,testButton,controls,output);
+    const validateButton=btn('Перевірити структуру',async()=>{if(busy)return;busy=true;try{const result=await ccFetchJson('/api/crm/marketing-wizard/v3/graph-simulate','POST',{graph:{start:effectiveEntry(),nodes,edges},events:[]});output.replaceChildren($('p','Структура валідна · '+result.status));}catch(e){output.replaceChildren($('p','Помилка структури: '+e.message));}finally{busy=false;controls.replaceChildren();}});validateButton.id='crm-graph-validate';const testButton=btn('Почати тест заново',()=>{if(busy)return;stopAuto();void run(true);});testButton.id='crm-graph-test';host.append(validateButton,testButton,controls,output);
     host.append(btn('Перевірити готовність до виконання',async()=>{
       if(busy)return;
       busy=true;controls.replaceChildren();
@@ -799,7 +809,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
   let toolbar=panel.querySelector('#crm-constructor-toolbar');
   if(!toolbar){toolbar=style($('div'),'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0');toolbar.id='crm-constructor-toolbar';panel.querySelector('#crm-canvas-zoom-bar').before(toolbar);
     const action=(label,id,scroll)=>btn(label,()=>{const target=panel.querySelector('#'+id);if(!target)return notify('Не знайдено команду: '+label);if(target.disabled)return notify('Команда вже виконується');if(scroll){const simulation=panel.querySelector('#crm-graph-simulation-v1');simulation.hidden=false;simulation.style.setProperty('display','block','important');toolbar.after(simulation);}target.click();});
-    toolbar.append(action('💾 Зберегти сценарій','crm-campaign-technical-save-v3',false),action('✓ Перевірити граф','crm-graph-validate',true),action('▶ Тестувати сценарій','crm-graph-test',true));
+    toolbar.append(action('💾 Зберегти сценарій','crm-campaign-technical-save-v3',false),action('✓ Перевірити граф','crm-graph-validate',true),action('▶ Тестувати сценарій','crm-graph-test',true),action('⏩ Автоматична симуляція','crm-graph-auto',true));
   }
   toolbar.style.display=universal?'flex':'none';
   const simulationPanel=panel.querySelector('#crm-graph-simulation-v1');if(!universal){simulationPanel.style.removeProperty('display');panel.append(simulationPanel);}
