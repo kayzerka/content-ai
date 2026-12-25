@@ -85,3 +85,18 @@ def probe_providers(*, allow_external=False, probe=None):
             except Exception:
                 results[provider] = "unreachable_or_unauthorized"
     return results
+
+def classify_branch(node, message, labels, *, allow_external=False, call=None):
+    import json
+    if node.get("kind") != "branch" or node.get("config", {}).get("ai_mode") not in ("auto", "hybrid"):
+        raise ValueError("ai_branch_mode_required")
+    if not labels or len(set(labels)) != len(labels):
+        raise ValueError("invalid_branch_labels")
+    config = dict(node["config"])
+    config["instruction"] = ("Classify the customer message. Return exactly one label from this JSON array, "
+                             "without explanation: " + json.dumps(labels, ensure_ascii=False))
+    result = run_preview({**node,"config":config}, message, allow_external=allow_external, call=call)
+    label = result["output"].strip()
+    if label not in labels:
+        raise ValueError("ai_branch_not_allowed")
+    return {**result,"branch_label":label}

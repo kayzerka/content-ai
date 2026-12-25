@@ -359,6 +359,62 @@ def register_graph_sessions(router, auth, connect):
         from crm_graph_ai_router_v1 import probe_providers
         return {"providers": probe_providers(allow_external=allow_external), "outbound": False}
 
+    @router.post("/marketing-wizard/v3/drafts/{cid}/graph-ai-classify", dependencies=[Depends(auth)])
+    def graph_ai_classify(cid: str, body: GraphAIPreview):
+        from crm_graph_ai_router_v1 import classify_branch
+        if not body.approved:
+            raise HTTPException(422, "explicit_ai_approval_required")
+        db = connect()
+        try:
+            _campaign(db,cid,body.channel)
+            session = _read_session(db,cid,body.contact_id,body.channel)
+            if session["revision"] != body.expected_revision or session["status"].startswith("paused:") or compiled_terminal(session):
+                raise HTTPException(409,"graph_session_changed_or_paused")
+            if blocked(db,body.contact_id,body.channel):
+                raise HTTPException(409,"specialist_takeover_active")
+            compiled = compile_graph(json.loads(session["graph_json"]))
+            node = compiled["nodes"][session["node_id"]]
+            labels = [edge["label"] for edge in compiled["outgoing"][session["node_id"]]]
+        finally:
+            db.close()
+        try:
+            result = classify_branch(node,body.message,labels,allow_external=body.allow_external)
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(503,str(exc)) from exc
+        db = connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            current = _read_session(db,cid,body.contact_id,body.channel)
+            if current["revision"] != body.expected_revision or current["node_id"] != session["node_id"]:
+                raise HTTPException(409,"graph_session_changed")
+            if blocked(db,body.contact_id,body.channel):
+                raise HTTPException(409,"specialist_takeover_active")
+            outcome = transition(compiled,session["node_id"],"operator_classification",approved=True,branch_label=result["branch_label"])
+            if outcome["status"] != "advance":
+                raise HTTPException(409,outcome["status"])
+            target = outcome["next_node"]
+            status = node_status(compiled,target)
+            hold_if_specialist(db,body.contact_id,body.channel,compiled["nodes"][target]["kind"])
+            stamp = _now()
+            db.execute("UPDATE crm_campaign_graph_sessions_v1 SET node_id=?,status=?,revision=revision+1,updated_at=? WHERE campaign_id=? AND contact_id=? AND channel=?",
+                       (target,status,stamp,cid,body.contact_id,body.channel))
+            db.execute("INSERT INTO crm_campaign_graph_events_v1 VALUES (?,?,?,?,?,?,?,?)",
+                       (cid,body.contact_id,body.channel,"ai:"+str(body.expected_revision),"ai_classification",session["node_id"],target,stamp))
+            db.execute("""CREATE TABLE IF NOT EXISTS crm_graph_ai_results_v1(
+                campaign_id TEXT, contact_id TEXT, channel TEXT, node_id TEXT,
+                revision INTEGER, provider TEXT, mode TEXT, output TEXT, created_at TEXT)""")
+            db.execute("INSERT INTO crm_graph_ai_results_v1 VALUES (?,?,?,?,?,?,?,?,?)",
+                       (cid,body.contact_id,body.channel,session["node_id"],session["revision"],result["provider"],result["mode"],result["output"],stamp))
+            db.commit()
+            return {**result,"node_id":target,"status":status,"revision":body.expected_revision+1}
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
     @router.post("/marketing-wizard/v3/drafts/{cid}/graph-ai-preview", dependencies=[Depends(auth)])
     def graph_ai_preview(cid: str, body: GraphAIPreview):
         from crm_graph_ai_router_v1 import run_preview

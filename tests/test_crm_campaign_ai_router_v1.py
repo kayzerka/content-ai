@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import patch, Mock
-from crm_graph_ai_router_v1 import run_preview, provider_status, probe_providers
+from crm_graph_ai_router_v1 import run_preview, provider_status, probe_providers, classify_branch
 
 class GraphAIRouterTests(unittest.TestCase):
     def node(self, provider="local", mode="draft", kind="message"):
@@ -66,3 +66,18 @@ class GraphAIRouterTests(unittest.TestCase):
         probe = Mock(side_effect=[True,False,RuntimeError("secret")])
         result = probe_providers(allow_external=True,probe=probe)
         self.assertEqual(result,{"local":"model_listed","deepseek":"model_not_listed","openai":"unreachable_or_unauthorized"})
+
+    def test_classify_allowed_branch(self):
+        result = classify_branch(self.node(mode="auto",kind="branch"),"synthetic",["yes","no"],call=Mock(return_value="yes"))
+        self.assertEqual(result["branch_label"],"yes")
+        self.assertFalse(result["outbound"])
+
+    def test_classify_rejects_unknown_label(self):
+        with self.assertRaisesRegex(ValueError,"ai_branch_not_allowed"):
+            classify_branch(self.node(mode="auto",kind="branch"),"synthetic",["yes","no"],call=Mock(return_value="other"))
+
+    def test_classify_draft_cannot_advance(self):
+        call = Mock()
+        with self.assertRaisesRegex(ValueError,"ai_branch_mode_required"):
+            classify_branch(self.node(mode="draft",kind="branch"),"synthetic",["yes"],call=call)
+        call.assert_not_called()

@@ -1996,6 +1996,16 @@
             const permission=el('label');permission.append(external,document.createTextNode(' Дозволити передачу тексту зовнішньому AI API (можлива оплата)'));
             const preview=el('button','Виконати AI без надсилання','btn');
             const output=el('pre');output.style.whiteSpace='pre-wrap';
+            if(item.node_kind==='branch'&&['auto','hybrid'].includes(item.ai_mode)&&!item.automation_blocked){
+              const classify=el('button','AI: обрати гілку та перейти','btn');
+              classify.addEventListener('click',async()=>{
+                if(!message.value.trim()||!confirm('Дозволити AI обрати гілку та виконати перехід?'))return;
+                classify.disabled=true;
+                try{await api(base+'/graph-ai-classify',{contact_id:item.contact_id,channel:item.channel,expected_revision:item.revision,message:message.value,approved:true,allow_external:external.checked});if(select.value===cid)await loadRuns();}
+                catch(e){output.textContent=String(e.message||e);classify.disabled=false;}
+              });
+              aiPanel.append(classify);
+            }
             preview.addEventListener('click',async()=>{
               if(!message.value.trim()||!confirm('Виконати AI-запит? Клієнту нічого не надсилається.'))return;
               preview.disabled=true;output.textContent='Виконується…';
