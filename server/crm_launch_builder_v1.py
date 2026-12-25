@@ -107,8 +107,12 @@ def save(db, title, graph, launch_id=None, revision=0):
     return {'id':launch_id,'revision':revision+1,'status':'DRAFT'}
 
 def listing(db):
-    with db: schema(db)
-    return [{'id':r[0],'title':r[1],'revision':r[2],'graph':json.loads(r[3]),'updated_at':r[4],'status':'DRAFT'} for r in db.execute("SELECT id,title,revision,graph_json,updated_at FROM crm_launch_drafts_v1 ORDER BY updated_at DESC")]
+    from crm_launch_trigger_v1 import schema as trigger_schema, intake_schema
+    with db:
+        schema(db)
+        trigger_schema(db)
+        intake_schema(db)
+    return [{'id':r[0],'title':r[1],'revision':r[2],'graph':json.loads(r[3]),'updated_at':r[4],'status':r[6],'registered_revision':r[5]} for r in db.execute("SELECT d.id,d.title,d.revision,d.graph_json,d.updated_at,t.revision,CASE WHEN p.launch_id IS NOT NULL THEN 'PAUSED' WHEN t.launch_id IS NOT NULL THEN 'REGISTERED' ELSE 'DRAFT' END FROM crm_launch_drafts_v1 d LEFT JOIN crm_launch_trigger_v1 t ON t.launch_id=d.id LEFT JOIN crm_launch_intake_pause_v1 p ON p.launch_id=d.id ORDER BY d.updated_at DESC")]
 
 class DraftIn(BaseModel):
     title: str
@@ -120,7 +124,19 @@ class ReportsIn(BaseModel):
     revision: int = Field(ge=1)
     confirm: bool = False
 
+class IntakeIn(ReportsIn):
+    paused: bool
+
 def register(router,auth,connect):
+    @router.post('/launches/{launch_id}/intake')
+    def intake(launch_id: str,item: IntakeIn,_: None=Depends(auth)):
+        from crm_launch_trigger_v1 import set_intake
+        db=connect()
+        try: return set_intake(db,launch_id,item.revision,paused=item.paused,confirm=item.confirm)
+        except PermissionError as exc: raise HTTPException(403,str(exc)) from exc
+        except ValueError as exc: raise HTTPException(409,str(exc)) from exc
+        finally: db.close()
+
     @router.post('/launches/{launch_id}/activate')
     def activate_launch(launch_id: str,item: ReportsIn,_: None=Depends(auth)):
         from crm_launch_activate_v1 import activate

@@ -1805,10 +1805,23 @@
         if(!saved||JSON.stringify(saved.graph)!==JSON.stringify(draft.graph)||saved.title!==draft.title){status('Спочатку збережіть чернетку',true);return;}
         if(!window.confirm('Зареєструвати тригер Telegram? Якщо worker увімкнено, нові вхідні повідомлення можуть запустити воронку.'))return;
         activate.disabled=true;
-        try{await api('/api/crm/launches/'+encodeURIComponent(draft.id)+'/activate',{revision:draft.revision,confirm:true});status('Тригер зареєстровано · версія '+draft.revision);}
+        try{await api('/api/crm/launches/'+encodeURIComponent(draft.id)+'/activate',{revision:draft.revision,confirm:true});await refresh();status('Тригер зареєстровано · версія '+draft.revision);}
         catch(e){status(e.message,true);}finally{activate.disabled=false;}
       };
       panel.append(activate);
+      const registered=items.find(x=>x.id===draft.id);
+      if(registered?.registered_revision){
+        const paused=registered.status==='PAUSED';
+        panel.append(el('p',(paused?'Прийом призупинено':'Прийом зареєстровано')+' · версія '+registered.registered_revision));
+        const intake=el('button',paused?'Відновити прийом':'Призупинити прийом','btn');
+        intake.onclick=async()=>{
+          if(!window.confirm('Змінити прийом нових клієнтів? Поточні учасники продовжать сценарій.'))return;
+          intake.disabled=true;
+          try{await api('/api/crm/launches/'+encodeURIComponent(draft.id)+'/intake',{revision:registered.registered_revision,paused:!paused,confirm:true});await refresh();}
+          catch(e){status(e.message,true);}finally{intake.disabled=false;}
+        };
+        panel.append(intake);
+      }
     };
     picker.onchange=()=>{draft=picker.value?JSON.parse(JSON.stringify(items.find(x=>x.id===picker.value))):fresh();draw();};draw();
   }
