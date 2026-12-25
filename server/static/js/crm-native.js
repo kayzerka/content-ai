@@ -2014,6 +2014,18 @@
             });
             row.append(release);
           }
+          if(item.channel==='telegram'){
+            const permitted=Boolean(item.delivery_permission);
+            const permission=el('button',permitted?'Відкликати дозвіл доставки':'Погодити автоматичну доставку','btn');
+            permission.disabled=!permitted&&(item.automation_blocked||item.status==='completed');
+            permission.addEventListener('click',async()=>{
+              if(!confirm(permitted?'Відкликати дозвіл?':'Погодити автоматичну доставку для цього контакту за поточною версією графа?'))return;
+              permission.disabled=true;
+              try{await api(base+'/graph-delivery-permission',{contact_id:item.contact_id,expected_revision:item.revision,approved:!permitted});await loadRuns();}
+              catch(e){status(String(e.message||e),true);permission.disabled=false;}
+            });
+            row.append(permission);
+          }
           if(item.node_text)row.append(el('p',item.node_text));
           if(item.channel==='telegram'&&item.status==='awaiting_operator_approval'&&!item.automation_blocked&&['message','question','presentation'].includes(item.node_kind)){
             const deliver=el('button','Надіслати та перейти далі','btn primary');
