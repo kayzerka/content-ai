@@ -37,7 +37,7 @@ def authorize():
     if not credentials.refresh_token: raise PermissionError('offline access required')
     save(credentials)
 
-def service():
+def service(api='forms',version='v1'):
     if os.getenv('CRM_GOOGLE_FORMS_ENABLED')!='1': raise PermissionError('Google Forms disabled')
     from google.oauth2.credentials import Credentials
     from google.auth.transport.requests import Request
@@ -49,7 +49,7 @@ def service():
         save(credentials)
     else:
         verify_owner(credentials)
-    return build('forms','v1',credentials=credentials,cache_discovery=False)
+    return build(api,version,credentials=credentials,cache_discovery=False)
 
 if __name__=='__main__':
     authorize()
