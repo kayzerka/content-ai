@@ -1,10 +1,12 @@
 """Provision course-scoped Drive resources. Explicit authorization only."""
 from crm_google_forms_auth_v1 import service
 
-def provision(db,course_key,title,*,confirm=False,drive=None):
+def provision(db,course_key,title,*,confirm=False,drive=None,homework=False,feedback=False):
     if confirm is not True: raise PermissionError('explicit provisioning confirmation required')
     if db.in_transaction: raise ValueError('independent transaction required')
     if not course_key or not title.strip(): raise ValueError('course identity required')
+    if type(homework) is not bool or type(feedback) is not bool: raise ValueError('boolean report options required')
+    if not homework and not feedback: return {}
     drive=drive or service('drive','v3')
     db.execute("""CREATE TABLE IF NOT EXISTS crm_course_google_resources_v1(
         course_key TEXT NOT NULL,kind TEXT NOT NULL,remote_id TEXT,status TEXT NOT NULL,
@@ -37,5 +39,7 @@ def provision(db,course_key,title,*,confirm=False,drive=None):
         ('homework_sheet','Відповіді — домашні завдання','spreadsheet'),
         ('feedback_form','Підсумковий зворотний зв’язок','form'),
         ('feedback_sheet','Відповіді — зворотний зв’язок','spreadsheet')):
+        if kind.startswith('homework_') and not homework: continue
+        if kind.startswith('feedback_') and not feedback: continue
         result[kind]=create(kind,name,'application/vnd.google-apps.'+mime,folder)
     return result
