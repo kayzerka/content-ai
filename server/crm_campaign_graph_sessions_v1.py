@@ -26,6 +26,16 @@ class GraphAIPreview(BaseModel):
     allow_external: bool = False
 
 
+def delivery_visit_revision(revision, events):
+    for event in events:
+        if event[0] not in ("pause","resume","release_automation") or event[1] != event[2]:
+            break
+        revision -= 1
+    if revision < 0:
+        raise ValueError("invalid_delivery_visit_revision")
+    return revision
+
+
 def compiled_terminal(session):
     compiled = compile_graph(json.loads(session["graph_json"]))
     return compiled["nodes"][session["node_id"]]["kind"] == "end"
@@ -206,13 +216,28 @@ def register_graph_sessions(router, auth, connect):
                 raise HTTPException(409, "graph_session_changed_or_paused")
             node = compile_graph(json.loads(session["graph_json"]))["nodes"][session["node_id"]]
             message = delivery_text(node)
-            if node["kind"] not in ("message", "question") or node.get("attachment") or not message.strip() or len(message)>4096:
+            if node["kind"] not in ("message", "question", "presentation") or node.get("attachment") or not message.strip() or len(message)>4096:
                 raise HTTPException(409, "supported_text_message_required")
             db.execute("""CREATE TABLE IF NOT EXISTS crm_graph_telegram_drafts_v1(
                 campaign_id TEXT, contact_id TEXT, channel TEXT, revision INTEGER,
                 draft_id TEXT NOT NULL UNIQUE,
                 PRIMARY KEY(campaign_id,contact_id,channel,revision))""")
-            key = (cid,body.contact_id,body.channel,session["revision"])
+            # Control events increment revision but do not constitute a new visit.
+            # Count trailing control events to recover the original visit revision.
+            events = db.execute("""SELECT event_type,node_before,node_after
+                FROM crm_campaign_graph_events_v1 WHERE campaign_id=? AND contact_id=? AND channel=?
+                ORDER BY rowid DESC""",(cid,body.contact_id,body.channel)).fetchall()
+            visit_revision = delivery_visit_revision(session["revision"],events)
+            key = (cid,body.contact_id,body.channel,visit_revision)
+            # Older versions may have staged under a later control revision.
+            candidates = db.execute("""SELECT draft_id FROM crm_graph_telegram_drafts_v1
+                WHERE campaign_id=? AND contact_id=? AND channel=? AND revision BETWEEN ? AND ?""",
+                (*key,session["revision"])).fetchall()
+            if len(candidates)>1:
+                raise HTTPException(409,"multiple_delivery_drafts_manual_reconciliation_required")
+            if candidates:
+                db.commit()
+                return {"draft_id":candidates[0][0],"duplicate":True,"outbound":False}
             existing = db.execute("""SELECT draft_id FROM crm_graph_telegram_drafts_v1
                 WHERE campaign_id=? AND contact_id=? AND channel=? AND revision=?""",key).fetchone()
             if existing:
