@@ -243,3 +243,65 @@ def simulate_graph(graph, events, *, max_steps=100):
     return {"node_id": current, "status": status, "trace": trace,
             "step_limit_reached": status != "completed" and len(trace) == max_steps,
             "simulation": True, "external_effects": False}
+
+
+def compile_channel_routes(graph):
+    """Compile independent channel entries without changing legacy live sessions.
+
+    Each entry owns a reachable projection. Shared downstream nodes are allowed.
+    Cross-channel dispatch is not implied by a graph edge.
+    """
+    if not isinstance(graph, dict):
+        raise GraphContractError("graph_must_be_object")
+    entries = graph.get("entries")
+    if not isinstance(entries, dict) or not entries or set(entries) - {"telegram", "instagram"}:
+        raise GraphContractError("invalid_channel_entries")
+    nodes, edges = graph.get("nodes"), graph.get("edges")
+    if not isinstance(nodes, list) or not isinstance(edges, list) or not 1 <= len(nodes) <= 100 or len(edges) > 300:
+        raise GraphContractError("graph_size_invalid")
+    ids = set()
+    for node in nodes:
+        if not isinstance(node, dict) or not isinstance(node.get("id"), str) or not node["id"] or node["id"] in ids:
+            raise GraphContractError("invalid_or_duplicate_node_id")
+        ids.add(node["id"])
+    outgoing = {ident: [] for ident in ids}
+    for edge in edges:
+        if not isinstance(edge, dict) or not isinstance(edge.get("from"), str) or not isinstance(edge.get("to"), str) or edge["from"] not in ids or edge["to"] not in ids:
+            raise GraphContractError("dangling_edge")
+        outgoing[edge["from"]].append(edge["to"])
+    if any(not isinstance(entry, str) or entry not in ids for entry in entries.values()):
+        raise GraphContractError("invalid_channel_entry")
+    if len(set(entries.values())) != len(entries):
+        raise GraphContractError("duplicate_channel_entry")
+    routes, covered = {}, set()
+    for channel, entry in entries.items():
+        entry_node = next(n for n in nodes if n["id"] == entry)
+        if entry_node.get("kind") not in ("manual_trigger", channel + "_trigger"):
+            raise GraphContractError("channel_entry_kind_mismatch")
+        seen, queue = set(), deque([entry])
+        while queue:
+            ident = queue.popleft()
+            if ident in seen:
+                continue
+            seen.add(ident)
+            queue.extend(outgoing[ident])
+        if (set(entries.values()) - {entry}) & seen:
+            raise GraphContractError("independent_entry_reachable_from_other_channel")
+        projection = {"start": entry, "nodes": [deepcopy(n) for n in nodes if n["id"] in seen],
+                      "edges": [deepcopy(e) for e in edges if e["from"] in seen]}
+        compile_graph(projection)
+        routes[channel] = projection
+        covered.update(seen)
+    if covered != ids:
+        raise GraphContractError("unreachable_nodes")
+    return routes
+
+
+def simulate_channel_routes(graph, events_by_channel):
+    """Independent mock contact runs; no campaign activation or external I/O."""
+    routes = compile_channel_routes(graph)
+    if not isinstance(events_by_channel, dict) or set(events_by_channel) - set(routes):
+        raise GraphContractError("invalid_channel_events")
+    return {"routes": {channel: simulate_graph(route, events_by_channel.get(channel, []))
+                       for channel, route in routes.items()},
+            "simulation": True, "external_effects": False}
