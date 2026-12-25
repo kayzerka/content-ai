@@ -839,6 +839,27 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
     const action=(label,id,scroll)=>btn(label,()=>{const target=panel.querySelector('#'+id);if(!target)return notify('Не знайдено команду: '+label);if(target.disabled)return notify('Команда вже виконується');if(scroll){const simulation=panel.querySelector('#crm-graph-simulation-v1');simulation.hidden=false;simulation.style.setProperty('display','block','important');toolbar.after(simulation);}target.click();});
     toolbar.append(action('💾 Зберегти сценарій','crm-campaign-technical-save-v3',false),action('✓ Перевірити граф','crm-graph-validate',true),action('▶ Тестувати сценарій','crm-graph-test',true),action('⏩ Автоматична симуляція','crm-graph-auto',true));
   }
+  if(!toolbar.querySelector('#crm-sales-template')){
+    const templates=[
+      ['personal','Персональний продаж',['manual_trigger','message','wait','presentation','human_handoff','manual_sale','wayforpay_link','payment','end']],
+      ['automatic','Автоматичний продаж',['manual_trigger','message','offer','wayforpay_link','payment','end']],
+      ['hybrid','Гібридний продаж',['manual_trigger','message','wait','ai_analysis','human_handoff','manual_sale','wayforpay_link','payment','end']],
+      ['gift','Продаж через подарунок',['manual_trigger','gift','message','offer','wayforpay_link','payment','end']],
+      ['consultation','Продаж через консультацію',['manual_trigger','message','booking','consultation','manual_sale','wayforpay_link','payment','end']],
+      ['ai','Продаж через AI',['manual_trigger','message','wait','ai_dialogue','offer','wayforpay_link','payment','end']],
+      ['webinar','Продаж через вебінар',['manual_trigger','webinar','reminder','offer','wayforpay_link','payment','end']]
+    ];
+    const picker=$('select');picker.id='crm-sales-template';
+    for(const [id,title] of [['','Оберіть шаблон продажу'],...templates.map(t=>t.slice(0,2))]){const o=$('option',title);o.value=id;picker.append(o);}
+    toolbar.append(picker,btn('Застосувати шаблон',()=>{
+      const template=templates.find(t=>t[0]===picker.value);if(!template)return notify('Оберіть шаблон');
+      if(!template[2].every(k=>blockMeta.has(k)))return notify('Каталог блоків ще не готовий');
+      if(!confirm('Замінити поточне полотно шаблоном? Незаповнені параметри потрібно налаштувати перед збереженням.'))return;
+      nodes=template[2].map((kind,i)=>makeNode('n'+(i+1),kind,40+(i%4)*300,50+Math.floor(i/4)*190));
+      edges=nodes.slice(0,-1).map((n,i)=>({from:n.id,to:nodes[i+1].id,label:'далі'}));
+      graphEntry=nodes[0].id;channelEntries=null;next=nodes.length+1;chosen=graphEntry;dirty=true;simulationView=null;renderEditor();draw();notify('Шаблон завантажено. Заповніть параметри блоків.');
+    }));
+  }
   toolbar.style.display=universal?'flex':'none';
   const simulationPanel=panel.querySelector('#crm-graph-simulation-v1');if(!universal){simulationPanel.style.removeProperty('display');panel.append(simulationPanel);}
   // Do not offer partial text sync: it overwrites legacy copy without
