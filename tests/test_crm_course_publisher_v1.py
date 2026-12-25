@@ -10,6 +10,10 @@ class CoursePublisherTest(unittest.TestCase):
         db=sqlite3.connect(':memory:')
         try:
             init_delivery(db)
+            db.execute("CREATE TABLE crm_orders(id TEXT PRIMARY KEY,contact_id TEXT,amount_minor INTEGER,currency TEXT)")
+            db.execute("CREATE TABLE crm_payments(order_id TEXT,amount_minor INTEGER,currency TEXT)")
+            db.execute("INSERT INTO crm_orders VALUES('o','c',100,'EUR')")
+            db.execute("INSERT INTO crm_payments VALUES('o',100,'EUR')")
             db.execute('CREATE TABLE crm_telegram_bindings(contact_id,destination_kind,chat_id,business_connection_id,confirmed_by,evidence)')
             db.execute("INSERT INTO crm_telegram_bindings VALUES('c','bot','123','','op','start')")
             now=datetime.now(timezone.utc)
