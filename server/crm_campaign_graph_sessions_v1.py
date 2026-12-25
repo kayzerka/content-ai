@@ -229,7 +229,7 @@ def register_graph_sessions(router, auth, connect):
         if row["channel"] not in ("all", channel):
             raise HTTPException(422, "campaign_channel_mismatch")
 
-    def _graph(db, cid):
+    def _graph(db, cid, channel):
         present = db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' "
             "AND name='crm_campaign_technical_graph_v3'"
@@ -243,7 +243,10 @@ def register_graph_sessions(router, auth, connect):
         try:
             raw = json.loads(row["graph_json"])
             if "entries" in raw:
-                raise GraphContractError("multi_channel_activation_not_connected")
+                routes = compile_channel_routes(raw)
+                if channel not in routes:
+                    raise GraphContractError("channel_entry_not_configured")
+                raw = routes[channel]
             return compile_graph(raw), raw
         except (GraphContractError, ValueError, TypeError) as exc:
             raise HTTPException(422, "invalid_saved_graph: " + str(exc)) from exc
@@ -284,7 +287,7 @@ def register_graph_sessions(router, auth, connect):
             ).fetchone()
             if existing:
                 raise HTTPException(409, "graph_session_already_exists")
-            compiled, raw = _graph(db, cid)
+            compiled, raw = _graph(db, cid, body.channel)
             stamp = _now()
             initial_status = transition(compiled, compiled["start"], "initialize")["status"]
             db.execute(
