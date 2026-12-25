@@ -16,6 +16,15 @@ from pydantic import BaseModel, Field
 from crm_campaign_graph_engine_v1 import compile_graph, transition, GraphContractError, block_catalog, node_status, simulate_graph, graph_readiness, compile_channel_routes, simulate_channel_routes, test_all_routes
 
 
+class GraphAIPreview(BaseModel):
+    contact_id: str = Field(min_length=1, max_length=120)
+    channel: str
+    expected_revision: int = Field(ge=0)
+    message: str = Field(min_length=1, max_length=8000)
+    approved: bool = False
+    allow_external: bool = False
+
+
 def compiled_terminal(session):
     compiled = compile_graph(json.loads(session["graph_json"]))
     return compiled["nodes"][session["node_id"]]["kind"] == "end"
@@ -338,6 +347,40 @@ def register_graph_sessions(router, auth, connect):
             "campaign_id", "contact_id", "channel", "node_id",
             "status", "revision", "updated_at"
         )}
+
+    @router.get("/marketing-wizard/v3/graph-ai-providers", dependencies=[Depends(auth)])
+    def graph_ai_providers():
+        from crm_graph_ai_router_v1 import provider_status
+        return {"providers": provider_status(), "outbound": False}
+
+    @router.post("/marketing-wizard/v3/drafts/{cid}/graph-ai-preview", dependencies=[Depends(auth)])
+    def graph_ai_preview(cid: str, body: GraphAIPreview):
+        from crm_graph_ai_router_v1 import run_preview
+        if not body.approved:
+            raise HTTPException(422, "explicit_ai_approval_required")
+        db = connect()
+        try:
+            _campaign(db, cid, body.channel)
+            session = _read_session(db, cid, body.contact_id, body.channel)
+            if session["revision"] != body.expected_revision or session["status"].startswith("paused:"):
+                raise HTTPException(409, "graph_session_changed_or_paused")
+            node = compile_graph(json.loads(session["graph_json"]))["nodes"][session["node_id"]]
+        finally:
+            db.close()
+        try:
+            result = run_preview(node, body.message, allow_external=body.allow_external)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        db = connect()
+        try:
+            current = _read_session(db, cid, body.contact_id, body.channel)
+            if current["revision"] != body.expected_revision or current["node_id"] != session["node_id"]:
+                raise HTTPException(409, "graph_session_changed")
+        finally:
+            db.close()
+        return {**result, "node_id": session["node_id"], "revision": session["revision"], "outbound": False}
 
     @router.post("/marketing-wizard/v3/drafts/{cid}/graph-sessions",
                  dependencies=[Depends(auth)])
