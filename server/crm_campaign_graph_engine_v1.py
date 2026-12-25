@@ -18,6 +18,7 @@ BLOCK_TYPES = {
     "question": {"category": "communication", "title": "Запитання", "min_edges": 1, "max_edges": 1, "status": "awaiting_operator_approval", "event": "approved_delivery", "approval": True, "fields": ["text"]},
     "wait": {"category": "logic", "title": "Очікування відповіді", "min_edges": 1, "max_edges": 1, "status": "waiting_for_verified_inbound", "event": "verified_inbound", "approval": False, "fields": []},
     "branch": {"category": "logic", "title": "Розгалуження", "min_edges": 2, "max_edges": 300, "status": "awaiting_operator_classification", "event": "operator_classification", "approval": True, "fields": []},
+    "approval": {"category": "logic", "title": "Ручне погодження", "min_edges": 1, "max_edges": 1, "status": "awaiting_manual_approval", "event": "operator_approval", "approval": True, "fields": []},
     "end": {"category": "logic", "title": "Завершення", "min_edges": 0, "max_edges": 0, "status": "completed", "event": None, "approval": False, "fields": []},
 }
 
@@ -73,7 +74,7 @@ def compile_graph(graph):
         kind, links = node["kind"], outgoing[ident]
         if kind == "end" and links:
             raise GraphContractError("terminal_has_outgoing_edges")
-        if kind in ("message", "question", "wait") and len(links) != 1:
+        if BLOCK_TYPES[kind]["min_edges"] == BLOCK_TYPES[kind]["max_edges"] == 1 and len(links) != 1:
             raise GraphContractError("message_or_wait_requires_one_successor")
         if kind == "branch":
             if len(links) < 2:
@@ -114,6 +115,10 @@ def transition(compiled, node_id, event, *, approved=False, branch_label=None):
                     "text": node["text"], "next_node": None}
         return {"status": "advance", "node_id": node_id,
                 "next_node": links[0]["to"]}
+    if kind == "approval":
+        if event != "operator_approval" or not approved:
+            return {"status": node_status(compiled, node_id), "node_id": node_id, "next_node": None}
+        return {"status": "advance", "node_id": node_id, "next_node": links[0]["to"]}
     if kind == "wait":
         if event != "verified_inbound":
             return {"status": "waiting_for_verified_inbound", "node_id": node_id,
