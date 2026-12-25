@@ -19,6 +19,12 @@ def telegram_update(connect, update, *, verified=False):
         from crm_launch_homework_v1 import record
         if msg["text"].strip().startswith("/done "):
             return record(db,chat["id"],msg["text"],update["update_id"]) or {"status":"HOMEWORK_INVALID"}
+        from crm_launch_trigger_v1 import schema
+        from crm_launch_identity_v1 import ensure_identity
+        with db: schema(db)
+        if db.execute("SELECT 1 FROM crm_launch_trigger_v1 WHERE channel='telegram' AND keyword=?",(msg["text"].strip().casefold(),)).fetchone():
+            if not ensure_identity(db,sender,update["update_id"]):
+                return {"status":"IDENTITY_REQUIRED"}
         return accept(db,channel="telegram",sender_id=sender["id"],
                       event_id=update["update_id"],text=msg["text"],verified=True)
     finally:
