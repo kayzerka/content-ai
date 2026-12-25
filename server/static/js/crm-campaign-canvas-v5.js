@@ -560,7 +560,7 @@ const mount=()=>{if(retainedCanvasPanel){if(!retainedCanvasPanel.isConnected){re
    btn('100%',()=>{const r=viewport.getBoundingClientRect();applyZoom(1,r.left+r.width/2,r.top+r.height/2)}),
    $('span','Середня кнопка миші — переміщення · ⌘ + коліщатко — масштаб'));
  zoomBar.lastChild.style.cssText='font-size:12px;color:#475569';
- panel.append(zoomBar);
+ zoomBar.id='crm-canvas-zoom-bar';panel.append(zoomBar);
  viewport.addEventListener('wheel',ev=>{
    if(!ev.metaKey)return; // ordinary wheel still scrolls normally
    ev.preventDefault();
@@ -773,7 +773,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
       }catch(e){output.replaceChildren($('p','Тест зупинено: '+e.message))}
       finally{busy=false}
     };
-    host.append(btn('Перевірити структуру',async()=>{if(busy)return;busy=true;try{const result=await ccFetchJson('/api/crm/marketing-wizard/v3/graph-simulate','POST',{graph:{start:effectiveEntry(),nodes,edges},events:[]});output.replaceChildren($('p','Структура валідна · '+result.status));}catch(e){output.replaceChildren($('p','Помилка структури: '+e.message));}finally{busy=false;controls.replaceChildren();}}),btn('Почати тест заново',()=>void run(true)),controls,output);
+    const validateButton=btn('Перевірити структуру',async()=>{if(busy)return;busy=true;try{const result=await ccFetchJson('/api/crm/marketing-wizard/v3/graph-simulate','POST',{graph:{start:effectiveEntry(),nodes,edges},events:[]});output.replaceChildren($('p','Структура валідна · '+result.status));}catch(e){output.replaceChildren($('p','Помилка структури: '+e.message));}finally{busy=false;controls.replaceChildren();}});validateButton.id='crm-graph-validate';const testButton=btn('Почати тест заново',()=>void run(true));testButton.id='crm-graph-test';host.append(validateButton,testButton,controls,output);
     host.append(btn('Перевірити готовність до виконання',async()=>{
       if(busy)return;
       busy=true;controls.replaceChildren();
@@ -788,6 +788,12 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
     }));
     panel.append(host);
   }
+  let toolbar=panel.querySelector('#crm-constructor-toolbar');
+  if(!toolbar){toolbar=style($('div'),'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0');toolbar.id='crm-constructor-toolbar';panel.querySelector('#crm-canvas-zoom-bar').before(toolbar);
+    const action=(label,id,scroll)=>btn(label,()=>{const target=panel.querySelector('#'+id);if(!target||target.disabled)return;target.click();if(scroll)panel.querySelector('#crm-graph-simulation-v1').scrollIntoView({behavior:'smooth',block:'center'});});
+    toolbar.append(action('💾 Зберегти сценарій','crm-campaign-technical-save-v3',false),action('✓ Перевірити граф','crm-graph-validate',true),action('▶ Тестувати сценарій','crm-graph-test',true));
+  }
+  toolbar.style.display=universal?'flex':'none';
   // Do not offer partial text sync: it overwrites legacy copy without
   // synchronizing graph edges and creates the false impression of execution.
   const obsoleteSync=panel.querySelector('#crm-campaign-sync-copy-v1');
