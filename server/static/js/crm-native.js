@@ -1885,6 +1885,7 @@
     for(const draft of items) select.append(new Option(draft.title||draft.name||draft.id,String(draft.id)));
     const open=el('button','Відкрити полотно','btn primary');
     const workspace=el('div');
+    workspace.dataset.constructorWorkspace='1';
     open.addEventListener('click',async()=>{
       const draft=items.find(d=>String(d.id)===select.value);
       if(!draft){status('Оберіть сценарій',true);return;}
