@@ -749,6 +749,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
         const add=(label,event)=>controls.append(btn(label,()=>{if(busy)return;events.push(event);void run()}));
         if(node.kind==='message'||node.kind==='question')add('Імітувати погоджену доставку',{event:'approved_delivery',approved:true});
         if(node.kind==='wait')add('Імітувати вхідну відповідь',{event:'verified_inbound'});
+        if(node.kind==='manual_trigger')add('Імітувати ручний запуск',{event:'manual_start',approved:true});
         if(node.kind==='approval')add('Імітувати погодження',{event:'operator_approval',approved:true});
         if(blockMeta.get(node.kind)?.simulation_only)add('Імітувати успіх бізнес-операції',{event:'mock_business_success',approved:true});
         if(node.kind==='branch')for(const edge of edges.filter(e=>e.from===current))add(edge.label,{event:'operator_classification',approved:true,branch_label:edge.label});
@@ -756,6 +757,18 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
       finally{busy=false}
     };
     host.append(btn('Перевірити структуру',async()=>{if(busy)return;busy=true;try{const result=await ccFetchJson('/api/crm/marketing-wizard/v3/graph-simulate','POST',{graph:{start:effectiveEntry(),nodes,edges},events:[]});output.replaceChildren($('p','Структура валідна · '+result.status));}catch(e){output.replaceChildren($('p','Помилка структури: '+e.message));}finally{busy=false;controls.replaceChildren();}}),btn('Почати тест заново',()=>void run(true)),controls,output);
+    host.append(btn('Перевірити готовність до виконання',async()=>{
+      if(busy)return;
+      busy=true;controls.replaceChildren();
+      const fingerprint=JSON.stringify({start:effectiveEntry(),nodes,edges});
+      try{
+        const result=await ccFetchJson('/api/crm/marketing-wizard/v3/graph-readiness','POST',{graph:JSON.parse(fingerprint)});
+        if(fingerprint!==JSON.stringify({start:effectiveEntry(),nodes,edges}))throw Error('Граф змінено. Повторіть перевірку.');
+        output.replaceChildren($('p','Структура валідна'),$('p',result.manual_execution_ready?'Ручне виконання: доступне за погодженням':'Ручне виконання: є непідключені адаптери'),$('p','Автоматичне виконання: '+(result.automatic_execution_ready?'готове':'заблоковано')));
+        for(const blocker of result.blockers||[])output.append(btn(blocker.node_id+' · '+(kinds.find(k=>k[0]===blocker.kind)?.[1]||blocker.kind)+' — адаптер не підключено',()=>{chosen=blocker.node_id;renderEditor();draw();}));
+      }catch(e){output.replaceChildren($('p','Перевірка не пройдена: '+e.message));}
+      finally{busy=false;}
+    }));
     panel.append(host);
   }
   // Do not offer partial text sync: it overwrites legacy copy without
