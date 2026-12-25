@@ -66,6 +66,11 @@ def run():
                         offset_file.write_text(str(offset), encoding="utf-8")
                         continue
 
+                if os.getenv("CRM_LAUNCH_INBOUND_ENABLED") == "1":
+                    from crm_launch_inbound_v1 import telegram_update
+                    from routes.crm_api_v1 import db_connect
+                    telegram_update(db_connect, update, verified=True)
+
                 intake = process_group_update(update)
                 if intake.get("handled") and "chat_member" in update:
                     offset = update_id + 1
