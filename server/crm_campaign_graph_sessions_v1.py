@@ -158,7 +158,7 @@ def register_graph_sessions(router, auth, connect):
                  dependencies=[Depends(auth)])
     def apply_graph_event(cid: str, body: OperatorEvent):
         if body.event_type not in (
-            "approved_delivery", "operator_classification", "verified_inbound"
+            "approved_delivery", "operator_classification", "verified_inbound", "operator_approval"
         ):
             raise HTTPException(422, "unsupported_event_type")
         # This endpoint is operator-authenticated, not a verified webhook.
