@@ -47,6 +47,8 @@ def tick(db, *, now=None, publisher=None):
         from pathlib import Path
         from crm_course_cohort_schedule_v1 import tick_cohorts
         results.extend(tick_cohorts(db,Path(__file__).resolve().parent/'data'/'content.db',now))
+    from crm_course_report_scheduler_v1 import tick_reports
+    results.extend(tick_reports(db,now=now))
     if os.getenv('CRM_COURSE_POSTCOURSE_ENABLED')=='1':
         from crm_course_postcourse_v1 import enqueue_completed
         enqueue_completed(db,now)
