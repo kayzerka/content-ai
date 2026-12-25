@@ -111,6 +111,23 @@ def run():
                         "Локальний обробник відхилив Telegram update"
                     )
 
+                if os.getenv("CRM_GRAPH_INBOUND_ENABLED") == "1":
+                    from routes.crm_api_v1 import db_connect
+                    from crm_campaign_graph_inbound_v1 import accept_verified_inbound
+                    from crm_telegram_intake_v1 import excluded_ids
+                    message = update.get("message") or {}
+                    chat = message.get("chat") or {}
+                    sender = message.get("from") or {}
+                    text = message.get("text")
+                    if (chat.get("type") == "private" and not sender.get("is_bot")
+                        and chat.get("id") and chat.get("id") == sender.get("id")
+                        and str(chat["id"]) not in excluded_ids()
+                        and isinstance(text,str) and text.strip()
+                        and type(message.get("date")) is int
+                        and 0 <= time.time()-message["date"] < 86400):
+                        accept_verified_inbound(db_connect,channel="telegram",
+                            provider_sender_id=str(chat["id"]),provider_event_id="telegram:"+str(update_id),
+                            verified_by_adapter=True,message_text=text)
                 offset = update_id + 1
                 offset_file.write_text(str(offset), encoding="utf-8")
 

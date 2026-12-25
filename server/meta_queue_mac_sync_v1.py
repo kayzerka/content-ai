@@ -213,6 +213,23 @@ def sync_once():
             try: ingest_payload(trigger_db,payload,event_id)
             finally: trigger_db.close()
             for event,result,timestamp,account in accepted:
+                if os.getenv("CRM_GRAPH_INBOUND_ENABLED") == "1" and account and event["event_type"] == "message" and event["text"].strip() and timestamp:
+                    import time
+                    from routes.crm_api_v1 import db_connect
+                    from crm_campaign_graph_inbound_v1 import accept_verified_inbound
+                    if 0 <= time.time() - float(timestamp)/1000 < 86400:
+                        graph_result = accept_verified_inbound(db_connect,channel="instagram",
+                            provider_sender_id=event["external_user_id"],provider_event_id="instagram:"+event["external_event_id"],
+                            verified_by_adapter=True,message_text=event["text"])
+                        if graph_result.get("advanced") or graph_result.get("duplicates"):
+                            continue
+                        from crm_graph_takeover_v1 import blocked
+                        db = db_connect()
+                        try:
+                            if graph_result.get("contact_id") and blocked(db,graph_result["contact_id"],"instagram"):
+                                continue
+                        finally:
+                            db.close()
                 process_adaptive_dm(event,result,timestamp,account)
 
             api_call("ack", {
