@@ -1719,7 +1719,7 @@
     const catalog=launchCatalog;
     if(!catalog){target.append(el('p','Каталог CRM недоступний. Оновіть сторінку.'));return;}
     const choices={product_id:catalog.products.map(p=>[p.id,p.name+(p.active?'':' (неактивний)')]),course_key:catalog.courses.map(p=>[p.course_key,p.name]),campaign_id:catalog.campaigns.map(p=>[p.id,p.title+' · '+p.channel])};
-    choices.low_ticket_product_id=choices.product_id;
+    choices.plan_id=catalog.plans.map(p=>[p.id,p.draft.title+' · '+p.status]);
     const picker=el('select');picker.append(new Option('Новий запуск',''));
     items.forEach(x=>picker.append(new Option(x.title,x.id)));
     const panel=el('div');target.append(picker,panel);
@@ -1752,16 +1752,16 @@
         handle.onpointerdown=e=>{if(e.button!==0)return;e.preventDefault();handle.setPointerCapture(e.pointerId);const sx=e.clientX,sy=e.clientY,ox=n.x,oy=n.y;handle.style.cursor='grabbing';handle.onpointermove=m=>{n.x=Math.max(0,Math.min(10000,Math.round(ox+m.clientX-sx)));n.y=Math.max(0,Math.min(10000,Math.round(oy+m.clientY-sy)));paint();};const stop=()=>{handle.onpointermove=null;handle.style.cursor='grab';};handle.onpointerup=stop;handle.onpointercancel=stop;handle.onlostpointercapture=stop;};
         card.append(handle,el('p',n.id));
         const fields={
-          content_plan:[['plan_id','ID контент-плану'],['brief','Тема та завдання','area']],
+          content_plan:[['plan_id','Контент-план'],['brief','Тема та завдання','area']],
           campaign:[['campaign_id','Кампанія'],['channel','Канал',['telegram','instagram','all']],['message_text','Рекламне повідомлення','area']],
           trigger:[['keyword','Кодове слово або +'],['channel','Канал',['telegram','instagram','all']]],
           gift:[['message_text','Повідомлення з подарунком','area'],['url','Посилання на подарунок','url']],
           sale:[['product_id','Продукт CRM'],['message_text','Вітальне повідомлення та пропозиція','area']],
           payment:[['url','Готове посилання WayForPay','url']],
-          course:[['course_key','Курс'],['channel_id','ID закритого каналу'],['group_id','ID групи (необов’язково)']],
+          course:[['course_key','Курс'],['days','Кількість днів'],['lesson_time','Час уроку'],['reminder_time','Час нагадування']],
           feedback:[['message_text','Запитання для відгуку','area']],
           assessment:[['instructions','Критерії AI-оцінки','area']],
-          nurture:[['campaign_id','Кампанія догрівання'],['low_ticket_product_id','Доступний продукт']],
+          nurture:[['campaign_id','Кампанія догрівання']],
           mentoring:[['product_id','Високочековий продукт'],['campaign_id','Кампанія']],
           end:[['message_text','Фінальне повідомлення','area']]
         };
@@ -2108,7 +2108,9 @@
         const products=await api('/api/crm/products');
         const [courses,campaigns]=await Promise.all([api('/api/crm/courses/overview'),api('/api/crm/marketing-wizard/v3/drafts')]);
         if(active!==requested)return;
-        launchCatalog={products:products.items||[],courses:courses.courses||[],campaigns:campaigns.items||[]};
+        const plans=await api('/api/crm/marketing/v1/campaigns');
+        if(active!==requested)return;
+        launchCatalog={products:products.items||[],courses:courses.courses||[],campaigns:campaigns.items||[],plans:Array.isArray(plans)?plans:[]};
       }
       if(active==='courses'){courseOverview=data;renderRows();status('Курсів: '+(data.courses||[]).length);return;}
       items=Array.isArray(data.items) ? data.items : [];

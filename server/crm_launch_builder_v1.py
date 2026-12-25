@@ -43,8 +43,23 @@ def validate_catalog(db, graph):
              if n['kind']=='sale' and isinstance(n.get('config', {}).get('product_id'), str)
              and n['config']['product_id']}
     main = next(iter(sales)) if len(sales)==1 else None
+    campaigns = {n.get('config', {}).get('campaign_id') for n in nodes
+                 if n['kind']=='campaign' and isinstance(n.get('config', {}).get('campaign_id'),str)
+                 and n['config']['campaign_id']}
     for n in nodes:
         c = n.get('config', {})
+        if n['kind']=='content_plan' and c.get('plan_id'):
+            if not isinstance(c['plan_id'],str):
+                fail(n,'invalid plan_id')
+            plan=lookup('marketing_campaign_v1','draft_json','id',c['plan_id'])
+            if not plan:
+                fail(n,'unknown content plan')
+            draft=json.loads(plan[0])
+            if main and not draft.get('all_products') and main not in draft.get('product_ids',[]):
+                fail(n,'content plan does not match sale product')
+            linked=draft.get('crm_campaign_id')
+            if linked and campaigns and linked not in campaigns:
+                fail(n,'content plan linked to another campaign')
         for key in ('product_id','low_ticket_product_id','course_key','campaign_id'):
             value = c.get(key)
             if value is None or value == '':
