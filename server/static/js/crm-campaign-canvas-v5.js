@@ -7,6 +7,8 @@ const defaults={message:'Вітаю! Тут текст повідомлення.
 const makeNode=(id,kind,x,y)=>({id,kind,x,y,text:defaults[kind]||"",attachment:'',branchA:'A / позитивна',branchB:'B / негативна'});
 const rootId='crm-campaign-canvas-v5';
 let blockMeta=new Map();
+let graphResources=null;
+let graphResourceError='';
 let graphEntry=null;
 const effectiveEntry=()=>nodes.some(n=>n.id===graphEntry)?graphEntry:(nodes.some(n=>n.id==='campaign_0')?'campaign_0':nodes[0]?.id);
 const allocateId=()=>{let id;do{id='n'+next++;}while(nodes.some(n=>n.id===id));return id};let next=1;let nodes=[makeNode('n1','message',40,50),makeNode('n2','question',350,50),makeNode('n3','branch',660,50)];let edges=[{from:'n1',to:'n2',label:'далі'},{from:'n2',to:'n3',label:'відповідь'}];next=4;
@@ -339,6 +341,17 @@ const renderEditor=()=>{editor.replaceChildren();const n=nodes.find(x=>x.id===ch
   editor.append(style($('p','Вкладення цього блока: '+(media?media.file.name+' (локально)':n.attachment||'немає')+' · Кнопки редактора і файлу розміщені безпосередньо на блоці карти.'),'font-size:12px;color:#475569'));
  }else editor.append(field('Назва вкладення або посилання (лише чернетка)',input(n.attachment,v=>{n.attachment=v})));
  if(n.kind==='branch'){editor.append(field('Гілка A',input(n.branchA,v=>n.branchA=v)),field('Гілка B',input(n.branchB,v=>n.branchB=v)))}
+ const resourcePanel=$('div');resourcePanel.append($('strong','Пов’язані ресурси блока (конфігурація чернетки)'));
+ if(!graphResources){resourcePanel.append($('p',graphResourceError||'Завантаження ресурсів…'));}
+ else{
+  for(const [key,group,label] of [['product_id','products','Продукт'],['course_key','courses','Курс'],['campaign_id','campaigns','Кампанія']]){
+   const current=String(n.config?.[key]||'');
+   const options=[['','Не вибрано'],...(graphResources[group]||[]).map(r=>[r.id,r.title])];
+   if(current&&!options.some(o=>o[0]===current))options.push([current,'Недоступний ресурс: '+current]);
+   resourcePanel.append(field(label,select(options,current,v=>{n.config={...(n.config||{})};if(v)n.config[key]=v;else delete n.config[key];dirty=true})));
+  }
+ }
+ editor.append(resourcePanel);
  editor.append(btn('Дублювати блок',()=>{if(nodes.length>=100)return notify('Ліміт 100 блоків');const copy={...JSON.parse(JSON.stringify(n)),id:allocateId(),x:Math.min(1550,n.x+35),y:Math.min(950,n.y+35)};nodes.push(copy);chosen=copy.id;dirty=true;renderEditor();draw()}));
  editor.append(btn('🗑 Видалити блок',()=>{if(!confirm('Видалити блок та його зв’язки?'))return;nodes=nodes.filter(x=>x.id!==n.id);edges=edges.filter(x=>x.from!==n.id&&x.to!==n.id);chosen=nodes[0]?.id||'';dirty=true;renderEditor();draw()}));
 };
@@ -389,6 +402,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  search.addEventListener('input',renderPalette);renderPalette();
  const catalogNotice=$('p','Завантаження каталогу блоків…');
  panel.append(catalogNotice);
+ void ccFetchJson('/api/crm/marketing-wizard/v3/graph-resources').then(data=>{if(data.read_only!==true||!data.items)throw Error('Некоректний каталог ресурсів');graphResources=data.items;renderEditor();}).catch(e=>{graphResourceError='Каталог ресурсів недоступний: '+e.message;renderEditor();});
  void ccFetchJson('/api/crm/marketing-wizard/v3/graph-blocks').then(data=>{
   if(!Array.isArray(data.items)||!data.items.length||data.items.some(b=>typeof b.kind!=='string'||typeof b.title!=='string'))throw Error('Некоректний каталог');
   blockMeta=new Map(data.items.map(b=>[b.kind,b]));kinds=data.items.map(b=>[b.kind,b.title]);
@@ -648,7 +662,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
       const campaignId=panel.dataset.campaignId;
       if(!campaignId)return alert('Спочатку відкрийте кампанію');
       if(!valid())return alert('Перевірте зв’язки між блоками');
-      if(nodes.some(n=>!String(n.goal||n.text||'').trim()))return alert('Кожен етап має мати ціль AI або текстову інструкцію.');
+      if(nodes.some(n=>['message','question'].includes(n.kind)&&!String(n.text||'').trim()))return alert('Кожен етап має мати ціль AI або текстову інструкцію.');
       save.disabled=true;
       const submitted=JSON.stringify({start:effectiveEntry(),nodes,edges,channel:channel.value});
       try{
