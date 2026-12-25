@@ -49,6 +49,13 @@ def accept_verified_inbound(connect, *, channel, provider_sender_id, provider_ev
             (contact_id, channel)
         ).fetchall()
         owned = blocked(db, contact_id, channel) or any(row['status'] != 'completed' for row in sessions)
+        db.execute("""CREATE TABLE IF NOT EXISTS crm_graph_inbound_messages_v1(
+            contact_id TEXT NOT NULL, channel TEXT NOT NULL, event_id TEXT NOT NULL,
+            message_text TEXT NOT NULL, received_at TEXT NOT NULL,
+            PRIMARY KEY(contact_id,channel,event_id))""")
+        if owned and isinstance(message_text,str) and message_text.strip():
+            db.execute("INSERT OR IGNORE INTO crm_graph_inbound_messages_v1 VALUES (?,?,?,?,?)",
+                (contact_id,channel,event_id,message_text[:8000],datetime.now(timezone.utc).isoformat()))
         advanced = 0
         duplicates = 0
         for session in sessions:

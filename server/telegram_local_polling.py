@@ -84,6 +84,10 @@ def run():
                             provider_sender_id=str(chat["id"]),provider_event_id="telegram:"+str(update_id),
                             verified_by_adapter=True,message_text=text)
                         if graph_result.get("graph_owned"):
+                            from crm_telegram_intake_v1 import intake_update
+                            intake_result = intake_update(update)
+                            if not intake_result.get("handled"):
+                                raise RuntimeError("graph_owned_crm_intake_failed")
                             offset = update_id + 1
                             offset_file.write_text(str(offset), encoding="utf-8")
                             continue
