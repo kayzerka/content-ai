@@ -1969,6 +1969,23 @@
             row.append(complete);
           }
           if(item.node_text)row.append(el('p',item.node_text));
+          if(!paused&&['payment','enroll','course_access'].includes(item.node_kind)){
+            const orders=el('select');orders.append(new Option('Оберіть підтверджене оплачене замовлення',''));
+            for(const id of item.order_options||[])orders.append(new Option(id,id));
+            if(orders.options.length===2)orders.selectedIndex=1;
+            row.append(orders);
+            const actions=item.node_kind==='payment'?[['verify_course_payment','Підтвердити оплату']]:item.node_kind==='enroll'?[['reconcile_course_enrollment','Зарахувати на курс']]:[['prepare_course_access','Підготувати доступ'],['confirm_course_access','Перевірити надання доступу']];
+            for(const [eventType,label] of actions){
+              const action=el('button',label,'btn');action.disabled=orders.options.length<2;
+              action.addEventListener('click',async()=>{
+                if(!orders.value||!confirm(label+'?'))return;
+                action.disabled=true;
+                try{await api(base+'/graph-events',{contact_id:item.contact_id,channel:item.channel,event_id:'course:'+crypto.randomUUID(),event_type:eventType,order_id:orders.value,expected_revision:item.revision,approved:true});if(select.value===cid)await loadRuns();}
+                catch(e){status(String(e.message||e),true);}finally{action.disabled=false;}
+              });row.append(action);
+            }
+          }
+
           if(item.status==='awaiting_operator_classification'){
             const choice=el('select');choice.append(new Option('Оберіть результат діалогу',''));
             for(const label of item.branch_options||[])choice.append(new Option(label,label));

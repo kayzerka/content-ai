@@ -399,6 +399,24 @@ def register_graph_sessions(router, auth, connect):
                 item["branch_options"] = [
                     edge["label"] for edge in compiled["outgoing"][session["node_id"]]
                 ] if node["kind"] == "branch" else []
+                item["order_options"] = []
+                if node["kind"] in ("payment", "enroll", "course_access"):
+                    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                    if {"crm_orders", "crm_course_orders_v1", "crm_payments"} <= tables:
+                        if node["kind"] == "payment":
+                            candidates = db.execute("""SELECT o.id,c.product_id FROM crm_orders o
+                                JOIN crm_course_orders_v1 c ON c.order_id=o.id
+                                WHERE o.contact_id=? AND c.product_id=?""",
+                                (session["contact_id"],node["config"]["product_id"])).fetchall()
+                        elif "crm_campaign_graph_order_links_v1" in tables:
+                            candidates = db.execute("""SELECT l.order_id,c.product_id
+                                FROM crm_campaign_graph_order_links_v1 l JOIN crm_course_orders_v1 c ON c.order_id=l.order_id
+                                WHERE l.campaign_id=? AND l.contact_id=? AND l.channel=? AND c.course_key=?""",
+                                (cid,session["contact_id"],session["channel"],node["config"]["course_key"])).fetchall()
+                        else:
+                            candidates = []
+                        item["order_options"] = [r[0] for r in candidates if verified_course_payment(
+                            db,contact_id=session["contact_id"],product_id=r[1],order_id=r[0])]
                 items.append(item)
             return {"items": items, "outbound": False}
         finally:
