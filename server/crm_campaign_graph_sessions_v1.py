@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from crm_campaign_graph_engine_v1 import compile_graph, transition, GraphContractError
+from crm_campaign_graph_engine_v1 import compile_graph, transition, GraphContractError, block_catalog, node_status
 
 
 def _now():
@@ -54,6 +54,10 @@ class OperatorEvent(BaseModel):
 
 
 def register_graph_sessions(router, auth, connect):
+    @router.get('/marketing-wizard/v3/graph-blocks', dependencies=[Depends(auth)])
+    def graph_blocks():
+        return {'items': block_catalog(), 'execution_enabled': False}
+
     def _campaign(db, cid, channel):
         if channel not in ("instagram", "telegram"):
             raise HTTPException(422, "unsupported_channel")
@@ -190,14 +194,7 @@ def register_graph_sessions(router, auth, connect):
             if outcome["status"] != "advance":
                 raise HTTPException(409, outcome["status"])
             next_id = outcome["next_node"]
-            next_kind = compiled["nodes"][next_id]["kind"]
-            status = {
-                "message": "awaiting_operator_approval",
-                "question": "awaiting_operator_approval",
-                "wait": "waiting_for_verified_inbound",
-                "branch": "awaiting_operator_classification",
-                "end": "completed"
-            }[next_kind]
+            status = node_status(compiled, next_id)
             db.execute(
                 "UPDATE crm_campaign_graph_sessions_v1 SET node_id=?,status=?,"
                 "revision=revision+1,updated_at=? "
