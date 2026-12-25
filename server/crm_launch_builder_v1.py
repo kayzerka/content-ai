@@ -30,10 +30,52 @@ def validate(graph):
         links.add(key)
     if len(json.dumps(graph,ensure_ascii=False))>200000: raise ValueError('graph too large')
 
+def validate_catalog(db, graph):
+    """Allow incomplete drafts, reject explicit stale or incompatible references."""
+    nodes = graph['nodes']
+    def lookup(table, columns, key, value):
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+            return None
+        return db.execute(f"SELECT {columns} FROM {table} WHERE {key}=?", (value,)).fetchone()
+    def fail(n, message):
+        raise ValueError(f"{n['id']}: {message}")
+    sales = {n.get('config', {}).get('product_id') for n in nodes
+             if n['kind']=='sale' and isinstance(n.get('config', {}).get('product_id'), str)
+             and n['config']['product_id']}
+    main = next(iter(sales)) if len(sales)==1 else None
+    for n in nodes:
+        c = n.get('config', {})
+        for key in ('product_id','low_ticket_product_id','course_key','campaign_id'):
+            value = c.get(key)
+            if value is None or value == '':
+                continue
+            if not isinstance(value, str):
+                fail(n, 'invalid '+key)
+            if key in ('product_id','low_ticket_product_id'):
+                if not lookup('crm_products','id','id',value):
+                    fail(n, 'unknown '+key)
+        if c.get('course_key'):
+            course = lookup('crm_course_catalog_v1','product_id','course_key',c['course_key'])
+            if not course:
+                fail(n, 'unknown course')
+            if main and course[0]!=main:
+                fail(n, 'course does not match sale product')
+        if c.get('campaign_id'):
+            campaign = lookup('crm_marketing_campaign_drafts_v3','product_id,channel','id',c['campaign_id'])
+            if not campaign:
+                fail(n, 'unknown campaign')
+            expected = (main if n['kind']=='campaign' else c.get('product_id') if n['kind']=='mentoring' else None)
+            if expected and campaign[0]!=expected:
+                fail(n, 'campaign does not match product')
+            channel = c.get('channel')
+            if channel and campaign[1] not in (channel,'all'):
+                fail(n, 'campaign channel mismatch')
+
 def save(db, title, graph, launch_id=None, revision=0):
     title=title.strip()
     if not title or len(title)>200: raise ValueError('invalid title')
     validate(graph)
+    validate_catalog(db, graph)
     stamp=datetime.now(timezone.utc).isoformat()
     with db:
         schema(db)
