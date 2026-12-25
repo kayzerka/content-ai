@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from crm_campaign_graph_engine_v1 import compile_graph, transition, GraphContractError, block_catalog, node_status, simulate_graph, graph_readiness, compile_channel_routes, simulate_channel_routes
+from crm_campaign_graph_engine_v1 import compile_graph, transition, GraphContractError, block_catalog, node_status, simulate_graph, graph_readiness, compile_channel_routes, simulate_channel_routes, test_all_routes
 
 
 def compiled_terminal(session):
@@ -207,6 +207,13 @@ def register_graph_sessions(router, auth, connect):
                 graph = routes[channel]
             return simulate_graph(graph, body.get("events", []),
                                   max_steps=body.get("max_steps", 100))
+        except (GraphContractError, TypeError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @router.post('/marketing-wizard/v3/graph-test-all', dependencies=[Depends(auth)])
+    def graph_test_all(body: dict):
+        try:
+            return test_all_routes(body.get("graph"))
         except (GraphContractError, TypeError, ValueError) as exc:
             raise HTTPException(422, str(exc)) from exc
 

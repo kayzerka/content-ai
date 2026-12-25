@@ -805,6 +805,21 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
       finally{busy=false}
     };
     const validateButton=btn('Перевірити структуру',async()=>{if(busy)return;busy=true;try{const result=await ccFetchJson('/api/crm/marketing-wizard/v3/graph-simulate','POST',{graph:{...entryFields(),nodes,edges},events:[]});output.replaceChildren($('p','Структура валідна · '+(result.routes?Object.keys(result.routes).join(', '):result.status)));}catch(e){output.replaceChildren($('p','Помилка структури: '+e.message));}finally{busy=false;controls.replaceChildren();}});validateButton.id='crm-graph-validate';const testButton=btn('Почати тест заново',()=>{if(busy)return;stopAuto();void run(true);});testButton.id='crm-graph-test';host.append(validateButton,testButton,controls,output);
+    host.append(btn('Тестувати весь сценарій',async()=>{
+      if(busy)return;stopAuto();busy=true;controls.replaceChildren();
+      const fingerprint=simFingerprint(), campaign=sessionKey();
+      try{
+        const result=await ccFetchJson('/api/crm/marketing-wizard/v3/graph-test-all','POST',{graph:JSON.parse(fingerprint)});
+        if(fingerprint!==simFingerprint()||campaign!==sessionKey())throw Error('Граф змінено');
+        if(result.simulation!==true||result.external_effects!==false)throw Error('Непідтверджена симуляція');
+        output.replaceChildren($('p',result.passed?'PASS — усі переходи перевірено':'FAIL — є помилки переходів'));
+        for(const [ch,r] of Object.entries(result.routes)){
+          output.append($('p',ch+' · блоки '+r.nodes_tested+'/'+r.nodes_total+' · переходи '+r.edges_tested+'/'+r.edges_total));
+          for(const e of r.failures)output.append($('p','Помилка: '+e.from+' → '+e.to+' ('+e.label+')'));
+        }
+        output.append($('small','Симуляція переходів, без реальних бізнес-операцій.'));
+      }catch(e){output.replaceChildren($('p','Помилка тесту: '+e.message));}finally{busy=false;}
+    }));
     host.append(btn('Перевірити готовність до виконання',async()=>{
       if(busy)return;
       busy=true;controls.replaceChildren();
