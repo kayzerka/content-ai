@@ -37,6 +37,19 @@ def _schema(db):
     )""")
 
 
+def verified_course_payment(db, *, contact_id, product_id, order_id):
+    """Read only: verify ownership, immutable product binding and ledger total."""
+    row = db.execute("""SELECT o.amount_minor,o.currency
+        FROM crm_orders o JOIN crm_course_orders_v1 c ON c.order_id=o.id
+        WHERE o.id=? AND o.contact_id=? AND c.product_id=?""",
+        (order_id, contact_id, product_id)).fetchone()
+    if not row or row[0] <= 0 or not row[1]:
+        return False
+    paid = db.execute("""SELECT COALESCE(SUM(amount_minor),0) FROM crm_payments
+        WHERE order_id=? AND currency=?""", (order_id,row[1])).fetchone()[0]
+    return paid >= row[0]
+
+
 class StartSession(BaseModel):
     contact_id: str = Field(min_length=1, max_length=120)
     channel: str
@@ -51,6 +64,7 @@ class OperatorEvent(BaseModel):
     expected_revision: int = Field(ge=0)
     approved: bool = False
     branch_label: str | None = None
+    order_id: str | None = Field(default=None, min_length=1, max_length=120)
 
 
 def register_graph_sessions(router, auth, connect):
@@ -188,7 +202,7 @@ def register_graph_sessions(router, auth, connect):
                  dependencies=[Depends(auth)])
     def apply_graph_event(cid: str, body: OperatorEvent):
         if body.event_type not in (
-            "approved_delivery", "operator_classification", "verified_inbound", "operator_approval"
+            "approved_delivery", "operator_classification", "verified_inbound", "operator_approval", "verify_course_payment"
         ):
             raise HTTPException(422, "unsupported_event_type")
         # This endpoint is operator-authenticated, not a verified webhook.
@@ -215,10 +229,20 @@ def register_graph_sessions(router, auth, connect):
                 raise HTTPException(409, "graph_session_revision_changed")
             try:
                 compiled = compile_graph(json.loads(session["graph_json"]))
-                outcome = transition(
-                    compiled, session["node_id"], body.event_type,
-                    approved=body.approved, branch_label=body.branch_label
-                )
+                if body.event_type == "verify_course_payment":
+                    node = compiled["nodes"][session["node_id"]]
+                    if node["kind"] != "payment" or not body.order_id:
+                        raise HTTPException(409, "payment_node_and_order_required")
+                    if not verified_course_payment(db, contact_id=body.contact_id,
+                            product_id=node["config"]["product_id"], order_id=body.order_id):
+                        raise HTTPException(409, "verified_payment_required")
+                    outcome = {"status": "advance",
+                               "next_node": compiled["outgoing"][session["node_id"]][0]["to"]}
+                else:
+                    outcome = transition(
+                        compiled, session["node_id"], body.event_type,
+                        approved=body.approved, branch_label=body.branch_label
+                    )
             except (GraphContractError, ValueError, TypeError) as exc:
                 raise HTTPException(422, "invalid_session_graph") from exc
             if outcome["status"] != "advance":
