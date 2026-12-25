@@ -639,7 +639,7 @@
         status('Продукт збережено: '+(result.id||c.id.value));
       });
     }
-    if(active==='campaigns'){
+    if(active==='outbox'){
       host.append(el('p','Кампанії готують лише чернетки. Пауза не видаляє історію; запуск термінових чернеток не надсилає повідомлень.'));
       makeForm('Поставити кампанію на паузу',[
         ['campaign_id','Campaign ID']
