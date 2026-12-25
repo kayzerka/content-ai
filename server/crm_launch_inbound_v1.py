@@ -16,6 +16,9 @@ def telegram_update(connect, update, *, verified=False):
         return {"status":"IGNORED"}
     db=connect()
     try:
+        from crm_launch_homework_v1 import record
+        if msg["text"].strip().startswith("/done "):
+            return record(db,chat["id"],msg["text"],update["update_id"]) or {"status":"HOMEWORK_INVALID"}
         return accept(db,channel="telegram",sender_id=sender["id"],
                       event_id=update["update_id"],text=msg["text"],verified=True)
     finally:
