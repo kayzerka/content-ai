@@ -1968,6 +1968,26 @@
             });
             row.append(complete);
           }
+          if(item.channel==='telegram'&&item.status==='awaiting_operator_approval'){
+            const stage=el('button','Підготувати в Telegram Outbox','btn');
+            const receipt=el('button','Перевірити доставку і продовжити','btn');
+            const draftId=el('input');draftId.placeholder='ID чернетки Outbox';
+            const payload={contact_id:item.contact_id,channel:item.channel,expected_revision:item.revision,approved:true};
+            const prepare=async()=>api(base+'/graph-telegram-draft',{...payload,event_id:'stage:'+crypto.randomUUID(),event_type:'stage_telegram'});
+            stage.addEventListener('click',async()=>{
+              if(!confirm('Створити чернетку повідомлення без відправлення?'))return;
+              stage.disabled=true;
+              try{const result=await prepare();draftId.value=result.draft_id;detail.replaceChildren(el('p','Чернетка '+result.draft_id+' — погодьте та відправте в Telegram Outbox.'));}
+              catch(e){status(String(e.message||e),true);}finally{stage.disabled=false;}
+            });
+            receipt.addEventListener('click',async()=>{
+              if(!draftId.value.trim()){status('Вкажіть ID відправленої чернетки',true);return;}
+              receipt.disabled=true;
+              try{await api(base+'/graph-events',{...payload,event_id:'receipt:'+crypto.randomUUID(),event_type:'confirm_telegram_delivery',draft_id:draftId.value.trim()});if(select.value===cid)await loadRuns();}
+              catch(e){status(String(e.message||e),true);}finally{receipt.disabled=false;}
+            });
+            row.append(stage,draftId,receipt);
+          }
           row.append(detail);runs.append(row);
         }
       }catch(e){runs.replaceChildren(el('p',String(e.message||e)));}
