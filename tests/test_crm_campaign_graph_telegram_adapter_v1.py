@@ -37,7 +37,7 @@ class TelegramAdapterTests(unittest.TestCase):
             self.assertEqual(result["advanced"], 1)
             bridge.assert_called_once_with(
                 unittest.mock.ANY, channel="telegram", provider_sender_id="42",
-                provider_event_id="telegram:100", verified_by_adapter=True
+                provider_event_id="telegram:100", verified_by_adapter=True, message_text="Interested"
             )
 
     def test_group_and_bot_messages_ignored(self):
