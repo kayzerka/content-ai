@@ -8,6 +8,9 @@ def select_product(db, order):
     if not row or row[2]!='PENDING_PRODUCT_SELECTION':
         return None
     contact,segment,_=row
+    from crm_launch_postcourse_policy_v1 import policy
+    launch=policy(db,order)
+    if launch is not None and segment=='LOW_TICKET': segment='NURTURE'
     chosen=None
     status='READY_FOR_FUNNEL'
     if db.execute("SELECT 1 FROM crm_memory_facts WHERE contact_id=? AND kind='opt_out'",(contact,)).fetchone():
@@ -16,6 +19,7 @@ def select_product(db, order):
     elif segment in ('LOW_TICKET','HIGH_TICKET'):
         candidates=recommend(db,contact,limit=1000)['recommendations']
         for p in candidates:
+            if launch is not None and p['product_id']!=launch.get('mentoring',{}).get('product_id'): continue
             item=db.execute("SELECT tags_json,price_minor,currency FROM crm_products WHERE id=? AND active=1",(p['product_id'],)).fetchone()
             if not item or item[1] is None or item[1]<=0 or not item[2]:
                 continue

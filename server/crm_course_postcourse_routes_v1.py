@@ -18,6 +18,18 @@ def configure_route(db, *, course_key, segment, product_id, campaign_id):
             (course_key,segment,product_id,campaign_id))
 
 def resolve_route(db, order_id):
+    from crm_launch_postcourse_policy_v1 import policy
+    launch=policy(db,order_id)
+    if launch is not None:
+        row=db.execute("""SELECT q.segment,s.product_id FROM crm_course_postcourse_v1 q
+            JOIN crm_course_postcourse_selection_v1 s ON s.order_id=q.order_id AND s.segment=q.segment
+            WHERE q.order_id=? AND q.status='READY_FOR_FUNNEL'
+            AND NOT EXISTS(SELECT 1 FROM crm_memory_facts f WHERE f.contact_id=q.contact_id AND f.kind='opt_out')""",(order_id,)).fetchone()
+        if not row or row[0] not in ('NURTURE','HIGH_TICKET'): return None
+        cfg=launch.get('mentoring' if row[0]=='HIGH_TICKET' else 'nurture',{})
+        if row[0]=='HIGH_TICKET' and (not row[1] or row[1]!=cfg.get('product_id')): return None
+        campaign=db.execute("SELECT id FROM crm_marketing_campaign_drafts_v3 WHERE id=? AND COALESCE(product_id,'')=? AND channel IN ('telegram','all')",(cfg.get('campaign_id'),row[1] or '')).fetchone()
+        return campaign[0] if campaign else None
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='crm_course_postcourse_routes_v1' AND type='table'").fetchone():
         return None
     row=db.execute("""SELECT r.campaign_id FROM crm_course_postcourse_v1 q
