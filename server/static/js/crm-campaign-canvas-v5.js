@@ -4,7 +4,7 @@ const $=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.t
 const style=(e,s)=>{e.style.cssText=s;return e};
 let kinds=[['message','✉️ Повідомлення'],['question','❓ Запитання'],['branch','🔀 Умова / відповідь'],['wait','⏳ Очікування'],['end','🏁 Завершення']];
 const defaults={message:'Вітаю! Тут текст повідомлення.',question:'Яке питання поставити клієнту?',branch:'Відповідь клієнта: A / B / інше',wait:'Очікування відповіді (без автоматичних дій)',end:'Завершити сценарій'};
-const makeNode=(id,kind,x,y)=>({id,kind,x,y,text:defaults[kind],attachment:'',branchA:'A / позитивна',branchB:'B / негативна'});
+const makeNode=(id,kind,x,y)=>({id,kind,x,y,text:defaults[kind]||"",attachment:'',branchA:'A / позитивна',branchB:'B / негативна'});
 const rootId='crm-campaign-canvas-v5';let next=1;let nodes=[makeNode('n1','message',40,50),makeNode('n2','question',350,50),makeNode('n3','branch',660,50)];let edges=[{from:'n1',to:'n2',label:'далі'},{from:'n2',to:'n3',label:'відповідь'}];next=4;
 let chosen='n1',connecting='',dirty=false;let canvas,svg,editor,status,flowTitle,segment,channel,product,attachment,edgeLabel,connectTo,table;
 let canvasZoom=1; // crm-canvas-navigation-v8: visual scale, node positions remain unscaled
