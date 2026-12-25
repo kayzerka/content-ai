@@ -121,16 +121,17 @@ def register_graph_sessions(router, auth, connect):
                 raise HTTPException(409, "graph_session_already_exists")
             compiled, raw = _graph(db, cid)
             stamp = _now()
+            initial_status = transition(compiled, compiled["start"], "initialize")["status"]
             db.execute(
                 "INSERT INTO crm_campaign_graph_sessions_v1 VALUES (?,?,?,?,?,?,?,?)",
                 (cid, body.contact_id, body.channel,
                  json.dumps(raw, ensure_ascii=False), compiled["start"],
-                 "awaiting_operator_approval", 0, stamp)
+                 initial_status, 0, stamp)
             )
             db.commit()
             return {"campaign_id": cid, "contact_id": body.contact_id,
                     "channel": body.channel, "node_id": compiled["start"],
-                    "status": "awaiting_operator_approval", "revision": 0,
+                    "status": initial_status, "revision": 0,
                     "outbound": False}
         except Exception:
             db.rollback()
