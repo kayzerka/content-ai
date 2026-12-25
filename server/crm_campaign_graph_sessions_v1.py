@@ -267,6 +267,35 @@ def register_graph_sessions(router, auth, connect):
         finally:
             db.close()
 
+    @router.get("/marketing-wizard/v3/drafts/{cid}/graph-sessions",
+                dependencies=[Depends(auth)])
+    def list_graph_sessions(cid: str):
+        db = connect()
+        try:
+            _schema(db)
+            rows = db.execute("""SELECT campaign_id,contact_id,channel,node_id,status,
+                revision,updated_at FROM crm_campaign_graph_sessions_v1
+                WHERE campaign_id=? ORDER BY updated_at DESC LIMIT 200""",(cid,)).fetchall()
+            return {"items": [_view(dict(row)) for row in rows], "outbound": False}
+        finally:
+            db.close()
+
+    @router.get("/marketing-wizard/v3/drafts/{cid}/graph-sessions/{contact_id}/history",
+                dependencies=[Depends(auth)])
+    def graph_history(cid: str, contact_id: str, channel: str):
+        db = connect()
+        try:
+            _schema(db)
+            _campaign(db,cid,channel)
+            session = _read_session(db,cid,contact_id,channel)
+            rows = db.execute("""SELECT event_id,event_type,node_before,node_after,created_at
+                FROM crm_campaign_graph_events_v1 WHERE campaign_id=? AND contact_id=?
+                AND channel=? ORDER BY rowid DESC LIMIT 200""",(cid,contact_id,channel)).fetchall()
+            return {"session": _view(session), "items": [dict(row) for row in rows],
+                    "outbound": False}
+        finally:
+            db.close()
+
     @router.get("/marketing-wizard/v3/drafts/{cid}/graph-sessions/{contact_id}",
                 dependencies=[Depends(auth)])
     def get_graph_session(cid: str, contact_id: str, channel: str):
@@ -282,7 +311,7 @@ def register_graph_sessions(router, auth, connect):
                  dependencies=[Depends(auth)])
     def apply_graph_event(cid: str, body: OperatorEvent):
         if body.event_type not in (
-            "approved_delivery", "operator_classification", "verified_inbound", "operator_approval", "verify_course_payment", "reconcile_course_enrollment", "prepare_course_access", "confirm_course_access"
+            "manual_start", "approved_delivery", "operator_classification", "verified_inbound", "operator_approval", "verify_course_payment", "reconcile_course_enrollment", "prepare_course_access", "confirm_course_access"
         ):
             raise HTTPException(422, "unsupported_event_type")
         # This endpoint is operator-authenticated, not a verified webhook.
@@ -309,7 +338,13 @@ def register_graph_sessions(router, auth, connect):
                 raise HTTPException(409, "graph_session_revision_changed")
             try:
                 compiled = compile_graph(json.loads(session["graph_json"]))
-                if body.event_type == "verify_course_payment":
+                if body.event_type == "manual_start":
+                    node = compiled["nodes"][session["node_id"]]
+                    if node["kind"] != "manual_trigger":
+                        raise HTTPException(409, "manual_trigger_required")
+                    outcome = {"status": "advance",
+                               "next_node": compiled["outgoing"][session["node_id"]][0]["to"]}
+                elif body.event_type == "verify_course_payment":
                     node = compiled["nodes"][session["node_id"]]
                     if node["kind"] != "payment" or not body.order_id:
                         raise HTTPException(409, "payment_node_and_order_required")
