@@ -7,6 +7,8 @@ const defaults={message:'Вітаю! Тут текст повідомлення.
 const makeNode=(id,kind,x,y)=>({id,kind,x,y,text:defaults[kind]||"",attachment:'',branchA:'A / позитивна',branchB:'B / негативна'});
 const rootId='crm-campaign-canvas-v5';
 let blockMeta=new Map();
+let graphEntry=null;
+const effectiveEntry=()=>nodes.some(n=>n.id===graphEntry)?graphEntry:(nodes.some(n=>n.id==='campaign_0')?'campaign_0':nodes[0]?.id);
 const allocateId=()=>{let id;do{id='n'+next++;}while(nodes.some(n=>n.id===id));return id};let next=1;let nodes=[makeNode('n1','message',40,50),makeNode('n2','question',350,50),makeNode('n3','branch',660,50)];let edges=[{from:'n1',to:'n2',label:'далі'},{from:'n2',to:'n3',label:'відповідь'}];next=4;
 let chosen='n1',connecting='',dirty=false;let canvas,svg,editor,status,flowTitle,segment,channel,product,attachment,edgeLabel,connectTo,table;
 let canvasZoom=1; // crm-canvas-navigation-v8: visual scale, node positions remain unscaled
@@ -555,7 +557,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  canvas.addEventListener('drop',e=>{const k=e.dataTransfer.getData('application/x-crm-block');if(!kinds.some(x=>x[0]===k))return;e.preventDefault();if(nodes.length>=100)return notify('Ліміт 100 блоків');const r=canvas.getBoundingClientRect();const n=makeNode(allocateId(),k,Math.max(0,Math.min(1550,(e.clientX-r.left)/canvasZoom)),Math.max(0,Math.min(950,(e.clientY-r.top)/canvasZoom)));nodes.push(n);chosen=n.id;dirty=true;renderEditor();draw()});
  editor=style($('aside'),'display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid #cbd5e1;border-radius:10px');layout.append(viewport,editor);panel.append(layout);panel.append(testBox);
  table=$('div');panel.append(table);const bottom=style($('div'),'display:flex;gap:10px;flex-wrap:wrap;margin-top:12px');const pick=$('input');pick.type='file';pick.accept='.json,application/json';pick.style.display='none';pick.addEventListener('change',()=>{loadFile(pick.files[0]);pick.value=''});
- bottom.append(btn('💾 Експорт JSON',download),btn('📂 Імпорт JSON',()=>pick.click()),btn('Очистити карту',()=>{if(!confirm('Очистити всю карту?'))return;nodes=[];edges=[];chosen='';dirty=true;renderEditor();draw()}),pick);panel.append(bottom);status=style($('p','Локальна чернетка. Не збережено на сервері. Без запуску та розсилок.'),'font-size:13px;color:#475569');panel.append(status);
+ bottom.append(btn('💾 Експорт JSON',download),btn('📂 Імпорт JSON',()=>pick.click()),btn('Очистити карту',()=>{if(!confirm('Очистити всю карту?'))return;nodes=[];edges=[];graphEntry=null;chosen='';dirty=true;renderEditor();draw()}),pick);panel.append(bottom);status=style($('p','Локальна чернетка. Не збережено на сервері. Без запуску та розсилок.'),'font-size:13px;color:#475569');panel.append(status);
  studio.append(panel);const observer=new MutationObserver(()=>{if(panel.isConnected)refreshLink()});observer.observe(canvas,{childList:true});refreshLink();renderEditor();draw();
  return true; // crm-canvas-visibility-v7: single global open handler below
 };
@@ -613,7 +615,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
      if(!Array.isArray(savedGraph.nodes)||!Array.isArray(savedGraph.edges))throw Error('Некоректна збережена воронка');
      nodes=savedGraph.nodes;edges=savedGraph.edges;
    }
-   next=nodes.length+1;chosen=nodes[0]?.id||'';
+   graphEntry=savedGraph?.start||null;next=nodes.length+1;chosen=nodes[0]?.id||'';
    panel.dataset.campaignId=String(draft.id);
    dirty=false;
   }
@@ -648,7 +650,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
       if(!valid())return alert('Перевірте зв’язки між блоками');
       if(nodes.some(n=>!String(n.goal||n.text||'').trim()))return alert('Кожен етап має мати ціль AI або текстову інструкцію.');
       save.disabled=true;
-      const submitted=JSON.stringify({nodes,edges,channel:channel.value});
+      const submitted=JSON.stringify({start:effectiveEntry(),nodes,edges,channel:channel.value});
       try{
         const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(campaignId)+'/technical-graph',{
           method:'PUT',credentials:'same-origin',
@@ -656,7 +658,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
           body:submitted
         });
         if(!response.ok)throw Error('HTTP '+response.status+' '+(await response.text()).slice(0,250));
-        dirty=JSON.stringify({nodes,edges,channel:channel.value})!==submitted;
+        dirty=JSON.stringify({start:effectiveEntry(),nodes,edges,channel:channel.value})!==submitted;
         panel.dispatchEvent(new CustomEvent('crm-scenario-graph-saved',{bubbles:true,detail:{campaignId}}));
         const previewResponse=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(campaignId)+'/graph-compile-preview',{
           credentials:'same-origin',headers:{'X-CRM-Local-Session':'1'}
@@ -701,22 +703,22 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
     host.append($('h3','Тестування графа без відправлень'));
     const output=$('div'), controls=$('div');
     const entry=$('select');
-    const refreshEntry=()=>{const old=entry.value;entry.replaceChildren();for(const n of nodes){const o=$('option',n.id+' · '+(kinds.find(k=>k[0]===n.kind)?.[1]||n.kind));o.value=n.id;entry.append(o)}if(nodes.some(n=>n.id===old))entry.value=old;else if(nodes.some(n=>n.id==='campaign_0'))entry.value='campaign_0';};
+    const refreshEntry=()=>{const old=effectiveEntry();entry.replaceChildren();for(const n of nodes){const o=$('option',n.id+' · '+(kinds.find(k=>k[0]===n.kind)?.[1]||n.kind));o.value=n.id;entry.append(o)}if(nodes.some(n=>n.id===old))entry.value=old;else if(nodes.some(n=>n.id==='campaign_0'))entry.value='campaign_0';};
     const observer=new MutationObserver(refreshEntry);observer.observe(canvas,{childList:true});refreshEntry();
-    entry.addEventListener('change',()=>{controls.replaceChildren();output.replaceChildren($('p','Точку входу змінено. Почніть тест заново.'));});
-    host.append(field('Точка входу симуляції',entry));
+    entry.addEventListener('change',()=>{graphEntry=entry.value;dirty=true;controls.replaceChildren();output.replaceChildren($('p','Точку входу змінено. Почніть тест заново.'));});
+    host.append(field('Точка входу графа',entry));
     let events=[], snapshot='', current=null, busy=false;
     const run=async(reset=false)=>{
       if(busy)return;
       busy=true;controls.replaceChildren();
       try{
-        const graph={start:entry.value,nodes,edges};
+        const graph={start:effectiveEntry(),nodes,edges};
         const fingerprint=JSON.stringify(graph);
         if(reset){events=[];snapshot=fingerprint;}
         if(snapshot!==fingerprint)throw Error('Граф змінено. Почніть тест заново.');
         const result=await ccFetchJson('/api/crm/marketing-wizard/v3/graph-simulate','POST',{graph,events});
         if(result.simulation!==true||result.external_effects!==false)throw Error('Непідтверджений режим симуляції');
-        if(JSON.stringify({start:entry.value,nodes,edges})!==fingerprint)throw Error('Граф змінено під час тесту.');
+        if(JSON.stringify({start:effectiveEntry(),nodes,edges})!==fingerprint)throw Error('Граф змінено під час тесту.');
         current=result.node_id;
         output.replaceChildren($('p','Поточний блок: '+current+' · '+result.status));
         for(const row of result.trace)output.append($('p',row.node_id+' → '+row.outcome.status+(row.outcome.next_node?' → '+row.outcome.next_node:'')));
@@ -731,7 +733,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
       }catch(e){output.replaceChildren($('p','Тест зупинено: '+e.message))}
       finally{busy=false}
     };
-    host.append(btn('Перевірити структуру',async()=>{if(busy)return;busy=true;try{const result=await ccFetchJson('/api/crm/marketing-wizard/v3/graph-simulate','POST',{graph:{start:entry.value,nodes,edges},events:[]});output.replaceChildren($('p','Структура валідна · '+result.status));}catch(e){output.replaceChildren($('p','Помилка структури: '+e.message));}finally{busy=false;controls.replaceChildren();}}),btn('Почати тест заново',()=>void run(true)),controls,output);
+    host.append(btn('Перевірити структуру',async()=>{if(busy)return;busy=true;try{const result=await ccFetchJson('/api/crm/marketing-wizard/v3/graph-simulate','POST',{graph:{start:effectiveEntry(),nodes,edges},events:[]});output.replaceChildren($('p','Структура валідна · '+result.status));}catch(e){output.replaceChildren($('p','Помилка структури: '+e.message));}finally{busy=false;controls.replaceChildren();}}),btn('Почати тест заново',()=>void run(true)),controls,output);
     panel.append(host);
   }
   // Do not offer partial text sync: it overwrites legacy copy without
@@ -745,7 +747,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
     let lastFingerprint='',lastChanged=0;
     window.setInterval(()=>{
       if(!panel.isConnected||!panel.dataset.campaignId||!dirty)return;
-      const fingerprint=JSON.stringify({campaign:panel.dataset.campaignId,nodes,edges,channel:channel.value});
+      const fingerprint=JSON.stringify({campaign:panel.dataset.campaignId,start:effectiveEntry(),nodes,edges,channel:channel.value});
       if(fingerprint!==lastFingerprint){
         lastFingerprint=fingerprint;
         lastChanged=Date.now();
