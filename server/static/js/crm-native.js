@@ -1943,7 +1943,19 @@
               if(!h.items?.length)detail.append(el('p','Переходів ще немає.'));
             }catch(e){detail.replaceChildren(el('p',String(e.message||e)));}
           });
-          row.append(history,detail);runs.append(row);
+          const paused=String(item.status).startsWith('paused:');
+          const toggle=el('button',paused?'Відновити':'Призупинити','btn');
+          toggle.addEventListener('click',async()=>{
+            toggle.disabled=true;
+            try{
+              await api(base+'/graph-events',{contact_id:item.contact_id,channel:item.channel,
+                event_id:'control:'+crypto.randomUUID(),event_type:paused?'resume':'pause',
+                expected_revision:item.revision,approved:true});
+              if(select.value===cid)await loadRuns();
+            }catch(e){status(String(e.message||e),true);}
+            finally{toggle.disabled=false;}
+          });
+          row.append(history,toggle,detail);runs.append(row);
         }
       }catch(e){runs.replaceChildren(el('p',String(e.message||e)));}
     };
