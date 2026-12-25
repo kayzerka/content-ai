@@ -32,7 +32,11 @@ def compile_graph(graph):
         if node["kind"] in ("message", "question") and not str(node.get("text") or "").strip():
             raise GraphContractError("message_text_required")
         by_id[ident] = dict(node)
-    if "campaign_0" not in by_id or by_id["campaign_0"]["kind"] != "message":
+    # Explicit entry is opt-in; legacy campaign graphs retain their contract.
+    start = graph.get("start", "campaign_0")
+    if not isinstance(start, str) or start not in by_id:
+        raise GraphContractError("initial_message_required")
+    if "start" not in graph and by_id[start]["kind"] != "message":
         raise GraphContractError("initial_message_required")
     outgoing = {ident: [] for ident in by_id}
     for edge in edges:
@@ -56,7 +60,7 @@ def compile_graph(graph):
                 raise GraphContractError("branch_requires_alternatives")
             if any(not e["label"] for e in links):
                 raise GraphContractError("branch_labels_required")
-    seen, queue = set(), deque(["campaign_0"])
+    seen, queue = set(), deque([start])
     while queue:
         ident = queue.popleft()
         if ident in seen:
@@ -67,7 +71,7 @@ def compile_graph(graph):
         raise GraphContractError("unreachable_nodes")
     if not any(by_id[ident]["kind"] == "end" for ident in seen):
         raise GraphContractError("terminal_required")
-    return {"start": "campaign_0", "nodes": by_id, "outgoing": outgoing,
+    return {"start": start, "nodes": by_id, "outgoing": outgoing,
             "requires_operator_approval": True, "execution_enabled": False}
 
 
