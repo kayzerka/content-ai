@@ -11,6 +11,17 @@ ROOT = Path(__file__).resolve().parent
 EXCLUSIONS = ROOT / "data/crm_excluded_telegram_ids.txt"
 
 
+def capture_inbound_context(db, **kwargs):
+    # Older deployments may not include the optional context extension.
+    try:
+        from crm_auto_context_capture_v1 import capture_inbound_context as capture
+    except ModuleNotFoundError as exc:
+        if exc.name != "crm_auto_context_capture_v1":
+            raise
+        return None
+    return capture(db, **kwargs)
+
+
 def excluded_ids():
     if not EXCLUSIONS.is_file():
         raise RuntimeError("CRM exclusion list is missing")
@@ -121,7 +132,6 @@ def intake_update(update, db_path=None):
                 event_type="inquiry",
             )
 
-        from crm_auto_context_capture_v1 import capture_inbound_context
         with db:
             capture_inbound_context(
                 db, contact_id=contact_id,
@@ -166,8 +176,18 @@ def intake_business_update(update, db_path=None):
         # Namespaced identities: never automatically merge bot and business users.
         cid = ingest_lead(db, **{key: normalized[key] for key in
             ("platform", "external_id", "event_id", "display_name", "event_type")})
-        from crm_auto_context_capture_v1 import capture_inbound_context
+        from crm_telegram_business_message_storage_v1 import store_business_message
         with db:
+            db.execute("""CREATE TABLE IF NOT EXISTS crm_v2_messages (
+                platform TEXT NOT NULL, chat_id TEXT NOT NULL,
+                message_id TEXT NOT NULL,
+                contact_id TEXT NOT NULL REFERENCES crm_contacts(id),
+                direction TEXT NOT NULL, message_text TEXT NOT NULL,
+                occurred_at TEXT NOT NULL, classification TEXT NOT NULL,
+                PRIMARY KEY(platform, chat_id, message_id)
+            )""")
+            store_business_message(db, message=message, normalized=normalized,
+                                   contact_id=cid)
             capture_inbound_context(
                 db, contact_id=cid,
                 text=message.get("text") or message.get("caption") or "",
