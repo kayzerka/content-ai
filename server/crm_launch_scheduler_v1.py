@@ -34,7 +34,9 @@ def tick_launches(db, *, send=_send):
                     AND o.status IN ('draft','approved')""",(launch,contact,step)).fetchone()
                 if not row: continue
                 mid,chat,msg,digest,graph=row
-                if str(chat) not in allowed or not str(chat).isdigit() or _digest(msg)!=digest or messages(json.loads(graph))[step=='OFFER']!=msg: continue
+                from crm_launch_send_policy_v1 import permitted
+                if str(chat) not in allowed and not permitted(db,launch,contact,chat): continue
+                if not str(chat).isdigit() or _digest(msg)!=digest or messages(json.loads(graph))[step=='OFFER']!=msg: continue
                 if db.execute("SELECT 1 FROM sqlite_master WHERE name='crm_memory_facts'").fetchone() and db.execute("SELECT 1 FROM crm_memory_facts WHERE contact_id=? AND kind='opt_out'",(contact,)).fetchone(): continue
                 if step=='OFFER' and not db.execute("""SELECT 1 FROM crm_launch_outbox_links_v1 x JOIN crm_telegram_outbox o ON o.id=x.draft_id WHERE x.launch_id=? AND x.contact_id=? AND x.step='GIFT' AND o.status='sent' AND o.chat_id=?""",(launch,contact,chat)).fetchone(): continue
                 stamp=_now()
