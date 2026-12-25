@@ -135,3 +135,31 @@ def transition(compiled, node_id, event, *, approved=False, branch_label=None):
                 "next_node": None}
     return {"status": "advance", "node_id": node_id,
             "next_node": matches[0]["to"]}
+
+
+def simulate_graph(graph, events, *, max_steps=100):
+    """Replay mock events through the same transition planner, without I/O."""
+    if type(max_steps) is not int or not 1 <= max_steps <= 1000:
+        raise GraphContractError("invalid_step_limit")
+    if not isinstance(events, list) or len(events) > 1000:
+        raise GraphContractError("invalid_simulation_events")
+    compiled = compile_graph(graph)
+    current = compiled["start"]
+    trace = []
+    for item in events[:max_steps]:
+        if node_status(compiled, current) == "completed":
+            break
+        if not isinstance(item, dict) or not isinstance(item.get("event"), str):
+            raise GraphContractError("invalid_simulation_event")
+        outcome = transition(compiled, current, item["event"],
+                             approved=item.get("approved") is True,
+                             branch_label=item.get("branch_label"))
+        trace.append({"node_id": current, "kind": compiled["nodes"][current]["kind"],
+                      "input": deepcopy(item), "outcome": outcome,
+                      "external_effects": False})
+        if outcome["status"] == "advance":
+            current = outcome["next_node"]
+    status = node_status(compiled, current)
+    return {"node_id": current, "status": status, "trace": trace,
+            "step_limit_reached": status != "completed" and len(trace) == max_steps,
+            "simulation": True, "external_effects": False}
