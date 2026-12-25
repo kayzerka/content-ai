@@ -155,6 +155,9 @@ def _send_telegram_step(run_id, recipient, contact, step, approved, snapshot, *,
     chat = _telegram_chat(contact)
     if not chat:
         return {"recipient": recipient, "status": "telegram_not_opted_in", "step": order}
+    from crm_graph_takeover_v1 import automation_allowed
+    if not dry_run and not automation_allowed("telegram", chat):
+        return {"recipient": recipient, "status": "specialist_takeover_or_identity_unverified", "step": order}
     cfg = step.get("config") or {}
     text = _message_for_step(int(contact["funnel_id"]), recipient, step)
     if not text or len(text) > 4000 or approved.get("text") != text:
@@ -181,6 +184,9 @@ def _send_telegram_step(run_id, recipient, contact, step, approved, snapshot, *,
         return {"recipient": recipient, "status": "already_claimed", "step": order}
     # Fail closed: persist the claim BEFORE Telegram network call.
     try:
+        if not automation_allowed("telegram", chat):
+            _status(run_id, recipient, order, "manual_reconciliation", "specialist_takeover_or_identity_unverified")
+            return {"recipient": recipient, "status": "specialist_takeover_or_identity_unverified", "step": order}
         result = funnel.send_telegram_message(chat, text, parse_mode=cfg.get("parse_mode"))
     except Exception:
         _status(run_id, recipient, order, "unknown", "Telegram call raised; manual reconciliation required")
@@ -258,6 +264,11 @@ def tick(run_id, *, dry_run=True, max_recipients=1000):
         if not contact or _blocked(contact):
             out.append({"recipient": recipient, "status": "missing_or_opted_out"})
             continue
+        from crm_graph_takeover_v1 import automation_allowed
+        identity = _telegram_chat(contact) if platform == "telegram" else recipient
+        if not dry_run and not automation_allowed(platform, identity):
+            out.append({"recipient": recipient, "status": "specialist_takeover_or_identity_unverified"})
+            continue
         if snap.get("execution_mode") == "adaptive_v1":
             if os.getenv("CRM_ADAPTIVE_INSTAGRAM_ENABLED") != "1":
                 out.append({"recipient": recipient, "status": "adaptive_disabled"})
@@ -330,6 +341,8 @@ def tick(run_id, *, dry_run=True, max_recipients=1000):
             if not _claim(run_id,recipient,order):
                 out.append({"recipient":recipient,"status":_has_ledger(run_id,recipient,order)});continue
             try:
+                if not automation_allowed("instagram", recipient):
+                    raise PermissionError("specialist_takeover_or_identity_unverified")
                 result=send_approved_trigger(run_id,snap)
                 status="accepted" if result.get("status")=="accepted" and (result.get("result") or {}).get("message_id") else "unknown"
                 _status(run_id,recipient,order,status)
@@ -382,6 +395,8 @@ def tick(run_id, *, dry_run=True, max_recipients=1000):
                 _status(run_id, recipient, order, "manual_reconciliation", draft["status"])
                 out.append({"recipient": recipient, "status": "manual_reconciliation", "step": order})
                 continue
+            if not automation_allowed("instagram", recipient):
+                raise PermissionError("specialist_takeover_or_identity_unverified")
             result = approve_and_send(draft["id"], "campaign:" + run_id, campaign_run_id=run_id)
             _status(run_id, recipient, order, result["status"])
             out.append({"recipient": recipient, "status": result["status"], "step": order})

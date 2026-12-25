@@ -24,3 +24,22 @@ def require_instagram_automation(recipient):
         rows = db.execute("SELECT DISTINCT contact_id FROM crm_identities WHERE platform='instagram' AND external_id=?", (str(recipient),)).fetchall()
         if len(rows) != 1 or blocked(db, rows[0][0], "instagram"):
             raise PermissionError("specialist_takeover_or_identity_unverified")
+
+def require_telegram_automation(chat):
+    path = Path(os.getenv("CRM_DB_PATH", str(Path(__file__).resolve().parent / "data/crm_v1.sqlite")))
+    with sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True) as db:
+        rows = db.execute("SELECT DISTINCT contact_id FROM crm_telegram_bindings WHERE chat_id=? AND destination_kind='bot' AND business_connection_id=''", (str(chat),)).fetchall()
+        if len(rows) != 1 or blocked(db, rows[0][0], "telegram"):
+            raise PermissionError("specialist_takeover_or_identity_unverified")
+
+def automation_allowed(channel, recipient):
+    try:
+        if channel == "instagram":
+            require_instagram_automation(recipient)
+        elif channel == "telegram":
+            require_telegram_automation(recipient)
+        else:
+            return False
+        return True
+    except (PermissionError, sqlite3.Error):
+        return False
