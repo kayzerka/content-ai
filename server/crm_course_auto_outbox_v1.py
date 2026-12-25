@@ -1,4 +1,5 @@
 """Opt-in automatic delivery of explicitly configured paid-course materials only."""
+from crm_course_send_policy_v1 import allowed_order
 import os
 from datetime import datetime, timezone
 from crm_course_delivery_v1 import delivery_transaction
@@ -48,7 +49,7 @@ def tick_outbox(db, *, now=None, send=_send):
                 if not row:
                     continue
                 chat,msg,digest,status,course=row
-                if str(chat) not in allowed or not str(chat).isdigit() or _digest(msg)!=digest:
+                if not allowed_order(db,order,chat,allowed) or _digest(msg)!=digest:
                     continue
                 if step=='WELCOME_GIFT':
                     material=db.execute("SELECT message_text FROM crm_course_materials_v1 WHERE course_key=? AND step=?",(course,step)).fetchone()

@@ -1,4 +1,5 @@
 """Deliver report invitations after confirmed lesson publication or course completion."""
+from crm_course_send_policy_v1 import allowed_order
 import os,uuid
 from datetime import datetime,timezone
 from crm_course_delivery_v1 import delivery_transaction
@@ -32,7 +33,7 @@ def tick_invitations(db,*,now=None,forms=None,send=_send):
     allowed={x.strip() for x in os.getenv('CRM_CLIENT_ALLOWED_CHAT_IDS','').split(',') if x.strip()}
     results=[]
     for order,contact,chat,step,homework,feedback,status in rows:
-        if str(chat) not in allowed or not str(chat).isdigit(): continue
+        if not allowed_order(db,order,chat,allowed): continue
         lessons=([int(step.split('_')[1])] if homework in ('form','review') else [])+([0] if feedback=='form' and status=='COMPLETED' else [])
         for n in lessons:
             try:
@@ -43,6 +44,7 @@ def tick_invitations(db,*,now=None,forms=None,send=_send):
                 mid=uuid.uuid4().hex
                 stamp=now.isoformat()
                 with delivery_transaction(db):
+                    if not allowed_order(db,order,chat,allowed): continue
                     if not db.execute("INSERT OR IGNORE INTO crm_course_report_invites_v1 VALUES(?,?,?)",(order,n,mid)).rowcount: continue
                     db.execute("""INSERT INTO crm_telegram_outbox(id,contact_id,destination_kind,chat_id,message_text,message_hash,status,created_by,approved_by,approved_at,created_at,updated_at)
                         VALUES(?,?,'bot',?,?,?,'sending','course-report-worker','course-config-policy',?,?,?)""",(mid,contact,str(chat),msg,_digest(msg),stamp,stamp,stamp))

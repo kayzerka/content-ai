@@ -1,4 +1,5 @@
 """Explicit CRM bridge to the existing full lesson publisher."""
+from crm_course_send_policy_v1 import allowed_order
 import os
 from datetime import datetime, timezone
 from crm_course_delivery_v1 import delivery_transaction
@@ -25,7 +26,7 @@ def publish_due_lesson(db, order_id, *, publisher=None, now=None, lesson_no=1):
             raise ValueError('gift not delivered')
         if lesson_no>1 and not db.execute("SELECT 1 FROM crm_course_delivery_v1 WHERE order_id=? AND step=? AND status='PUBLISHED'",(order_id,f'LESSON_{lesson_no-1}')).fetchone():
             raise ValueError('previous lesson not published')
-        if str(row[1]) not in {x.strip() for x in os.getenv('CRM_CLIENT_ALLOWED_CHAT_IDS','').split(',') if x.strip()}:
+        if not allowed_order(db,order_id,row[1],{x.strip() for x in os.getenv('CRM_CLIENT_ALLOWED_CHAT_IDS','').split(',') if x.strip()}):
             raise PermissionError('chat not allowed')
         if db.execute("UPDATE crm_course_delivery_v1 SET status='PUBLISHING' WHERE order_id=? AND step=? AND status='PENDING_APPROVAL'",(order_id,step)).rowcount!=1:
             raise ValueError('lesson already claimed')

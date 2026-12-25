@@ -1,4 +1,5 @@
 """Send at most one homework reminder per delivered lesson using the CRM outbox."""
+from crm_course_send_policy_v1 import allowed_order
 import os,uuid
 from datetime import datetime,time,timezone
 from zoneinfo import ZoneInfo
@@ -35,8 +36,9 @@ def tick_reminders(db,*,now=None,send=_send):
     for order,contact,step,chat,due,reminder,zone,mode in rows:
         try:
             n=int(step.split('_')[1])
-            if str(chat) not in allowed or not str(chat).isdigit() or not due_today(due,reminder,zone,now): continue
+            if not allowed_order(db,order,chat,allowed) or not due_today(due,reminder,zone,now): continue
             with delivery_transaction(db):
+                if not allowed_order(db,order,chat,allowed): continue
                 if db.execute("SELECT 1 FROM crm_course_reminders_v1 WHERE order_id=? AND lesson_no=?",(order,n)).fetchone(): continue
                 if mode=='self':
                     if 'crm_launch_homework_v1' in tables and db.execute("SELECT 1 FROM crm_launch_homework_v1 WHERE order_id=? AND lesson_no=?",(order,n)).fetchone(): continue
