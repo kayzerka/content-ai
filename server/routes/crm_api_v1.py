@@ -1192,3 +1192,6 @@ def crm_course_stage_postcourse(order_id: str, item: CoursePostcourseStageIn, _:
         raise HTTPException(409, str(exc)) from exc
     finally:
         db.close()
+
+from crm_launch_builder_v1 import register as _register_launch_builder
+_register_launch_builder(router, admin_auth, db_connect)

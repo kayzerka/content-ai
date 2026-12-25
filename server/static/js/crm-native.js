@@ -24,6 +24,7 @@
     ['guidance', 'CRM · рекомендації', '/api/crm/unified/guidance?limit=100'],
     ['consultations', 'Консультації', '/api/crm/consultations/overview?limit=100'],
     ['products', 'Каталог продуктів', '/api/crm/products'],
+    ['launches', 'Запуски продуктів', '/api/crm/launches'],
     ['courses', 'Навчальні курси', '/api/crm/courses/overview'],
     ['funnels', '🧲 Воронки', null]
   ];
@@ -1710,6 +1711,37 @@
     }
   }
 
+  function renderLaunches(target) {
+    const labels={content_plan:'Контент-план',campaign:'Кампанія',trigger:'Тригер',gift:'Лід-магніт',sale:'Продаж',payment:'Оплата',course:'Курс',feedback:'Відгук',assessment:'AI-аналіз',nurture:'Догрівання',mentoring:'Менторство',end:'Завершення'};
+    const fresh=()=>({title:'Кармічний гайд',revision:0,graph:{nodes:Object.keys(labels).map(kind=>({id:kind,kind,config:{}})),edges:[...Object.keys(labels).slice(0,8).map((kind,i)=>({from:kind,to:Object.keys(labels)[i+1]})),{from:'assessment',to:'nurture'},{from:'assessment',to:'mentoring'},{from:'nurture',to:'mentoring'},{from:'mentoring',to:'end'}]}});
+    let draft=fresh();
+    const picker=el('select');picker.append(new Option('Новий запуск',''));
+    items.forEach(x=>picker.append(new Option(x.title,x.id)));
+    const panel=el('div');target.append(picker,panel);
+    const draw=()=>{
+      panel.replaceChildren();
+      const title=el('input');title.value=draft.title;title.oninput=()=>draft.title=title.value;
+      panel.append(el('p','Чернетка · без розсилки та активації'),title);
+      const nodes=el('div');nodes.style.cssText='display:flex;flex-wrap:wrap;gap:12px;margin:12px 0';
+      draft.graph.nodes.forEach(n=>{
+        const card=el('div');card.style.cssText='border:1px solid #94a3b8;border-radius:8px;padding:12px;min-width:180px';
+        card.append(el('strong',labels[n.kind]||n.kind),el('p',n.id));
+        const cfg=el('textarea');cfg.value=JSON.stringify(n.config||{},null,2);cfg.rows=4;
+        cfg.onchange=()=>{try{n.config=JSON.parse(cfg.value);cfg.setCustomValidity('');}catch(e){cfg.setCustomValidity('Некоректний JSON');}};
+        const remove=el('button','Видалити','btn');remove.onclick=()=>{draft.graph.nodes=draft.graph.nodes.filter(x=>x.id!==n.id);draft.graph.edges=draft.graph.edges.filter(x=>x.from!==n.id&&x.to!==n.id);draw();};
+        card.append(cfg,remove);nodes.append(card);
+      });panel.append(nodes);
+      const kind=el('select');Object.entries(labels).forEach(([k,v])=>kind.append(new Option(v,k)));
+      const add=el('button','Додати блок','btn');add.onclick=()=>{draft.graph.nodes.push({id:'node_'+crypto.randomUUID(),kind:kind.value,config:{}});draw();};panel.append(kind,add);
+      const from=el('select'),to=el('select');draft.graph.nodes.forEach(n=>{from.append(new Option(n.id,n.id));to.append(new Option(n.id,n.id));});
+      const link=el('button','З’єднати','btn');link.onclick=()=>{if(from.value!==to.value&&!draft.graph.edges.some(e=>e.from===from.value&&e.to===to.value)){draft.graph.edges.push({from:from.value,to:to.value});draw();}};
+      panel.append(el('h4','Зв’язки'),from,to,link);
+      draft.graph.edges.forEach((e,i)=>{const line=el('div',e.from+' → '+e.to+' ');const del=el('button','×','btn');del.onclick=()=>{draft.graph.edges.splice(i,1);draw();};line.append(del);panel.append(line);});
+      const save=el('button','Зберегти чернетку','btn');save.onclick=async()=>{if([...panel.querySelectorAll('textarea')].some(x=>!x.reportValidity()))return;save.disabled=true;try{const r=await api('/api/crm/launches',{id:draft.id||null,title:draft.title,revision:draft.revision,graph:draft.graph});draft.id=r.id;draft.revision=r.revision;status('Чернетку збережено · версія '+r.revision); }catch(e){status(e.message,true);}finally{save.disabled=false;}};
+      panel.append(save);
+    };
+    picker.onchange=()=>{draft=picker.value?JSON.parse(JSON.stringify(items.find(x=>x.id===picker.value))):fresh();draw();};draw();
+  }
   function renderCourses(target) {
     if (!courseOverview) {target.append(el('p','Дані курсів недоступні'));return;}
     const data=courseOverview;
@@ -1764,6 +1796,7 @@
     const target = document.getElementById('crm_native_table');
     if (!target) return;
     target.replaceChildren();
+    if(active==='launches'){renderLaunches(target);return;}
     if(active==='courses'){renderCourses(target);return;}
     if(active==='products'){renderProductCards(target);return;}
     if(['cold','warm'].includes(active)) {
