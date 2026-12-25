@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from crm_campaign_graph_engine_v1 import compile_graph, transition, GraphContractError, block_catalog, node_status, simulate_graph, graph_readiness
+from crm_campaign_graph_engine_v1 import compile_graph, transition, GraphContractError, block_catalog, node_status, simulate_graph, graph_readiness, compile_channel_routes, simulate_channel_routes
 
 
 def compiled_terminal(session):
@@ -182,14 +182,30 @@ def register_graph_sessions(router, auth, connect):
     @router.post('/marketing-wizard/v3/graph-readiness', dependencies=[Depends(auth)])
     def check_graph_readiness(body: dict):
         try:
-            return graph_readiness(body.get("graph"))
+            graph = body.get("graph")
+            if isinstance(graph, dict) and "entries" in graph:
+                routes = {channel: graph_readiness(route)
+                          for channel, route in compile_channel_routes(graph).items()}
+                return {"structurally_valid": True, "manual_execution_ready": False,
+                        "automatic_execution_ready": False, "routes": routes,
+                        "blockers": [{"reason": "multi_channel_activation_not_connected"}]}
+            return graph_readiness(graph)
         except (GraphContractError, TypeError, ValueError) as exc:
             raise HTTPException(422, str(exc)) from exc
 
     @router.post('/marketing-wizard/v3/graph-simulate', dependencies=[Depends(auth)])
     def graph_simulate(body: dict):
         try:
-            return simulate_graph(body.get("graph"), body.get("events", []),
+            graph = body.get("graph")
+            if isinstance(graph, dict) and "entries" in graph:
+                if "channel" not in body:
+                    return simulate_channel_routes(graph, body.get("events_by_channel", {}))
+                routes = compile_channel_routes(graph)
+                channel = body["channel"]
+                if not isinstance(channel, str) or channel not in routes:
+                    raise GraphContractError("invalid_simulation_channel")
+                graph = routes[channel]
+            return simulate_graph(graph, body.get("events", []),
                                   max_steps=body.get("max_steps", 100))
         except (GraphContractError, TypeError, ValueError) as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -219,6 +235,8 @@ def register_graph_sessions(router, auth, connect):
             raise HTTPException(409, "save_technical_graph_first")
         try:
             raw = json.loads(row["graph_json"])
+            if "entries" in raw:
+                raise GraphContractError("multi_channel_activation_not_connected")
             return compile_graph(raw), raw
         except (GraphContractError, ValueError, TypeError) as exc:
             raise HTTPException(422, "invalid_saved_graph: " + str(exc)) from exc
