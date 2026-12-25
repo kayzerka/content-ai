@@ -386,6 +386,7 @@ const renderEditor=()=>{editor.replaceChildren();const n=nodes.find(x=>x.id===ch
  if(universal){
   const specialist=['human_handoff','manual_sale'].includes(n.kind);
   const modes=[['off','Вимкнено'],['analysis','Лише аналіз'],['draft','Чернетка для спеціаліста'],...(!specialist?[['hybrid','Гібридний'],['auto','Автоматичний']]:[])];
+  editor.append(field('AI-провайдер',select([['system','Системний'],['local','Локальна модель'],['deepseek','DeepSeek'],['openai','OpenAI'],['hybrid','Local + DeepSeek']],n.config?.ai_provider||'system',v=>{n.config={...(n.config||{}),ai_provider:v};dirty=true})));
   editor.append(field('Режим AI',select(modes,n.config?.ai_mode||'off',v=>{n.config={...(n.config||{}),ai_mode:v};dirty=true})));
   editor.append($('small','Політика чернетки: AI-виконання ще не підключене. Автоматичні відповіді не запускаються.'));
  }

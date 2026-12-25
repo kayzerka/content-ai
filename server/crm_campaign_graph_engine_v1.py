@@ -133,6 +133,9 @@ def compile_graph(graph):
         config = node.get("config", {})
         if not isinstance(config, dict):
             raise GraphContractError("invalid_node_config")
+        provider = config.get("ai_provider", "system")
+        if provider not in ("system", "local", "deepseek", "openai", "hybrid"):
+            raise GraphContractError("invalid_ai_provider")
         mode = config.get("ai_mode", "off")
         if mode not in ("off", "analysis", "draft", "hybrid", "auto"):
             raise GraphContractError("invalid_ai_mode")

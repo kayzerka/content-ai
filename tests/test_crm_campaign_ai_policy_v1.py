@@ -20,3 +20,15 @@ class AIPolicyTests(unittest.TestCase):
                     compile_graph(self.graph(kind,mode))
             for mode in ("off","analysis","draft"):
                 compile_graph(self.graph(kind,mode))
+
+    def test_provider_selection(self):
+        for provider in ("system","local","deepseek","openai","hybrid"):
+            graph = self.graph("message","draft")
+            graph["nodes"][0]["config"]["ai_provider"] = provider
+            self.assertEqual(compile_graph(graph)["nodes"]["a"]["config"]["ai_provider"],provider)
+
+    def test_unknown_provider_rejected(self):
+        graph = self.graph("message","draft")
+        graph["nodes"][0]["config"]["ai_provider"] = "unknown"
+        with self.assertRaisesRegex(GraphContractError,"invalid_ai_provider"):
+            compile_graph(graph)
