@@ -342,14 +342,21 @@ const renderEditor=()=>{editor.replaceChildren();const n=nodes.find(x=>x.id===ch
  }else editor.append(field('Назва вкладення або посилання (лише чернетка)',input(n.attachment,v=>{n.attachment=v})));
  if(n.kind==='branch'){editor.append(field('Гілка A',input(n.branchA,v=>n.branchA=v)),field('Гілка B',input(n.branchB,v=>n.branchB=v)))}
  const resourcePanel=$('div');resourcePanel.append($('strong','Пов’язані ресурси блока (конфігурація чернетки)'));
+ const required=blockMeta.get(n.kind)?.required_config||[];
+ if(blockMeta.get(n.kind)?.simulation_only)resourcePanel.append($('p','Режим симуляції: автоматична дія ще не підключена.'));
  if(!graphResources){resourcePanel.append($('p',graphResourceError||'Завантаження ресурсів…'));}
  else{
   for(const [key,group,label] of [['product_id','products','Продукт'],['course_key','courses','Курс'],['campaign_id','campaigns','Кампанія']]){
+   if(!required.includes(key))continue;
    const current=String(n.config?.[key]||'');
    const options=[['','Не вибрано'],...(graphResources[group]||[]).map(r=>[r.id,r.title])];
    if(current&&!options.some(o=>o[0]===current))options.push([current,'Недоступний ресурс: '+current]);
    resourcePanel.append(field(label,select(options,current,v=>{n.config={...(n.config||{})};if(v)n.config[key]=v;else delete n.config[key];dirty=true})));
   }
+ }
+ const labels={keyword:'Ключове слово',tag:'Тег',status:'Статус',title:'Назва',url:'Посилання HTTPS',instruction:'Інструкція AI',duration:'Тривалість'};
+ for(const key of required.filter(k=>!['product_id','course_key','campaign_id'].includes(k))){
+   resourcePanel.append(field(labels[key]||key,input(String(n.config?.[key]||''),v=>{n.config={...(n.config||{}),[key]:v};dirty=true})));
  }
  editor.append(resourcePanel);
  editor.append(btn('Дублювати блок',()=>{if(nodes.length>=100)return notify('Ліміт 100 блоків');const copy={...JSON.parse(JSON.stringify(n)),id:allocateId(),x:Math.min(1550,n.x+35),y:Math.min(950,n.y+35)};nodes.push(copy);chosen=copy.id;dirty=true;renderEditor();draw()}));
@@ -374,7 +381,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  panel.append($('h3','🗺 Адаптивна карта діалогу · чернетка'));
  panel.append(style($('p','Перетягуйте етапи діалогу, описуйте ціль кожного вузла та розгалуження за відповідями клієнта. Текст вузла — приклад, а не обов’язковий скрипт: AI відповідає за змістом повідомлення й зважає на історію. Один граф для редактора та AI Sandbox; LIVE потребує окремого погодження.'),'font-size:13px;color:#475569'));
  const meta=style($('div'),'display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px');flowTitle=input('Нова кампанія',()=>{});segment=select([['all','Усі контакти CRM — холодні + теплі'],['cold','Усі холодні'],['warm','Усі теплі']],'cold',()=>{ccImportedCohort=null;dirty=true;ccAudienceMessage()});channel=select([['all','Instagram + Telegram'],['instagram','Instagram'],['telegram','Telegram']],'all',()=>{dirty=true;draw()});product=input('',()=>{});meta.append(field('Назва',flowTitle),field('Аудиторія',segment),field('Канал',channel),field('Продукт із каталогу (назва)',product));panel.append(meta);const triggerHost=$('div');triggerHost.id='crm-instagram-trigger';panel.append(triggerHost);ccAudienceNote=style($('p','Завантаження груп CRM…'),'font-size:13px;color:#475569;margin:6px 0');panel.append(ccAudienceNote);panel.append(btn('↻ Оновити групи інтересів',()=>void ccFetchGroups()));ccSetGroupOptions();void ccFetchGroups();
- const tools=style($('div'),'display:flex;flex-direction:column;align-items:stretch;gap:7px;margin:12px 0');const search=$('input');search.placeholder='Пошук блоків';const palette=style($('aside'),'min-width:0;max-height:65vh;overflow:auto;padding:10px;border:1px solid #cbd5e1;border-radius:10px');palette.append($('h4','Бібліотека блоків'),search);search.style.width='100%';const renderPalette=()=>{tools.replaceChildren();let last='';kinds.filter(([k,name])=>(k+' '+name).toLowerCase().includes(search.value.toLowerCase())).sort((a,b)=>String(blockMeta.get(a[0])?.category||'').localeCompare(String(blockMeta.get(b[0])?.category||''))).forEach(([k,name])=>{const category=blockMeta.get(k)?.category||'logic';if(category!==last){tools.append($('strong',({logic:'Логіка',communication:'Комунікація',sales:'Продажі',learning:'Навчання'})[category]||category));last=category;}const add=btn('＋ '+name,()=>{if(nodes.length>=100)return notify('Ліміт 100 блоків');
+ const tools=style($('div'),'display:flex;flex-direction:column;align-items:stretch;gap:7px;margin:12px 0');const search=$('input');search.placeholder='Пошук блоків';const palette=style($('aside'),'min-width:0;max-height:65vh;overflow:auto;padding:10px;border:1px solid #cbd5e1;border-radius:10px');palette.append($('h4','Бібліотека блоків'),search);search.style.width='100%';const renderPalette=()=>{tools.replaceChildren();let last='';kinds.filter(([k,name])=>(k+' '+name).toLowerCase().includes(search.value.toLowerCase())).sort((a,b)=>String(blockMeta.get(a[0])?.category||'').localeCompare(String(blockMeta.get(b[0])?.category||''))).forEach(([k,name])=>{const category=blockMeta.get(k)?.category||'logic';if(category!==last){tools.append($('strong',({logic:'Логіка',communication:'Комунікація',sales:'Продажі',learning:'Навчання',trigger:'Тригери',crm:'CRM',marketing:'Маркетинг',google:'Google',ai:'AI'})[category]||category));last=category;}const add=btn('＋ '+name,()=>{if(nodes.length>=100)return notify('Ліміт 100 блоків');
  if(k!=='message'){
   const n=makeNode(allocateId(),k,50+(nodes.length%4)*260,170+Math.floor(nodes.length/4)*145);
   nodes.push(n);chosen=n.id;dirty=true;renderEditor();draw();return;
