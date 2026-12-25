@@ -65,6 +65,19 @@ for kind, category, title, required in (
     }
 
 
+BLOCK_TYPES["manual_trigger"].update(status="awaiting_manual_start", event="manual_start",
+                                     simulation_only=False)
+
+
+def graph_readiness(graph):
+    compiled = compile_graph(graph)
+    blockers = [{"node_id": ident, "kind": node["kind"], "reason": "adapter_not_connected"}
+                for ident, node in compiled["nodes"].items()
+                if BLOCK_TYPES[node["kind"]].get("simulation_only")]
+    return {"structurally_valid": True, "manual_execution_ready": not blockers,
+            "automatic_execution_ready": False, "blockers": blockers}
+
+
 def block_catalog():
     return deepcopy([{"kind": kind, **spec} for kind, spec in BLOCK_TYPES.items()])
 
@@ -170,6 +183,10 @@ def transition(compiled, node_id, event, *, approved=False, branch_label=None, s
             return {"status": "advance", "node_id": node_id, "next_node": links[0]["to"],
                     "would_execute": {"kind": kind, "config": deepcopy(node.get("config", {}))}}
         return {"status": "awaiting_business_adapter", "node_id": node_id, "next_node": None}
+    if kind == "manual_trigger":
+        if event == "manual_start" and approved is True:
+            return {"status": "advance", "node_id": node_id, "next_node": links[0]["to"]}
+        return {"status": node_status(compiled, node_id), "node_id": node_id, "next_node": None}
     if kind == "end":
         return {"status": "completed", "node_id": node_id, "next_node": None}
     if kind in ("message", "question"):
