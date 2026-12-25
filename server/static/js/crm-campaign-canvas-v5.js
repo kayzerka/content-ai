@@ -339,6 +339,13 @@ const renderEditor=()=>{editor.replaceChildren();const n=nodes.find(x=>x.id===ch
  const goal=$('textarea');goal.rows=3;goal.value=n.goal||'';goal.placeholder='Що AI має досягти на цьому етапі, з урахуванням відповіді клієнта?';goal.style.cssText='width:100%;box-sizing:border-box;padding:8px';goal.addEventListener('input',()=>{n.goal=goal.value;dirty=true;draw()});if(!universal||['message','question','ai_qualify'].includes(n.kind))editor.append(field('Мета AI на цьому етапі (головна інструкція)',goal));
  editor.append(field('Тип блока',select(kinds,n.kind,v=>{n.kind=v;dirty=true;renderEditor();draw()})));
  const ta=$('textarea');ta.rows=5;ta.value=n.text;ta.style.cssText='width:100%;box-sizing:border-box;padding:8px;border:1px solid #cbd5e1;border-radius:8px';ta.addEventListener('input',()=>{n.text=ta.value;dirty=true;draw()});if(!universal||['message','question','branch'].includes(n.kind))editor.append(field(['message','question'].includes(n.kind)?'Текст повідомлення':'Опис умови / внутрішня інструкція',ta));
+ if(n.kind==='message'){
+  const schedule=$('input');schedule.type='datetime-local';schedule.value=n.config?.scheduled_local||'';
+  const zone=$('input');zone.value=n.config?.scheduled_timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||'Europe/Berlin';
+  const updateSchedule=()=>{n.config={...(n.config||{})};if(schedule.value){n.config.scheduled_local=schedule.value;n.config.scheduled_timezone=zone.value.trim();}else{delete n.config.scheduled_local;delete n.config.scheduled_timezone;}dirty=true;};
+  schedule.addEventListener('change',updateSchedule);zone.addEventListener('change',updateSchedule);
+  editor.append(field('Дата та час відправлення',schedule),field('Часовий пояс (IANA)',zone),$('small','Порожня дата — без календарного обмеження. Дата зберігається; автоматичне відправлення за розкладом ще не підключено.'));
+ }
  if(['message','question','wait'].includes(n.kind)){
   const key=n.kind==='wait'?'response_timeout_seconds':'delay_seconds';
   const timing=$('div');timing.style.cssText='display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px';
