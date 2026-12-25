@@ -1956,7 +1956,7 @@
             }catch(e){status(String(e.message||e),true);}
             finally{toggle.disabled=false;}
           });
-          row.append(history,toggle);
+          row.append(history);if(item.status!=='completed')row.append(toggle);
           const eventType=({awaiting_specialist:'specialist_completed',awaiting_manual_start:'manual_start',awaiting_manual_approval:'operator_approval'})[item.status];
           if(eventType){
             const complete=el('button',eventType==='specialist_completed'?'Завершити етап спеціаліста':eventType==='manual_start'?'Запустити':'Погодити етап','btn');
@@ -1971,7 +1971,7 @@
           if(item.channel==='telegram'&&item.status==='awaiting_operator_approval'){
             const stage=el('button','Підготувати в Telegram Outbox','btn');
             const receipt=el('button','Перевірити доставку і продовжити','btn');
-            const draftId=el('input');draftId.placeholder='ID чернетки Outbox';
+            const draftId=el('input');draftId.placeholder='Чернетка Outbox';draftId.readOnly=true;
             const payload={contact_id:item.contact_id,channel:item.channel,expected_revision:item.revision,approved:true};
             const prepare=async()=>api(base+'/graph-telegram-draft',{...payload,event_id:'stage:'+crypto.randomUUID(),event_type:'stage_telegram'});
             stage.addEventListener('click',async()=>{
@@ -1981,9 +1981,8 @@
               catch(e){status(String(e.message||e),true);}finally{stage.disabled=false;}
             });
             receipt.addEventListener('click',async()=>{
-              if(!draftId.value.trim()){status('Вкажіть ID відправленої чернетки',true);return;}
               receipt.disabled=true;
-              try{await api(base+'/graph-events',{...payload,event_id:'receipt:'+crypto.randomUUID(),event_type:'confirm_telegram_delivery',draft_id:draftId.value.trim()});if(select.value===cid)await loadRuns();}
+              try{if(!draftId.value){const result=await prepare();draftId.value=result.draft_id;}await api(base+'/graph-events',{...payload,event_id:'receipt:'+crypto.randomUUID(),event_type:'confirm_telegram_delivery',draft_id:draftId.value.trim()});if(select.value===cid)await loadRuns();}
               catch(e){status(String(e.message||e),true);}finally{receipt.disabled=false;}
             });
             row.append(stage,draftId,receipt);
