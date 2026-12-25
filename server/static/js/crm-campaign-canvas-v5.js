@@ -700,23 +700,29 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
     const host=$('section');host.id='crm-graph-simulation-v1';
     host.append($('h3','Тестування графа без відправлень'));
     const output=$('div'), controls=$('div');
+    const entry=$('select');
+    const refreshEntry=()=>{const old=entry.value;entry.replaceChildren();for(const n of nodes){const o=$('option',n.id+' · '+(kinds.find(k=>k[0]===n.kind)?.[1]||n.kind));o.value=n.id;entry.append(o)}if(nodes.some(n=>n.id===old))entry.value=old;else if(nodes.some(n=>n.id==='campaign_0'))entry.value='campaign_0';};
+    const observer=new MutationObserver(refreshEntry);observer.observe(canvas,{childList:true});refreshEntry();
+    entry.addEventListener('change',()=>{controls.replaceChildren();output.replaceChildren($('p','Точку входу змінено. Почніть тест заново.'));});
+    host.append(field('Точка входу симуляції',entry));
     let events=[], snapshot='', current=null, busy=false;
     const run=async(reset=false)=>{
       if(busy)return;
       busy=true;controls.replaceChildren();
       try{
-        const graph={start:nodes[0]?.id,nodes,edges};
+        const graph={start:entry.value,nodes,edges};
         const fingerprint=JSON.stringify(graph);
         if(reset){events=[];snapshot=fingerprint;}
         if(snapshot!==fingerprint)throw Error('Граф змінено. Почніть тест заново.');
         const result=await ccFetchJson('/api/crm/marketing-wizard/v3/graph-simulate','POST',{graph,events});
         if(result.simulation!==true||result.external_effects!==false)throw Error('Непідтверджений режим симуляції');
-        if(JSON.stringify({start:nodes[0]?.id,nodes,edges})!==fingerprint)throw Error('Граф змінено під час тесту.');
+        if(JSON.stringify({start:entry.value,nodes,edges})!==fingerprint)throw Error('Граф змінено під час тесту.');
         current=result.node_id;
         output.replaceChildren($('p','Поточний блок: '+current+' · '+result.status));
         for(const row of result.trace)output.append($('p',row.node_id+' → '+row.outcome.status+(row.outcome.next_node?' → '+row.outcome.next_node:'')));
         const node=nodes.find(n=>n.id===current);
-        if(!node||result.status==='completed'||result.step_limit_reached)return;
+        if(result.step_limit_reached){output.append($('p','Досягнуто ліміту кроків симуляції.'));return;}
+        if(!node||result.status==='completed')return;
         const add=(label,event)=>controls.append(btn(label,()=>{if(busy)return;events.push(event);void run()}));
         if(node.kind==='message'||node.kind==='question')add('Імітувати погоджену доставку',{event:'approved_delivery',approved:true});
         if(node.kind==='wait')add('Імітувати вхідну відповідь',{event:'verified_inbound'});
@@ -725,7 +731,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
       }catch(e){output.replaceChildren($('p','Тест зупинено: '+e.message))}
       finally{busy=false}
     };
-    host.append(btn('Почати тест заново',()=>void run(true)),controls,output);
+    host.append(btn('Перевірити структуру',async()=>{if(busy)return;busy=true;try{const result=await ccFetchJson('/api/crm/marketing-wizard/v3/graph-simulate','POST',{graph:{start:entry.value,nodes,edges},events:[]});output.replaceChildren($('p','Структура валідна · '+result.status));}catch(e){output.replaceChildren($('p','Помилка структури: '+e.message));}finally{busy=false;controls.replaceChildren();}}),btn('Почати тест заново',()=>void run(true)),controls,output);
     panel.append(host);
   }
   // Do not offer partial text sync: it overwrites legacy copy without
