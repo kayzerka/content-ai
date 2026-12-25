@@ -176,6 +176,55 @@ class OperatorEvent(BaseModel):
 
 
 def register_graph_sessions(router, auth, connect):
+    @router.post('/marketing-wizard/v3/drafts/{cid}/graph-telegram-draft', dependencies=[Depends(auth)])
+    def stage_graph_telegram(cid: str, body: OperatorEvent):
+        if not body.approved or body.channel != "telegram":
+            raise HTTPException(422, "explicit_telegram_approval_required")
+        from crm_telegram_outbox_v1 import init_outbox, _digest
+        import uuid
+        db = connect()
+        try:
+            init_outbox(db)
+            db.execute("BEGIN IMMEDIATE")
+            _schema(db)
+            _campaign(db, cid, body.channel)
+            session = _read_session(db, cid, body.contact_id, body.channel)
+            if session["revision"] != body.expected_revision or session["status"].startswith("paused:"):
+                raise HTTPException(409, "graph_session_changed_or_paused")
+            node = compile_graph(json.loads(session["graph_json"]))["nodes"][session["node_id"]]
+            message = node.get("text", "")
+            if node["kind"] not in ("message", "question") or node.get("attachment") or not message.strip() or len(message)>4096:
+                raise HTTPException(409, "supported_text_message_required")
+            db.execute("""CREATE TABLE IF NOT EXISTS crm_graph_telegram_drafts_v1(
+                campaign_id TEXT, contact_id TEXT, channel TEXT, revision INTEGER,
+                draft_id TEXT NOT NULL UNIQUE,
+                PRIMARY KEY(campaign_id,contact_id,channel,revision))""")
+            key = (cid,body.contact_id,body.channel,session["revision"])
+            existing = db.execute("""SELECT draft_id FROM crm_graph_telegram_drafts_v1
+                WHERE campaign_id=? AND contact_id=? AND channel=? AND revision=?""",key).fetchone()
+            if existing:
+                db.commit()
+                return {"draft_id":existing[0],"duplicate":True,"outbound":False}
+            bindings = db.execute("""SELECT DISTINCT chat_id FROM crm_telegram_bindings
+                WHERE contact_id=? AND destination_kind='bot' AND business_connection_id=''""",
+                (body.contact_id,)).fetchall()
+            if len(bindings)!=1:
+                raise HTTPException(409, "unique_confirmed_bot_binding_required")
+            draft_id = uuid.uuid4().hex
+            now = _now()
+            db.execute("""INSERT INTO crm_telegram_outbox(
+                id,contact_id,destination_kind,chat_id,message_text,message_hash,status,created_by,created_at,updated_at)
+                VALUES(?,?,'bot',?,?,?,'draft','graph-operator',?,?)""",
+                (draft_id,body.contact_id,bindings[0][0],message,_digest(message),now,now))
+            db.execute("INSERT INTO crm_graph_telegram_drafts_v1 VALUES(?,?,?,?,?)",(*key,draft_id))
+            db.commit()
+            return {"draft_id":draft_id,"duplicate":False,"outbound":False}
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
     @router.get('/marketing-wizard/v3/graph-blocks', dependencies=[Depends(auth)])
     def graph_blocks():
         return {'items': block_catalog(), 'execution_enabled': False}
