@@ -39,6 +39,7 @@ class UpdateV3(BaseModel):
 
 
 class CampaignTechnicalGraphV3(BaseModel):
+    start: str | None = Field(default=None, min_length=1, max_length=120)
     nodes: list[dict]
     edges: list[dict]
     channel: str | None = None
@@ -434,6 +435,8 @@ def register(router, auth, connect):
         graph={"nodes":payload.nodes,"edges":payload.edges,
                "execution_enabled":False,"media_files_embedded":False,
                "conversation_mode":"adaptive_v1"}
+        if payload.start is not None:
+            graph["start"] = payload.start
         try:
             compiled=compile_graph(graph)
             if not any(node["kind"]=="end" for node in compiled["nodes"].values()):
