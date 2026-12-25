@@ -107,6 +107,29 @@ def prepare_graph_course_access(db, *, campaign_id, contact_id, channel, course_
         return False
 
 
+def confirmed_graph_course_access(db, *, campaign_id, contact_id, channel, course_key, order_id):
+    """Individual access requires actual first lesson publication.
+    Cohort invite delivery alone is not membership evidence: fail closed.
+    """
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not {"crm_campaign_graph_order_links_v1", "crm_course_orders_v1",
+            "crm_course_enrollments_v1", "crm_course_delivery_v1",
+            "crm_orders", "crm_payments"}.issubset(tables):
+        return False
+    row = db.execute("""SELECT c.product_id,e.mode FROM crm_campaign_graph_order_links_v1 l
+        JOIN crm_course_orders_v1 c ON c.order_id=l.order_id
+        JOIN crm_course_enrollments_v1 e ON e.order_id=l.order_id
+        WHERE l.campaign_id=? AND l.contact_id=? AND l.channel=?
+        AND l.order_id=? AND c.course_key=? AND e.contact_id=? AND e.course_key=?""",
+        (campaign_id,contact_id,channel,order_id,course_key,contact_id,course_key)).fetchone()
+    if not row or row[1] != "INDIVIDUAL" or not verified_course_payment(
+            db, contact_id=contact_id, product_id=row[0], order_id=order_id):
+        return False
+    return bool(db.execute("""SELECT 1 FROM crm_course_delivery_v1
+        WHERE order_id=? AND step='LESSON_1' AND status='PUBLISHED'""",
+        (order_id,)).fetchone())
+
+
 class StartSession(BaseModel):
     contact_id: str = Field(min_length=1, max_length=120)
     channel: str
@@ -259,7 +282,7 @@ def register_graph_sessions(router, auth, connect):
                  dependencies=[Depends(auth)])
     def apply_graph_event(cid: str, body: OperatorEvent):
         if body.event_type not in (
-            "approved_delivery", "operator_classification", "verified_inbound", "operator_approval", "verify_course_payment", "reconcile_course_enrollment", "prepare_course_access"
+            "approved_delivery", "operator_classification", "verified_inbound", "operator_approval", "verify_course_payment", "reconcile_course_enrollment", "prepare_course_access", "confirm_course_access"
         ):
             raise HTTPException(422, "unsupported_event_type")
         # This endpoint is operator-authenticated, not a verified webhook.
@@ -323,6 +346,16 @@ def register_graph_sessions(router, auth, connect):
                     db.commit()
                     return {**_view(session), "delivery_prepared": True,
                             "access_confirmed": False, "outbound": False}
+                elif body.event_type == "confirm_course_access":
+                    node = compiled["nodes"][session["node_id"]]
+                    if node["kind"] != "course_access" or not body.order_id:
+                        raise HTTPException(409, "access_node_and_order_required")
+                    if not confirmed_graph_course_access(db, campaign_id=cid,
+                            contact_id=body.contact_id, channel=body.channel,
+                            course_key=node["config"]["course_key"], order_id=body.order_id):
+                        raise HTTPException(409, "confirmed_course_delivery_required")
+                    outcome = {"status": "advance",
+                               "next_node": compiled["outgoing"][session["node_id"]][0]["to"]}
                 else:
                     outcome = transition(
                         compiled, session["node_id"], body.event_type,
