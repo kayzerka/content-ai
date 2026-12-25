@@ -95,6 +95,26 @@ class CampaignGraphEngineTests(unittest.TestCase):
         self.assertEqual(transition(self.graph, "campaign_6", "tick")["status"],
                          "completed")
 
+    def test_explicit_entry_wait(self):
+        graph = {
+            "start": "incoming",
+            "nodes": [{"id": "incoming", "kind": "wait"},
+                      {"id": "done", "kind": "end"}],
+            "edges": [{"from": "incoming", "to": "done"}],
+        }
+        compiled = compile_graph(graph)
+        self.assertEqual(compiled["start"], "incoming")
+        self.assertEqual(transition(compiled, "incoming", "initialize")["status"],
+                         "waiting_for_verified_inbound")
+        self.assertEqual(transition(compiled, "incoming", "verified_inbound")["next_node"],
+                         "done")
+
+    def test_invalid_explicit_entry(self):
+        graph = sample()
+        graph["start"] = "missing"
+        with self.assertRaises(GraphContractError):
+            compile_graph(graph)
+
     def test_broken_edge_rejected(self):
         graph = sample()
         graph["edges"][0]["to"] = "missing"
