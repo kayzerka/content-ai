@@ -196,5 +196,45 @@ class CampaignGraphEngineTests(unittest.TestCase):
         self.assertFalse(result["external_effects"])
 
 
+class BusinessPaymentTests(unittest.TestCase):
+    def setUp(self):
+        import sqlite3
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.executescript("""
+            CREATE TABLE crm_orders(id TEXT, contact_id TEXT, amount_minor INTEGER, currency TEXT);
+            CREATE TABLE crm_course_orders_v1(order_id TEXT, product_id TEXT);
+            CREATE TABLE crm_payments(order_id TEXT, amount_minor INTEGER, currency TEXT);
+            INSERT INTO crm_orders VALUES('o','c',100,'EUR');
+            INSERT INTO crm_course_orders_v1 VALUES('o','p');
+            INSERT INTO crm_payments VALUES('o',40,'EUR');
+        """)
+
+    def test_partial_and_wrong_currency(self):
+        from crm_campaign_graph_sessions_v1 import verified_course_payment
+        check = lambda: verified_course_payment(self.db, contact_id="c", product_id="p", order_id="o")
+        self.assertFalse(check())
+        self.db.execute("INSERT INTO crm_payments VALUES('o',60,'USD')")
+        self.assertFalse(check())
+        self.db.execute("INSERT INTO crm_payments VALUES('o',60,'EUR')")
+        self.assertTrue(check())
+
+    def test_wrong_owner_or_product(self):
+        from crm_campaign_graph_sessions_v1 import verified_course_payment
+        self.db.execute("INSERT INTO crm_payments VALUES('o',100,'EUR')")
+        self.assertFalse(verified_course_payment(self.db, contact_id="other", product_id="p", order_id="o"))
+        self.assertFalse(verified_course_payment(self.db, contact_id="c", product_id="other", order_id="o"))
+
+    def test_order_binding_idempotency_and_reuse(self):
+        from crm_campaign_graph_sessions_v1 import bind_verified_order
+        args = dict(campaign_id="a", contact_id="c", channel="telegram", node_id="n", order_id="o")
+        bind_verified_order(self.db, **args)
+        bind_verified_order(self.db, **args)
+        with self.assertRaisesRegex(ValueError, "order_already_bound"):
+            bind_verified_order(self.db, **{**args, "campaign_id": "b"})
+        with self.assertRaisesRegex(ValueError, "payment_step_already_bound"):
+            bind_verified_order(self.db, **{**args, "order_id": "other"})
+
+
 if __name__ == "__main__":
     unittest.main()
