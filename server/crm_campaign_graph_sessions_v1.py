@@ -351,7 +351,7 @@ def register_graph_sessions(router, auth, connect):
                  dependencies=[Depends(auth)])
     def apply_graph_event(cid: str, body: OperatorEvent):
         if body.event_type not in (
-            "pause", "resume", "manual_start", "approved_delivery", "operator_classification", "verified_inbound", "operator_approval", "verify_course_payment", "reconcile_course_enrollment", "prepare_course_access", "confirm_course_access"
+            "pause", "resume", "manual_start", "specialist_completed", "approved_delivery", "operator_classification", "verified_inbound", "operator_approval", "verify_course_payment", "reconcile_course_enrollment", "prepare_course_access", "confirm_course_access"
         ):
             raise HTTPException(422, "unsupported_event_type")
         # This endpoint is operator-authenticated, not a verified webhook.

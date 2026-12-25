@@ -1956,7 +1956,19 @@
             }catch(e){status(String(e.message||e),true);}
             finally{toggle.disabled=false;}
           });
-          row.append(history,toggle,detail);runs.append(row);
+          row.append(history,toggle);
+          const eventType=({awaiting_specialist:'specialist_completed',awaiting_manual_start:'manual_start',awaiting_manual_approval:'operator_approval'})[item.status];
+          if(eventType){
+            const complete=el('button',eventType==='specialist_completed'?'Завершити етап спеціаліста':eventType==='manual_start'?'Запустити':'Погодити етап','btn');
+            complete.addEventListener('click',async()=>{
+              if(!confirm('Підтвердити перехід до наступного блока?'))return;
+              complete.disabled=true;
+              try{await api(base+'/graph-events',{contact_id:item.contact_id,channel:item.channel,event_id:'operator:'+crypto.randomUUID(),event_type:eventType,expected_revision:item.revision,approved:true});if(select.value===cid)await loadRuns();}
+              catch(e){status(String(e.message||e),true);}finally{complete.disabled=false;}
+            });
+            row.append(complete);
+          }
+          row.append(detail);runs.append(row);
         }
       }catch(e){runs.replaceChildren(el('p',String(e.message||e)));}
     };
