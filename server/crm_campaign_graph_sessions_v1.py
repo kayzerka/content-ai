@@ -69,6 +69,24 @@ def verified_course_payment(db, *, contact_id, product_id, order_id):
     return paid >= row[0]
 
 
+def reconcile_graph_enrollment(db, *, campaign_id, contact_id, channel, course_key, order_id):
+    """Reuse the paid-order enrollment contract, inside the graph transaction."""
+    from crm_course_enrollment_v1 import reconcile_order
+    row = db.execute("""SELECT c.product_id FROM crm_campaign_graph_order_links_v1 l
+        JOIN crm_course_orders_v1 c ON c.order_id=l.order_id
+        WHERE l.campaign_id=? AND l.contact_id=? AND l.channel=?
+        AND l.order_id=? AND c.course_key=?""",
+        (campaign_id,contact_id,channel,order_id,course_key)).fetchone()
+    if not row or not verified_course_payment(db, contact_id=contact_id,
+            product_id=row[0], order_id=order_id):
+        return False
+    if not reconcile_order(db, order_id):
+        return False
+    return bool(db.execute("""SELECT 1 FROM crm_course_enrollments_v1
+        WHERE order_id=? AND contact_id=? AND course_key=?""",
+        (order_id,contact_id,course_key)).fetchone())
+
+
 class StartSession(BaseModel):
     contact_id: str = Field(min_length=1, max_length=120)
     channel: str
@@ -221,7 +239,7 @@ def register_graph_sessions(router, auth, connect):
                  dependencies=[Depends(auth)])
     def apply_graph_event(cid: str, body: OperatorEvent):
         if body.event_type not in (
-            "approved_delivery", "operator_classification", "verified_inbound", "operator_approval", "verify_course_payment"
+            "approved_delivery", "operator_classification", "verified_inbound", "operator_approval", "verify_course_payment", "reconcile_course_enrollment"
         ):
             raise HTTPException(422, "unsupported_event_type")
         # This endpoint is operator-authenticated, not a verified webhook.
@@ -260,6 +278,16 @@ def register_graph_sessions(router, auth, connect):
                             channel=body.channel, node_id=session["node_id"], order_id=body.order_id)
                     except ValueError as exc:
                         raise HTTPException(409, str(exc)) from exc
+                    outcome = {"status": "advance",
+                               "next_node": compiled["outgoing"][session["node_id"]][0]["to"]}
+                elif body.event_type == "reconcile_course_enrollment":
+                    node = compiled["nodes"][session["node_id"]]
+                    if node["kind"] != "enroll" or not body.order_id:
+                        raise HTTPException(409, "enrollment_node_and_order_required")
+                    if not reconcile_graph_enrollment(db, campaign_id=cid,
+                            contact_id=body.contact_id, channel=body.channel,
+                            course_key=node["config"]["course_key"], order_id=body.order_id):
+                        raise HTTPException(409, "bound_paid_course_order_required")
                     outcome = {"status": "advance",
                                "next_node": compiled["outgoing"][session["node_id"]][0]["to"]}
                 else:
