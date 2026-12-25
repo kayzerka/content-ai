@@ -265,5 +265,45 @@ class CourseAccessReceiptTests(unittest.TestCase):
         self.assertFalse(confirmed_graph_course_access(self.db,**args))
 
 
+
+
+class ChannelRouteTests(unittest.TestCase):
+    def graph(self):
+        return {"entries": {"telegram": "tg", "instagram": "ig"},
+                "nodes": [{"id": "tg", "kind": "telegram_trigger"},
+                          {"id": "ig", "kind": "instagram_trigger"},
+                          {"id": "msg", "kind": "message", "text": "Hello"},
+                          {"id": "end", "kind": "end"}],
+                "edges": [{"from": "tg", "to": "msg"}, {"from": "ig", "to": "msg"},
+                          {"from": "msg", "to": "end"}]}
+
+    def test_independent_routes_share_downstream(self):
+        from crm_campaign_graph_engine_v1 import compile_channel_routes, simulate_channel_routes
+        graph = self.graph()
+        routes = compile_channel_routes(graph)
+        self.assertEqual(routes["telegram"]["start"], "tg")
+        self.assertEqual(routes["instagram"]["start"], "ig")
+        events = [{"event": "mock_business_success", "approved": True},
+                  {"event": "approved_delivery", "approved": True}]
+        result = simulate_channel_routes(graph, {"telegram": events})
+        self.assertEqual(result["routes"]["telegram"]["status"], "completed")
+        self.assertEqual(result["routes"]["instagram"]["node_id"], "ig")
+        self.assertFalse(result["external_effects"])
+
+    def test_reject_cross_entry(self):
+        from crm_campaign_graph_engine_v1 import compile_channel_routes, GraphContractError
+        graph = self.graph()
+        graph["edges"][0]["to"] = "ig"
+        with self.assertRaises(GraphContractError):
+            compile_channel_routes(graph)
+
+    def test_reject_wrong_channel_trigger(self):
+        from crm_campaign_graph_engine_v1 import compile_channel_routes, GraphContractError
+        graph = self.graph()
+        graph["entries"] = {"telegram": "ig", "instagram": "tg"}
+        with self.assertRaises(GraphContractError):
+            compile_channel_routes(graph)
+
+
 if __name__ == "__main__":
     unittest.main()
