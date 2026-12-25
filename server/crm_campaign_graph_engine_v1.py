@@ -92,6 +92,36 @@ for kind in ("human_handoff", "manual_sale"):
                              simulation_only=False)
 
 
+BLOCK_TYPES["continuation"] = {"category":"logic","title":"Очікування продовження сценарію",
+    "min_edges":1,"max_edges":1,"status":"awaiting_continuation",
+    "event":"publish_continuation","approval":True,"fields":[]}
+
+
+def continuation_target(old_graph, new_graph, checkpoint):
+    """Only insert new nodes after a held checkpoint; preserve the old graph."""
+    old, new = compile_graph(old_graph), compile_graph(new_graph)
+    if old["nodes"].get(checkpoint,{}).get("kind") != "continuation":
+        raise GraphContractError("continuation_checkpoint_required")
+    if old["start"] != new["start"]:
+        raise GraphContractError("continuation_entry_changed")
+    for ident,node in old["nodes"].items():
+        if new["nodes"].get(ident) != node:
+            raise GraphContractError("existing_node_changed")
+        if ident != checkpoint and new["outgoing"][ident] != old["outgoing"][ident]:
+            raise GraphContractError("existing_edges_changed")
+    target = new["outgoing"][checkpoint][0]["to"]
+    if target in old["nodes"]:
+        raise GraphContractError("new_continuation_required")
+    # New paths must return only to the original successor, never replay old steps.
+    successor = old["outgoing"][checkpoint][0]["to"]
+    if old["nodes"][successor]["kind"] != "end":
+        raise GraphContractError("continuation_placeholder_end_required")
+    for ident in set(new["nodes"])-set(old["nodes"]):
+        if any(edge["to"] in old["nodes"] and edge["to"] != successor for edge in new["outgoing"][ident]):
+            raise GraphContractError("continuation_replays_existing_node")
+    return target
+
+
 def graph_readiness(graph):
     compiled = compile_graph(graph)
     blockers = [{"node_id": ident, "kind": node["kind"], "reason": "adapter_not_connected"}
@@ -222,6 +252,10 @@ def transition(compiled, node_id, event, *, approved=False, branch_label=None, s
         if event == "manual_start" and approved is True:
             return {"status": "advance", "node_id": node_id, "next_node": links[0]["to"]}
         return {"status": node_status(compiled, node_id), "node_id": node_id, "next_node": None}
+    if kind == "continuation":
+        if simulation and approved and event == "publish_continuation":
+            return {"status":"advance","node_id":node_id,"next_node":links[0]["to"]}
+        return {"status":"awaiting_continuation","node_id":node_id,"next_node":None}
     if kind == "end":
         return {"status": "completed", "node_id": node_id, "next_node": None}
     if kind in ("message", "question"):

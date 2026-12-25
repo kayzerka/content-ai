@@ -1957,6 +1957,16 @@
             finally{toggle.disabled=false;}
           });
           row.append(history);if(item.status!=='completed')row.append(toggle);
+          if(item.status==='awaiting_continuation'){
+            const extend=el('button','Підключити збережене продовження','btn primary');
+            extend.addEventListener('click',async()=>{
+              if(!confirm('Перевести контакт у нову частину збереженого графа без повторення попередніх кроків?'))return;
+              extend.disabled=true;
+              try{await api(base+'/graph-events',{contact_id:item.contact_id,channel:item.channel,event_id:'continue:'+crypto.randomUUID(),event_type:'publish_continuation',expected_revision:item.revision,approved:true});await loadRuns();}
+              catch(e){status(String(e.message||e),true);}finally{extend.disabled=false;}
+            });
+            row.append(extend);
+          }
           const eventType=({awaiting_specialist:'specialist_completed',awaiting_manual_start:'manual_start',awaiting_manual_approval:'operator_approval'})[item.status];
           if(eventType){
             const complete=el('button',eventType==='specialist_completed'?'Завершити етап спеціаліста':eventType==='manual_start'?'Запустити':'Погодити етап','btn');

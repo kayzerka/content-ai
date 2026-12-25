@@ -575,7 +575,7 @@ def register_graph_sessions(router, auth, connect):
                  dependencies=[Depends(auth)])
     def apply_graph_event(cid: str, body: OperatorEvent):
         if body.event_type not in (
-            "pause", "resume", "release_automation", "manual_start", "specialist_completed", "confirm_telegram_delivery", "approved_delivery", "operator_classification", "verified_inbound", "operator_approval", "verify_course_payment", "reconcile_course_enrollment", "prepare_course_access", "confirm_course_access"
+            "pause", "resume", "publish_continuation", "release_automation", "manual_start", "specialist_completed", "confirm_telegram_delivery", "approved_delivery", "operator_classification", "verified_inbound", "operator_approval", "verify_course_payment", "reconcile_course_enrollment", "prepare_course_access", "confirm_course_access"
         ):
             raise HTTPException(422, "unsupported_event_type")
         # This endpoint is operator-authenticated, not a verified webhook.
@@ -633,6 +633,26 @@ def register_graph_sessions(router, auth, connect):
                         "revision":session["revision"]+1,"updated_at":stamp,"outbound":False}
             if session["status"].startswith("paused:"):
                 raise HTTPException(409, "session_paused")
+            if body.event_type == "publish_continuation":
+                from crm_campaign_graph_engine_v1 import continuation_target
+                if session["status"] != "awaiting_continuation":
+                    raise HTTPException(409,"continuation_checkpoint_required")
+                if blocked(db,body.contact_id,body.channel):
+                    raise HTTPException(409,"specialist_takeover_active")
+                compiled, raw = _graph(db,cid,body.channel)
+                try:
+                    target = continuation_target(json.loads(session["graph_json"]),raw,session["node_id"])
+                except GraphContractError as exc:
+                    raise HTTPException(409,str(exc)) from exc
+                stamp = _now()
+                status = node_status(compiled,target)
+                hold_if_specialist(db,body.contact_id,body.channel,compiled["nodes"][target]["kind"])
+                db.execute("UPDATE crm_campaign_graph_sessions_v1 SET graph_json=?,node_id=?,status=?,revision=revision+1,updated_at=? WHERE campaign_id=? AND contact_id=? AND channel=?",
+                    (json.dumps(raw),target,status,stamp,cid,body.contact_id,body.channel))
+                db.execute("INSERT INTO crm_campaign_graph_events_v1 VALUES (?,?,?,?,?,?,?,?)",
+                    (cid,body.contact_id,body.channel,body.event_id,body.event_type,session["node_id"],target,stamp))
+                db.commit()
+                return {**_view(session),"node_id":target,"status":status,"revision":session["revision"]+1,"updated_at":stamp,"outbound":False}
             try:
                 compiled = compile_graph(json.loads(session["graph_json"]))
                 if body.event_type == "manual_start":
