@@ -378,8 +378,9 @@ const loadFile=async(file)=>{if(!file)return;try{if(file.size>200000)throw Error
  nodes=data.nodes.map(n=>({...makeNode(n.id,n.kind,n.x,n.y),config:JSON.parse(JSON.stringify(n.config||{})),text:n.text.slice(0,10000),attachment:String(n.attachment||'').slice(0,1000),branchA:String(n.branchA||'A').slice(0,200),branchB:String(n.branchB||'B').slice(0,200)}));edges=data.edges.map(e=>({from:e.from,to:e.to,label:e.label.slice(0,100)}));graphEntry=data.start||null;next=Math.max(0,...nodes.filter(n=>/^n\d+$/.test(n.id)).map(n=>Number(n.id.slice(1))))+1;chosen=effectiveEntry()||'';
  flowTitle.value=String(data.title||'').slice(0,150);ccImportedCohort=data.audience?.type==='interest_group'?{lifecycle:data.audience.lifecycle,category:data.audience.category,key:data.audience.key}:null;segment.value=['all','cold','warm'].includes(data.segment)?data.segment:'cold';ccSetGroupOptions();channel.value=['instagram','telegram','all'].includes(data.channel)?data.channel:'all';product.value=String(data.product||'').slice(0,150);dirty=true;renderEditor();draw();notify('Чернетку імпортовано локально. Нічого не відправлено.')
  }catch(e){notify('Помилка імпорту: '+e.message)}};
-const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1')||document.getElementById('funnels')||document.body;if(document.getElementById(rootId))return false;
- const panel=style($('section'),'margin:16px 0;padding:16px;border:1px solid #cbd5e1;border-radius:12px;background:#fff');panel.id=rootId;panel.hidden=true;
+let retainedCanvasPanel=null;
+const mount=()=>{if(retainedCanvasPanel){if(!retainedCanvasPanel.isConnected){retainedCanvasPanel.hidden=true;retainedCanvasPanel.style.setProperty('display','none','important');document.body.append(retainedCanvasPanel);}return false;}const studio=document.getElementById('crm-ai-campaign-studio-v1')||document.getElementById('funnels')||document.body;if(document.getElementById(rootId))return false;
+ const panel=style($('section'),'margin:16px 0;padding:16px;border:1px solid #cbd5e1;border-radius:12px;background:#fff');panel.id=rootId;panel.hidden=true;retainedCanvasPanel=panel;
  panel.append($('h3','🗺 Адаптивна карта діалогу · чернетка'));
  panel.append(style($('p','Перетягуйте етапи діалогу, описуйте ціль кожного вузла та розгалуження за відповідями клієнта. Текст вузла — приклад, а не обов’язковий скрипт: AI відповідає за змістом повідомлення й зважає на історію. Один граф для редактора та AI Sandbox; LIVE потребує окремого погодження.'),'font-size:13px;color:#475569'));
  const meta=style($('div'),'display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px');flowTitle=input('Нова кампанія',()=>{});segment=select([['all','Усі контакти CRM — холодні + теплі'],['cold','Усі холодні'],['warm','Усі теплі']],'cold',()=>{ccImportedCohort=null;dirty=true;ccAudienceMessage()});channel=select([['all','Instagram + Telegram'],['instagram','Instagram'],['telegram','Telegram']],'all',()=>{dirty=true;draw()});product=input('',()=>{});meta.append(field('Назва',flowTitle),field('Аудиторія',segment),field('Канал',channel),field('Продукт із каталогу (назва)',product));panel.append(meta);const triggerHost=$('div');triggerHost.id='crm-instagram-trigger';panel.append(triggerHost);ccAudienceNote=style($('p','Завантаження груп CRM…'),'font-size:13px;color:#475569;margin:6px 0');panel.append(ccAudienceNote);panel.append(btn('↻ Оновити групи інтересів',()=>void ccFetchGroups()));ccSetGroupOptions();void ccFetchGroups();
@@ -594,7 +595,6 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
   if(!document.getElementById(rootId))mount();
   const panel=document.getElementById(rootId);
   if(!panel)throw Error('Canvas не завантажено');
-  await ccTriggerEditor(draft,panel.querySelector('#crm-instagram-trigger'));
   if(panel.dataset.campaignId!==String(draft.id)){
    if(dirty&&panel.dataset.campaignId&&!confirm('Є незбережені зміни технічної воронки. Перейти до іншої кампанії без збереження?'))return false;
    let savedGraph=null;
@@ -642,6 +642,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
    panel.dataset.campaignId=String(draft.id);
    dirty=false;
   }
+  await ccTriggerEditor(draft,panel.querySelector('#crm-instagram-trigger'));
   if(!channel.dataset.persistInstalled){
     channel.dataset.persistInstalled='1';
     channel.addEventListener('change',async()=>{
