@@ -163,5 +163,38 @@ class CampaignGraphEngineTests(unittest.TestCase):
             compile_graph(graph)
 
 
+    def test_business_blocks_require_resource(self):
+        for kind in ("offer", "payment", "enroll", "course_access"):
+            with self.subTest(kind=kind):
+                graph = {"start": "a", "nodes": [{"id": "a", "kind": kind},
+                         {"id": "b", "kind": "end"}],
+                         "edges": [{"from": "a", "to": "b"}]}
+                with self.assertRaisesRegex(GraphContractError, "required_config"):
+                    compile_graph(graph)
+
+    def test_business_mock_cannot_advance_live(self):
+        graph = {"start": "a", "nodes": [
+            {"id": "a", "kind": "payment", "config": {"product_id": "p"}},
+            {"id": "b", "kind": "end"}],
+            "edges": [{"from": "a", "to": "b"}]}
+        compiled = compile_graph(graph)
+        self.assertEqual(transition(compiled, "a", "mock_business_success", approved=True)["status"],
+                         "awaiting_business_adapter")
+        result = simulate_graph(graph, [{"event": "mock_business_success", "approved": True}])
+        self.assertEqual(result["status"], "completed")
+        self.assertFalse(result["external_effects"])
+
+    def test_business_chain_simulation(self):
+        kinds = ["offer", "payment", "enroll", "course_access", "end"]
+        graph = {"start": "0", "nodes": [
+            {"id": str(i), "kind": kind, "config": {"product_id": "p", "course_key": "c"}}
+            for i, kind in enumerate(kinds)],
+            "edges": [{"from": str(i), "to": str(i+1)} for i in range(4)]}
+        result = simulate_graph(graph, [{"event": "mock_business_success", "approved": True}]*4)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(len(result["trace"]), 4)
+        self.assertFalse(result["external_effects"])
+
+
 if __name__ == "__main__":
     unittest.main()
