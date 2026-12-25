@@ -23,6 +23,21 @@ BLOCK_TYPES = {
 }
 
 
+# Business blocks are simulation-only until their trusted adapters are wired.
+for kind, category, title, required in (
+    ("offer", "sales", "Пропозиція продукту", "product_id"),
+    ("payment", "sales", "Очікування оплати", "product_id"),
+    ("enroll", "learning", "Зарахування на курс", "course_key"),
+    ("course_access", "learning", "Надання доступу до курсу", "course_key"),
+):
+    BLOCK_TYPES[kind] = {
+        "category": category, "title": title, "min_edges": 1, "max_edges": 1,
+        "status": "awaiting_business_adapter", "event": "mock_business_success",
+        "approval": True, "fields": [], "required_config": [required],
+        "simulation_only": True,
+    }
+
+
 def block_catalog():
     return deepcopy([{"kind": kind, **spec} for kind, spec in BLOCK_TYPES.items()])
 
@@ -52,7 +67,13 @@ def compile_graph(graph):
             raise GraphContractError("unsupported_node_kind")
         if "text" in allowed[node["kind"]]["fields"] and not str(node.get("text") or "").strip():
             raise GraphContractError("message_text_required")
-        by_id[ident] = dict(node)
+        config = node.get("config", {})
+        if not isinstance(config, dict):
+            raise GraphContractError("invalid_node_config")
+        for field in allowed[node["kind"]].get("required_config", []):
+            if not isinstance(config.get(field), str) or not config[field].strip():
+                raise GraphContractError("required_config:" + field)
+        by_id[ident] = deepcopy(node)
     # Explicit entry is opt-in; legacy campaign graphs retain their contract.
     start = graph.get("start", "campaign_0")
     if not isinstance(start, str) or start not in by_id:
@@ -106,7 +127,7 @@ def compile_graph(graph):
             "requires_operator_approval": True, "execution_enabled": False}
 
 
-def transition(compiled, node_id, event, *, approved=False, branch_label=None):
+def transition(compiled, node_id, event, *, approved=False, branch_label=None, simulation=False):
     """Plan the next action; never perform it.
 
     Only a verified inbound event may advance a wait. Branch classification
@@ -117,6 +138,11 @@ def transition(compiled, node_id, event, *, approved=False, branch_label=None):
         raise GraphContractError("unknown_node")
     kind = node["kind"]
     links = compiled["outgoing"][node_id]
+    if BLOCK_TYPES[kind].get("simulation_only"):
+        if simulation is True and event == "mock_business_success" and approved is True:
+            return {"status": "advance", "node_id": node_id, "next_node": links[0]["to"],
+                    "would_execute": {"kind": kind, "config": deepcopy(node["config"])}}
+        return {"status": "awaiting_business_adapter", "node_id": node_id, "next_node": None}
     if kind == "end":
         return {"status": "completed", "node_id": node_id, "next_node": None}
     if kind in ("message", "question"):
@@ -163,7 +189,7 @@ def simulate_graph(graph, events, *, max_steps=100):
             raise GraphContractError("invalid_simulation_event")
         outcome = transition(compiled, current, item["event"],
                              approved=item.get("approved") is True,
-                             branch_label=item.get("branch_label"))
+                             branch_label=item.get("branch_label"), simulation=True)
         trace.append({"node_id": current, "kind": compiled["nodes"][current]["kind"],
                       "input": deepcopy(item), "outcome": outcome,
                       "external_effects": False})
