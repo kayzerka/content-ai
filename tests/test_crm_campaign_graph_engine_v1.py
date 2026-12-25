@@ -236,5 +236,34 @@ class BusinessPaymentTests(unittest.TestCase):
             bind_verified_order(self.db, **{**args, "order_id": "other"})
 
 
+class CourseAccessReceiptTests(unittest.TestCase):
+    def setUp(self):
+        BusinessPaymentTests.setUp(self)
+        from crm_campaign_graph_sessions_v1 import bind_verified_order
+        self.db.executescript("""
+            ALTER TABLE crm_course_orders_v1 ADD COLUMN course_key TEXT;
+            UPDATE crm_course_orders_v1 SET course_key='course';
+            CREATE TABLE crm_course_enrollments_v1(order_id TEXT, contact_id TEXT, course_key TEXT, mode TEXT);
+            INSERT INTO crm_course_enrollments_v1 VALUES('o','c','course','INDIVIDUAL');
+            CREATE TABLE crm_course_delivery_v1(order_id TEXT, step TEXT, status TEXT);
+            INSERT INTO crm_course_delivery_v1 VALUES('o','LESSON_1','PENDING_APPROVAL');
+        """)
+        bind_verified_order(self.db,campaign_id="a",contact_id="c",channel="telegram",node_id="payment",order_id="o")
+
+    def test_access_requires_paid_published_lesson(self):
+        from crm_campaign_graph_sessions_v1 import confirmed_graph_course_access
+        args=dict(campaign_id="a",contact_id="c",channel="telegram",course_key="course",order_id="o")
+        self.db.execute("INSERT INTO crm_payments VALUES('o',60,'EUR')")
+        for status in ("PENDING_APPROVAL","OUTBOX_DRAFT","PUBLISHING","PUBLISH_UNKNOWN"):
+            self.db.execute("UPDATE crm_course_delivery_v1 SET status=?", (status,))
+            self.assertFalse(confirmed_graph_course_access(self.db,**args))
+        self.db.execute("UPDATE crm_course_delivery_v1 SET status='PUBLISHED'")
+        self.assertTrue(confirmed_graph_course_access(self.db,**args))
+        self.assertFalse(confirmed_graph_course_access(self.db,**{**args,"course_key":"other"}))
+        self.assertFalse(confirmed_graph_course_access(self.db,**{**args,"campaign_id":"other"}))
+        self.db.execute("UPDATE crm_course_enrollments_v1 SET mode='COHORT'")
+        self.assertFalse(confirmed_graph_course_access(self.db,**args))
+
+
 if __name__ == "__main__":
     unittest.main()
