@@ -183,10 +183,7 @@ def sync_once():
         payload = item["payload"]
 
         try:
-            from crm_instagram_triggers_v1 import connect as trigger_connect, ingest_payload
-            trigger_db=trigger_connect()
-            try: ingest_payload(trigger_db,payload,event_id)
-            finally: trigger_db.close()
+            accepted=[]
             for event in extract_events(payload):
                 if event.pop("is_echo"):
                     continue
@@ -195,7 +192,7 @@ def sync_once():
                 destination=event.pop("_recipient_id",None)
                 if account and (destination!=account or event["external_user_id"]==account): continue
                 timestamp = event.pop("_timestamp", None)
-                result = ingest_instagram_event(**event)
+                result = ingest_instagram_event(**event, crm_path=os.getenv("CRM_DB_PATH") or None)
 
                 if result["status"] not in (
                     "created",
@@ -208,7 +205,15 @@ def sync_once():
                     )
 
                 if result["status"] in ("created", "updated", "duplicate"):
-                    process_adaptive_dm(event, result, timestamp, account)
+                    accepted.append((event,result,timestamp,account))
+
+            # Resolve CRM identities before collecting marketing candidates.
+            from crm_instagram_triggers_v1 import connect as trigger_connect, ingest_payload
+            trigger_db=trigger_connect()
+            try: ingest_payload(trigger_db,payload,event_id)
+            finally: trigger_db.close()
+            for event,result,timestamp,account in accepted:
+                process_adaptive_dm(event,result,timestamp,account)
 
             api_call("ack", {
                 "event_id": event_id,
