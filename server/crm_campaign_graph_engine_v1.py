@@ -4,10 +4,30 @@ No network calls, job creation, delivery, or automatic classification.
 A caller must separately authenticate an inbound event and approve outbound copy.
 """
 from collections import deque
+from copy import deepcopy
 
 
 class GraphContractError(ValueError):
     pass
+
+
+# Single registry for compiler and future editor catalog. Only implemented
+# transition kinds are exposed; unconnected adapters must not be advertised.
+BLOCK_TYPES = {
+    "message": {"category": "communication", "title": "Повідомлення", "min_edges": 1, "max_edges": 1, "status": "awaiting_operator_approval", "event": "approved_delivery", "approval": True, "fields": ["text"]},
+    "question": {"category": "communication", "title": "Запитання", "min_edges": 1, "max_edges": 1, "status": "awaiting_operator_approval", "event": "approved_delivery", "approval": True, "fields": ["text"]},
+    "wait": {"category": "logic", "title": "Очікування відповіді", "min_edges": 1, "max_edges": 1, "status": "waiting_for_verified_inbound", "event": "verified_inbound", "approval": False, "fields": []},
+    "branch": {"category": "logic", "title": "Розгалуження", "min_edges": 2, "max_edges": 300, "status": "awaiting_operator_classification", "event": "operator_classification", "approval": True, "fields": []},
+    "end": {"category": "logic", "title": "Завершення", "min_edges": 0, "max_edges": 0, "status": "completed", "event": None, "approval": False, "fields": []},
+}
+
+
+def block_catalog():
+    return deepcopy([{"kind": kind, **spec} for kind, spec in BLOCK_TYPES.items()])
+
+
+def node_status(compiled, node_id):
+    return BLOCK_TYPES[compiled["nodes"][node_id]["kind"]]["status"]
 
 
 def compile_graph(graph):
@@ -19,7 +39,7 @@ def compile_graph(graph):
         raise GraphContractError("nodes_and_edges_required")
     if not 1 <= len(nodes) <= 100 or len(edges) > 300:
         raise GraphContractError("graph_size_invalid")
-    allowed = {"message", "question", "wait", "branch", "end"}
+    allowed = BLOCK_TYPES
     by_id = {}
     for node in nodes:
         if not isinstance(node, dict):
@@ -27,9 +47,9 @@ def compile_graph(graph):
         ident = node.get("id")
         if not isinstance(ident, str) or not ident or ident in by_id:
             raise GraphContractError("invalid_or_duplicate_node_id")
-        if node.get("kind") not in allowed:
+        if not isinstance(node.get("kind"), str) or node["kind"] not in allowed:
             raise GraphContractError("unsupported_node_kind")
-        if node["kind"] in ("message", "question") and not str(node.get("text") or "").strip():
+        if "text" in allowed[node["kind"]]["fields"] and not str(node.get("text") or "").strip():
             raise GraphContractError("message_text_required")
         by_id[ident] = dict(node)
     # Explicit entry is opt-in; legacy campaign graphs retain their contract.
