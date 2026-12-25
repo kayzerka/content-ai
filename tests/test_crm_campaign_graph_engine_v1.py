@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
-from crm_campaign_graph_engine_v1 import compile_graph, transition, GraphContractError
+from crm_campaign_graph_engine_v1 import compile_graph, transition, GraphContractError, simulate_graph, block_catalog
 
 
 def sample():
@@ -90,6 +90,29 @@ class CampaignGraphEngineTests(unittest.TestCase):
         self.assertEqual(transition(self.graph, "campaign_2", "operator_classification",
                                     approved=True, branch_label="unknown")["status"],
                          "awaiting_operator_classification")
+
+    def test_manual_approval_simulation(self):
+        graph = {"start": "a", "nodes": [{"id": "a", "kind": "approval"},
+                 {"id": "z", "kind": "end"}], "edges": [{"from": "a", "to": "z"}]}
+        events = [{"event": "verified_inbound", "approved": True},
+                  {"event": "operator_approval", "approved": False},
+                  {"event": "operator_approval", "approved": True}]
+        result = simulate_graph(graph, events)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual([x["outcome"]["status"] for x in result["trace"]],
+                         ["awaiting_manual_approval", "awaiting_manual_approval", "advance"])
+        self.assertFalse(result["external_effects"])
+
+    def test_simulation_limit(self):
+        result = simulate_graph(sample(), [{"event": "tick"}] * 5, max_steps=2)
+        self.assertEqual(len(result["trace"]), 2)
+        self.assertTrue(result["step_limit_reached"])
+        self.assertEqual(result["node_id"], "campaign_0")
+
+    def test_catalog_isolated(self):
+        catalog = block_catalog()
+        catalog[0]["fields"].clear()
+        self.assertIn("text", block_catalog()[0]["fields"])
 
     def test_terminal(self):
         self.assertEqual(transition(self.graph, "campaign_6", "tick")["status"],
