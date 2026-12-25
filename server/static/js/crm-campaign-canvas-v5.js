@@ -737,7 +737,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
   for(const id of ['crm-rebuild-graph-copy','crm-regenerate-graph-copy']){const el=panel.querySelector('#'+id);if(el)el.hidden=universal;}
   save.textContent=universal?'💾 Зберегти сценарій':'💾 Зберегти технічну воронку в CRM';
   if(!panel.querySelector('#crm-graph-simulation-v1')){
-    const host=$('section');host.id='crm-graph-simulation-v1';
+    const host=$('div');host.id='crm-graph-simulation-v1';host.style.cssText='padding:12px;border:1px solid #cbd5e1;border-radius:8px;margin:10px 0';
     host.append($('h3','Тестування графа без відправлень'));
     const output=$('div'), controls=$('div');
     const entry=$('select');
@@ -790,10 +790,11 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
   }
   let toolbar=panel.querySelector('#crm-constructor-toolbar');
   if(!toolbar){toolbar=style($('div'),'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0');toolbar.id='crm-constructor-toolbar';panel.querySelector('#crm-canvas-zoom-bar').before(toolbar);
-    const action=(label,id,scroll)=>btn(label,()=>{const target=panel.querySelector('#'+id);if(!target||target.disabled)return;target.click();if(scroll)panel.querySelector('#crm-graph-simulation-v1').scrollIntoView({behavior:'smooth',block:'center'});});
+    const action=(label,id,scroll)=>btn(label,()=>{const target=panel.querySelector('#'+id);if(!target)return notify('Не знайдено команду: '+label);if(target.disabled)return notify('Команда вже виконується');if(scroll){const simulation=panel.querySelector('#crm-graph-simulation-v1');simulation.hidden=false;simulation.style.setProperty('display','block','important');toolbar.after(simulation);}target.click();});
     toolbar.append(action('💾 Зберегти сценарій','crm-campaign-technical-save-v3',false),action('✓ Перевірити граф','crm-graph-validate',true),action('▶ Тестувати сценарій','crm-graph-test',true));
   }
   toolbar.style.display=universal?'flex':'none';
+  const simulationPanel=panel.querySelector('#crm-graph-simulation-v1');if(!universal){simulationPanel.style.removeProperty('display');panel.append(simulationPanel);}
   // Do not offer partial text sync: it overwrites legacy copy without
   // synchronizing graph edges and creates the false impression of execution.
   const obsoleteSync=panel.querySelector('#crm-campaign-sync-copy-v1');
