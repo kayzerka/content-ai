@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from crm_campaign_graph_engine_v1 import compile_graph, transition, GraphContractError, block_catalog, node_status
+from crm_campaign_graph_engine_v1 import compile_graph, transition, GraphContractError, block_catalog, node_status, simulate_graph
 
 
 def _now():
@@ -57,6 +57,14 @@ def register_graph_sessions(router, auth, connect):
     @router.get('/marketing-wizard/v3/graph-blocks', dependencies=[Depends(auth)])
     def graph_blocks():
         return {'items': block_catalog(), 'execution_enabled': False}
+
+    @router.post('/marketing-wizard/v3/graph-simulate', dependencies=[Depends(auth)])
+    def graph_simulate(body: dict):
+        try:
+            return simulate_graph(body.get("graph"), body.get("events", []),
+                                  max_steps=body.get("max_steps", 100))
+        except (GraphContractError, TypeError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     def _campaign(db, cid, channel):
         if channel not in ("instagram", "telegram"):
