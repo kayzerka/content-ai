@@ -1893,7 +1893,7 @@
       open.disabled=true;
       try{
         const ok=await window.crmCampaignCanvasForDraft(draft,workspace);
-        if(ok)status('Конструктор відкрито');
+        if(ok){try{localStorage.setItem('crm.constructor.lastDraft',String(draft.id));}catch(_){}status('Конструктор відкрито');}
       }catch(e){status(String(e.message||e),true);}
       finally{open.disabled=false;}
     });
@@ -2007,6 +2007,8 @@
     });
     launchPanel.append(el('p','Запуск використовує останній збережений граф, а не незбережені зміни полотна.'),findContacts,filter,contacts,runChannel,start);
     target.append(title,channel,create,select,open,full,refreshRuns,workspace,launchPanel,runs);
+    let lastDraft='';try{lastDraft=localStorage.getItem('crm.constructor.lastDraft')||'';}catch(_){}
+    if(lastDraft&&items.some(d=>String(d.id)===lastDraft)){select.value=lastDraft;queueMicrotask(()=>{if(active==='constructor'&&workspace.isConnected&&select.value===lastDraft&&!open.disabled)open.click();});}
   }
   function renderRows() {
     const target = document.getElementById('crm_native_table');
