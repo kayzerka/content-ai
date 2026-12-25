@@ -64,7 +64,7 @@ def compile_graph(graph):
         if not isinstance(edge, dict):
             raise GraphContractError("edge_must_be_object")
         src, dst = edge.get("from"), edge.get("to")
-        if src not in by_id or dst not in by_id:
+        if not isinstance(src, str) or not isinstance(dst, str) or src not in by_id or dst not in by_id:
             raise GraphContractError("dangling_edge")
         label = str(edge.get("label") or "").strip().lower()
         if any(e["label"] == label for e in outgoing[src]):
@@ -92,6 +92,16 @@ def compile_graph(graph):
         raise GraphContractError("unreachable_nodes")
     if not any(by_id[ident]["kind"] == "end" for ident in seen):
         raise GraphContractError("terminal_required")
+    # Every reachable node must have a possible path to completion.
+    terminating = {ident for ident in seen if by_id[ident]["kind"] == "end"}
+    while True:
+        expanded = terminating | {ident for ident, links in outgoing.items()
+                                  if any(e["to"] in terminating for e in links)}
+        if expanded == terminating:
+            break
+        terminating = expanded
+    if terminating != seen:
+        raise GraphContractError("node_without_terminal_path")
     return {"start": start, "nodes": by_id, "outgoing": outgoing,
             "requires_operator_approval": True, "execution_enabled": False}
 
