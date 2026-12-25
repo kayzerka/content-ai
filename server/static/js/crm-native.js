@@ -1918,7 +1918,38 @@
       catch(e){status('Повноекранний режим: '+e.message,true);}
     });
     workspace.style.cssText='background:white;color:#172033;overflow:auto;min-width:0';
-    target.append(title,channel,create,select,open,full,workspace);
+    const runs=el('div');
+    const refreshRuns=el('button','Виконання сценарію','btn');
+    const loadRuns=async()=>{
+      if(!select.value){status('Оберіть сценарій',true);return;}
+      const cid=select.value;
+      runs.replaceChildren(el('p','Завантаження виконань…'));
+      try{
+        const base='/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid);
+        const data=await api(base+'/graph-sessions');
+        if(select.value!==cid||!runs.isConnected)return;
+        runs.replaceChildren(el('h3','Екземпляри виконання'));
+        if(!data.items?.length)runs.append(el('p','Немає запущених екземплярів.'));
+        for(const item of data.items||[]){
+          const row=el('div');
+          row.append(el('span',item.contact_id+' · '+item.channel+' · '+item.node_id+' · '+item.status+' · r'+item.revision));
+          const history=el('button','Історія','btn');
+          const detail=el('div');
+          history.addEventListener('click',async()=>{
+            try{
+              const h=await api(base+'/graph-sessions/'+encodeURIComponent(item.contact_id)+'/history?channel='+encodeURIComponent(item.channel));
+              detail.replaceChildren();
+              for(const event of h.items||[])detail.append(el('p',event.created_at+' · '+event.event_type+' · '+event.node_before+' → '+event.node_after));
+              if(!h.items?.length)detail.append(el('p','Переходів ще немає.'));
+            }catch(e){detail.replaceChildren(el('p',String(e.message||e)));}
+          });
+          row.append(history,detail);runs.append(row);
+        }
+      }catch(e){runs.replaceChildren(el('p',String(e.message||e)));}
+    };
+    refreshRuns.addEventListener('click',loadRuns);
+    select.addEventListener('change',()=>runs.replaceChildren());
+    target.append(title,channel,create,select,open,full,refreshRuns,workspace,runs);
   }
   function renderRows() {
     const target = document.getElementById('crm_native_table');
