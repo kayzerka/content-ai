@@ -37,6 +37,8 @@ def tick(db, *, now=None, publisher=None):
     results.extend(tick_outbox(db,now=now))
     from crm_launch_scheduler_v1 import tick_launches
     results.extend(tick_launches(db))
+    from crm_launch_order_v1 import tick_orders
+    results.extend(tick_orders(db))
     if os.getenv('CRM_COURSE_AUTO_PUBLISH_ENABLED')=='1':
         from pathlib import Path
         from crm_course_progress_v1 import reconcile_progress
