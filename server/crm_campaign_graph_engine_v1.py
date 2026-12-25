@@ -38,6 +38,33 @@ for kind, category, title, required in (
     }
 
 
+# Planning blocks use the same graph contract and simulation engine.
+# No live adapter is implied by their presence in the palette.
+for kind, category, title, required in (
+    ("manual_trigger", "trigger", "Ручний запуск", []),
+    ("telegram_trigger", "trigger", "Вхідне повідомлення Telegram", []),
+    ("instagram_trigger", "trigger", "Вхідне повідомлення Instagram", []),
+    ("keyword_trigger", "trigger", "Ключове слово", ["keyword"]),
+    ("crm_tag", "crm", "Додати тег контакту", ["tag"]),
+    ("crm_status", "crm", "Змінити статус контакту", ["status"]),
+    ("crm_task", "crm", "Створити завдання", ["title"]),
+    ("gift", "communication", "Надіслати подарунок", ["url"]),
+    ("wayforpay_link", "sales", "Посилання на оплату WayForPay", ["product_id"]),
+    ("campaign", "marketing", "Маркетингова кампанія", ["campaign_id"]),
+    ("homework", "learning", "Домашнє завдання", ["title"]),
+    ("google_form", "google", "Google Forms", ["url"]),
+    ("google_sheet", "google", "Google Sheets", ["url"]),
+    ("ai_qualify", "ai", "AI кваліфікація клієнта", ["instruction"]),
+    ("delay", "logic", "Затримка", ["duration"]),
+):
+    BLOCK_TYPES[kind] = {
+        "category": category, "title": title, "min_edges": 1, "max_edges": 1,
+        "status": "awaiting_business_adapter", "event": "mock_business_success",
+        "approval": True, "fields": [], "required_config": required,
+        "simulation_only": True,
+    }
+
+
 def block_catalog():
     return deepcopy([{"kind": kind, **spec} for kind, spec in BLOCK_TYPES.items()])
 
@@ -141,7 +168,7 @@ def transition(compiled, node_id, event, *, approved=False, branch_label=None, s
     if BLOCK_TYPES[kind].get("simulation_only"):
         if simulation is True and event == "mock_business_success" and approved is True:
             return {"status": "advance", "node_id": node_id, "next_node": links[0]["to"],
-                    "would_execute": {"kind": kind, "config": deepcopy(node["config"])}}
+                    "would_execute": {"kind": kind, "config": deepcopy(node.get("config", {}))}}
         return {"status": "awaiting_business_adapter", "node_id": node_id, "next_node": None}
     if kind == "end":
         return {"status": "completed", "node_id": node_id, "next_node": None}
