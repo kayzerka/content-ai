@@ -1799,6 +1799,16 @@
         catch(e){status(e.message,true);}finally{prepare.disabled=false;}
       };
       panel.append(prepare);
+      const activate=el('button','Зареєструвати тригер запуску','btn');
+      activate.onclick=async()=>{
+        const saved=items.find(x=>x.id===draft.id);
+        if(!saved||JSON.stringify(saved.graph)!==JSON.stringify(draft.graph)||saved.title!==draft.title){status('Спочатку збережіть чернетку',true);return;}
+        if(!window.confirm('Зареєструвати тригер Telegram? Якщо worker увімкнено, нові вхідні повідомлення можуть запустити воронку.'))return;
+        activate.disabled=true;
+        try{await api('/api/crm/launches/'+encodeURIComponent(draft.id)+'/activate',{revision:draft.revision,confirm:true});status('Тригер зареєстровано · версія '+draft.revision);}
+        catch(e){status(e.message,true);}finally{activate.disabled=false;}
+      };
+      panel.append(activate);
     };
     picker.onchange=()=>{draft=picker.value?JSON.parse(JSON.stringify(items.find(x=>x.id===picker.value))):fresh();draw();};draw();
   }

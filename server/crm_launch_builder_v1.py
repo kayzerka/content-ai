@@ -121,6 +121,15 @@ class ReportsIn(BaseModel):
     confirm: bool = False
 
 def register(router,auth,connect):
+    @router.post('/launches/{launch_id}/activate')
+    def activate_launch(launch_id: str,item: ReportsIn,_: None=Depends(auth)):
+        from crm_launch_activate_v1 import activate
+        db=connect()
+        try: return activate(db,launch_id,item.revision,confirm=item.confirm)
+        except PermissionError as exc: raise HTTPException(403,str(exc)) from exc
+        except ValueError as exc: raise HTTPException(409,str(exc)) from exc
+        finally: db.close()
+
     @router.post('/launches/{launch_id}/prepare-reports')
     def prepare_reports(launch_id: str,item: ReportsIn,_: None=Depends(auth)):
         from crm_launch_report_prepare_v1 import prepare
