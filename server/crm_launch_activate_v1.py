@@ -1,11 +1,28 @@
 """Register a supported Telegram launch after local preflight."""
 import json
+import sqlite3
+from pathlib import Path
+from contextlib import closing
 from crm_launch_trigger_v1 import prepare,register_trigger,schema
 from crm_launch_offer_v1 import messages
 from crm_launch_schedule_v1 import pin
 from crm_course_delivery_v1 import delivery_transaction
 
-def activate(db,launch_id,revision,*,confirm=False):
+def verify_content(db,course,days,content_path):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='crm_course_materials_v1'").fetchone():
+        raise ValueError('configure course welcome material first')
+    material=db.execute("SELECT message_text FROM crm_course_materials_v1 WHERE course_key=? AND step='WELCOME_GIFT'",(course,)).fetchone()
+    if not material or not isinstance(material[0],str) or not material[0].strip() or len(material[0])>4096:
+        raise ValueError('configure course welcome material first')
+    try:
+        with closing(sqlite3.connect(Path(content_path).resolve().as_uri()+'?mode=ro',uri=True)) as source:
+            numbers=[r[0] for r in source.execute('SELECT DISTINCT lesson_no FROM course_lessons WHERE course_key=? ORDER BY lesson_no',(course,))]
+    except sqlite3.Error as exc:
+        raise ValueError('course content database unavailable') from exc
+    if numbers!=list(range(1,days+1)):
+        raise ValueError(f'course requires contiguous lessons 1..{days}; found {numbers[:30]}')
+
+def activate(db,launch_id,revision,*,confirm=False,content_path=None):
     if confirm is not True: raise PermissionError('explicit confirmation required')
     if db.in_transaction: raise ValueError('independent transaction required')
     with delivery_transaction(db):
@@ -29,10 +46,9 @@ def activate(db,launch_id,revision,*,confirm=False):
             WHERE p.id=? AND c.course_key=? AND p.active=1 AND p.price_minor>0 AND p.currency<>'' AND c.individual_enabled=1""",(product,c.get('course_key'))).fetchone()
         if not row: raise ValueError('active priced individual course required')
         # Validate schedule without persisting a synthetic order.
-        import sqlite3
-        from contextlib import closing
         with closing(sqlite3.connect(':memory:')) as scratch:
             pin(scratch,'preflight',c)
+        verify_content(db,c['course_key'],int(c.get('days',10)),content_path if content_path is not None else Path(__file__).resolve().parent/'data'/'content.db')
         from crm_launch_reporting_v1 import policy
         mode,feedback,_=policy(c)
         if mode in ('form','review') or feedback=='form':
