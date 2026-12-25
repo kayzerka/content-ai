@@ -1968,6 +1968,20 @@
             });
             row.append(complete);
           }
+          if(item.node_text)row.append(el('p',item.node_text));
+          if(item.status==='awaiting_operator_classification'){
+            const choice=el('select');choice.append(new Option('Оберіть результат діалогу',''));
+            for(const label of item.branch_options||[])choice.append(new Option(label,label));
+            const advance=el('button','Підтвердити гілку','btn');
+            advance.addEventListener('click',async()=>{
+              if(!choice.value){status('Оберіть гілку сценарію',true);return;}
+              if(!confirm('Перейти за обраною гілкою?'))return;
+              advance.disabled=true;
+              try{await api(base+'/graph-events',{contact_id:item.contact_id,channel:item.channel,event_id:'classification:'+crypto.randomUUID(),event_type:'operator_classification',branch_label:choice.value,expected_revision:item.revision,approved:true});if(select.value===cid)await loadRuns();}
+              catch(e){status(String(e.message||e),true);}finally{advance.disabled=false;}
+            });
+            row.append(choice,advance);
+          }
           if(item.channel==='telegram'&&item.status==='awaiting_operator_approval'){
             const stage=el('button','Підготувати в Telegram Outbox','btn');
             const receipt=el('button','Перевірити доставку і продовжити','btn');

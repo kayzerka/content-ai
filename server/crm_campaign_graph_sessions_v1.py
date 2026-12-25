@@ -386,9 +386,21 @@ def register_graph_sessions(router, auth, connect):
         try:
             _schema(db)
             rows = db.execute("""SELECT campaign_id,contact_id,channel,node_id,status,
-                revision,updated_at FROM crm_campaign_graph_sessions_v1
+                revision,updated_at,graph_json FROM crm_campaign_graph_sessions_v1
                 WHERE campaign_id=? ORDER BY updated_at DESC LIMIT 200""",(cid,)).fetchall()
-            return {"items": [_view(dict(row)) for row in rows], "outbound": False}
+            items = []
+            for row in rows:
+                session = dict(row)
+                item = _view(session)
+                compiled = compile_graph(json.loads(session["graph_json"]))
+                node = compiled["nodes"][session["node_id"]]
+                item["node_kind"] = node["kind"]
+                item["node_text"] = node.get("text", "")
+                item["branch_options"] = [
+                    edge["label"] for edge in compiled["outgoing"][session["node_id"]]
+                ] if node["kind"] == "branch" else []
+                items.append(item)
+            return {"items": items, "outbound": False}
         finally:
             db.close()
 
