@@ -101,10 +101,10 @@ def _sync_course_step(db, draft_id, status):
         WHERE (order_id,step) IN (SELECT order_id,step FROM crm_course_outbox_links_v1 WHERE draft_id=?)""",
         ('OUTBOX_' + status.upper(), draft_id))
     if status == 'sent':
-        db.execute("""UPDATE crm_course_delivery_v1 SET due_at=?
-            WHERE step='LESSON_1' AND status='PENDING_APPROVAL' AND order_id IN
-            (SELECT order_id FROM crm_course_outbox_links_v1 WHERE draft_id=? AND step='WELCOME_GIFT')""",
-            ((datetime.now(timezone.utc)+timedelta(days=1)).isoformat(), draft_id))
+        from crm_launch_schedule_v1 import next_lesson
+        for (order,) in db.execute("SELECT order_id FROM crm_course_outbox_links_v1 WHERE draft_id=? AND step='WELCOME_GIFT'",(draft_id,)).fetchall():
+            db.execute("UPDATE crm_course_delivery_v1 SET due_at=? WHERE step='LESSON_1' AND status='PENDING_APPROVAL' AND order_id=?",
+                (next_lesson(db,order,datetime.now(timezone.utc)).isoformat(),order))
 
 
 def claim_send(db, *, draft_id, operator_id):

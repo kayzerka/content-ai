@@ -25,6 +25,10 @@ def reconcile_progress(db, content_path, now):
                     'SELECT DISTINCT lesson_no FROM course_lessons WHERE course_key=? ORDER BY lesson_no',(course,))]
                 if not numbers or numbers!=list(range(1,len(numbers)+1)):
                     continue
+                from crm_launch_schedule_v1 import settings,next_lesson
+                schedule=settings(db,order)
+                if schedule and len(numbers)!=schedule[0]:
+                    continue
                 published={r[0] for r in db.execute(
                     "SELECT step FROM crm_course_delivery_v1 WHERE order_id=? AND status='PUBLISHED'",(order,))}
                 count=0
@@ -42,6 +46,6 @@ def reconcile_progress(db, content_path, now):
                 else:
                     db.execute("""INSERT OR IGNORE INTO crm_course_delivery_v1
                         (order_id,step,chat_id,due_at) VALUES(?,?,?,?)""",
-                        (order,f'LESSON_{count+1}',chat,(now+timedelta(days=1)).isoformat()))
+                        (order,f'LESSON_{count+1}',chat,next_lesson(db,order,now).isoformat()))
     finally:
         source.close()

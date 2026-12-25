@@ -28,6 +28,8 @@ def ensure_order(db,launch,contact):
             WHERE p.id=? AND c.course_key=? AND p.active=1 AND c.individual_enabled=1""",(product,course)).fetchone()
         if not item or not item[1] or item[1]<=0 or not item[2]: raise ValueError('active priced individual course required')
         order=create_course_order(db,contact_id=contact,description=item[0],amount_minor=item[1],currency=item[2],product_id=product,mode='INDIVIDUAL')
+        from crm_launch_schedule_v1 import pin
+        pin(db,order,config("course"))
         db.execute("INSERT INTO crm_launch_orders_v1 VALUES(?,?,?)",(launch,contact,order))
         return order
 

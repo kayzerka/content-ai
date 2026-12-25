@@ -49,7 +49,8 @@ def plan_delivery(db, order_id, now=None):
             raise ValueError('private bot chat required')
         steps=[('WELCOME_GIFT',None,now)]
         if mode=='INDIVIDUAL':
-            steps.append(('LESSON_1',None,now+timedelta(days=1)))
+            from crm_launch_schedule_v1 import next_lesson
+            steps.append(('LESSON_1',None,next_lesson(db,order_id,now)))
         elif mode=='COHORT':
             target=db.execute("""SELECT channel_id,group_id,starts_at FROM crm_course_cohorts_v1
                 WHERE id=? AND course_key=? AND active=1""",(cohort,course)).fetchone()
