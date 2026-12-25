@@ -323,3 +323,36 @@ def simulate_channel_routes(graph, events_by_channel):
     return {"routes": {channel: simulate_graph(route, events_by_channel.get(channel, []))
                        for channel, route in routes.items()},
             "simulation": True, "external_effects": False}
+
+
+def test_all_routes(graph):
+    """Exercise every reachable transition once per channel, including cycle edges."""
+    routes = compile_channel_routes(graph) if isinstance(graph, dict) and "entries" in graph else {"default": graph}
+    reports = {}
+    for channel, route in routes.items():
+        compiled = compile_graph(route)
+        visited, covered, failures = set(), [], []
+        queue = deque([compiled["start"]])
+        while queue:
+            ident = queue.popleft()
+            if ident in visited:
+                continue
+            visited.add(ident)
+            node = compiled["nodes"][ident]
+            spec = BLOCK_TYPES[node["kind"]]
+            for edge in compiled["outgoing"][ident]:
+                result = transition(compiled, ident, spec["event"], approved=True,
+                                    branch_label=edge["label"], simulation=True)
+                item = {"from": ident, "to": edge["to"], "label": edge["label"]}
+                if result["status"] == "advance" and result["next_node"] == edge["to"]:
+                    covered.append(item)
+                    queue.append(edge["to"])
+                else:
+                    failures.append(item)
+        total = sum(len(edges) for edges in compiled["outgoing"].values())
+        reports[channel] = {"nodes_tested": len(visited), "nodes_total": len(compiled["nodes"]),
+                            "edges_tested": len(covered), "edges_total": total,
+                            "covered": covered, "failures": failures,
+                            "passed": len(visited) == len(compiled["nodes"]) and len(covered) == total and not failures}
+    return {"routes": reports, "passed": all(r["passed"] for r in reports.values()),
+            "simulation": True, "external_effects": False}
