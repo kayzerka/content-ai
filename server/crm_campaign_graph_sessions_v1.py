@@ -37,6 +37,25 @@ def _schema(db):
     )""")
 
 
+def bind_verified_order(db, *, campaign_id, contact_id, channel, node_id, order_id):
+    """Caller owns the graph transaction. One order cannot fund two graph steps."""
+    db.execute("""CREATE TABLE IF NOT EXISTS crm_campaign_graph_order_links_v1 (
+        campaign_id TEXT NOT NULL, contact_id TEXT NOT NULL, channel TEXT NOT NULL,
+        node_id TEXT NOT NULL, order_id TEXT NOT NULL UNIQUE,
+        PRIMARY KEY(campaign_id,contact_id,channel,node_id))""")
+    existing = db.execute("""SELECT campaign_id,contact_id,channel,node_id
+        FROM crm_campaign_graph_order_links_v1 WHERE order_id=?""", (order_id,)).fetchone()
+    identity = (campaign_id,contact_id,channel,node_id)
+    if existing and tuple(existing) != identity:
+        raise ValueError("order_already_bound")
+    bound = db.execute("""SELECT order_id FROM crm_campaign_graph_order_links_v1
+        WHERE campaign_id=? AND contact_id=? AND channel=? AND node_id=?""", identity).fetchone()
+    if bound and bound[0] != order_id:
+        raise ValueError("payment_step_already_bound")
+    db.execute("""INSERT OR IGNORE INTO crm_campaign_graph_order_links_v1
+        VALUES(?,?,?,?,?)""", (*identity,order_id))
+
+
 def verified_course_payment(db, *, contact_id, product_id, order_id):
     """Read only: verify ownership, immutable product binding and ledger total."""
     row = db.execute("""SELECT o.amount_minor,o.currency
@@ -236,6 +255,11 @@ def register_graph_sessions(router, auth, connect):
                     if not verified_course_payment(db, contact_id=body.contact_id,
                             product_id=node["config"]["product_id"], order_id=body.order_id):
                         raise HTTPException(409, "verified_payment_required")
+                    try:
+                        bind_verified_order(db, campaign_id=cid, contact_id=body.contact_id,
+                            channel=body.channel, node_id=session["node_id"], order_id=body.order_id)
+                    except ValueError as exc:
+                        raise HTTPException(409, str(exc)) from exc
                     outcome = {"status": "advance",
                                "next_node": compiled["outgoing"][session["node_id"]][0]["to"]}
                 else:
