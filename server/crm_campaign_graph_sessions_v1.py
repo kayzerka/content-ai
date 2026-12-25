@@ -879,3 +879,30 @@ def register_graph_sessions(router, auth, connect):
             except HTTPException as exc:
                 results.append({"contact_id":request.contact_id,"advanced":False,"reason":exc.detail})
         return {"items":results,"advanced":sum(r["advanced"] for r in results)}
+
+    @router.post("/marketing-wizard/v3/drafts/{cid}/graph-delivery-permission", dependencies=[Depends(auth)])
+    def graph_delivery_permission(cid: str, body: dict):
+        """Persist explicit permission for exact contact and pinned graph."""
+        if type(body.get("approved")) is not bool or not isinstance(body.get("contact_id"),str):
+            raise HTTPException(422,"explicit_contact_and_permission_required")
+        db = connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            _schema(db)
+            db.execute("""CREATE TABLE IF NOT EXISTS crm_graph_delivery_permissions_v1(
+                campaign_id TEXT,contact_id TEXT,graph_hash TEXT NOT NULL,
+                PRIMARY KEY(campaign_id,contact_id))""")
+            contact = body["contact_id"]
+            if body["approved"]:
+                row = db.execute("""SELECT graph_json,revision FROM crm_campaign_graph_sessions_v1
+                    WHERE campaign_id=? AND contact_id=? AND channel='telegram'""",(cid,contact)).fetchone()
+                if not row or row["revision"] != body.get("expected_revision") or blocked(db,contact,"telegram"):
+                    raise HTTPException(409,"session_changed_or_blocked")
+                digest = hashlib.sha256(row["graph_json"].encode()).hexdigest()
+                db.execute("INSERT OR REPLACE INTO crm_graph_delivery_permissions_v1 VALUES(?,?,?)",(cid,contact,digest))
+            else:
+                db.execute("DELETE FROM crm_graph_delivery_permissions_v1 WHERE campaign_id=? AND contact_id=?",(cid,contact))
+            db.commit()
+            return {"approved":body["approved"],"outbound":False}
+        finally:
+            db.close()
