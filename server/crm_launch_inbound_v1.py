@@ -16,6 +16,9 @@ def telegram_update(connect, update, *, verified=False):
         return {"status":"IGNORED"}
     db=connect()
     try:
+        if msg["text"].startswith("/start crm_"):
+            from crm_launch_handoff_v1 import redeem
+            return {"status":redeem(db,msg["text"][7:].strip(),chat["id"],update["update_id"],verified=True)}
         from crm_launch_homework_v1 import record
         if msg["text"].strip().startswith("/done "):
             return record(db,chat["id"],msg["text"],update["update_id"]) or {"status":"HOMEWORK_INVALID"}
