@@ -87,6 +87,11 @@ BLOCK_TYPES["manual_trigger"].update(status="awaiting_manual_start", event="manu
                                      simulation_only=False)
 
 
+for kind in ("human_handoff", "manual_sale"):
+    BLOCK_TYPES[kind].update(status="awaiting_specialist", event="specialist_completed",
+                             simulation_only=False)
+
+
 def graph_readiness(graph):
     compiled = compile_graph(graph)
     blockers = [{"node_id": ident, "kind": node["kind"], "reason": "adapter_not_connected"}
@@ -201,6 +206,10 @@ def transition(compiled, node_id, event, *, approved=False, branch_label=None, s
             return {"status": "advance", "node_id": node_id, "next_node": links[0]["to"],
                     "would_execute": {"kind": kind, "config": deepcopy(node.get("config", {}))}}
         return {"status": "awaiting_business_adapter", "node_id": node_id, "next_node": None}
+    if kind in ("human_handoff", "manual_sale"):
+        if event == "specialist_completed" and approved is True:
+            return {"status": "advance", "node_id": node_id, "next_node": links[0]["to"]}
+        return {"status": "awaiting_specialist", "node_id": node_id, "next_node": None}
     if kind == "manual_trigger":
         if event == "manual_start" and approved is True:
             return {"status": "advance", "node_id": node_id, "next_node": links[0]["to"]}
