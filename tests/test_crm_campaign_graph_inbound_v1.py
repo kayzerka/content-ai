@@ -104,6 +104,40 @@ class VerifiedInboundTests(unittest.TestCase):
         self.assertEqual(tuple(row),("finish",1))
         db.close()
 
+    def enable_local_ai(self):
+        db = self.connect()
+        raw = db.execute("SELECT graph_json FROM crm_campaign_graph_sessions_v1 WHERE channel='telegram'").fetchone()[0]
+        graph = json.loads(raw)
+        graph["nodes"][2]["config"] = {"ai_mode":"auto","ai_provider":"local"}
+        db.execute("UPDATE crm_campaign_graph_sessions_v1 SET graph_json=? WHERE channel='telegram'",(json.dumps(graph),))
+        db.commit()
+        db.close()
+
+    def test_verified_text_advances_local_ai_once(self):
+        from unittest.mock import patch
+        self.enable_local_ai()
+        with patch("crm_graph_ai_router_v1.classify_branch",return_value={"branch_label":"yes"}) as classify:
+            args = dict(channel="telegram",provider_sender_id="1001",provider_event_id="ai1",verified_by_adapter=True,message_text="Interested")
+            self.assertEqual(accept_verified_inbound(self.connect,**args)["advanced"],2)
+            self.assertEqual(accept_verified_inbound(self.connect,**args)["advanced"],0)
+            classify.assert_called_once()
+        db = self.connect()
+        self.assertEqual(tuple(db.execute("SELECT node_id,revision FROM crm_campaign_graph_sessions_v1 WHERE channel='telegram'").fetchone()),("campaign_3",2))
+        db.close()
+
+    def test_takeover_blocks_verified_text(self):
+        from unittest.mock import patch
+        from crm_graph_takeover_v1 import hold_if_specialist
+        self.enable_local_ai()
+        db = self.connect()
+        hold_if_specialist(db,"c1","telegram","human_handoff")
+        db.commit()
+        db.close()
+        with patch("crm_graph_ai_router_v1.classify_branch") as classify:
+            result = accept_verified_inbound(self.connect,channel="telegram",provider_sender_id="1001",provider_event_id="held1",verified_by_adapter=True,message_text="Interested")
+            self.assertEqual(result["advanced"],0)
+            classify.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
