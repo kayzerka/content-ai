@@ -753,3 +753,34 @@ def register_graph_sessions(router, auth, connect):
             raise
         finally:
             db.close()
+
+    @router.post("/marketing-wizard/v3/drafts/{cid}/graph-continue-batch", dependencies=[Depends(auth)])
+    def continue_batch(cid: str, body: dict):
+        import uuid
+        if body.get("approved") is not True:
+            raise HTTPException(422,"explicit_operator_approval_required")
+        channel, checkpoint = body.get("channel"), body.get("node_id")
+        if channel not in ("telegram","instagram") or not isinstance(checkpoint,str) or not checkpoint:
+            raise HTTPException(422,"channel_and_checkpoint_required")
+        db = connect()
+        try:
+            _schema(db)
+            _campaign(db,cid,channel)
+            rows = db.execute("""SELECT contact_id,revision FROM crm_campaign_graph_sessions_v1
+                WHERE campaign_id=? AND channel=? AND node_id=? AND status='awaiting_continuation'
+                ORDER BY contact_id LIMIT 201""",(cid,channel,checkpoint)).fetchall()
+            if len(rows)>200:
+                raise HTTPException(409,"batch_limit_200_exceeded")
+        finally:
+            db.close()
+        results = []
+        for row in rows:
+            try:
+                result = apply_graph_event(cid,OperatorEvent(contact_id=row["contact_id"],channel=channel,
+                    event_id="batch:"+uuid.uuid4().hex,event_type="publish_continuation",
+                    expected_revision=row["revision"],approved=True))
+                results.append({"contact_id":row["contact_id"],"advanced":True,"node_id":result["node_id"]})
+            except HTTPException as exc:
+                results.append({"contact_id":row["contact_id"],"advanced":False,"reason":exc.detail})
+        return {"items":results,"advanced":sum(r["advanced"] for r in results),
+                "held":sum(not r["advanced"] for r in results),"outbound":False}

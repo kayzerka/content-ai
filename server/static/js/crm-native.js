@@ -1931,6 +1931,23 @@
         if(select.value!==cid||!runs.isConnected)return;
         runs.replaceChildren(el('h3','Екземпляри виконання'));
         if(!data.items?.length)runs.append(el('p','Немає запущених екземплярів.'));
+        const checkpoints=new Map();
+        for(const item of data.items||[])if(item.status==='awaiting_continuation')checkpoints.set(JSON.stringify([item.channel,item.node_id]),item);
+        for(const item of checkpoints.values()){
+          const batch=el('button','Продовжити всіх: '+item.channel+' · '+item.node_id,'btn primary');
+          const report=el('div');
+          batch.addEventListener('click',async()=>{
+            if(!confirm('Перевести всіх контактів у цій точці очікування до збереженого продовження?'))return;
+            batch.disabled=true;
+            try{
+              const r=await api(base+'/graph-continue-batch',{channel:item.channel,node_id:item.node_id,approved:true});
+              report.replaceChildren(el('p','Переведено: '+r.advanced+' · Залишено: '+r.held));
+              for(const x of r.items||[])if(!x.advanced)report.append(el('p',x.contact_id+' · '+x.reason));
+              status('Переведено: '+r.advanced+' · Залишено: '+r.held);
+            }catch(e){report.replaceChildren(el('p',String(e.message||e)));}finally{batch.disabled=false;}
+          });
+          runs.append(batch,report);
+        }
         for(const item of data.items||[]){
           const row=el('div');
           row.append(el('span',item.contact_id+' · '+item.channel+' · '+item.node_id+' · '+item.status+' · r'+item.revision));
