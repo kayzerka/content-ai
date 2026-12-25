@@ -1722,22 +1722,43 @@
       panel.replaceChildren();
       const title=el('input');title.value=draft.title;title.oninput=()=>draft.title=title.value;
       panel.append(el('p','Чернетка · без розсилки та активації'),title);
-      const nodes=el('div');nodes.style.cssText='display:flex;flex-wrap:wrap;gap:12px;margin:12px 0';
-      draft.graph.nodes.forEach(n=>{
-        const card=el('div');card.style.cssText='border:1px solid #94a3b8;border-radius:8px;padding:12px;min-width:180px';
-        card.append(el('strong',labels[n.kind]||n.kind),el('p',n.id));
-        const cfg=el('textarea');cfg.value=JSON.stringify(n.config||{},null,2);cfg.rows=4;
-        cfg.onchange=()=>{try{n.config=JSON.parse(cfg.value);cfg.setCustomValidity('');}catch(e){cfg.setCustomValidity('Некоректний JSON');}};
+      const viewport=el('div');viewport.style.cssText='overflow:auto;max-height:680px;border:1px solid #94a3b8;border-radius:8px;margin:12px 0';
+      const nodes=el('div');nodes.style.cssText='position:relative;min-width:100%;background-image:radial-gradient(#94a3b855 1px,transparent 1px);background-size:20px 20px';
+      const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+      svg.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+      nodes.append(svg);viewport.append(nodes);panel.append(viewport);
+      const cards=new Map();
+      const position=(n,i)=>{if(!Number.isFinite(n.x)||!Number.isFinite(n.y)){n.x=30+(i%4)*260;n.y=30+Math.floor(i/4)*250;}n.x=Math.max(0,Math.min(10000,n.x));n.y=Math.max(0,Math.min(10000,n.y));};
+      const paint=()=>{
+        let w=900,h=480;
+        for(const n of draft.graph.nodes){const c=cards.get(n.id);if(!c)continue;c.style.left=n.x+'px';c.style.top=n.y+'px';w=Math.max(w,n.x+c.offsetWidth+40);h=Math.max(h,n.y+c.offsetHeight+40);}
+        nodes.style.width=w+'px';nodes.style.height=h+'px';svg.replaceChildren();
+        const defs=document.createElementNS(ns,'defs'),marker=document.createElementNS(ns,'marker'),arrow=document.createElementNS(ns,'path');
+        marker.setAttribute('id','crm-launch-arrow');marker.setAttribute('viewBox','0 0 10 10');marker.setAttribute('refX','9');marker.setAttribute('refY','5');marker.setAttribute('markerWidth','7');marker.setAttribute('markerHeight','7');marker.setAttribute('orient','auto');arrow.setAttribute('d','M0 0 L10 5 L0 10 Z');arrow.setAttribute('fill','#64748b');marker.append(arrow);defs.append(marker);svg.append(defs);
+        for(const e of draft.graph.edges){const f=draft.graph.nodes.find(n=>n.id===e.from),t=draft.graph.nodes.find(n=>n.id===e.to),fc=cards.get(e.from),tc=cards.get(e.to);if(!f||!t||!fc||!tc)continue;
+          const right=t.x>=f.x,x1=f.x+(right?fc.offsetWidth:0),x2=t.x+(right?0:tc.offsetWidth),y1=f.y+fc.offsetHeight/2,y2=t.y+tc.offsetHeight/2,dx=Math.max(35,Math.abs(x2-x1)/2)*(right?1:-1);
+          const p=document.createElementNS(ns,'path');p.setAttribute('d','M'+x1+' '+y1+' C'+(x1+dx)+' '+y1+' '+(x2-dx)+' '+y2+' '+x2+' '+y2);p.setAttribute('fill','none');p.setAttribute('stroke','#64748b');p.setAttribute('stroke-width','2');p.setAttribute('marker-end','url(#crm-launch-arrow)');svg.append(p);
+        }
+      };
+      draft.graph.nodes.forEach((n,i)=>{
+        position(n,i);
+        const card=el('div');card.style.cssText='position:absolute;box-sizing:border-box;width:220px;border:1px solid #94a3b8;border-radius:8px;padding:12px;background:var(--card-bg,#f8fafc);color:#172033;box-shadow:0 2px 6px #0002';
+        const handle=el('strong','⠿ '+(labels[n.kind]||n.kind));handle.style.cssText='display:block;cursor:grab;touch-action:none;user-select:none';
+        handle.onpointerdown=e=>{if(e.button!==0)return;e.preventDefault();handle.setPointerCapture(e.pointerId);const sx=e.clientX,sy=e.clientY,ox=n.x,oy=n.y;handle.style.cursor='grabbing';handle.onpointermove=m=>{n.x=Math.max(0,Math.min(10000,Math.round(ox+m.clientX-sx)));n.y=Math.max(0,Math.min(10000,Math.round(oy+m.clientY-sy)));paint();};const stop=()=>{handle.onpointermove=null;handle.style.cursor='grab';};handle.onpointerup=stop;handle.onpointercancel=stop;handle.onlostpointercapture=stop;};
+        card.append(handle,el('p',n.id));
+        const cfg=el('textarea');cfg.value=JSON.stringify(n.config||{},null,2);cfg.rows=3;cfg.style.width='100%';
+        cfg.oninput=()=>{try{const v=JSON.parse(cfg.value);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();n.config=v;cfg.setCustomValidity('');}catch(e){cfg.setCustomValidity('Некоректний JSON-об’єкт');}};
         const remove=el('button','Видалити','btn');remove.onclick=()=>{draft.graph.nodes=draft.graph.nodes.filter(x=>x.id!==n.id);draft.graph.edges=draft.graph.edges.filter(x=>x.from!==n.id&&x.to!==n.id);draw();};
-        card.append(cfg,remove);nodes.append(card);
-      });panel.append(nodes);
+        card.append(cfg,remove);nodes.append(card);cards.set(n.id,card);
+      });paint();
+      const reset=el('button','Вирівняти блоки','btn');reset.onclick=()=>{draft.graph.nodes.forEach((n,i)=>{n.x=30+(i%4)*260;n.y=30+Math.floor(i/4)*250;});paint();};panel.append(reset);
       const kind=el('select');Object.entries(labels).forEach(([k,v])=>kind.append(new Option(v,k)));
       const add=el('button','Додати блок','btn');add.onclick=()=>{draft.graph.nodes.push({id:'node_'+crypto.randomUUID(),kind:kind.value,config:{}});draw();};panel.append(kind,add);
       const from=el('select'),to=el('select');draft.graph.nodes.forEach(n=>{from.append(new Option(n.id,n.id));to.append(new Option(n.id,n.id));});
       const link=el('button','З’єднати','btn');link.onclick=()=>{if(from.value!==to.value&&!draft.graph.edges.some(e=>e.from===from.value&&e.to===to.value)){draft.graph.edges.push({from:from.value,to:to.value});draw();}};
       panel.append(el('h4','Зв’язки'),from,to,link);
       draft.graph.edges.forEach((e,i)=>{const line=el('div',e.from+' → '+e.to+' ');const del=el('button','×','btn');del.onclick=()=>{draft.graph.edges.splice(i,1);draw();};line.append(del);panel.append(line);});
-      const save=el('button','Зберегти чернетку','btn');save.onclick=async()=>{if([...panel.querySelectorAll('textarea')].some(x=>!x.reportValidity()))return;save.disabled=true;try{const r=await api('/api/crm/launches',{id:draft.id||null,title:draft.title,revision:draft.revision,graph:draft.graph});draft.id=r.id;draft.revision=r.revision;status('Чернетку збережено · версія '+r.revision); }catch(e){status(e.message,true);}finally{save.disabled=false;}};
+      const save=el('button','Зберегти чернетку','btn');save.onclick=async()=>{if([...panel.querySelectorAll('textarea')].some(x=>!x.reportValidity()))return;save.disabled=true;try{const r=await api('/api/crm/launches',{id:draft.id||null,title:draft.title,revision:draft.revision,graph:draft.graph});draft.id=r.id;draft.revision=r.revision;const snapshot=JSON.parse(JSON.stringify(draft));const idx=items.findIndex(x=>x.id===r.id);if(idx<0){items.push(snapshot);picker.append(new Option(draft.title,r.id));}else{items[idx]=snapshot;[...picker.options].find(o=>o.value===r.id).text=draft.title;}picker.value=r.id;status('Чернетку збережено · версія '+r.revision); }catch(e){status(e.message,true);}finally{save.disabled=false;}};
       panel.append(save);
     };
     picker.onchange=()=>{draft=picker.value?JSON.parse(JSON.stringify(items.find(x=>x.id===picker.value))):fresh();draw();};draw();
