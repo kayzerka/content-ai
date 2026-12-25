@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import patch, Mock
-from crm_graph_ai_router_v1 import run_preview, provider_status
+from crm_graph_ai_router_v1 import run_preview, provider_status, probe_providers
 
 class GraphAIRouterTests(unittest.TestCase):
     def node(self, provider="local", mode="draft", kind="message"):
@@ -54,3 +54,15 @@ class GraphAIRouterTests(unittest.TestCase):
     def test_non_loopback_local_rejected(self):
         with patch.dict("os.environ",{"CRM_GRAPH_LOCAL_URL":"http://example.com/v1"}):
             self.assertFalse(provider_status()["local"])
+
+    def test_probe_local_only_by_default(self):
+        probe = Mock(return_value=True)
+        result = probe_providers(probe=probe)
+        probe.assert_called_once_with("local")
+        self.assertEqual(result["local"],"model_listed")
+        self.assertEqual(result["deepseek"],"permission_required")
+
+    def test_probe_reports_missing_and_failed(self):
+        probe = Mock(side_effect=[True,False,RuntimeError("secret")])
+        result = probe_providers(allow_external=True,probe=probe)
+        self.assertEqual(result,{"local":"model_listed","deepseek":"model_not_listed","openai":"unreachable_or_unauthorized"})

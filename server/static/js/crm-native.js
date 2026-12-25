@@ -1984,11 +1984,11 @@
           if(!paused&&item.status!=='completed'&&item.ai_mode&&item.ai_mode!=='off'){
             const aiPanel=el('div');
             aiPanel.append(el('p','AI: '+item.ai_provider+' · '+item.ai_mode+' (без надсилання)'));
-            const check=el('button','Перевірити конфігурацію AI','btn');
+            const check=el('button','Перевірити доступність моделей','btn');
             const configStatus=el('p');
             check.addEventListener('click',async()=>{
               check.disabled=true;
-              try{const r=await api('/api/crm/marketing-wizard/v3/graph-ai-providers');configStatus.textContent=Object.entries(r.providers||{}).map(([k,v])=>k+': '+(v?'налаштовано':'не налаштовано')).join(' · ');}
+              try{const allow=confirm('Перевірити також зовнішні API DeepSeek та OpenAI? Текст клієнта не передається.');const r=await api('/api/crm/marketing-wizard/v3/graph-ai-probe?allow_external='+allow,{});configStatus.textContent=Object.entries(r.providers||{}).map(([k,v])=>k+': '+({model_listed:'модель доступна у списку',model_not_listed:'модель не знайдена',not_configured:'не налаштовано',permission_required:'потрібен дозвіл',unreachable_or_unauthorized:'API недоступний або немає доступу'}[v]||v)).join(' · ');}
               catch(e){configStatus.textContent=String(e.message||e);}finally{check.disabled=false;}
             });
             const message=el('textarea');message.placeholder='Текст для аналізу або підготовки чернетки';message.maxLength=8000;

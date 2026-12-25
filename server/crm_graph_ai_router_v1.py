@@ -10,8 +10,7 @@ def provider_status():
     return {"local": bool(local), "deepseek": bool(os.getenv("DEEPSEEK_API_KEY", "").strip()), "openai": bool(os.getenv("OPENAI_API_KEY", "").strip())}
 
 
-def _call(provider, system, message):
-    from openai import OpenAI
+def _settings(provider):
     if provider == "local":
         base, key, model = os.environ["CRM_GRAPH_LOCAL_URL"], "local", os.getenv("CRM_GRAPH_LOCAL_MODEL", "local")
     elif provider == "deepseek":
@@ -20,8 +19,17 @@ def _call(provider, system, message):
         base, key, model = os.getenv("OPENAI_API_BASE", "https://api.openai.com/v1"), os.environ["OPENAI_API_KEY"], os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
     if provider != "local" and urlsplit(base).scheme != "https":
         raise RuntimeError("https_required")
+    return base, key, model
+
+
+def _call(provider, system, message):
+    from openai import OpenAI
+    import httpx
+    base, key, model = _settings(provider)
     try:
-        result = OpenAI(base_url=base, api_key=key, timeout=30, max_retries=0).chat.completions.create(model=model, messages=[{"role":"system","content":system},{"role":"user","content":message}], max_tokens=800)
+        with httpx.Client(trust_env=False, follow_redirects=False, timeout=30) as http:
+            with OpenAI(base_url=base, api_key=key, timeout=30, max_retries=0, http_client=http) as client:
+                result = client.chat.completions.create(model=model, messages=[{"role":"system","content":system},{"role":"user","content":message}], max_tokens=800)
         output = result.choices[0].message.content
         if not isinstance(output, str) or not output.strip():
             raise ValueError("empty")
@@ -55,3 +63,25 @@ def run_preview(node, message, *, allow_external=False, call=None):
             if provider != "hybrid":
                 raise
     raise RuntimeError("no_authorized_configured_provider")
+
+def _probe(provider):
+    import httpx
+    from openai import OpenAI
+    base, key, model = _settings(provider)
+    with httpx.Client(trust_env=False, follow_redirects=False, timeout=5) as http:
+        with OpenAI(base_url=base, api_key=key, timeout=5, max_retries=0, http_client=http) as client:
+            return any(item.id == model for item in client.models.list().data)
+
+def probe_providers(*, allow_external=False, probe=None):
+    results = {}
+    for provider, configured in provider_status().items():
+        if not configured:
+            results[provider] = "not_configured"
+        elif provider != "local" and not allow_external:
+            results[provider] = "permission_required"
+        else:
+            try:
+                results[provider] = "model_listed" if (probe or _probe)(provider) else "model_not_listed"
+            except Exception:
+                results[provider] = "unreachable_or_unauthorized"
+    return results

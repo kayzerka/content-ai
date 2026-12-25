@@ -354,6 +354,11 @@ def register_graph_sessions(router, auth, connect):
         from crm_graph_ai_router_v1 import provider_status
         return {"providers": provider_status(), "outbound": False}
 
+    @router.post("/marketing-wizard/v3/graph-ai-probe", dependencies=[Depends(auth)])
+    def graph_ai_probe(allow_external: bool = False):
+        from crm_graph_ai_router_v1 import probe_providers
+        return {"providers": probe_providers(allow_external=allow_external), "outbound": False}
+
     @router.post("/marketing-wizard/v3/drafts/{cid}/graph-ai-preview", dependencies=[Depends(auth)])
     def graph_ai_preview(cid: str, body: GraphAIPreview):
         from crm_graph_ai_router_v1 import run_preview
@@ -365,7 +370,11 @@ def register_graph_sessions(router, auth, connect):
             session = _read_session(db, cid, body.contact_id, body.channel)
             if session["revision"] != body.expected_revision or session["status"].startswith("paused:"):
                 raise HTTPException(409, "graph_session_changed_or_paused")
+            if compiled_terminal(session):
+                raise HTTPException(409, "graph_session_completed")
             node = compile_graph(json.loads(session["graph_json"]))["nodes"][session["node_id"]]
+            if blocked(db, body.contact_id, body.channel) and node.get("config", {}).get("ai_mode") not in ("analysis", "draft"):
+                raise HTTPException(409, "specialist_takeover_active")
         finally:
             db.close()
         try:
@@ -376,9 +385,18 @@ def register_graph_sessions(router, auth, connect):
             raise HTTPException(503, str(exc)) from exc
         db = connect()
         try:
+            db.execute("BEGIN IMMEDIATE")
             current = _read_session(db, cid, body.contact_id, body.channel)
             if current["revision"] != body.expected_revision or current["node_id"] != session["node_id"]:
                 raise HTTPException(409, "graph_session_changed")
+            if blocked(db, body.contact_id, body.channel) and result["mode"] not in ("analysis", "draft"):
+                raise HTTPException(409, "specialist_takeover_active")
+            db.execute("""CREATE TABLE IF NOT EXISTS crm_graph_ai_results_v1(
+                campaign_id TEXT, contact_id TEXT, channel TEXT, node_id TEXT,
+                revision INTEGER, provider TEXT, mode TEXT, output TEXT, created_at TEXT)""")
+            db.execute("INSERT INTO crm_graph_ai_results_v1 VALUES (?,?,?,?,?,?,?,?,?)",
+                (cid,body.contact_id,body.channel,session["node_id"],session["revision"],result["provider"],result["mode"],result["output"],_now()))
+            db.commit()
         finally:
             db.close()
         return {**result, "node_id": session["node_id"], "revision": session["revision"], "outbound": False}
