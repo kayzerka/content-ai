@@ -2015,6 +2015,16 @@
             row.append(release);
           }
           if(item.node_text)row.append(el('p',item.node_text));
+          if(item.channel==='telegram'&&item.status==='awaiting_operator_approval'&&!item.automation_blocked&&['message','question','presentation'].includes(item.node_kind)){
+            const deliver=el('button','Надіслати та перейти далі','btn primary');
+            deliver.addEventListener('click',async()=>{
+              if(!confirm('Надіслати показане повідомлення цьому контакту через Telegram?'))return;
+              deliver.disabled=true;
+              try{await api(base+'/graph-deliver-step',{contact_id:item.contact_id,channel:item.channel,event_id:'deliver:'+crypto.randomUUID(),event_type:'approved_delivery',expected_revision:item.revision,approved:true});await loadRuns();}
+              catch(e){status(String(e.message||e),true);}finally{deliver.disabled=false;}
+            });
+            row.append(deliver);
+          }
           if(!paused&&item.status!=='completed'&&item.ai_mode&&item.ai_mode!=='off'){
             const aiPanel=el('div');
             aiPanel.append(el('p','AI: '+item.ai_provider+' · '+item.ai_mode+' (без надсилання)'));

@@ -787,3 +787,40 @@ def register_graph_sessions(router, auth, connect):
                 results.append({"contact_id":row["contact_id"],"advanced":False,"reason":exc.detail})
         return {"items":results,"advanced":sum(r["advanced"] for r in results),
                 "held":sum(not r["advanced"] for r in results),"outbound":False}
+
+    @router.post("/marketing-wizard/v3/drafts/{cid}/graph-deliver-step", dependencies=[Depends(auth)])
+    def deliver_graph_step(cid: str, body: OperatorEvent):
+        """Explicit operator delivery using the existing transport and receipt."""
+        import os
+        from routes.crm_api_v1 import telegram_send_explicit, TelegramOperatorIn
+        from crm_telegram_outbox_v1 import approve
+        if not body.approved or body.channel != "telegram":
+            raise HTTPException(422,"explicit_telegram_approval_required")
+        if os.getenv("CRM_CLIENT_SEND_ENABLED") != "1":
+            raise HTTPException(503,"client_delivery_disabled")
+        db = connect()
+        try:
+            session = _read_session(db,cid,body.contact_id,body.channel)
+            if session["revision"] != body.expected_revision or session["status"] != "awaiting_operator_approval":
+                raise HTTPException(409,"graph_session_changed_or_not_deliverable")
+            if blocked(db,body.contact_id,body.channel):
+                raise HTTPException(409,"specialist_takeover_active")
+        finally:
+            db.close()
+        staged = stage_graph_telegram(cid,body)
+        draft_id = staged["draft_id"]
+        db = connect()
+        try:
+            row = db.execute("SELECT * FROM crm_telegram_outbox WHERE id=?",(draft_id,)).fetchone()
+            if row["status"] == "draft":
+                approve(db,draft_id=draft_id,operator_id="graph-approved-operator",expected_hash=row["message_hash"])
+            elif row["status"] not in ("approved","sent"):
+                raise HTTPException(409,"delivery_requires_manual_reconciliation")
+            already_sent = row["status"] == "sent"
+        finally:
+            db.close()
+        if not already_sent:
+            telegram_send_explicit(draft_id,TelegramOperatorIn(operator_id="graph-delivery-executor"))
+        return apply_graph_event(cid,OperatorEvent(contact_id=body.contact_id,channel=body.channel,
+            event_id="receipt:"+draft_id,event_type="confirm_telegram_delivery",
+            expected_revision=body.expected_revision,approved=True,draft_id=draft_id))
