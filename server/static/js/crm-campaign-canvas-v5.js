@@ -298,11 +298,11 @@ const draw=()=>{
  const view=simulationView?.fingerprint===simFingerprint()?simulationView:null;
  const pos=id=>nodes.find(n=>n.id===id);
  for(const e of edges){const a=pos(e.from),b=pos(e.to);if(!a||!b)continue;
- const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',`M ${a.x+220} ${a.y+46} C ${a.x+275} ${a.y+46}, ${b.x-55} ${b.y+46}, ${b.x} ${b.y+46}`);path.setAttribute('fill','none');const passed=view?.trace.some(t=>t.node_id===e.from&&t.outcome.next_node===e.to);path.setAttribute('stroke',passed?'#16a34a':'#64748b');path.setAttribute('stroke-width',passed?'4':'2');path.setAttribute('marker-end','url(#cc-arrow)');svg.append(path);
+ const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',`M ${a.x+220} ${a.y+46} C ${a.x+275} ${a.y+46}, ${b.x-55} ${b.y+46}, ${b.x} ${b.y+46}`);path.setAttribute('fill','none');const passed=view?.coverage?view.coverage.some(t=>t.from===e.from&&t.to===e.to&&t.label===String(e.label||'').trim().toLowerCase()):view?.trace.some(t=>t.node_id===e.from&&t.outcome.next_node===e.to);path.setAttribute('stroke',passed?'#16a34a':'#64748b');path.setAttribute('stroke-width',passed?'4':'2');path.setAttribute('marker-end','url(#cc-arrow)');svg.append(path);
  const label=document.createElementNS('http://www.w3.org/2000/svg','text');label.setAttribute('x',String((a.x+b.x+220)/2));label.setAttribute('y',String((a.y+b.y)/2+35));label.setAttribute('font-size','12');label.setAttribute('text-anchor','middle');label.setAttribute('fill','#334155');label.textContent=e.label||'далі';svg.append(label);
  }
  for(const n of nodes){const card=style($('div'),'position:absolute;left:'+n.x+'px;top:'+n.y+'px;width:220px;min-height:92px;padding:10px;border-radius:12px;border:2px solid '+(n.id===chosen?'#2563eb':'#cbd5e1')+';background:white;box-shadow:0 2px 7px #0001;cursor:grab;user-select:none;box-sizing:border-box');card.className='cc-node';card.dataset.id=n.id;for(const [ch,id] of Object.entries(channelEntries||{}))if(id===n.id)card.append($('strong','▶ '+ch));
- if(view){const active=view.node_id===n.id&&view.status!=='completed',done=view.trace.some(t=>t.node_id===n.id&&t.outcome.status==='advance')||(view.node_id===n.id&&view.status==='completed');if(active||done){card.style.borderColor=active?'#2563eb':'#16a34a';card.style.background=active?'#eff6ff':'#f0fdf4';card.append(style($('div',active?'▶ Виконується':'✓ Пройдено'),'font-size:11px;font-weight:bold;color:'+(active?'#2563eb':'#15803d')));}}
+ if(view){const active=view.node_id===n.id&&view.status!=='completed',done=(view.coverage?.some(t=>t.from===n.id||t.to===n.id)||view.trace.some(t=>t.node_id===n.id&&t.outcome.status==='advance'))||(view.node_id===n.id&&view.status==='completed');if(active||done){card.style.borderColor=active?'#2563eb':'#16a34a';card.style.background=active?'#eff6ff':'#f0fdf4';card.append(style($('div',active?'▶ Виконується':'✓ Пройдено'),'font-size:11px;font-weight:bold;color:'+(active?'#2563eb':'#15803d')));}}
  const heading=$('strong',(kinds.find(k=>k[0]===n.kind)||['','Блок'])[1]);const body=style($('div',n.text.slice(0,90)),'font-size:12px;color:#475569;margin-top:6px;overflow-wrap:anywhere;white-space:pre-wrap');card.append(heading,body);
  // crm-node-editors-v10: buttons belong to this already-created node, not the sidebar.
  if(n.kind==='message'){
@@ -576,6 +576,15 @@ const mount=()=>{if(retainedCanvasPanel){if(!retainedCanvasPanel.isConnected){re
  zoomBar.append(btn('−',()=>{const r=viewport.getBoundingClientRect();applyZoom(canvasZoom/1.2,r.left+r.width/2,r.top+r.height/2)}),zoomReadout,
    btn('+',()=>{const r=viewport.getBoundingClientRect();applyZoom(canvasZoom*1.2,r.left+r.width/2,r.top+r.height/2)}),
    btn('100%',()=>{const r=viewport.getBoundingClientRect();applyZoom(1,r.left+r.width/2,r.top+r.height/2)}),
+   btn('Показати весь граф',()=>{
+     if(!nodes.length)return;
+     const cards=Array.from(canvas.querySelectorAll('.cc-node'));
+     const left=Math.min(...nodes.map(n=>n.x)),top=Math.min(...nodes.map(n=>n.y));
+     const right=Math.max(...nodes.map(n=>n.x+220)),bottom=Math.max(...nodes.map(n=>n.y+(cards.find(c=>c.dataset.id===n.id)?.offsetHeight||120)));
+     const r=viewport.getBoundingClientRect();
+     applyZoom(Math.min(1,(viewport.clientWidth-48)/(right-left),(viewport.clientHeight-48)/(bottom-top)),r.left,r.top);
+     viewport.scrollLeft=Math.max(0,left*canvasZoom-24);viewport.scrollTop=Math.max(0,top*canvasZoom-24);
+   }),
    $('span','Середня кнопка миші — переміщення · ⌘ + коліщатко — масштаб'));
  zoomBar.lastChild.style.cssText='font-size:12px;color:#475569';
  zoomBar.id='crm-canvas-zoom-bar';panel.append(zoomBar);
@@ -757,7 +766,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
   for(const id of ['crm-rebuild-graph-copy','crm-regenerate-graph-copy']){const el=panel.querySelector('#'+id);if(el)el.hidden=universal;}
   save.textContent=universal?'💾 Зберегти сценарій':'💾 Зберегти технічну воронку в CRM';
   if(!panel.querySelector('#crm-graph-simulation-v1')){
-    const host=$('div');host.id='crm-graph-simulation-v1';host.style.cssText='padding:12px;border:1px solid #cbd5e1;border-radius:8px;margin:10px 0';
+    const host=$('div');host.id='crm-graph-simulation-v1';host.style.cssText='padding:8px;border:1px solid #cbd5e1;border-radius:8px;margin:6px 0;max-height:230px;overflow:auto';
     host.append($('h3','Тестування графа без відправлень'),btn('✕ Закрити тест',()=>{simulationView=null;host.style.setProperty('display','none','important');draw();}));
     const output=$('div'), controls=$('div');
     const entry=$('select');
@@ -813,6 +822,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
         const result=await ccFetchJson('/api/crm/marketing-wizard/v3/graph-test-all','POST',{graph:JSON.parse(fingerprint)});
         if(fingerprint!==simFingerprint()||campaign!==sessionKey())throw Error('Граф змінено');
         if(result.simulation!==true||result.external_effects!==false)throw Error('Непідтверджена симуляція');
+        simulationView={fingerprint,trace:[],coverage:Object.values(result.routes).flatMap(r=>r.covered),status:'coverage'};draw();
         output.replaceChildren($('p',result.passed?'PASS — усі переходи перевірено':'FAIL — є помилки переходів'));
         for(const [ch,r] of Object.entries(result.routes)){
           output.append($('p',ch+' · блоки '+r.nodes_tested+'/'+r.nodes_total+' · переходи '+r.edges_tested+'/'+r.edges_total));
