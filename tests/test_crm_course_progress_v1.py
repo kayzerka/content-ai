@@ -1,6 +1,7 @@
 import unittest
 import sqlite3
 import tempfile
+from contextlib import closing
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from crm_course_delivery_v1 import init_delivery
@@ -10,10 +11,11 @@ class ProgressTest(unittest.TestCase):
     def test_schedule_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'content.db'
-            with sqlite3.connect(path) as src:
+            with closing(sqlite3.connect(path)) as src, src:
                 src.execute('CREATE TABLE course_lessons(course_key,lesson_no)')
                 src.executemany('INSERT INTO course_lessons VALUES(?,?)',[('a',1),('a',2),('b',1)])
             db=sqlite3.connect(':memory:')
+            self.addCleanup(db.close)
             init_delivery(db)
             now=datetime.now(timezone.utc)
             db.execute("INSERT INTO crm_course_enrollments_v1(order_id,contact_id,course_key,mode,created_at) VALUES('o','c','a','INDIVIDUAL',?)",(now.isoformat(),))
@@ -30,4 +32,3 @@ class ProgressTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT status FROM crm_course_enrollments_v1").fetchone()[0],'COMPLETED')
             self.assertEqual(db.execute("SELECT order_id,course_key,status FROM crm_course_completion_v1").fetchall(),[('o','a','PENDING')])
             self.assertEqual(db.execute("SELECT published_count,total_lessons FROM crm_course_progress_v1").fetchone(),(2,2))
-            db.close()
