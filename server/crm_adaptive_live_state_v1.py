@@ -190,6 +190,8 @@ def authorize_turn(run_id, recipient, campaign_id):
         require_reply_window(run_id,recipient)
     if not snap.get("trigger_event") and snap.get("warm_crm_recipient") is not True and funnel.jload(contact.get("state_json")).get("instagram_send_window_verified") is not True:
         raise PermissionError("instagram_window_unverified")
+    from crm_graph_takeover_v1 import require_instagram_automation
+    require_instagram_automation(recipient)
     return run
 
 

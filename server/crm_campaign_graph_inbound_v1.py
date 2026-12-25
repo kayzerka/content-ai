@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 
 from crm_campaign_graph_engine_v1 import compile_graph, transition, node_status
 from crm_campaign_graph_sessions_v1 import _schema
+from crm_graph_takeover_v1 import hold_if_specialist
 
 
 def accept_verified_inbound(connect, *, channel, provider_sender_id, provider_event_id,
@@ -67,6 +68,7 @@ def accept_verified_inbound(connect, *, channel, provider_sender_id, provider_ev
                 continue
             target = outcome["next_node"]
             status = node_status(compiled, target)
+            hold_if_specialist(db, contact_id, channel, compiled["nodes"][target]["kind"])
             stamp = datetime.now(timezone.utc).isoformat()
             db.execute(
                 "UPDATE crm_campaign_graph_sessions_v1 "

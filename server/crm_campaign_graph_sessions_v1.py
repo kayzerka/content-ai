@@ -1,3 +1,4 @@
+from crm_graph_takeover_v1 import hold_if_specialist
 """Durable, operator-controlled CRM campaign graph sessions.
 
 This is a manual event bridge, NOT a webhook or outbound sender.
@@ -405,6 +406,7 @@ def register_graph_sessions(router, auth, connect):
             compiled, raw = _graph(db, cid, body.channel)
             stamp = _now()
             initial_status = transition(compiled, compiled["start"], "initialize")["status"]
+            hold_if_specialist(db, body.contact_id, body.channel, compiled["nodes"][compiled["start"]]["kind"])
             db.execute(
                 "INSERT INTO crm_campaign_graph_sessions_v1 VALUES (?,?,?,?,?,?,?,?)",
                 (cid, body.contact_id, body.channel,
@@ -619,6 +621,7 @@ def register_graph_sessions(router, auth, connect):
                 raise HTTPException(409, outcome["status"])
             next_id = outcome["next_node"]
             status = node_status(compiled, next_id)
+            hold_if_specialist(db, body.contact_id, body.channel, compiled["nodes"][next_id]["kind"])
             db.execute(
                 "UPDATE crm_campaign_graph_sessions_v1 SET node_id=?,status=?,"
                 "revision=revision+1,updated_at=? "
