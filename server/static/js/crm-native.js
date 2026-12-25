@@ -1942,6 +1942,13 @@
               detail.replaceChildren();
               for(const event of h.items||[])detail.append(el('p',event.created_at+' · '+event.event_type+' · '+event.node_before+' → '+event.node_after));
               if(!h.items?.length)detail.append(el('p','Переходів ще немає.'));
+              detail.append(el('h4','Вхідні повідомлення контакту (канал, останні 200)'));
+              for(const msg of h.inbound_messages||[]){
+                const entry=el('p',msg.received_at+' · '+msg.message_text);
+                entry.style.whiteSpace='pre-wrap';
+                detail.append(entry);
+              }
+              if(!h.inbound_messages?.length)detail.append(el('p','Збережених повідомлень графа ще немає.'));
             }catch(e){detail.replaceChildren(el('p',String(e.message||e)));}
           });
           const paused=String(item.status).startsWith('paused:');

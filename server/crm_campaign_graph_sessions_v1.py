@@ -555,8 +555,13 @@ def register_graph_sessions(router, auth, connect):
             rows = db.execute("""SELECT event_id,event_type,node_before,node_after,created_at
                 FROM crm_campaign_graph_events_v1 WHERE campaign_id=? AND contact_id=?
                 AND channel=? ORDER BY rowid DESC LIMIT 200""",(cid,contact_id,channel)).fetchall()
+            messages = []
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='crm_graph_inbound_messages_v1'").fetchone():
+                messages = [dict(row) for row in db.execute("""SELECT event_id,message_text,received_at
+                    FROM crm_graph_inbound_messages_v1 WHERE contact_id=? AND channel=?
+                    ORDER BY received_at DESC,rowid DESC LIMIT 200""",(contact_id,channel))]
             return {"session": _view(session), "items": [dict(row) for row in rows],
-                    "outbound": False}
+                    "inbound_messages": messages, "outbound": False}
         finally:
             db.close()
 
