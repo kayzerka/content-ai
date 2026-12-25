@@ -145,9 +145,12 @@ def confirmed_graph_course_access(db, *, campaign_id, contact_id, channel, cours
         (order_id,)).fetchone())
 
 
+from crm_campaign_graph_engine_v1 import delivery_text
+
+
 def bind_sent_telegram_message(db, *, campaign_id, contact_id, channel, node, draft_id):
     """Advance only on an actual, uniquely consumed outbox delivery receipt."""
-    if channel != "telegram" or node["kind"] not in ("message", "question"):
+    if channel != "telegram" or node["kind"] not in ("message", "question", "presentation"):
         return False
     if node.get("attachment"):
         return False
@@ -155,7 +158,7 @@ def bind_sent_telegram_message(db, *, campaign_id, contact_id, channel, node, dr
         return False
     row = db.execute("""SELECT message_text,telegram_message_id FROM crm_telegram_outbox
         WHERE id=? AND contact_id=? AND status='sent'""", (draft_id,contact_id)).fetchone()
-    if not row or not row[1] or row[0] != node.get("text"):
+    if not row or not row[1] or row[0] != delivery_text(node):
         return False
     db.execute("""CREATE TABLE IF NOT EXISTS crm_graph_telegram_receipts_v1 (
         draft_id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL, contact_id TEXT NOT NULL,
@@ -202,7 +205,7 @@ def register_graph_sessions(router, auth, connect):
             if session["revision"] != body.expected_revision or session["status"].startswith("paused:"):
                 raise HTTPException(409, "graph_session_changed_or_paused")
             node = compile_graph(json.loads(session["graph_json"]))["nodes"][session["node_id"]]
-            message = node.get("text", "")
+            message = delivery_text(node)
             if node["kind"] not in ("message", "question") or node.get("attachment") or not message.strip() or len(message)>4096:
                 raise HTTPException(409, "supported_text_message_required")
             db.execute("""CREATE TABLE IF NOT EXISTS crm_graph_telegram_drafts_v1(
@@ -517,7 +520,7 @@ def register_graph_sessions(router, auth, connect):
                 item["node_kind"] = node["kind"]
                 item["ai_mode"] = node.get("config", {}).get("ai_mode", "off")
                 item["ai_provider"] = node.get("config", {}).get("ai_provider", "system")
-                item["node_text"] = node.get("text", "")
+                item["node_text"] = delivery_text(node) if node["kind"] in ("message","question","presentation") else node.get("text","")
                 item["branch_options"] = [
                     edge["label"] for edge in compiled["outgoing"][session["node_id"]]
                 ] if node["kind"] == "branch" else []

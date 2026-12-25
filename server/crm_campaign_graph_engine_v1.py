@@ -122,6 +122,19 @@ def continuation_target(old_graph, new_graph, checkpoint):
     return target
 
 
+BLOCK_TYPES["presentation"].update(status="awaiting_operator_approval",event="approved_delivery",simulation_only=False)
+
+def delivery_text(node):
+    if node["kind"] == "presentation":
+        from urllib.parse import urlsplit
+        url = node.get("config",{}).get("url","")
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or any(c.isspace() for c in url):
+            raise GraphContractError("presentation_https_url_required")
+        return (node.get("text") or "Презентація") + "\n" + url
+    return node.get("text","")
+
+
 def graph_readiness(graph):
     compiled = compile_graph(graph)
     blockers = [{"node_id": ident, "kind": node["kind"], "reason": "adapter_not_connected"}
@@ -258,10 +271,10 @@ def transition(compiled, node_id, event, *, approved=False, branch_label=None, s
         return {"status":"awaiting_continuation","node_id":node_id,"next_node":None}
     if kind == "end":
         return {"status": "completed", "node_id": node_id, "next_node": None}
-    if kind in ("message", "question"):
+    if kind in ("message", "question", "presentation"):
         if event != "approved_delivery" or not approved:
             return {"status": "awaiting_operator_approval", "node_id": node_id,
-                    "text": node["text"], "next_node": None}
+                    "text": delivery_text(node), "next_node": None}
         return {"status": "advance", "node_id": node_id,
                 "next_node": links[0]["to"]}
     if kind == "approval":
