@@ -8,6 +8,7 @@
   let active = 'cold';
   let items = [];
   let courseOverview = null;
+  let launchCatalog = null;
   let sortColumn = null;
   let sortAscending = true;
   let page = 0;
@@ -1715,6 +1716,10 @@
     const labels={content_plan:'Контент-план',campaign:'Кампанія',trigger:'Тригер',gift:'Лід-магніт',sale:'Продаж',payment:'Оплата',course:'Курс',feedback:'Відгук',assessment:'AI-аналіз',nurture:'Догрівання',mentoring:'Менторство',end:'Завершення'};
     const fresh=()=>({title:'Кармічний гайд',revision:0,graph:{nodes:Object.keys(labels).map(kind=>({id:kind,kind,config:{}})),edges:[...Object.keys(labels).slice(0,8).map((kind,i)=>({from:kind,to:Object.keys(labels)[i+1]})),{from:'assessment',to:'nurture'},{from:'assessment',to:'mentoring'},{from:'nurture',to:'mentoring'},{from:'mentoring',to:'end'}]}});
     let draft=fresh();
+    const catalog=launchCatalog;
+    if(!catalog){target.append(el('p','Каталог CRM недоступний. Оновіть сторінку.'));return;}
+    const choices={product_id:catalog.products.map(p=>[p.id,p.name+(p.active?'':' (неактивний)')]),course_key:catalog.courses.map(p=>[p.course_key,p.name]),campaign_id:catalog.campaigns.map(p=>[p.id,p.title+' · '+p.channel])};
+    choices.low_ticket_product_id=choices.product_id;
     const picker=el('select');picker.append(new Option('Новий запуск',''));
     items.forEach(x=>picker.append(new Option(x.title,x.id)));
     const panel=el('div');target.append(picker,panel);
@@ -1748,24 +1753,26 @@
         card.append(handle,el('p',n.id));
         const fields={
           content_plan:[['plan_id','ID контент-плану'],['brief','Тема та завдання','area']],
-          campaign:[['campaign_id','ID кампанії'],['channel','Канал',['telegram','instagram','all']],['message_text','Рекламне повідомлення','area']],
+          campaign:[['campaign_id','Кампанія'],['channel','Канал',['telegram','instagram','all']],['message_text','Рекламне повідомлення','area']],
           trigger:[['keyword','Кодове слово або +'],['channel','Канал',['telegram','instagram','all']]],
           gift:[['message_text','Повідомлення з подарунком','area'],['url','Посилання на подарунок','url']],
-          sale:[['product_id','ID продукту CRM'],['message_text','Вітальне повідомлення та пропозиція','area']],
+          sale:[['product_id','Продукт CRM'],['message_text','Вітальне повідомлення та пропозиція','area']],
           payment:[['url','Готове посилання WayForPay','url']],
-          course:[['course_key','Ключ курсу'],['channel_id','ID закритого каналу'],['group_id','ID групи (необов’язково)']],
+          course:[['course_key','Курс'],['channel_id','ID закритого каналу'],['group_id','ID групи (необов’язково)']],
           feedback:[['message_text','Запитання для відгуку','area']],
           assessment:[['instructions','Критерії AI-оцінки','area']],
-          nurture:[['campaign_id','ID кампанії догрівання'],['low_ticket_product_id','ID доступного продукту']],
-          mentoring:[['product_id','ID високочекового продукту'],['campaign_id','ID кампанії']],
+          nurture:[['campaign_id','Кампанія догрівання'],['low_ticket_product_id','Доступний продукт']],
+          mentoring:[['product_id','Високочековий продукт'],['campaign_id','Кампанія']],
           end:[['message_text','Фінальне повідомлення','area']]
         };
         const cfg=el('div');cfg.style.cssText='display:grid;gap:6px';
         n.config=n.config||{};
         for(const [key,label,type] of fields[n.kind]||[]){
           const wrap=el('label',label);wrap.style.cssText='display:grid;gap:3px;font-size:12px';
-          const input=el(Array.isArray(type)?'select':type==='area'?'textarea':'input');
-          if(Array.isArray(type)){input.append(new Option('Не вибрано',''));type.forEach(v=>input.append(new Option(v,v)));if(n.config[key]&&!type.includes(n.config[key]))input.append(new Option(String(n.config[key]),String(n.config[key])));}
+          const options=choices[key];
+          const input=el(options||Array.isArray(type)?'select':type==='area'?'textarea':'input');
+          if(options){input.append(new Option('Не вибрано',''));options.forEach(([v,t])=>input.append(new Option(t,v)));if(n.config[key]&&!options.some(([v])=>v===n.config[key]))input.append(new Option('Недоступний запис: '+n.config[key],n.config[key]));}
+          else if(Array.isArray(type)){input.append(new Option('Не вибрано',''));type.forEach(v=>input.append(new Option(v,v)));if(n.config[key]&&!type.includes(n.config[key]))input.append(new Option(String(n.config[key]),String(n.config[key])));}
           else if(type==='area')input.rows=3;else input.type=type==='url'?'url':'text';
           input.style.cssText='width:100%;box-sizing:border-box';input.value=n.config[key]??'';
           input.oninput=()=>{n.config[key]=input.value;};wrap.append(input);cfg.append(wrap);
@@ -2096,6 +2103,13 @@
       const requested=active;
       const data=await api(entry[2]);
       if(active!==requested)return;
+      if(requested==='launches'){
+        launchCatalog=null;
+        const products=await api('/api/crm/products');
+        const [courses,campaigns]=await Promise.all([api('/api/crm/courses/overview'),api('/api/crm/marketing-wizard/v3/drafts')]);
+        if(active!==requested)return;
+        launchCatalog={products:products.items||[],courses:courses.courses||[],campaigns:campaigns.items||[]};
+      }
       if(active==='courses'){courseOverview=data;renderRows();status('Курсів: '+(data.courses||[]).length);return;}
       items=Array.isArray(data.items) ? data.items : [];
       renderRows();status('Записів: '+items.length);
