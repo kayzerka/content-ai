@@ -18,9 +18,11 @@ def assess(db, order_id, *, classifier):
     else:
         evidence=[f for f in c['facts'] if f['kind'] in ('interest','need','preference','objection')]
         segment='NURTURE'
-        if evidence:
+        from crm_course_report_ai_consent_v1 import reports
+        report_data=reports(db,order_id)
+        if evidence or report_data:
             result=classifier({'course_key':row[1],'mode':row[2],'engagement_status':row[3],
-                'facts':evidence,'previous_recommendations':c['previous_recommendations']})
+                'facts':evidence,'reports':report_data,'previous_recommendations':c['previous_recommendations']})
             if result not in ('NURTURE','LOW_TICKET','HIGH_TICKET'):
                 raise ValueError('invalid classifier segment')
             segment='NURTURE' if result=='LOW_TICKET' and launch_order(db,order_id) else result
