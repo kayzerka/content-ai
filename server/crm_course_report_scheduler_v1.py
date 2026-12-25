@@ -4,7 +4,7 @@ from datetime import datetime,timezone,timedelta
 from crm_course_report_sync_v1 import sync
 from crm_google_forms_auth_v1 import service
 
-def tick_reports(db,*,now=None,forms=None):
+def tick_reports(db,*,now=None,forms=None,sheets=None):
     if os.getenv('CRM_GOOGLE_FORMS_ENABLED')!='1' or os.getenv('CRM_COURSE_REPORT_SYNC_ENABLED')!='1': return []
     now=now or datetime.now(timezone.utc)
     if now.tzinfo is None or db.in_transaction: raise ValueError('independent transaction and timezone required')
@@ -29,6 +29,15 @@ def tick_reports(db,*,now=None,forms=None):
         else:
             with db: db.execute("UPDATE crm_course_report_scan_v1 SET status='OK' WHERE form_id=?",(form_id,))
             results.append((form_id,'REPORT_SYNC',count))
+    if os.getenv('CRM_COURSE_REPORT_SHEETS_ENABLED')=='1':
+        from crm_course_report_sheets_v1 import export_reports
+        for (form_id,) in rows:
+            if not fresh(db,form_id,now): continue
+            try:
+                count=export_reports(db,form_id,sheets=sheets)
+                results.append((form_id,'SHEETS_SYNC',count))
+            except Exception as exc:
+                results.append((form_id,'SHEETS_SYNC',type(exc).__name__))
     return results
 
 def fresh(db,form_id,now):
