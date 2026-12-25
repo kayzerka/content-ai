@@ -10,7 +10,7 @@ def provision(db,course_key,title,*,confirm=False,drive=None,forms=None,homework
     drive=drive or service('drive','v3')
     db.execute("""CREATE TABLE IF NOT EXISTS crm_course_google_resources_v1(
         course_key TEXT NOT NULL,kind TEXT NOT NULL,remote_id TEXT,status TEXT NOT NULL,
-        PRIMARY KEY(key,kind))""")
+        PRIMARY KEY(course_key,kind))""")
     db.commit()
     def create(kind,name,mime,parent=None,scope=None):
         key=course_key if scope is None else scope
