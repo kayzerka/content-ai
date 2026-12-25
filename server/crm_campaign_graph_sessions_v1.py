@@ -849,3 +849,33 @@ def register_graph_sessions(router, auth, connect):
         return apply_graph_event(cid,OperatorEvent(contact_id=body.contact_id,channel=body.channel,
             event_id="receipt:"+draft_id,event_type="confirm_telegram_delivery",
             expected_revision=body.expected_revision,approved=True,draft_id=draft_id))
+
+    @router.post("/marketing-wizard/v3/drafts/{cid}/graph-delivery-tick", dependencies=[Depends(auth)])
+    def graph_delivery_tick(cid: str, body: dict):
+        """Bounded execution of explicitly selected, revision-pinned contacts."""
+        import os
+        import uuid
+        if body.get("approved") is not True or os.getenv("CRM_GRAPH_AUTO_DELIVERY_ENABLED") != "1":
+            raise HTTPException(403,"graph_delivery_not_enabled_or_approved")
+        items = body.get("items")
+        if not isinstance(items,list) or not 1 <= len(items) <= 20:
+            raise HTTPException(422,"select_1_to_20_sessions")
+        requests = []
+        seen = set()
+        for item in items:
+            if not isinstance(item,dict) or not isinstance(item.get("contact_id"),str) or type(item.get("revision")) is not int:
+                raise HTTPException(422,"invalid_session_selection")
+            if item["contact_id"] in seen:
+                raise HTTPException(422,"duplicate_contact_selection")
+            seen.add(item["contact_id"])
+            requests.append(OperatorEvent(contact_id=item["contact_id"],channel="telegram",
+                expected_revision=item["revision"],event_id="tick:"+uuid.uuid4().hex,
+                event_type="approved_delivery",approved=True))
+        results = []
+        for request in requests:
+            try:
+                result = deliver_graph_step(cid,request)
+                results.append({"contact_id":request.contact_id,"advanced":True,"node_id":result["node_id"]})
+            except HTTPException as exc:
+                results.append({"contact_id":request.contact_id,"advanced":False,"reason":exc.detail})
+        return {"items":results,"advanced":sum(r["advanced"] for r in results)}
