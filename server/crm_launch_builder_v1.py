@@ -116,7 +116,21 @@ class DraftIn(BaseModel):
     id: str | None = None
     revision: int = Field(default=0,ge=0)
 
+class ReportsIn(BaseModel):
+    revision: int = Field(ge=1)
+    confirm: bool = False
+
 def register(router,auth,connect):
+    @router.post('/launches/{launch_id}/prepare-reports')
+    def prepare_reports(launch_id: str,item: ReportsIn,_: None=Depends(auth)):
+        from crm_launch_report_prepare_v1 import prepare
+        db=connect()
+        try: return prepare(db,launch_id,item.revision,confirm=item.confirm)
+        except PermissionError as exc: raise HTTPException(403,str(exc)) from exc
+        except ValueError as exc: raise HTTPException(409,str(exc)) from exc
+        except Exception as exc: raise HTTPException(502,'Google resource preparation failed; reconciliation may be required') from exc
+        finally: db.close()
+
     @router.get('/launches')
     def launches(_: None=Depends(auth)):
         db=connect()

@@ -1758,7 +1758,7 @@
           gift:[['message_text','Повідомлення з подарунком','area'],['url','Посилання на подарунок','url']],
           sale:[['product_id','Продукт CRM'],['message_text','Вітальне повідомлення та пропозиція','area']],
           payment:[['url','Готове посилання WayForPay','url']],
-          course:[['course_key','Курс'],['days','Кількість днів'],['lesson_time','Час уроку'],['reminder_time','Час нагадування'],['homework_mode','Звітність (none — без, self — відмітка, form — форма, review — перевірка)',['none','self','form','review']],['homework_reminders','Нагадування',['off','on']],['feedback_mode','Підсумковий відгук',['none','form']]],
+          course:[['course_key','Курс'],['days','Кількість днів'],['lesson_time','Час уроку'],['reminder_time','Час нагадування'],['homework_mode','Звітність (none — без, self — відмітка, form — форма, review — перевірка)',['none','self','form','review']],['homework_reminders','Нагадування',['off','on']],['feedback_mode','Підсумковий відгук',['none','form']],['homework_questions','Питання ДЗ (кожне з нового рядка)','area'],['feedback_questions','Питання відгуку (кожне з нового рядка)','area']],
           feedback:[['message_text','Запитання для відгуку','area']],
           assessment:[['instructions','Критерії AI-оцінки','area']],
           nurture:[['campaign_id','Кампанія догрівання']],
@@ -1789,6 +1789,16 @@
       draft.graph.edges.forEach((e,i)=>{const line=el('div',e.from+' → '+e.to+' ');const del=el('button','×','btn');del.onclick=()=>{draft.graph.edges.splice(i,1);draw();};line.append(del);panel.append(line);});
       const save=el('button','Зберегти чернетку','btn');save.onclick=async()=>{if([...panel.querySelectorAll('input,textarea,select')].some(x=>!x.reportValidity()))return;save.disabled=true;try{const r=await api('/api/crm/launches',{id:draft.id||null,title:draft.title,revision:draft.revision,graph:draft.graph});draft.id=r.id;draft.revision=r.revision;const snapshot=JSON.parse(JSON.stringify(draft));const idx=items.findIndex(x=>x.id===r.id);if(idx<0){items.push(snapshot);picker.append(new Option(draft.title,r.id));}else{items[idx]=snapshot;[...picker.options].find(o=>o.value===r.id).text=draft.title;}picker.value=r.id;status('Чернетку збережено · версія '+r.revision); }catch(e){status(e.message,true);}finally{save.disabled=false;}};
       panel.append(save);
+      const prepare=el('button','Підготувати Google-форми','btn');
+      prepare.onclick=async()=>{
+        const saved=items.find(x=>x.id===draft.id);
+        if(!saved||JSON.stringify(saved.graph)!==JSON.stringify(draft.graph)||saved.title!==draft.title){status('Спочатку збережіть чернетку',true);return;}
+        if(!window.confirm('Створити Google-ресурси для збереженої версії? Розсилка не запускається.'))return;
+        prepare.disabled=true;
+        try{const r=await api('/api/crm/launches/'+encodeURIComponent(draft.id)+'/prepare-reports',{revision:draft.revision,confirm:true});status(r.status==='NOT_REQUIRED'?'Google-ресурси не потрібні':'Google-ресурси підготовлено');}
+        catch(e){status(e.message,true);}finally{prepare.disabled=false;}
+      };
+      panel.append(prepare);
     };
     picker.onchange=()=>{draft=picker.value?JSON.parse(JSON.stringify(items.find(x=>x.id===picker.value))):fresh();draw();};draw();
   }
