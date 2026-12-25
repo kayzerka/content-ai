@@ -7,6 +7,8 @@ class HomeworkTests(unittest.TestCase):
         self.addCleanup(db.close)
         db.executescript("""
         CREATE TABLE crm_course_enrollments_v1(order_id,contact_id,mode,status);
+        CREATE TABLE crm_launch_reporting_v1(order_id,homework_mode);
+        INSERT INTO crm_launch_reporting_v1 VALUES('o','self');
         CREATE TABLE crm_launch_schedule_v1(order_id,days);
         CREATE TABLE crm_course_delivery_v1(order_id,step,status,chat_id);
         CREATE TABLE crm_telegram_bindings(contact_id,chat_id,destination_kind,business_connection_id);

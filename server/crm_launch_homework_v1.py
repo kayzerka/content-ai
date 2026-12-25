@@ -13,7 +13,10 @@ def record(db,chat,text,event_id):
             completed_at TEXT NOT NULL,PRIMARY KEY(order_id,lesson_no))""")
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='crm_launch_schedule_v1'").fetchone():
             return {'status':'HOMEWORK_NOT_ELIGIBLE'}
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='crm_launch_reporting_v1'").fetchone():
+            return {'status':'HOMEWORK_NOT_ELIGIBLE'}
         rows=db.execute("""SELECT e.order_id FROM crm_course_enrollments_v1 e
+            JOIN crm_launch_reporting_v1 r ON r.order_id=e.order_id AND r.homework_mode='self'
             JOIN crm_launch_schedule_v1 s ON s.order_id=e.order_id
             JOIN crm_course_delivery_v1 d ON d.order_id=e.order_id
             JOIN crm_telegram_bindings b ON b.contact_id=e.contact_id

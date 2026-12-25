@@ -1758,7 +1758,7 @@
           gift:[['message_text','Повідомлення з подарунком','area'],['url','Посилання на подарунок','url']],
           sale:[['product_id','Продукт CRM'],['message_text','Вітальне повідомлення та пропозиція','area']],
           payment:[['url','Готове посилання WayForPay','url']],
-          course:[['course_key','Курс'],['days','Кількість днів'],['lesson_time','Час уроку'],['reminder_time','Час нагадування']],
+          course:[['course_key','Курс'],['days','Кількість днів'],['lesson_time','Час уроку'],['reminder_time','Час нагадування'],['homework_mode','Звітність (none — без, self — відмітка, form — форма, review — перевірка)',['none','self','form','review']],['homework_reminders','Нагадування',['off','on']],['feedback_mode','Підсумковий відгук',['none','form']]],
           feedback:[['message_text','Запитання для відгуку','area']],
           assessment:[['instructions','Критерії AI-оцінки','area']],
           nurture:[['campaign_id','Кампанія догрівання']],

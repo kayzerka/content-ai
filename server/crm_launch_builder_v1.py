@@ -20,6 +20,9 @@ def validate(graph):
     for n in nodes:
         if not isinstance(n,dict) or not isinstance(n.get('id'),str) or not n['id'] or n['id'] in ids or n.get('kind') not in KINDS or not isinstance(n.get('config',{}),dict):
             raise ValueError('invalid node')
+        if n['kind']=='course':
+            from crm_launch_reporting_v1 import policy
+            policy(n.get('config',{}))
         ids.add(n['id'])
     links=set()
     for e in edges:

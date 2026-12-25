@@ -30,6 +30,8 @@ def ensure_order(db,launch,contact):
         order=create_course_order(db,contact_id=contact,description=item[0],amount_minor=item[1],currency=item[2],product_id=product,mode='INDIVIDUAL')
         from crm_launch_schedule_v1 import pin
         pin(db,order,config("course"))
+        from crm_launch_reporting_v1 import pin as pin_reporting
+        pin_reporting(db,order,config("course"))
         db.execute("INSERT INTO crm_launch_orders_v1 VALUES(?,?,?)",(launch,contact,order))
         return order
 
