@@ -14,12 +14,16 @@ def enqueue_completed(db, now):
             engagement_status TEXT NOT NULL DEFAULT 'UNKNOWN')""")
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='crm_course_completion_v1'").fetchone():
             return 0
-        count=db.execute("""INSERT OR IGNORE INTO crm_course_postcourse_v1
+        from crm_course_report_gate_v1 import ready
+        eligible=[r[0] for r in db.execute("SELECT order_id FROM crm_course_completion_v1 WHERE status='PENDING'").fetchall() if ready(db,r[0])]
+        count=0
+        for order in eligible:
+            count+=db.execute("""INSERT OR IGNORE INTO crm_course_postcourse_v1
             (order_id,contact_id,course_key,mode,delivery_completed_at,created_at)
             SELECT c.order_id,e.contact_id,e.course_key,e.mode,c.completed_at,?
             FROM crm_course_completion_v1 c JOIN crm_course_enrollments_v1 e
             ON e.order_id=c.order_id AND e.course_key=c.course_key
-            WHERE e.status='COMPLETED' AND c.status='PENDING'""",(now.isoformat(),)).rowcount
+            WHERE e.status='COMPLETED' AND c.status='PENDING' AND c.order_id=?""",(now.isoformat(),order)).rowcount
         db.execute("""UPDATE crm_course_completion_v1 SET status='QUEUED'
             WHERE status='PENDING' AND EXISTS (
             SELECT 1 FROM crm_course_postcourse_v1 q
