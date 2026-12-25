@@ -292,7 +292,7 @@ let pendingConnection=null;
 let simulationView=null;
 const simFingerprint=()=>JSON.stringify({...entryFields(),nodes,edges});
 const simTitle=id=>kinds.find(k=>k[0]===nodes.find(n=>n.id===id)?.kind)?.[1]||id;
-const simStatus=s=>({awaiting_manual_start:'Очікує ручного запуску',awaiting_operator_approval:'Очікує погодження',waiting_for_verified_inbound:'Очікує відповіді',completed:'Завершено',advance:'Перехід виконано',hold:'Очікування',awaiting_business_adapter:'Очікує бізнес-операції'}[s]||s);
+const simStatus=s=>({awaiting_specialist:'Очікує спеціаліста',awaiting_manual_start:'Очікує ручного запуску',awaiting_operator_approval:'Очікує погодження',waiting_for_verified_inbound:'Очікує відповіді',completed:'Завершено',advance:'Перехід виконано',hold:'Очікування',awaiting_business_adapter:'Очікує бізнес-операції'}[s]||s);
 const draw=()=>{
  canvas.querySelectorAll('.cc-node').forEach(n=>n.remove());Array.from(svg.children).filter(x=>x.tagName.toLowerCase()!=='defs').forEach(x=>x.remove());
  const view=simulationView?.fingerprint===simFingerprint()?simulationView:null;
@@ -798,6 +798,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
         if(node.kind==='wait')add('Імітувати вхідну відповідь',{event:'verified_inbound'});
         if(node.kind==='manual_trigger')add('Імітувати ручний запуск',{event:'manual_start',approved:true});
         if(node.kind==='approval')add('Імітувати погодження',{event:'operator_approval',approved:true});
+        if(['human_handoff','manual_sale'].includes(node.kind))add('Підтвердити завершення етапу спеціаліста',{event:'specialist_completed',approved:true});
         if(blockMeta.get(node.kind)?.simulation_only)add('Імітувати успіх бізнес-операції',{event:'mock_business_success',approved:true});
         if(node.kind==='branch')for(const edge of edges.filter(e=>e.from===current))add(edge.label,{event:'operator_classification',approved:true,branch_label:edge.label});
         if(automatic){if(choices.length===1&&node.kind!=='branch'){timer=setTimeout(()=>{if(!automatic||token!==generation||campaign!==sessionKey()||host.style.display==='none'||!host.isConnected)return;if(snapshot!==simFingerprint()){stopAuto();output.append($('p','Граф змінено. Почніть тест заново.'));return;}events.push(choices[0]);void run();},650);}else if(choices.length>0){output.append($('p','Оберіть тестову гілку. Після вибору автоматична симуляція продовжиться.'));}else{stopAuto();output.append($('p','Для цього блока немає доступної тестової події.'));}}
@@ -805,7 +806,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
       finally{busy=false}
     };
     const validateButton=btn('Перевірити структуру',async()=>{if(busy)return;busy=true;try{const result=await ccFetchJson('/api/crm/marketing-wizard/v3/graph-simulate','POST',{graph:{...entryFields(),nodes,edges},events:[]});output.replaceChildren($('p','Структура валідна · '+(result.routes?Object.keys(result.routes).join(', '):result.status)));}catch(e){output.replaceChildren($('p','Помилка структури: '+e.message));}finally{busy=false;controls.replaceChildren();}});validateButton.id='crm-graph-validate';const testButton=btn('Почати тест заново',()=>{if(busy)return;stopAuto();void run(true);});testButton.id='crm-graph-test';host.append(validateButton,testButton,controls,output);
-    host.append(btn('Тестувати весь сценарій',async()=>{
+    const allTestButton=btn('Тестувати весь сценарій',async()=>{
       if(busy)return;stopAuto();busy=true;controls.replaceChildren();
       const fingerprint=simFingerprint(), campaign=sessionKey();
       try{
@@ -819,7 +820,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
         }
         output.append($('small','Симуляція переходів, без реальних бізнес-операцій.'));
       }catch(e){output.replaceChildren($('p','Помилка тесту: '+e.message));}finally{busy=false;}
-    }));
+    });allTestButton.id='crm-graph-test-all';host.append(allTestButton);
     host.append(btn('Перевірити готовність до виконання',async()=>{
       if(busy)return;
       busy=true;controls.replaceChildren();
@@ -837,7 +838,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
   let toolbar=panel.querySelector('#crm-constructor-toolbar');
   if(!toolbar){toolbar=style($('div'),'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0');toolbar.id='crm-constructor-toolbar';panel.querySelector('#crm-canvas-zoom-bar').before(toolbar);
     const action=(label,id,scroll)=>btn(label,()=>{const target=panel.querySelector('#'+id);if(!target)return notify('Не знайдено команду: '+label);if(target.disabled)return notify('Команда вже виконується');if(scroll){const simulation=panel.querySelector('#crm-graph-simulation-v1');simulation.hidden=false;simulation.style.setProperty('display','block','important');toolbar.after(simulation);}target.click();});
-    toolbar.append(action('💾 Зберегти сценарій','crm-campaign-technical-save-v3',false),action('✓ Перевірити граф','crm-graph-validate',true),action('▶ Тестувати сценарій','crm-graph-test',true),action('⏩ Автоматична симуляція','crm-graph-auto',true));
+    toolbar.append(action('💾 Зберегти сценарій','crm-campaign-technical-save-v3',false),action('✓ Перевірити граф','crm-graph-validate',true),action('▶ Тестувати сценарій','crm-graph-test',true),action('⏩ Автоматична симуляція','crm-graph-auto',true),action('Тест усіх переходів','crm-graph-test-all',true));
   }
   if(!toolbar.querySelector('#crm-sales-template')){
     const templates=[
