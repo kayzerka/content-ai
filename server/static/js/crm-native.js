@@ -27,6 +27,7 @@
     ['products', 'Каталог продуктів', '/api/crm/products'],
     ['launches', 'Запуски продуктів', '/api/crm/launches'],
     ['courses', 'Навчальні курси', '/api/crm/courses/overview'],
+    ['constructor', 'Конструктор', '/api/crm/marketing-wizard/v3/drafts'],
     ['funnels', '🧲 Воронки', null]
   ];
   const el = (tag, text, cls) => {
@@ -1875,10 +1876,34 @@
       target.append(card);
     }
   }
+  function renderConstructor(target) {
+    target.replaceChildren();
+    target.append(el('h2','Конструктор бізнес-процесів'));
+    target.append(el('p','Оберіть чернетку сценарію. Граф зберігається в CRM; тестування не надсилає повідомлень.'));
+    const select=el('select');
+    select.append(new Option('Оберіть сценарій',''));
+    for(const draft of items) select.append(new Option(draft.title||draft.name||draft.id,String(draft.id)));
+    const open=el('button','Відкрити полотно','btn primary');
+    const workspace=el('div');
+    open.addEventListener('click',async()=>{
+      const draft=items.find(d=>String(d.id)===select.value);
+      if(!draft){status('Оберіть сценарій',true);return;}
+      if(typeof window.crmCampaignCanvasForDraft!=='function'){status('Модуль полотна не завантажено',true);return;}
+      open.disabled=true;
+      try{
+        const ok=await window.crmCampaignCanvasForDraft(draft,workspace);
+        if(ok)status('Конструктор відкрито');
+      }catch(e){status(String(e.message||e),true);}
+      finally{open.disabled=false;}
+    });
+    target.append(select,open,workspace);
+    if(!items.length)target.append(el('p','Створіть чернетку в розділі «Воронки», потім поверніться сюди.'));
+  }
   function renderRows() {
     const target = document.getElementById('crm_native_table');
     if (!target) return;
     target.replaceChildren();
+    if(active==='constructor'){renderConstructor(target);return;}
     if(active==='launches'){renderLaunches(target);return;}
     if(active==='courses'){renderCourses(target);return;}
     if(active==='products'){renderProductCards(target);return;}
