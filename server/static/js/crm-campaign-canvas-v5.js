@@ -2,7 +2,7 @@
 (()=>{'use strict';
 const $=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e};
 const style=(e,s)=>{e.style.cssText=s;return e};
-const kinds=[['message','✉️ Повідомлення'],['question','❓ Запитання'],['branch','🔀 Умова / відповідь'],['wait','⏳ Очікування'],['end','🏁 Завершення']];
+let kinds=[['message','✉️ Повідомлення'],['question','❓ Запитання'],['branch','🔀 Умова / відповідь'],['wait','⏳ Очікування'],['end','🏁 Завершення']];
 const defaults={message:'Вітаю! Тут текст повідомлення.',question:'Яке питання поставити клієнту?',branch:'Відповідь клієнта: A / B / інше',wait:'Очікування відповіді (без автоматичних дій)',end:'Завершити сценарій'};
 const makeNode=(id,kind,x,y)=>({id,kind,x,y,text:defaults[kind],attachment:'',branchA:'A / позитивна',branchB:'B / негативна'});
 const rootId='crm-campaign-canvas-v5';let next=1;let nodes=[makeNode('n1','message',40,50),makeNode('n2','question',350,50),makeNode('n3','branch',660,50)];let edges=[{from:'n1',to:'n2',label:'далі'},{from:'n2',to:'n3',label:'відповідь'}];next=4;
@@ -356,7 +356,7 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  panel.append($('h3','🗺 Адаптивна карта діалогу · чернетка'));
  panel.append(style($('p','Перетягуйте етапи діалогу, описуйте ціль кожного вузла та розгалуження за відповідями клієнта. Текст вузла — приклад, а не обов’язковий скрипт: AI відповідає за змістом повідомлення й зважає на історію. Один граф для редактора та AI Sandbox; LIVE потребує окремого погодження.'),'font-size:13px;color:#475569'));
  const meta=style($('div'),'display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px');flowTitle=input('Нова кампанія',()=>{});segment=select([['all','Усі контакти CRM — холодні + теплі'],['cold','Усі холодні'],['warm','Усі теплі']],'cold',()=>{ccImportedCohort=null;dirty=true;ccAudienceMessage()});channel=select([['all','Instagram + Telegram'],['instagram','Instagram'],['telegram','Telegram']],'all',()=>{dirty=true;draw()});product=input('',()=>{});meta.append(field('Назва',flowTitle),field('Аудиторія',segment),field('Канал',channel),field('Продукт із каталогу (назва)',product));panel.append(meta);const triggerHost=$('div');triggerHost.id='crm-instagram-trigger';panel.append(triggerHost);ccAudienceNote=style($('p','Завантаження груп CRM…'),'font-size:13px;color:#475569;margin:6px 0');panel.append(ccAudienceNote);panel.append(btn('↻ Оновити групи інтересів',()=>void ccFetchGroups()));ccSetGroupOptions();void ccFetchGroups();
- const tools=style($('div'),'display:flex;gap:7px;flex-wrap:wrap;margin:12px 0');kinds.forEach(([k,name])=>tools.append(btn('＋ '+name,()=>{
+ const tools=style($('div'),'display:flex;gap:7px;flex-wrap:wrap;margin:12px 0');const renderPalette=()=>{tools.replaceChildren();kinds.forEach(([k,name])=>tools.append(btn('＋ '+name,()=>{
  if(k!=='message'){
   const n=makeNode('n'+next++,k,50+(nodes.length%4)*260,170+Math.floor(nodes.length/4)*145);
   nodes.push(n);chosen=n.id;dirty=true;renderEditor();draw();return;
@@ -380,7 +380,16 @@ const mount=()=>{const studio=document.getElementById('crm-ai-campaign-studio-v1
  }),btn('➕ Додати на карту',()=>{
   draft.text=ta.value;next++;nodes.push(draft);chosen=draft.id;dirty=true;close();renderEditor();draw();
  }));dialog.append(actions);overlay.append(dialog);document.body.append(overlay);
- })));
+ })));};
+ renderPalette();
+ const catalogNotice=$('p','Завантаження каталогу блоків…');
+ panel.append(catalogNotice);
+ void ccFetchJson('/api/crm/marketing-wizard/v3/graph-blocks').then(data=>{
+  if(!Array.isArray(data.items)||!data.items.length||data.items.some(b=>typeof b.kind!=='string'||typeof b.title!=='string'))throw Error('Некоректний каталог');
+  kinds=data.items.map(b=>[b.kind,b.title]);
+  renderPalette();renderEditor();draw();
+  catalogNotice.textContent='Каталог блоків завантажено з сервера. Автоматичне виконання вимкнено.';
+ }).catch(e=>{catalogNotice.textContent='Каталог недоступний: '+e.message+' · локальні блоки лише для чернетки.'});
  const timingQuick=style($('div'),'display:flex;gap:8px;flex-wrap:wrap;align-items:center;border:1px solid #93c5fd;border-radius:8px;padding:8px;margin:8px 0;background:#eff6ff');
  const jumpTiming=btn('⏱ Таймінг вибраного блока',()=>{
    const n=nodes.find(x=>x.id===chosen);
