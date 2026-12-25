@@ -36,5 +36,5 @@ def accept_telegram_update(connect, update, *, received_secret, configured_secre
     return accept_verified_inbound(
         connect, channel="telegram", provider_sender_id=str(chat["id"]),
         provider_event_id="telegram:" + str(update_id),
-        verified_by_adapter=True
+        verified_by_adapter=True, message_text=message['text']
     )
