@@ -874,6 +874,20 @@ def register_graph_sessions(router, auth, connect):
         results = []
         for request in requests:
             try:
+                db = connect()
+                try:
+                    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='crm_graph_delivery_permissions_v1'").fetchone():
+                        raise HTTPException(403,"delivery_permission_required")
+                    row = db.execute("""SELECT s.graph_json,s.revision,p.graph_hash
+                        FROM crm_campaign_graph_sessions_v1 s
+                        JOIN crm_graph_delivery_permissions_v1 p
+                        ON p.campaign_id=s.campaign_id AND p.contact_id=s.contact_id
+                        WHERE s.campaign_id=? AND s.contact_id=? AND s.channel='telegram'""",
+                        (cid,request.contact_id)).fetchone()
+                    if not row or row["revision"] != request.expected_revision or hashlib.sha256(row["graph_json"].encode()).hexdigest() != row["graph_hash"]:
+                        raise HTTPException(403,"delivery_permission_missing_or_stale")
+                finally:
+                    db.close()
                 result = deliver_graph_step(cid,request)
                 results.append({"contact_id":request.contact_id,"advanced":True,"node_id":result["node_id"]})
             except HTTPException as exc:
