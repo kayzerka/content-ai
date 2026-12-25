@@ -1949,7 +1949,51 @@
     };
     refreshRuns.addEventListener('click',loadRuns);
     select.addEventListener('change',()=>runs.replaceChildren());
-    target.append(title,channel,create,select,open,full,refreshRuns,workspace,runs);
+    const launchPanel=el('section');
+    launchPanel.append(el('h3','Ручний запуск збереженого графа'));
+    const contacts=el('select');contacts.append(new Option('Оберіть контакт',''));
+    const findContacts=el('button','Завантажити контакти','btn');
+    const filter=el('input');filter.placeholder='Пошук контакту';
+    let contactList=[];
+    const renderContacts=()=>{
+      const previous=contacts.value;
+      const term=filter.value.trim().toLowerCase();
+      contacts.replaceChildren(new Option('Оберіть контакт',''));
+      for(const item of contactList.filter(x=>String(x.display_name||x.id).toLowerCase().includes(term))){
+        contacts.append(new Option(item.display_name||item.id,String(item.id)));
+      }
+      contacts.value=previous;
+      if(!contacts.value)contacts.selectedIndex=0;
+    };
+    filter.addEventListener('input',renderContacts);
+    findContacts.addEventListener('click',async()=>{
+      findContacts.disabled=true;
+      try{
+        const lists=await Promise.all(['cold','warm'].map(l=>api('/api/crm/contacts?lifecycle='+l)));
+        contactList=Array.from(new Map(lists.flatMap(x=>x.items||[]).filter(x=>x.id).map(x=>[String(x.id),x])).values());
+        renderContacts();
+        status('Завантажено контактів: '+contactList.length);
+      }catch(e){status(String(e.message||e),true);}
+      finally{findContacts.disabled=false;}
+    });
+    const runChannel=el('select');
+    runChannel.append(new Option('Telegram','telegram'),new Option('Instagram','instagram'));
+    const start=el('button','Створити екземпляр','btn primary');
+    start.addEventListener('click',async()=>{
+      const cid=select.value,contactId=contacts.value,chosenChannel=runChannel.value;
+      if(!cid||!contactId){status('Оберіть сценарій та контакт',true);return;}
+      if(!confirm('Створити екземпляр останньої збереженої версії графа? Повідомлення не надсилаються.'))return;
+      start.disabled=true;
+      try{
+        await api('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid)+'/graph-sessions',
+          {contact_id:contactId,channel:chosenChannel,confirm:true});
+        if(select.value===cid&&runs.isConnected)await loadRuns();
+        status('Екземпляр створено. Автоматичне надсилання не активовано.');
+      }catch(e){status(String(e.message||e),true);}
+      finally{start.disabled=false;}
+    });
+    launchPanel.append(el('p','Запуск використовує останній збережений граф, а не незбережені зміни полотна.'),findContacts,filter,contacts,runChannel,start);
+    target.append(title,channel,create,select,open,full,refreshRuns,workspace,launchPanel,runs);
   }
   function renderRows() {
     const target = document.getElementById('crm_native_table');
