@@ -58,6 +58,28 @@ def register_graph_sessions(router, auth, connect):
     def graph_blocks():
         return {'items': block_catalog(), 'execution_enabled': False}
 
+    @router.get('/marketing-wizard/v3/graph-resources', dependencies=[Depends(auth)])
+    def graph_resources():
+        """Read existing CRM catalogs; never provision resources."""
+        db = connect()
+        try:
+            result = {}
+            for name, table, key in (
+                ("products", "crm_products", "id"),
+                ("courses", "crm_course_catalog_v1", "course_key"),
+                ("campaigns", "crm_marketing_campaign_drafts_v3", "id"),
+            ):
+                columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+                if key not in columns:
+                    result[name] = []
+                    continue
+                title = next((field for field in ("title", "name", "product_id") if field in columns), key)
+                result[name] = [{"id": str(row[0]), "title": str(row[1] or row[0])}
+                                for row in db.execute(f"SELECT {key},{title} FROM {table} ORDER BY {title},{key} LIMIT 1000")]
+            return {"items": result, "read_only": True}
+        finally:
+            db.close()
+
     @router.post('/marketing-wizard/v3/graph-simulate', dependencies=[Depends(auth)])
     def graph_simulate(body: dict):
         try:
