@@ -7,7 +7,7 @@ contact ID, never classifies reply text, and never sends outbound messages.
 import json
 from datetime import datetime, timezone
 
-from crm_campaign_graph_engine_v1 import compile_graph, transition
+from crm_campaign_graph_engine_v1 import compile_graph, transition, node_status
 from crm_campaign_graph_sessions_v1 import _schema
 
 
@@ -66,16 +66,14 @@ def accept_verified_inbound(connect, *, channel, provider_sender_id, provider_ev
             if outcome["status"] != "advance":
                 continue
             target = outcome["next_node"]
-            if compiled["nodes"][target]["kind"] != "branch":
-                # Fail closed until the runtime supports this transition shape.
-                continue
+            status = node_status(compiled, target)
             stamp = datetime.now(timezone.utc).isoformat()
             db.execute(
                 "UPDATE crm_campaign_graph_sessions_v1 "
-                "SET node_id=?,status='awaiting_operator_classification',"
+                "SET node_id=?,status=?,"
                 "revision=revision+1,updated_at=? "
                 "WHERE campaign_id=? AND contact_id=? AND channel=?",
-                (target, stamp, cid, contact_id, channel)
+                (target, status, stamp, cid, contact_id, channel)
             )
             db.execute(
                 "INSERT INTO crm_campaign_graph_events_v1 VALUES (?,?,?,?,?,?,?,?)",
