@@ -114,6 +114,18 @@ class CampaignGraphEngineTests(unittest.TestCase):
         catalog[0]["fields"].clear()
         self.assertIn("text", block_catalog()[0]["fields"])
 
+    def test_closed_cycle_rejected(self):
+        graph = sample()
+        graph["edges"][5]["to"] = "campaign_3"
+        with self.assertRaisesRegex(GraphContractError, "node_without_terminal_path"):
+            compile_graph(graph)
+
+    def test_malformed_edge_endpoint(self):
+        graph = sample()
+        graph["edges"][0]["to"] = []
+        with self.assertRaisesRegex(GraphContractError, "dangling_edge"):
+            compile_graph(graph)
+
     def test_terminal(self):
         self.assertEqual(transition(self.graph, "campaign_6", "tick")["status"],
                          "completed")
