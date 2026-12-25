@@ -47,6 +47,8 @@ def tick(db, *, now=None, publisher=None):
         from pathlib import Path
         from crm_course_cohort_schedule_v1 import tick_cohorts
         results.extend(tick_cohorts(db,Path(__file__).resolve().parent/'data'/'content.db',now))
+    from crm_course_report_invites_v1 import tick_invitations
+    results.extend(tick_invitations(db,now=now))
     from crm_course_report_scheduler_v1 import tick_reports
     results.extend(tick_reports(db,now=now))
     from crm_course_reminders_v1 import tick_reminders
