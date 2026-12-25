@@ -20,3 +20,12 @@ class HandoffTest(unittest.TestCase):
                 self.assertEqual(redeem(db,token,'456',1,verified=True),'DUPLICATE')
                 self.assertEqual(redeem(db,token,'789',2,verified=True),'INVALID')
             self.assertEqual(db.execute("SELECT contact_id FROM crm_identities WHERE platform='telegram_bot'").fetchone(),('c',))
+
+    def test_link_requires_configured_bot(self):
+        from crm_launch_handoff_v1 import issue_link
+        with patch.dict('os.environ',{'CLIENT_TELEGRAM_BOT_USERNAME':'bad/url'}):
+            with self.assertRaises(ValueError):
+                issue_link(None,'c',confirm=True)
+        with patch.dict('os.environ',{'CLIENT_TELEGRAM_BOT_USERNAME':'@ExampleClientBot'}), patch('crm_launch_handoff_v1.issue',return_value='crm_test') as create:
+            self.assertEqual(issue_link(None,'c',confirm=True),'https://t.me/ExampleClientBot?start=crm_test')
+            create.assert_called_once_with(None,'c',confirm=True)

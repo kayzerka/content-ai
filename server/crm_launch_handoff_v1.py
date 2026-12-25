@@ -2,6 +2,7 @@
 import hashlib
 import secrets
 import re
+import os
 from datetime import datetime, timezone, timedelta
 
 def schema(db):
@@ -21,6 +22,13 @@ def issue(db,contact_id,*,confirm=False):
         db.execute("INSERT INTO crm_launch_handoff_v1 VALUES(?,?,?,NULL,NULL)",(hashlib.sha256(token.encode()).hexdigest(),contact_id,(datetime.now(timezone.utc)+timedelta(hours=24)).isoformat()))
     return 'crm_'+token
 
+def issue_link(db,contact_id,*,confirm=False):
+    """Build a recipient-specific URL before staging an approved message."""
+    username=os.getenv('CLIENT_TELEGRAM_BOT_USERNAME','').strip().lstrip('@')
+    if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{4,31}',username) or not username.lower().endswith('bot'):
+        raise ValueError('configured client Telegram bot username required')
+    return 'https://t.me/'+username+'?start='+issue(db,contact_id,confirm=confirm)
+
 def redeem(db,payload,chat,event_id,*,verified=False):
     if verified is not True: raise PermissionError('verified private update required')
     chat=str(chat)
@@ -33,7 +41,11 @@ def redeem(db,payload,chat,event_id,*,verified=False):
         row=db.execute('SELECT contact_id,expires_at,redeemed_chat FROM crm_launch_handoff_v1 WHERE digest=?',(digest,)).fetchone()
         if not row: return 'INVALID'
         contact,expires,used=row
-        if used: return 'DUPLICATE' if used==chat else 'INVALID'
+        if used:
+            if used!=chat: return 'INVALID'
+            from crm_course_delivery_v1 import plan_contact_orders
+            plan_contact_orders(db,contact)
+            return 'DUPLICATE'
         if datetime.fromisoformat(expires)<=datetime.now(timezone.utc): return 'EXPIRED'
         if not db.execute("SELECT 1 FROM crm_identities WHERE contact_id=? AND platform='instagram'",(contact,)).fetchone(): return 'INVALID'
         if db.execute("SELECT 1 FROM crm_deleted_identity_blocks WHERE platform IN ('telegram','telegram_bot') AND external_id=?",(chat,)).fetchone(): return 'CONFLICT'
