@@ -52,7 +52,8 @@ def activate(db,launch_id,revision,*,confirm=False,content_path=None):
         from crm_launch_reporting_v1 import policy
         mode,feedback,_=policy(c)
         if mode in ('form','review') or feedback=='form':
-            raise ValueError('Google reporting launch requires live integration verification')
+            from crm_launch_report_verify_v1 import verify
+            verify(db,c)
         existing=db.execute("SELECT revision FROM crm_launch_trigger_v1 WHERE launch_id=?",(launch_id,)).fetchone()
         if existing:
             if existing[0]!=revision: raise ValueError('another revision already registered')
