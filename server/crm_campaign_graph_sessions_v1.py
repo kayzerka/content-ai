@@ -87,6 +87,26 @@ def reconcile_graph_enrollment(db, *, campaign_id, contact_id, channel, course_k
         (order_id,contact_id,course_key)).fetchone())
 
 
+def prepare_graph_course_access(db, *, campaign_id, contact_id, channel, course_key, order_id):
+    """Prepare existing approval-gated delivery; do not claim access was sent."""
+    from crm_course_delivery_v1 import plan_delivery
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='crm_campaign_graph_order_links_v1'").fetchone():
+        return False
+    row = db.execute("""SELECT c.product_id FROM crm_campaign_graph_order_links_v1 l
+        JOIN crm_course_orders_v1 c ON c.order_id=l.order_id
+        JOIN crm_course_enrollments_v1 e ON e.order_id=l.order_id
+        WHERE l.campaign_id=? AND l.contact_id=? AND l.channel=?
+        AND l.order_id=? AND c.course_key=? AND e.contact_id=? AND e.course_key=?""",
+        (campaign_id,contact_id,channel,order_id,course_key,contact_id,course_key)).fetchone()
+    if not row or not verified_course_payment(db, contact_id=contact_id,
+            product_id=row[0], order_id=order_id):
+        return False
+    try:
+        return bool(plan_delivery(db, order_id))
+    except (PermissionError, ValueError):
+        return False
+
+
 class StartSession(BaseModel):
     contact_id: str = Field(min_length=1, max_length=120)
     channel: str
@@ -239,7 +259,7 @@ def register_graph_sessions(router, auth, connect):
                  dependencies=[Depends(auth)])
     def apply_graph_event(cid: str, body: OperatorEvent):
         if body.event_type not in (
-            "approved_delivery", "operator_classification", "verified_inbound", "operator_approval", "verify_course_payment", "reconcile_course_enrollment"
+            "approved_delivery", "operator_classification", "verified_inbound", "operator_approval", "verify_course_payment", "reconcile_course_enrollment", "prepare_course_access"
         ):
             raise HTTPException(422, "unsupported_event_type")
         # This endpoint is operator-authenticated, not a verified webhook.
@@ -290,6 +310,19 @@ def register_graph_sessions(router, auth, connect):
                         raise HTTPException(409, "bound_paid_course_order_required")
                     outcome = {"status": "advance",
                                "next_node": compiled["outgoing"][session["node_id"]][0]["to"]}
+                elif body.event_type == "prepare_course_access":
+                    node = compiled["nodes"][session["node_id"]]
+                    if node["kind"] != "course_access" or not body.order_id:
+                        raise HTTPException(409, "access_node_and_order_required")
+                    if not prepare_graph_course_access(db, campaign_id=cid,
+                            contact_id=body.contact_id, channel=body.channel,
+                            course_key=node["config"]["course_key"], order_id=body.order_id):
+                        raise HTTPException(409, "paid_enrollment_and_delivery_binding_required")
+                    # Planning is not delivery. Keep the node held until a trusted
+                    # delivery receipt adapter can confirm actual access.
+                    db.commit()
+                    return {**_view(session), "delivery_prepared": True,
+                            "access_confirmed": False, "outbound": False}
                 else:
                     outcome = transition(
                         compiled, session["node_id"], body.event_type,
