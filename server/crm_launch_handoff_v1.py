@@ -10,7 +10,7 @@ def schema(db):
         digest TEXT PRIMARY KEY, contact_id TEXT NOT NULL REFERENCES crm_contacts(id),
         expires_at TEXT NOT NULL, redeemed_chat TEXT, redeemed_event TEXT)""")
 
-def issue(db,contact_id,*,confirm=False):
+def issue(db,contact_id,*,confirm=False,launch_id=None):
     if confirm is not True: raise PermissionError('explicit handoff confirmation required')
     if db.in_transaction: raise ValueError('independent transaction required')
     token=secrets.token_urlsafe(24)
@@ -20,14 +20,24 @@ def issue(db,contact_id,*,confirm=False):
         if not db.execute("SELECT 1 FROM crm_identities WHERE contact_id=? AND platform='instagram'",(contact_id,)).fetchone():
             raise ValueError('Instagram identity required')
         db.execute("INSERT INTO crm_launch_handoff_v1 VALUES(?,?,?,NULL,NULL)",(hashlib.sha256(token.encode()).hexdigest(),contact_id,(datetime.now(timezone.utc)+timedelta(hours=24)).isoformat()))
+        if launch_id is not None:
+            from crm_launch_trigger_v1 import schema as launch_schema,intake_schema
+            launch_schema(db)
+            intake_schema(db)
+            row=db.execute("SELECT revision FROM crm_launch_trigger_v1 WHERE launch_id=? AND channel='telegram' AND launch_id NOT IN (SELECT launch_id FROM crm_launch_intake_pause_v1)",(launch_id,)).fetchone()
+            if not row: raise ValueError('active Telegram launch required')
+            db.execute("CREATE TABLE IF NOT EXISTS crm_launch_handoff_scope_v1(digest TEXT PRIMARY KEY,launch_id TEXT NOT NULL,revision INTEGER NOT NULL)")
+            db.execute("INSERT INTO crm_launch_handoff_scope_v1 VALUES(?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),launch_id,row[0]))
     return 'crm_'+token
 
-def issue_link(db,contact_id,*,confirm=False):
+def issue_link(db,contact_id,*,confirm=False,launch_id=None):
     """Build a recipient-specific URL before staging an approved message."""
     username=os.getenv('CLIENT_TELEGRAM_BOT_USERNAME','').strip().lstrip('@')
     if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{4,31}',username) or not username.lower().endswith('bot'):
         raise ValueError('configured client Telegram bot username required')
-    return 'https://t.me/'+username+'?start='+issue(db,contact_id,confirm=confirm)
+    kwargs={'confirm':confirm}
+    if launch_id is not None: kwargs['launch_id']=launch_id
+    return 'https://t.me/'+username+'?start='+issue(db,contact_id,**kwargs)
 
 def redeem(db,payload,chat,event_id,*,verified=False):
     if verified is not True: raise PermissionError('verified private update required')
@@ -54,6 +64,12 @@ def redeem(db,payload,chat,event_id,*,verified=False):
         db.execute("INSERT OR IGNORE INTO crm_identities VALUES('telegram_bot',?,?)",(chat,contact))
         db.execute("""INSERT OR IGNORE INTO crm_telegram_bindings(contact_id,destination_kind,chat_id,business_connection_id,confirmed_by,evidence,confirmed_at)
             VALUES(?,'bot',?,'','verified-private-bot-update',?,?)""",(contact,chat,'telegram update '+str(event_id),datetime.now(timezone.utc).isoformat()))
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='crm_launch_handoff_scope_v1'").fetchone():
+            scope=db.execute("SELECT launch_id,revision FROM crm_launch_handoff_scope_v1 WHERE digest=?",(digest,)).fetchone()
+            if scope:
+                active=db.execute("SELECT 1 FROM crm_launch_trigger_v1 WHERE launch_id=? AND revision=? AND channel='telegram' AND launch_id NOT IN (SELECT launch_id FROM crm_launch_intake_pause_v1)",tuple(scope)).fetchone()
+                if active:
+                    db.execute("INSERT OR IGNORE INTO crm_launch_lead_v1 VALUES(?,?,?,'telegram',?,'GIFT_PENDING')",(scope[0],scope[1],contact,str(event_id)))
         db.execute('UPDATE crm_launch_handoff_v1 SET redeemed_chat=?,redeemed_event=? WHERE digest=?',(chat,str(event_id),digest))
     from crm_course_delivery_v1 import plan_contact_orders
     with db: plan_contact_orders(db,contact)
