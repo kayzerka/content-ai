@@ -27,7 +27,7 @@
     ['products', 'Каталог продуктів', '/api/crm/products'],
     ['launches', 'Запуски продуктів', '/api/crm/launches'],
     ['courses', 'Навчальні курси', '/api/crm/courses/overview'],
-    ['constructor', 'Конструктор', '/api/crm/marketing-wizard/v3/drafts'],
+    ['constructor', 'Конструктор', '/api/crm/marketing-wizard/v3/constructor-drafts'],
     ['funnels', '🧲 Воронки', null]
   ];
   const el = (tag, text, cls) => {
@@ -1882,11 +1882,12 @@
     target.append(el('p','Оберіть чернетку сценарію. Граф зберігається в CRM; тестування не надсилає повідомлень.'));
     const select=el('select');
     select.append(new Option('Оберіть сценарій',''));
-    for(const draft of items) select.append(new Option(draft.title||draft.name||draft.id,String(draft.id)));
+    for(const draft of items.filter(d=>!d.archived)) select.append(new Option(draft.title||draft.name||draft.id,String(draft.id)));
     const open=el('button','Відкрити полотно','btn primary');
     const workspace=el('div');
     workspace.dataset.constructorWorkspace='1';
     open.addEventListener('click',async()=>{
+      if(managementBusy)return;
       const draft=items.find(d=>String(d.id)===select.value);
       if(!draft){status('Оберіть сценарій',true);return;}
       if(typeof window.crmCampaignCanvasForDraft!=='function'){status('Модуль полотна не завантажено',true);return;}
@@ -1909,10 +1910,59 @@
         if(active!=='constructor'||!target.isConnected)return;
         items.unshift(draft);
         select.append(new Option(draft.title,String(draft.id)));
-        select.value=String(draft.id);title.value='';open.click();
+        select.value=String(draft.id);title.value='';select.dispatchEvent(new Event('change'));open.click();
       }catch(e){status(String(e.message||e),true);}
       finally{create.disabled=false;}
     });
+    // CRM_CONSTRUCTOR_MANAGEMENT_V1: explicit actions; archive preserves history.
+    const archive=el('button','Архівувати сценарій','btn');
+    const remove=el('button','Видалити чернетку','btn');
+    const archiveList=el('details');
+    const archiveSummary=el('summary','Архів сценаріїв ('+items.filter(d=>d.archived).length+')');
+    archiveList.append(archiveSummary);
+    let managementBusy=false;
+    const managementErrors={
+      pause_or_complete_graph_sessions_first:'Спочатку відкрийте «Виконання сценарію» та призупиніть або завершіть активні виконання.',
+      campaign_has_history_archive_instead:'Сценарій має історію або пов’язані записи. Використайте архівування.',
+      only_unused_constructor_drafts_can_be_deleted:'Видаляти можна лише невикористані чернетки конструктора. Використайте архівування.',
+      delivery_in_progress:'Триває відправлення. Дочекайтеся завершення та оновіть список.',
+      draft_changed_reload:'Чернетка змінилася. Оновіть сторінку.'
+    };
+    const manage=async(draft,action)=>{
+      if(!draft||managementBusy)return;
+      if(tgBusy||open.disabled){status('Дочекайтеся завершення поточної операції.',true);return;}
+      const label=draft.title||draft.id;
+      const message=action==='delete'?'Назавжди видалити невикористану чернетку «'+label+'» та її граф?':action==='archive'?'Прибрати «'+label+'» в архів конструктора? Граф та історія залишаться. Архів не зупиняє сторонні воронки.':'Повернути «'+label+'» до списку сценаріїв?';
+      if(!confirm(message))return;
+      if(action!=='restore'&&typeof window.crmCampaignCanvasCanRemoveDraft==='function'&&!window.crmCampaignCanvasCanRemoveDraft(String(draft.id))){status('Збережіть зміни або оновіть сторінку, щоб відкинути незбережені правки.',true);return;}
+      managementBusy=true;archive.disabled=true;remove.disabled=true;
+      const oldDisabled=select.disabled;select.disabled=true;
+      try{
+        const result=await api('/api/crm/marketing-wizard/v3/constructor-drafts/'+encodeURIComponent(draft.id)+'/manage',{action,confirmed:true,expected_title:draft.title});
+        if(result.action!==action||result.id!==String(draft.id))throw Error('Не підтверджено зміну сценарію.');
+        if(action!=='restore'){
+          window.crmCampaignCanvasForgetDraft?.(String(draft.id));
+          try{if(localStorage.getItem('crm.constructor.lastDraft')===String(draft.id))localStorage.removeItem('crm.constructor.lastDraft');}catch(_){}
+        }
+        if(active==='constructor'&&target.isConnected){await refresh();status(action==='archive'?'Сценарій в архіві.':action==='restore'?'Сценарій відновлено.':'Чернетку видалено.');}
+      }catch(e){const error=String(e.message||e);status(Object.entries(managementErrors).find(([key])=>error.includes(key))?.[1]||error,true);}
+      finally{managementBusy=false;select.disabled=oldDisabled;updateManagement();}
+    };
+    const updateManagement=()=>{
+      const draft=items.find(d=>String(d.id)===select.value&&!d.archived);
+      archive.disabled=managementBusy||!draft;
+      remove.disabled=managementBusy||!draft||draft.scenario!=='constructor'||draft.status!=='draft';
+    };
+    const chosenDraft=()=>items.find(d=>String(d.id)===select.value&&!d.archived);
+    archive.addEventListener('click',()=>manage(chosenDraft(),'archive'));
+    remove.addEventListener('click',()=>manage(chosenDraft(),'delete'));
+    select.addEventListener('change',updateManagement);
+    for(const draft of items.filter(d=>d.archived)){
+      const line=el('div');const restore=el('button','Відновити','btn');
+      restore.addEventListener('click',()=>manage(draft,'restore'));
+      line.append(el('span',draft.title||draft.id),restore);archiveList.append(line);
+    }
+    updateManagement();
     const full=el('button','Повноекранний режим','btn');
     full.addEventListener('click',async()=>{
       try{if(document.fullscreenElement)await document.exitFullscreen();else await workspace.requestFullscreen();}
@@ -2179,6 +2229,7 @@
     runChannel.append(new Option('Telegram','telegram'),new Option('Instagram','instagram'));
     const start=el('button','Створити екземпляр','btn primary');
     start.addEventListener('click',async()=>{
+      if(managementBusy)return;
       const cid=select.value,contactId=contacts.value,chosenChannel=runChannel.value;
       if(!cid||!contactId){status('Оберіть сценарій та контакт',true);return;}
       if(!confirm('Створити екземпляр останньої збереженої версії графа? Повідомлення не надсилаються.'))return;
@@ -2278,7 +2329,7 @@
     select.addEventListener('change',()=>{tgItems=[];tgLoadedCid='';tgSelected.clear();tgActivationLink=null;tgRuntime={};tgReport.replaceChildren();tgInfo.textContent='Завантажте контакти для обраного сценарію.';tgDraw();});
     tgRun.addEventListener('click',async()=>{
       const cid=select.value,ids=[...tgSelected];
-      if(!cid||tgLoadedCid!==cid||!ids.length)return;
+      if(managementBusy||!cid||tgLoadedCid!==cid||!ids.length)return;
       const previousDisabled=select.disabled;
       tgBusy=true;select.disabled=true;tgDraw();
       try{
@@ -2320,9 +2371,9 @@
     });
     telegramAudiencePanel.append(el('p','Оберіть контакти з підтвердженою Telegram-прив’язкою. Запуск використовує останній збережений граф.'),tgLoadButton,tgSearch,tgFilter,tgSelectAll,tgClear,tgCopyLink,tgInfo,tgList,tgRun,tgReport);
     tgDraw();
-    target.append(title,channel,create,select,open,full,refreshRuns,workspace,telegramAudiencePanel,launchPanel,runs);
+    target.append(title,channel,create,select,open,archive,remove,full,refreshRuns,archiveList,workspace,telegramAudiencePanel,launchPanel,runs);
     let lastDraft='';try{lastDraft=localStorage.getItem('crm.constructor.lastDraft')||'';}catch(_){}
-    if(lastDraft&&items.some(d=>String(d.id)===lastDraft)){select.value=lastDraft;queueMicrotask(()=>{if(active==='constructor'&&workspace.isConnected&&select.value===lastDraft&&!open.disabled)open.click();});}
+    if(lastDraft&&items.some(d=>String(d.id)===lastDraft&&!d.archived)){select.value=lastDraft;updateManagement();queueMicrotask(()=>{if(active==='constructor'&&workspace.isConnected&&select.value===lastDraft&&!open.disabled)open.click();});}
   }
   function renderRows() {
     const target = document.getElementById('crm_native_table');

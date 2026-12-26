@@ -138,6 +138,9 @@ def register(router, auth, connect):
         result["report"] = json.loads(result.pop("report_json"))
         return result
 
+    from crm_constructor_management_v1 import register_constructor_management
+    register_constructor_management(router, auth, connect, schema)
+
     @router.get("/marketing-wizard/v3/options", dependencies=[Depends(auth)])
     def options():
         db = connect()
