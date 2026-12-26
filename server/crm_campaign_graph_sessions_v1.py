@@ -817,6 +817,22 @@ def register_graph_sessions(router, auth, connect):
         return {"items":results,"advanced":sum(r["advanced"] for r in results),
                 "held":sum(not r["advanced"] for r in results),"outbound":False}
 
+    # CRM_TELEGRAM_AUDIENCE_V1
+    @router.get("/marketing-wizard/v3/drafts/{cid}/telegram-audience", dependencies=[Depends(auth)])
+    def telegram_graph_audience(cid: str):
+        from crm_telegram_audience_v1 import read_telegram_audience
+        db = connect()
+        try:
+            _campaign(db, cid, "telegram")
+            compiled, raw = _graph(db, cid, "telegram")
+            initial = transition(compiled, compiled["start"], "initialize")["status"]
+            return read_telegram_audience(
+                db, cid, blocked_contact=lambda contact: blocked(db, contact, "telegram"),
+                saved_graph=raw, initial_status=initial
+            )
+        finally:
+            db.close()
+
     @router.post("/marketing-wizard/v3/drafts/{cid}/graph-deliver-step", dependencies=[Depends(auth)])
     def deliver_graph_step(cid: str, body: OperatorEvent):
         """Explicit operator delivery using the existing transport and receipt."""
