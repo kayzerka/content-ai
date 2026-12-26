@@ -138,5 +138,75 @@ assert.equal(raw[0].x,undefined);
         self.assertEqual(result.returncode,0,result.stderr)
 
 
+class ConstructorLaunchUITests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "requires Node.js")
+    def test_launch_controls_visible_and_audience_load_never_sends(self):
+        source = (ROOT / "server/static/js/crm-native.js").read_text()
+        # Run the actual constructor renderer with a minimal DOM and fake API.
+        # The app's global CSS hides section elements, so neither launch container
+        # can be a nested section.
+        render = source[source.index("  function renderConstructor(target)"):
+                        source.index("  function renderRows()")]
+        prelude = """
+const assert=require('node:assert/strict');
+class Element {
+ constructor(tag,text=''){this.tag=tag;this.textContent=text;this.children=[];this.style={};this.dataset={};this.handlers={};this.value='';this.isConnected=true;}
+ append(...nodes){for(const node of nodes){this.children.push(node);if(this.tag==='select'&&this.children.length===1)this.value=node.value;}}
+ replaceChildren(...nodes){this.children=[];this.append(...nodes);}
+ addEventListener(event,fn){(this.handlers[event]??=[]).push(fn);}
+ setAttribute(key,value){this[key]=value;}
+ async dispatchEvent(event){for(const fn of this.handlers[event.type]||[])await fn(event);}
+ async click(){if(!this.disabled)await this.dispatchEvent({type:'click'});}
+}
+const el=(tag,text,cls)=>new Element(tag,text);
+const Option=class extends Element {constructor(text,value){super('option',text);this.value=value;}};
+const localStorage={getItem:()=>null};
+const items=[{id:'one',title:'Scenario',scenario:'constructor',status:'draft',channel:'telegram'}];
+const active='constructor',requests=[],statuses=[];
+const status=(...args)=>statuses.push(args);
+const confirm=()=>false;
+const api=async(path,payload)=>{
+ requests.push({path,payload});
+ if(!path.endsWith('/telegram-audience'))throw Error('Unexpected request: '+path);
+ return {items:[
+   {id:'ready',display_name:'Ready',binding_state:'bot_bound',reason:'ready',selectable:true},
+   {id:'no',display_name:'Not active',binding_state:'needs_activation',reason:'needs_activation',selectable:false}
+ ],total:2,eligible:1,runtime:{client_send:true,auto_delivery:true,client_bot_configured:true}};
+};
+"""
+        checks = """
+(async()=>{
+ const target=new Element('div');
+ renderConstructor(target);
+ const walk=(el)=>[el,...el.children.flatMap(walk)];
+ const launch=walk(target).find(x=>x.id==='crm-constructor-telegram-launch');
+ const manual=walk(target).find(x=>x.id==='crm-constructor-manual-launch');
+ const workspace=walk(target).find(x=>x.dataset.constructorWorkspace==='1');
+ assert.ok(launch&&manual&&workspace);
+ assert.equal(launch.tag,'div');assert.equal(manual.tag,'div');
+ assert.ok(target.children.indexOf(launch)<target.children.indexOf(workspace));
+ const chooser=target.children.find(x=>x.tag==='select'&&x.children.some(o=>o.value==='one'));
+ const load=walk(launch).find(x=>x.textContent==='Завантажити Telegram-контакти');
+ assert.equal(load.disabled,true);
+ chooser.value='one';await chooser.dispatchEvent({type:'change'});
+ assert.equal(load.disabled,false);await load.click();
+ assert.ok(walk(launch).some(x=>x.textContent==='Ready'));
+ assert.ok(walk(launch).some(x=>x.textContent==='Not active'));
+ const boxes=walk(launch).filter(x=>x.type==='checkbox');
+ assert.equal(boxes.length,2);assert.equal(boxes[1].disabled,true);
+ const all=walk(launch).find(x=>x.textContent==='Вибрати всіх доступних у фільтрі');
+ await all.click();
+ const run=walk(launch).find(x=>x.textContent==='Запустити сценарій');
+ assert.equal(run.disabled,false);
+ await run.click(); // confirmation declined
+ assert.equal(requests.length,2);
+ assert.ok(requests.every(x=>x.payload===undefined));
+})().catch(err=>{console.error(err);process.exitCode=1;});
+"""
+        test = subprocess.run(["node", "-e", prelude + render + checks], capture_output=True,
+                              text=True, timeout=10)
+        self.assertEqual(test.returncode, 0, test.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2198,7 +2198,8 @@
     };
     refreshRuns.addEventListener('click',loadRuns);
     select.addEventListener('change',()=>runs.replaceChildren());
-    const launchPanel=el('section');
+    const launchPanel=el('div');launchPanel.id='crm-constructor-manual-launch';
+    launchPanel.style.cssText='display:block;border:1px solid #cbd5e1;border-radius:12px;padding:14px;margin:12px 0';
     launchPanel.append(el('h3','Ручний запуск збереженого графа'));
     const contacts=el('select');contacts.append(new Option('Оберіть контакт',''));
     const findContacts=el('button','Завантажити контакти','btn');
@@ -2244,7 +2245,8 @@
     });
     launchPanel.append(el('p','Запуск використовує останній збережений граф, а не незбережені зміни полотна.'),findContacts,filter,contacts,runChannel,start);
     // CRM_TELEGRAM_AUDIENCE_V1
-    const telegramAudiencePanel=el('section');
+    const telegramAudiencePanel=el('div');telegramAudiencePanel.id='crm-constructor-telegram-launch';
+    telegramAudiencePanel.style.cssText='display:block;border:1px solid #cbd5e1;border-radius:12px;padding:14px;margin:12px 0';
     telegramAudiencePanel.append(el('h3','Запуск Telegram-сценарію'));
     const tgLoadButton=el('button','Завантажити Telegram-контакти','btn');
     const tgSearch=el('input');tgSearch.placeholder='Ім’я або збережений username';
@@ -2292,7 +2294,7 @@
           line.append(check,detail);tgList.append(line);
         }
       }
-      tgLoadButton.disabled=tgBusy;
+      tgLoadButton.disabled=tgBusy||!select.value;
       tgSearch.disabled=tgBusy;tgFilter.disabled=tgBusy;
       tgSelectAll.disabled=tgBusy||!visible.some(x=>x.selectable);
       tgClear.disabled=tgBusy||!tgSelected.size;
@@ -2371,9 +2373,9 @@
     });
     telegramAudiencePanel.append(el('p','Оберіть контакти з підтвердженою Telegram-прив’язкою. Запуск використовує останній збережений граф.'),tgLoadButton,tgSearch,tgFilter,tgSelectAll,tgClear,tgCopyLink,tgInfo,tgList,tgRun,tgReport);
     tgDraw();
-    target.append(title,channel,create,select,open,archive,remove,full,refreshRuns,archiveList,workspace,telegramAudiencePanel,launchPanel,runs);
+    target.append(title,channel,create,select,open,archive,remove,full,refreshRuns,archiveList,telegramAudiencePanel,workspace,launchPanel,runs);
     let lastDraft='';try{lastDraft=localStorage.getItem('crm.constructor.lastDraft')||'';}catch(_){}
-    if(lastDraft&&items.some(d=>String(d.id)===lastDraft&&!d.archived)){select.value=lastDraft;updateManagement();queueMicrotask(()=>{if(active==='constructor'&&workspace.isConnected&&select.value===lastDraft&&!open.disabled)open.click();});}
+    if(lastDraft&&items.some(d=>String(d.id)===lastDraft&&!d.archived)){select.value=lastDraft;updateManagement();tgDraw();queueMicrotask(()=>{if(active==='constructor'&&workspace.isConnected&&select.value===lastDraft&&!open.disabled)open.click();});}
   }
   function renderRows() {
     const target = document.getElementById('crm_native_table');
