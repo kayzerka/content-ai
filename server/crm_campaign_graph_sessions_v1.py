@@ -545,7 +545,7 @@ def register_graph_sessions(router, auth, connect):
                 item["delivery_permission"] = False
                 if item["channel"] == "telegram" and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='crm_graph_delivery_permissions_v1'").fetchone():
                     permission = db.execute("SELECT graph_hash FROM crm_graph_delivery_permissions_v1 WHERE campaign_id=? AND contact_id=?",(cid,item["contact_id"])).fetchone()
-                    item["delivery_permission"] = bool(permission and permission[0] == hashlib.sha256(item["graph_json"].encode()).hexdigest())
+                    item["delivery_permission"] = bool(permission and permission[0] == hashlib.sha256(session["graph_json"].encode()).hexdigest())
                 item["node_kind"] = node["kind"]
                 item["ai_mode"] = node.get("config", {}).get("ai_mode", "off")
                 item["ai_provider"] = node.get("config", {}).get("ai_provider", "system")
