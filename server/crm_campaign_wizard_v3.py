@@ -8,6 +8,7 @@ from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 from crm_soft_sales_methodology_v1 import METHODOLOGY_VERSION, system_instructions
 from crm_campaign_quality_gate_v1 import validate_campaign, audit_metadata
+from crm_constructor_management_v1 import CampaignTechnicalGraphV3, validate_technical_graph
 import stories_sales_method_v1 as stories
 
 SCENARIOS = {"first_sale", "nurture", "cross_sell", "upsell", "downsell", "reactivation"}
@@ -40,14 +41,6 @@ class UpdateV3(BaseModel):
     expected_updated_at: str
     # Optional for older clients; when provided, persist with the same optimistic lock.
     audience: str | None = None
-    channel: str | None = None
-
-
-class CampaignTechnicalGraphV3(BaseModel):
-    entries: dict[str, str] | None = None
-    start: str | None = Field(default=None, min_length=1, max_length=120)
-    nodes: list[dict]
-    edges: list[dict]
     channel: str | None = None
 
 
@@ -457,34 +450,7 @@ def register(router, auth, connect):
     @router.put("/marketing-wizard/v3/drafts/{cid}/technical-graph",
                 dependencies=[Depends(auth)])
     def save_technical_graph(cid: str, payload: CampaignTechnicalGraphV3):
-        if payload.channel is not None and payload.channel not in {"all","instagram","telegram"}:
-            raise HTTPException(422, "invalid_channel")
-        if len(payload.nodes)>100 or len(payload.edges)>300:
-            raise HTTPException(422, "graph_too_large")
-        ids=[str(n.get("id","")) for n in payload.nodes]
-        if any(not i for i in ids) or len(set(ids))!=len(ids):
-            raise HTTPException(422, "invalid_node_ids")
-        if any(str(e.get("from","")) not in ids or str(e.get("to","")) not in ids for e in payload.edges):
-            raise HTTPException(422, "invalid_edge_reference")
-        # Persist only graphs that satisfy the SAME adaptive interpreter
-        # contract used by Sandbox and live draft generation.
-        from crm_campaign_graph_engine_v1 import compile_graph, compile_channel_routes, GraphContractError
-        graph={"nodes":payload.nodes,"edges":payload.edges,
-               "execution_enabled":False,"media_files_embedded":False,
-               "conversation_mode":"adaptive_v1"}
-        if payload.start is not None:
-            graph["start"] = payload.start
-        try:
-            if payload.entries is not None:
-                if payload.channel != 'all':
-                    raise GraphContractError('multi_channel_requires_all')
-                graph['entries'] = payload.entries
-                graph['conversation_mode'] = 'multi_channel_draft_v1'
-                compile_channel_routes(graph)
-            else:
-                compile_graph(graph)
-        except (GraphContractError, ValueError, TypeError) as exc:
-            raise HTTPException(422, "adaptive_graph_invalid:"+str(exc)) from exc
+        graph = validate_technical_graph(payload)
         db=connect()
         try:
             load(db,cid)

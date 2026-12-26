@@ -661,6 +661,43 @@ const mount=()=>{if(retainedCanvasPanel){if(!retainedCanvasPanel.isConnected){re
  return true; // crm-canvas-visibility-v7: single global open handler below
 };
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>{try{mount()}catch(e){console.error('[CRM canvas init]',e)}});else {try{mount()}catch(e){console.error('[CRM canvas init]',e)}}
+// Save As snapshots the CURRENT editor, not the last stored graph.
+const ccScenarioSnapshot=()=>JSON.stringify({...entryFields(),nodes,edges,channel:channel.value});
+const ccSaveScenarioAs=async(panel,save,saveAs)=>{
+ const sourceId=panel.dataset.campaignId;
+ if(!sourceId||save.disabled||saveAs.disabled)return;
+ if(!valid())return alert('Перевірте зв’язки між блоками');
+ if(nodes.some(n=>['message','question'].includes(n.kind)&&!String(n.text||'').trim()))return alert('Кожен етап має мати ціль AI або текстову інструкцію.');
+ const value=prompt('Назва нового сценарію (оригінал не зміниться)',(flowTitle?.value||'Сценарій')+' — копія');
+ if(value===null)return;
+ const title=value.trim();
+ if(title.length<3||title.length>200)return alert('Назва має містити від 3 до 200 символів.');
+ if(nodes.some(n=>n.attachment)&&!confirm('Назви вкладень збережуться, але самі файли поки залишаються лише локально у браузері. Зберегти новий сценарій?'))return;
+ const submitted=ccScenarioSnapshot();
+ save.disabled=saveAs.disabled=true;
+ try{
+  const path='/api/crm/marketing-wizard/v3/constructor-drafts/'+encodeURIComponent(sourceId)+'/save-as';
+  const response=await fetch(path,{method:'POST',credentials:'same-origin',headers:{'X-CRM-Local-Session':'1','Content-Type':'application/json'},body:JSON.stringify({title,...JSON.parse(submitted)})});
+  if(!response.ok)throw Error('HTTP '+response.status+' '+(await response.text()).slice(0,250));
+  const draft=await response.json();
+  if(!draft.saved||draft.outbound!==false||!draft.id||draft.id===sourceId||draft.source_campaign_id!==sourceId)throw Error('Сервер не підтвердив створення нового сценарію.');
+  // If the operator edited the canvas during the request, keep those later
+  // edits with the source. Never mark them saved in the copy or overwrite them.
+  const activate=panel.isConnected&&panel.dataset.campaignId===sourceId&&ccScenarioSnapshot()===submitted;
+  if(activate){
+   panel.dataset.campaignId=String(draft.id);
+   flowTitle.value=draft.title;
+   panel.querySelector('h3').textContent='Конструктор · '+draft.title;
+   dirty=false;simulationView=null;
+   panel.querySelector('#crm-graph-simulation-v1')?.querySelector('button')?.click();
+   try{localStorage.setItem('crm.constructor.lastDraft',String(draft.id));}catch(_){}
+  }
+  panel.dispatchEvent(new CustomEvent('crm-scenario-saved-as',{bubbles:true,detail:{draft,activate}}));
+  if(panel.dataset.campaignId===sourceId||activate)notify(activate?'Новий сценарій «'+draft.title+'» збережено. Оригінал не змінено.':'Копію «'+draft.title+'» збережено. Пізніші правки залишилися незбереженими в оригіналі.');
+ }catch(err){notify('Не вдалося зберегти новий сценарій: '+err.message);}
+ finally{save.disabled=saveAs.disabled=false;}
+};
+
 // crm-canvas-open-lifecycle-v6: lazy mount with visible diagnostics.
 // Embed the existing technical canvas in the selected campaign editor.
 // Its media attachments are still browser-local until server storage is implemented.
@@ -673,6 +710,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
   const changedDraft=panel.dataset.campaignId!==String(draft.id);
   let loadedSavedGraph=false;
   if(changedDraft){
+   if(panel.querySelector('#crm-campaign-technical-save-v3')?.disabled){notify('Дочекайтеся завершення збереження сценарію.');return false;}
    if(dirty&&panel.dataset.campaignId&&!confirm('Є незбережені зміни технічної воронки. Перейти до іншої кампанії без збереження?'))return false;
    let savedGraph=null;
    try{
@@ -730,7 +768,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
     channel.dataset.persistInstalled='1';
     channel.addEventListener('change',async()=>{
       const cid=panel.dataset.campaignId, selected=channel.value;
-      if(!cid)return;
+      if(!cid||panel.dataset.universal==='1')return;
       channel.disabled=true;
       try{
         const url='/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid);
@@ -759,8 +797,9 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
       if(!campaignId)return alert('Спочатку відкрийте кампанію');
       if(!valid())return alert('Перевірте зв’язки між блоками');
       if(nodes.some(n=>['message','question'].includes(n.kind)&&!String(n.text||'').trim()))return alert('Кожен етап має мати ціль AI або текстову інструкцію.');
-      save.disabled=true;
-      const submitted=JSON.stringify({...entryFields(),nodes,edges,channel:channel.value});
+      const saveAsButton=panel.querySelector('#crm-campaign-technical-save-as-v1');
+      save.disabled=true;if(saveAsButton)saveAsButton.disabled=true;
+      const submitted=ccScenarioSnapshot();
       try{
         const response=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(campaignId)+'/technical-graph',{
           method:'PUT',credentials:'same-origin',
@@ -768,7 +807,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
           body:submitted
         });
         if(!response.ok)throw Error('HTTP '+response.status+' '+(await response.text()).slice(0,250));
-        dirty=JSON.stringify({...entryFields(),nodes,edges,channel:channel.value})!==submitted;
+        dirty=ccScenarioSnapshot()!==submitted;
         panel.dispatchEvent(new CustomEvent('crm-scenario-graph-saved',{bubbles:true,detail:{campaignId}}));
         if(channelEntries){notify('Багатоканальний граф збережено. Реальний запуск заблоковано.');return;}
         const previewResponse=await fetch('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(campaignId)+'/graph-compile-preview',{
@@ -781,11 +820,19 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
           notify('Єдиний адаптивний граф збережено і перевірено: '+preview.node_count+' етапів, '+preview.edge_count+' переходів. AI Sandbox читає ці цілі й переходи; LIVE окремо погоджується.');
         }
       }catch(err){notify('Помилка збереження: '+err.message)}
-      finally{save.disabled=false}
+      finally{save.disabled=false;if(saveAsButton)saveAsButton.disabled=false}
     });
     save.id='crm-campaign-technical-save-v3';
     panel.append(save);
   }
+  let saveAs=panel.querySelector('#crm-campaign-technical-save-as-v1');
+  if(!saveAs){
+   saveAs=btn('Зберегти сценарій як…',()=>ccSaveScenarioAs(panel,save,saveAs));
+   saveAs.id='crm-campaign-technical-save-as-v1';
+   saveAs.title='Зберегти поточні блоки та зв’язки під новою назвою без зміни оригіналу';
+   panel.append(saveAs);
+  }
+  saveAs.hidden=!universal;
   if(!panel.querySelector('#crm-regenerate-graph-copy')){
     const generate=async(rebuild,regenerate)=>{
       if(dirty)return notify('Спочатку збережіть поточний граф.');
@@ -921,7 +968,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
   const simulationPanel=panel.querySelector('#crm-graph-simulation-v1');
   const graphTools=panel.querySelector('#crm-canvas-graph-tools');if(graphTools)graphTools.open=!universal;
   if(universal){
-    toolbar.prepend(save);toolbar.after(status);
+    toolbar.prepend(save,saveAs);toolbar.after(status);
     if(changedDraft){simulationPanel.querySelector('button')?.click();simulationPanel.hidden=true;}
   }else{
     panel.append(status,save,simulationPanel);simulationPanel.hidden=false;simulationPanel.style.removeProperty('display');
@@ -930,10 +977,15 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
   // synchronizing graph edges and creates the false impression of execution.
   const obsoleteSync=panel.querySelector('#crm-campaign-sync-copy-v1');
   if(obsoleteSync)obsoleteSync.remove();
-  // Autosave after edits settle; manual buttons remain recovery controls.
-  // The interval belongs to the singleton panel, not to each editor opening.
+  // Constructor edits stay local until Save or Save As. The legacy marketing
+  // editor retains its existing autosave. One interval for the singleton.
   if(!panel.dataset.autoSyncInstalled){
     panel.dataset.autoSyncInstalled='1';
+    window.addEventListener('beforeunload',event=>{
+      if(panel.dataset.universal==='1'&&panel.dataset.campaignId&&(dirty||panel.querySelector('#crm-campaign-technical-save-v3')?.disabled)){
+        event.preventDefault();event.returnValue='';
+      }
+    });
     let lastFingerprint='',lastChanged=0;
     window.setInterval(()=>{
       if(!panel.isConnected||!panel.dataset.campaignId||!dirty)return;
@@ -941,10 +993,10 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
       if(fingerprint!==lastFingerprint){
         lastFingerprint=fingerprint;
         lastChanged=Date.now();
-        notify('Зміни виявлено — автоматичне збереження через 1 секунду…');
+        notify(panel.dataset.universal==='1'?'Є незбережені зміни. Збережіть сценарій або створіть новий через «Зберегти сценарій як…».':'Зміни виявлено — автоматичне збереження через 1 секунду…');
         return;
       }
-      if(Date.now()-lastChanged<1000)return;
+      if(panel.dataset.universal==='1'||Date.now()-lastChanged<1000)return;
       const saveButton=panel.querySelector('#crm-campaign-technical-save-v3');
       if(!saveButton||saveButton.disabled)return;
       // Clear only the timer checkpoint. The save handler clears dirty on success.

@@ -1906,6 +1906,22 @@
       }catch(e){status(String(e.message||e),true);}
       finally{open.disabled=false;select.disabled=previousDisabled;setMode(currentMode);}
     });
+    workspace.addEventListener('crm-scenario-saved-as',event=>{
+      const {draft,activate}=event.detail||{};
+      if(active!=='constructor'||!target.isConnected||!workspace.isConnected||!draft?.id||!draft.saved||draft.outbound!==false)return;
+      const id=String(draft.id);
+      if(!items.some(d=>String(d.id)===id)){
+        items.unshift(draft);select.append(new Option(draft.title,id));
+      }
+      if(activate){
+        openedDraftId=id;select.value=id;
+        try{localStorage.setItem('crm.constructor.lastDraft',id);}catch(_){}
+        setMode('editor');select.dispatchEvent(new Event('change'));
+        status('Новий сценарій «'+draft.title+'» збережено.');
+      }else{
+        status('Копію «'+draft.title+'» додано до списку. Пізніші правки залишилися в поточному сценарії.');
+      }
+    });
     const title=el('input');title.placeholder='Назва нового сценарію';title.maxLength=200;
     const channel=el('select');
     for(const [value,label] of [['all','Усі канали'],['telegram','Telegram'],['instagram','Instagram']])channel.append(new Option(label,value));
