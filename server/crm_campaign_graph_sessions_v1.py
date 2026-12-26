@@ -944,3 +944,36 @@ def register_graph_sessions(router, auth, connect):
             except HTTPException as exc:
                 results.append({"contact_id":item["contact_id"],"ok":False,"reason":exc.detail})
         return {"items":results,"changed":sum(r["ok"] for r in results),"outbound":False}
+
+    @router.post("/marketing-wizard/v3/graph-delivery-worker-tick", dependencies=[Depends(auth)])
+    def graph_delivery_worker_tick():
+        """Scheduler entry point. Never grants permission or retries uncertain sends."""
+        import os
+        if os.getenv("CRM_GRAPH_AUTO_DELIVERY_ENABLED") != "1":
+            return {"enabled":False,"advanced":0,"items":[]}
+        db = connect()
+        try:
+            _schema(db)
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='crm_graph_delivery_permissions_v1'").fetchone():
+                return {"enabled":True,"advanced":0,"items":[]}
+            rows = db.execute("""SELECT s.campaign_id,s.contact_id,s.revision,s.graph_json,p.graph_hash
+                FROM crm_campaign_graph_sessions_v1 s JOIN crm_graph_delivery_permissions_v1 p
+                ON p.campaign_id=s.campaign_id AND p.contact_id=s.contact_id
+                WHERE s.channel='telegram' AND s.status='awaiting_operator_approval'
+                ORDER BY s.updated_at,s.contact_id""").fetchall()
+            groups = {}
+            count = 0
+            for row in rows:
+                if hashlib.sha256(row["graph_json"].encode()).hexdigest()!=row["graph_hash"] or blocked(db,row["contact_id"],"telegram"):
+                    continue
+                groups.setdefault(row["campaign_id"],[]).append({"contact_id":row["contact_id"],"revision":row["revision"]})
+                count += 1
+                if count >= 20:
+                    break
+        finally:
+            db.close()
+        results = []
+        for cid,items in groups.items():
+            result = graph_delivery_tick(cid,{"approved":True,"items":items})
+            results.extend(dict(item,campaign_id=cid) for item in result["items"])
+        return {"enabled":True,"advanced":sum(r["advanced"] for r in results),"items":results}
