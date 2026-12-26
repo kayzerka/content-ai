@@ -933,6 +933,10 @@ def telegram_cancel(draft_id: str, _: None = Depends(admin_auth)):
 @router.post("/telegram/outbox/{draft_id}/send")
 def telegram_send_explicit(draft_id: str, item: TelegramOperatorIn,
                            _: None = Depends(admin_auth)):
+    return _telegram_send_explicit(draft_id,item)
+
+
+def _telegram_send_explicit(draft_id, item, *, before_claim=None):
     if os.getenv("CRM_CLIENT_SEND_ENABLED") != "1":
         raise HTTPException(503, "CRM client delivery disabled")
     token = os.getenv("CLIENT_TELEGRAM_BOT_TOKEN", "").strip()
@@ -941,6 +945,8 @@ def telegram_send_explicit(draft_id: str, item: TelegramOperatorIn,
         raise HTTPException(503, "Client bot or allowed chat IDs not configured")
     db = db_connect()
     try:
+        # Keep eligibility, binding and the outbox CAS in one write transaction.
+        db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM crm_telegram_outbox WHERE id=?", (draft_id,)).fetchone()
         if row is None:
             raise HTTPException(404, "Draft not found")
@@ -952,6 +958,20 @@ def telegram_send_explicit(draft_id: str, item: TelegramOperatorIn,
         if row["approved_by"] == item.operator_id:
             raise HTTPException(403, "Sender must differ from approver")
         ensure_bound(db, contact_id=row["contact_id"], destination_kind="bot", chat_id=row["chat_id"])
+        if before_claim is not None:
+            before_claim(db)
+        elif row["created_by"] == "graph-operator":
+            # The generic manual outbox route must also respect graph controls.
+            from crm_graph_delivery_scheduler_v1 import validate_claim
+            linked = db.execute("""SELECT l.campaign_id,l.contact_id,s.revision
+                FROM crm_graph_telegram_drafts_v1 l JOIN crm_campaign_graph_sessions_v1 s
+                ON l.campaign_id=s.campaign_id AND l.contact_id=s.contact_id
+                AND l.channel=s.channel WHERE l.draft_id=? AND l.channel='telegram'""",
+                (draft_id,)).fetchone()
+            if not linked:
+                raise HTTPException(409,"graph_delivery_draft_not_current")
+            validate_claim(db,campaign_id=linked[0],contact_id=linked[1],
+                revision=linked[2],draft_id=draft_id,automatic=False)
         claimed = claim_send(db, draft_id=draft_id, operator_id=item.operator_id)
         req = urllib.request.Request(
             "https://api.telegram.org/bot" + token + "/sendMessage",
@@ -1069,7 +1089,7 @@ _register_marketing_preflight_v1(router, admin_auth, db_connect)
 
 # CRM_CAMPAIGN_FUNNEL_INTEGRATION_V1
 from crm_campaign_funnel_integration_v1 import register as _register_campaign_funnel_v1
-_register_campaign_funnel_v1(router, admin_auth, db_connect)
+graph_delivery_worker_tick = _register_campaign_funnel_v1(router, admin_auth, db_connect)
 
 
 @router.post("/courses/orders/{order_id}/publish-first-lesson")

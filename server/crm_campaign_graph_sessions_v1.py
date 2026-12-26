@@ -820,8 +820,13 @@ def register_graph_sessions(router, auth, connect):
     @router.post("/marketing-wizard/v3/drafts/{cid}/graph-deliver-step", dependencies=[Depends(auth)])
     def deliver_graph_step(cid: str, body: OperatorEvent):
         """Explicit operator delivery using the existing transport and receipt."""
+        return _deliver_graph_step(cid, body)
+
+    def _deliver_graph_step(cid, body, *, automatic=False):
         import os
-        from routes.crm_api_v1 import telegram_send_explicit, TelegramOperatorIn
+        from functools import partial
+        from routes.crm_api_v1 import _telegram_send_explicit, TelegramOperatorIn
+        from crm_graph_delivery_scheduler_v1 import require_permission, validate_claim
         from crm_telegram_outbox_v1 import approve
         if not body.approved or body.channel != "telegram":
             raise HTTPException(422,"explicit_telegram_approval_required")
@@ -834,6 +839,8 @@ def register_graph_sessions(router, auth, connect):
                 raise HTTPException(409,"graph_session_changed_or_not_deliverable")
             if blocked(db,body.contact_id,body.channel):
                 raise HTTPException(409,"specialist_takeover_active")
+            if automatic:
+                require_permission(db,cid,body.contact_id,session)
         finally:
             db.close()
         staged = stage_graph_telegram(cid,body)
@@ -849,7 +856,9 @@ def register_graph_sessions(router, auth, connect):
         finally:
             db.close()
         if not already_sent:
-            telegram_send_explicit(draft_id,TelegramOperatorIn(operator_id="graph-delivery-executor"))
+            _telegram_send_explicit(draft_id,TelegramOperatorIn(operator_id="graph-delivery-executor"),
+                before_claim=partial(validate_claim,campaign_id=cid,contact_id=body.contact_id,
+                    revision=body.expected_revision,draft_id=draft_id,automatic=automatic))
         return apply_graph_event(cid,OperatorEvent(contact_id=body.contact_id,channel=body.channel,
             event_id="receipt:"+draft_id,event_type="confirm_telegram_delivery",
             expected_revision=body.expected_revision,approved=True,draft_id=draft_id))
@@ -878,24 +887,12 @@ def register_graph_sessions(router, auth, connect):
         results = []
         for request in requests:
             try:
-                db = connect()
-                try:
-                    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='crm_graph_delivery_permissions_v1'").fetchone():
-                        raise HTTPException(403,"delivery_permission_required")
-                    row = db.execute("""SELECT s.graph_json,s.revision,p.graph_hash
-                        FROM crm_campaign_graph_sessions_v1 s
-                        JOIN crm_graph_delivery_permissions_v1 p
-                        ON p.campaign_id=s.campaign_id AND p.contact_id=s.contact_id
-                        WHERE s.campaign_id=? AND s.contact_id=? AND s.channel='telegram'""",
-                        (cid,request.contact_id)).fetchone()
-                    if not row or row["revision"] != request.expected_revision or hashlib.sha256(row["graph_json"].encode()).hexdigest() != row["graph_hash"]:
-                        raise HTTPException(403,"delivery_permission_missing_or_stale")
-                finally:
-                    db.close()
-                result = deliver_graph_step(cid,request)
+                result = _deliver_graph_step(cid,request,automatic=True)
                 results.append({"contact_id":request.contact_id,"advanced":True,"node_id":result["node_id"]})
             except HTTPException as exc:
                 results.append({"contact_id":request.contact_id,"advanced":False,"reason":exc.detail})
+            except Exception as exc:
+                results.append({"contact_id":request.contact_id,"advanced":False,"reason":type(exc).__name__})
         return {"items":results,"advanced":sum(r["advanced"] for r in results)}
 
     @router.post("/marketing-wizard/v3/drafts/{cid}/graph-delivery-permission", dependencies=[Depends(auth)])
@@ -945,35 +942,18 @@ def register_graph_sessions(router, auth, connect):
                 results.append({"contact_id":item["contact_id"],"ok":False,"reason":exc.detail})
         return {"items":results,"changed":sum(r["ok"] for r in results),"outbound":False}
 
+    def _worker_tick(*, stop=None):
+        import uuid
+        from crm_graph_delivery_scheduler_v1 import tick
+        def deliver(cid, contact, revision):
+            return _deliver_graph_step(cid,OperatorEvent(contact_id=contact,channel="telegram",
+                expected_revision=revision,event_id="tick:"+uuid.uuid4().hex,
+                event_type="approved_delivery",approved=True),automatic=True)
+        return tick(connect,deliver,stop=stop)
+
     @router.post("/marketing-wizard/v3/graph-delivery-worker-tick", dependencies=[Depends(auth)])
     def graph_delivery_worker_tick():
-        """Scheduler entry point. Never grants permission or retries uncertain sends."""
-        import os
-        if os.getenv("CRM_GRAPH_AUTO_DELIVERY_ENABLED") != "1":
-            return {"enabled":False,"advanced":0,"items":[]}
-        db = connect()
-        try:
-            _schema(db)
-            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='crm_graph_delivery_permissions_v1'").fetchone():
-                return {"enabled":True,"advanced":0,"items":[]}
-            rows = db.execute("""SELECT s.campaign_id,s.contact_id,s.revision,s.graph_json,p.graph_hash
-                FROM crm_campaign_graph_sessions_v1 s JOIN crm_graph_delivery_permissions_v1 p
-                ON p.campaign_id=s.campaign_id AND p.contact_id=s.contact_id
-                WHERE s.channel='telegram' AND s.status='awaiting_operator_approval'
-                ORDER BY s.updated_at,s.contact_id""").fetchall()
-            groups = {}
-            count = 0
-            for row in rows:
-                if hashlib.sha256(row["graph_json"].encode()).hexdigest()!=row["graph_hash"] or blocked(db,row["contact_id"],"telegram"):
-                    continue
-                groups.setdefault(row["campaign_id"],[]).append({"contact_id":row["contact_id"],"revision":row["revision"]})
-                count += 1
-                if count >= 20:
-                    break
-        finally:
-            db.close()
-        results = []
-        for cid,items in groups.items():
-            result = graph_delivery_tick(cid,{"approved":True,"items":items})
-            results.extend(dict(item,campaign_id=cid) for item in result["items"])
-        return {"enabled":True,"advanced":sum(r["advanced"] for r in results),"items":results}
+        """Authenticated manual trigger of the same background cycle."""
+        return _worker_tick()
+
+    return _worker_tick

@@ -602,7 +602,7 @@ def adaptive_live_draft(db, cid, body, *, live_contact_id=None, live_run_id=None
 
 def register(router, auth, connect):
     from crm_campaign_graph_sessions_v1 import register_graph_sessions
-    register_graph_sessions(router, auth, connect)
+    graph_worker_tick = register_graph_sessions(router, auth, connect)
 
     @router.get("/marketing-wizard/v3/drafts/{cid}/runtime-status", dependencies=[Depends(auth)])
     def runtime_status(cid: str):
@@ -1218,6 +1218,8 @@ def register(router, auth, connect):
     def stage_funnel(cid: str, body: StageFunnelInput):
         return stage_funnel_impl(cid, body, connect)
 
+
+    return graph_worker_tick
 
 def stage_funnel_impl(cid: str, body: StageFunnelInput, connect):
     """Stage a run only for selected, already verified CRM contacts.

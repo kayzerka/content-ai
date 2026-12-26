@@ -47,6 +47,15 @@ def maintenance(connect,stop):
 def start(app,connect):
     from marketing_integration_status_v1 import apply_saved_flags
     apply_saved_flags()
+    # Graph delivery is independent from public marketing publication flags.
+    if os.getenv("CRM_GRAPH_AUTO_DELIVERY_ENABLED") == "1" and not getattr(app.state,"crm_graph_worker_v1",None):
+        from routes.crm_api_v1 import graph_delivery_worker_tick
+        from crm_graph_delivery_scheduler_v1 import run_forever as run_graph
+        graph_stop=threading.Event()
+        graph_worker=threading.Thread(target=run_graph,args=(graph_delivery_worker_tick,graph_stop),
+            daemon=True,name="crm-graph-delivery-v1")
+        app.state.crm_graph_worker_v1=(graph_stop,graph_worker)
+        graph_worker.start()
     if not any(os.getenv(k,"0")=="1" for k in ("MARKETING_WORKER_ENABLED","MARKETING_META_BRIDGE_ENABLED","MARKETING_FUNNEL_AUTO_PREPARE_ENABLED")):
         return
     if getattr(app.state,"marketing_worker_v1",None):
@@ -66,6 +75,13 @@ def start(app,connect):
     monitor.start()
 
 def shutdown(app):
+    graph_runtime=getattr(app.state,"crm_graph_worker_v1",None)
+    if graph_runtime:
+        graph_stop,graph_worker=graph_runtime
+        graph_stop.set()
+        graph_worker.join(timeout=2)
+        if not graph_worker.is_alive():
+            app.state.crm_graph_worker_v1=None
     runtime=getattr(app.state,"marketing_worker_v1",None)
     if runtime:
         stop,worker,monitor=runtime
