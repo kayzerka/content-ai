@@ -936,12 +936,12 @@ def telegram_send_explicit(draft_id: str, item: TelegramOperatorIn,
     return _telegram_send_explicit(draft_id,item)
 
 
-def _telegram_send_explicit(draft_id, item, *, before_claim=None):
+def _telegram_send_explicit(draft_id, item, *, before_claim=None, campaign_authorization=None):
     if os.getenv("CRM_CLIENT_SEND_ENABLED") != "1":
         raise HTTPException(503, "CRM client delivery disabled")
     token = os.getenv("CLIENT_TELEGRAM_BOT_TOKEN", "").strip()
     allowed = set(filter(None, (x.strip() for x in os.getenv("CRM_CLIENT_ALLOWED_CHAT_IDS", "").split(","))))
-    if not token or not allowed:
+    if not token or (not allowed and campaign_authorization is None):
         raise HTTPException(503, "Client bot or allowed chat IDs not configured")
     db = db_connect()
     try:
@@ -953,7 +953,11 @@ def _telegram_send_explicit(draft_id, item, *, before_claim=None):
         row = dict(row)
         if row["status"] != "approved":
             raise HTTPException(409, "Draft is not approved")
-        if row["destination_kind"] != "bot" or row["chat_id"] not in allowed:
+        if row["destination_kind"] != "bot":
+            raise HTTPException(403, "Destination not allowed for client bot")
+        if row["chat_id"] not in allowed and not (
+                before_claim is not None and campaign_authorization is not None
+                and campaign_authorization(db, row) is True):
             raise HTTPException(403, "Destination not allowed for client bot")
         if row["approved_by"] == item.operator_id:
             raise HTTPException(403, "Sender must differ from approver")

@@ -52,10 +52,12 @@ def read_telegram_audience(db, campaign_id, *, blocked_contact, saved_graph,
         # A username is optional in newer imports; display_name is always
         # returned and may contain a historical Telegram handle.
         username = "username" if "username" in columns else "''"
-        for cid, platform, handle in db.execute(
-            "SELECT contact_id, platform, " + username + " FROM crm_identities "
+        for cid, platform, handle, external in db.execute(
+            "SELECT contact_id, platform, " + username + ", external_id FROM crm_identities "
             "WHERE lower(platform) LIKE 'telegram%'"
         ):
+            # Imported @handles may be displayed/opened, never used as evidence of identity.
+            handle = handle or (external if re.fullmatch(r"@[A-Za-z0-9_]{5,32}", str(external)) else "")
             identities.setdefault(str(cid), []).append((str(platform), str(handle or "")))
 
     bindings = {}

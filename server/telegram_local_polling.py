@@ -66,6 +66,16 @@ def _run():
                         offset_file.write_text(str(offset), encoding="utf-8")
                         continue
 
+                from crm_telegram_campaign_invites_v1 import invitation_command, handle_verified_start
+                candidate = update.get("message")
+                if isinstance(candidate, dict) and invitation_command(candidate.get("text")):
+                    from routes.crm_api_v1 import db_connect
+                    invite_result = handle_verified_start(db_connect, update, verified_by_adapter=True)
+                    if invite_result is not None:
+                        offset = update_id + 1
+                        offset_file.write_text(str(offset), encoding="utf-8")
+                        continue
+
                 if os.getenv("CRM_GRAPH_INBOUND_ENABLED") == "1":
                     from routes.crm_api_v1 import db_connect
                     from crm_campaign_graph_inbound_v1 import accept_verified_inbound

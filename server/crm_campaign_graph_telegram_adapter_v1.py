@@ -33,6 +33,10 @@ def accept_telegram_update(connect, update, *, received_secret, configured_secre
         return {"status": "ignored_non_text", "advanced": 0}
     if type(message.get("message_id")) is not int:
         return {"status": "ignored_missing_message_id", "advanced": 0}
+    from crm_telegram_campaign_invites_v1 import handle_verified_start
+    invitation = handle_verified_start(connect, update, verified_by_adapter=True)
+    if invitation is not None:
+        return invitation
     return accept_verified_inbound(
         connect, channel="telegram", provider_sender_id=str(chat["id"]),
         provider_event_id="telegram:" + str(update_id),

@@ -2264,51 +2264,86 @@
     const telegramAudiencePanel=el('div');telegramAudiencePanel.id='crm-constructor-telegram-launch';
     telegramAudiencePanel.style.cssText='display:block;border:1px solid #cbd5e1;border-radius:12px;padding:14px;margin:12px 0';
     telegramAudiencePanel.append(el('h3','Запуск Telegram-сценарію'));
-    const tgLoadButton=el('button','Завантажити Telegram-контакти','btn');
-    const tgSearch=el('input');tgSearch.placeholder='Ім’я або збережений username';
+    const tgLoadButton=el('button','Оновити контакти','btn');
+    const tgSearch=el('input');tgSearch.placeholder='Ім’я або username';
     const tgFilter=el('select');
-    tgFilter.append(new Option('Усі Telegram-контакти','all'),new Option('Доступні для запуску','ready'),new Option('Потрібна активація / прив’язка','activation'),new Option('Telegram Business','business'),new Option('Заблоковані або вже запущені','blocked'));
+    tgFilter.append(new Option('Усі Telegram-контакти','all'),new Option('Готові до запуску','ready'),new Option('Потрібне запрошення','activation'),new Option('Запрошення підготовлені','invited'),new Option('Не доступні / вже запущені','blocked'));
     const tgSelectAll=el('input');tgSelectAll.type='checkbox';tgSelectAll.setAttribute('aria-label','Вибрати всі доступні контакти у фільтрі');
     const checkStyle='width:18px;height:18px;padding:0;margin:0;vertical-align:middle;accent-color:#172033';
     tgSelectAll.style.cssText=checkStyle;
     const tgClear=el('button','Очистити вибір','btn');
-    const tgRun=el('button','Запустити Telegram-сценарій','btn primary');
-    const tgCopyLink=el('button','Скопіювати запрошення в бот','btn');
-    const tgInfo=el('p','Спочатку оберіть збережений Telegram-сценарій і завантажте контакти.');
+    const tgRun=el('button','Підтвердити кампанію','btn primary');
+    const tgTemplate=el('textarea');tgTemplate.rows=6;tgTemplate.style.cssText='width:100%;box-sizing:border-box;margin:8px 0';
+    const tgConsent=el('p');tgConsent.style.cssText='font-size:12px;color:#475569';
+    const tgEdit=el('details');tgEdit.style.cssText='margin:10px 0';
+    tgEdit.append(el('summary','Текст запрошення для клієнтів'),el('p','Змініть текст за потреби. {link} буде замінено персональним посиланням. Нижче автоматично додається пояснення згоди.'),tgTemplate,tgConsent);
+    const tgInfo=el('p','Завантажте контакти для обраного сценарію.');
     const tgNotice=el('p');tgNotice.style.cssText='padding:10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;color:#9a3412';
     const tgList=el('div');tgList.style.cssText='max-height:520px;overflow:auto;border:1px solid #e2e8f0;border-radius:8px';
     const tgFooter=el('div');tgFooter.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:12px';
     const tgCount=el('strong','Вибрано: 0');
     const tgReport=el('div');
-    let tgItems=[],tgSelected=new Set(),tgLoadedCid='',tgBusy=false,tgActivationLink=null,tgRuntime={};
-    const tgLabels={bot_bound:'Бот: підтверджена прив’язка',business_bound:'Telegram Business: є прив’язка',business_unbound:'Telegram Business: немає прив’язки',needs_binding:'Бот: потрібна підтверджена прив’язка',needs_activation:'Потрібна активація бота'};
-    const tgReasons={ready:'Доступний для запуску',outside_allowlist:'Не входить до дозволеного списку доставки',delivery_disabled:'Автоматична або клієнтська доставка вимкнена',existing_session:'Сценарій уже запущено',stale_session_graph:'Екземпляр використовує іншу збережену версію графа',client_bot_not_configured:'Клієнтський бот не налаштовано',contact_opted_out:'Контакт відмовився від повідомлень',graph_entry_not_launchable:'Початковий блок потребує іншого режиму виконання',specialist_takeover:'Активна передача спеціалісту',multiple_bindings:'Неоднозначна Bot-прив’язка — потрібна перевірка',business_transport_unsupported:'Конструктор наразі підтримує лише клієнтський Bot API',business_unbound:'Потрібна підтверджена Business-прив’язка',needs_binding:'Потрібна підтверджена прив’язка до чату',needs_activation:'Клієнт має розпочати взаємодію з ботом'};
+    let tgItems=[],tgSelected=new Set(),tgLoadedCid='',tgBusy=false,tgRuntime={},tgGraphHash='';
+    const tgLabels={bot_bound:'Бот активний',business_bound:'Telegram Business',business_unbound:'Telegram Business',needs_binding:'Потрібна прив’язка',needs_activation:'Бот не активований'};
+    const tgReasons={ready:'Можна запустити зараз',outside_allowlist:'Потрібна згода на цю кампанію',delivery_disabled:'Автодоставка вимкнена',existing_session:'Сценарій уже запущено',stale_session_graph:'Інша версія сценарію',client_bot_not_configured:'Клієнтський бот не налаштовано',contact_opted_out:'Контакт відмовився від повідомлень',graph_entry_not_launchable:'Потрібен інший початковий блок',specialist_takeover:'Діалог передано спеціалісту',multiple_bindings:'Неоднозначна прив’язка',business_transport_unsupported:'Потрібне запрошення в бот',business_unbound:'Потрібне запрошення в бот',needs_binding:'Потрібне запрошення в бот',needs_activation:'Потрібне запрошення в бот',another_active_scenario:'Виконується інший сценарій',campaign_archived:'Сценарій архівовано',invitation_entry_message_required:'Першим має бути текстове повідомлення (після ручного запуску)',saved_graph_changed:'Граф змінено. Скасуйте та підготуйте нове запрошення.',identity_review_required:'Перевірте, кому належить Telegram-акаунт'};
+    const tgInviteLabels={prepared:'Готове до надсилання вручну',invited:'Запрошення надіслано · чекаємо активації',activated:'Активовано · сценарій запущено',review:'Потрібна перевірка особи',expired:'Запрошення прострочено',cancelled:'Запрошення скасовано',opted_out:'Клієнт відмовився від повідомлень'};
     const tgVisibility=()=>tgItems.filter(item=>{
-      const state=item.binding_state,mode=tgFilter.value;
-      if(mode==='ready'&&!item.selectable)return false;
-      if(mode==='activation'&&!['needs_activation','needs_binding','business_unbound'].includes(state))return false;
-      if(mode==='business'&&!['business_bound','business_unbound'].includes(state))return false;
-      if(mode==='blocked'&&(item.selectable||!['bot_bound','business_bound'].includes(state)&&item.reason!=='contact_opted_out'))return false;
+      const mode=tgFilter.value;
+      if(mode==='ready'&&item.prepare_mode!=='launch')return false;
+      if(mode==='activation'&&item.prepare_mode!=='invite')return false;
+      if(mode==='invited'&&!item.invitation)return false;
+      if(mode==='blocked'&&(item.can_prepare||['prepared','invited','review'].includes(item.invitation?.status)))return false;
       const term=tgSearch.value.trim().toLowerCase();
       return !term||[item.display_name,...(item.usernames||[])].some(x=>String(x||'').toLowerCase().includes(term));
     });
+    const tgBase=cid=>'/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid);
+    async function tgFetch(cid){
+      const data=await api(tgBase(cid)+'/telegram-audience');
+      if(!Array.isArray(data.items)||!data.graph_hash)throw new Error('Потрібно оновити сервер Telegram-кампаній');
+      return data;
+    }
+    function tgApply(data,cid){
+      const changed=tgLoadedCid!==cid;
+      tgItems=data.items;tgRuntime=data.runtime||{};tgGraphHash=data.graph_hash;tgLoadedCid=cid;
+      if(changed||!tgTemplate.value)tgTemplate.value=data.invitation_template||'';
+      tgConsent.textContent=data.consent_text||'';
+    }
+    async function tgCopy(message){
+      try{await navigator.clipboard.writeText(message);status('Персональне запрошення скопійовано. Надішліть його клієнту в особистому чаті.');}
+      catch(_){window.prompt('Скопіюйте запрошення для клієнта:',message);}
+    }
+    async function tgAction(item,action){
+      const cid=select.value;
+      if(tgBusy||tgLoadedCid!==cid)return;
+      if(action==='cancel'&&!confirm('Скасувати це запрошення? Посилання більше не запускатиме сценарій.'))return;
+      if(action==='approve_identity'&&!confirm('Ви особисто перевірили, що '+(item.invitation.review_name||'цей Telegram-акаунт')+' (ID '+item.invitation.review_sender+') належить контакту '+item.display_name+'? Після підтвердження сценарій зможе надсилати повідомлення.'))return;
+      tgBusy=true;tgDraw();
+      try{
+        await api(tgBase(cid)+'/telegram-invitations/'+encodeURIComponent(item.id),{action,confirmed:true,sender:item.invitation?.review_sender});
+        if(select.value===cid)tgApply(await tgFetch(cid),cid);
+        status(action==='mark_sent'?'Позначено як надіслане вручну.':'Запрошення оновлено.');
+      }catch(e){status(String(e.message||e),true);}
+      finally{tgBusy=false;tgDraw();}
+    }
     const tgDraw=()=>{
-      const valid=new Set(tgItems.filter(x=>x.selectable).map(x=>String(x.id)));
+      const valid=new Set(tgItems.filter(x=>x.can_prepare).map(x=>String(x.id)));
       for(const id of tgSelected)if(!valid.has(id))tgSelected.delete(id);
       tgList.replaceChildren();
       const visible=tgVisibility();
       tgNotice.style.display='none';
-      tgCount.textContent='Вибрано: '+tgSelected.size;
+      const selected=tgItems.filter(x=>tgSelected.has(String(x.id)));
+      const ready=selected.filter(x=>x.prepare_mode==='launch').length;
+      tgCount.textContent='Вибрано: '+selected.length+' · Запуск зараз: '+ready+' · Запрошення: '+(selected.length-ready);
       if(tgLoadedCid){
         const enabled=tgRuntime.client_send&&tgRuntime.auto_delivery&&tgRuntime.client_bot_configured;
-        tgInfo.textContent='Усього: '+tgItems.length+' · Доступні: '+valid.size+' · У фільтрі: '+visible.length+' · Автодоставка: '+(enabled?'увімкнена':'вимкнена або не налаштована');
-        if(!valid.size){
+        tgInfo.textContent='Усього: '+tgItems.length+' · Готові: '+tgItems.filter(x=>x.prepare_mode==='launch').length+' · Потрібне запрошення: '+tgItems.filter(x=>x.prepare_mode==='invite').length+' · Очікують активації: '+tgItems.filter(x=>['prepared','invited','review'].includes(x.invitation?.status)).length+' · Активовано: '+tgItems.filter(x=>x.invitation?.status==='activated').length;
+        if(!enabled||!valid.size){
           tgNotice.style.display='block';
-          tgNotice.textContent='Немає контактів, доступних для запуску цього сценарію. Перевірте статуси у таблиці. Доставка працює лише для підтверджених прив’язок і дозволених ID.';
+          tgNotice.textContent=!enabled?'Автодоставка вимкнена. Запрошення можна підготувати; сценарій не надсилатиме повідомлення, доки автодоставку не увімкнено.':'Нових контактів для підготовки немає. Перевірте поточні запрошення та статуси.';
         }
-        const table=el('table');table.style.cssText='width:100%;min-width:640px;border-collapse:collapse;table-layout:fixed';
+        const table=el('table');table.style.cssText='width:100%;min-width:720px;border-collapse:collapse;table-layout:fixed';
         const head=el('thead'),header=el('tr');
-        for(const [label,width] of [['', '48px'],['Контакт','34%'],['Статус Telegram','24%'],['Доступність','auto']]){
+        for(const [label,width] of [['','48px'],['Контакт','25%'],['Telegram','20%'],['Кампанія / запрошення','auto']]){
           const th=el('th',label);th.style.cssText='position:sticky;top:0;z-index:1;background:#f1f5f9;text-align:left;padding:10px;width:'+width;
           if(!label)th.append(tgSelectAll);
           header.append(th);
@@ -2319,15 +2354,30 @@
           const id=String(item.id),line=el('tr');
           const cells=[el('td'),el('td'),el('td'),el('td')];
           for(const cell of cells)cell.style.cssText='padding:10px;vertical-align:middle;overflow-wrap:anywhere;border-bottom:1px solid #e2e8f0';
-          const check=el('input');check.type='checkbox';check.style.cssText=checkStyle;check.checked=tgSelected.has(id);check.disabled=tgBusy||!item.selectable;check.setAttribute('aria-label','Вибрати '+item.display_name);
+          const check=el('input');check.type='checkbox';check.style.cssText=checkStyle;check.checked=tgSelected.has(id);check.disabled=tgBusy||!item.can_prepare;check.setAttribute('aria-label','Вибрати '+item.display_name);
           check.addEventListener('change',()=>{if(check.checked)tgSelected.add(id);else tgSelected.delete(id);tgDraw();});
           cells[0].append(check);
           const name=el('strong',item.display_name===id?'Контакт '+id.slice(0,8):item.display_name||'Контакт '+id.slice(0,8));name.title=id;cells[1].append(name);
           if(item.usernames?.length)cells[1].append(el('div',item.usernames.join(' · ')));
           cells[2].append(el('span',tgLabels[item.binding_state]||item.binding_state));
-          const reason=el('span',tgReasons[item.reason]||item.reason);
-          reason.style.cssText='font-size:12px;font-weight:600;color:'+(item.selectable?'#166534':'#475569');
+          const invite=item.invitation;
+          const reason=el('div',invite?tgInviteLabels[invite.status]||invite.status:tgReasons[item.reason]||item.reason);
+          reason.style.cssText='font-size:13px;font-weight:600;color:'+(item.prepare_mode==='launch'||invite?.status==='activated'?'#166534':'#475569');
           cells[3].append(reason);
+          if(invite?.reason)cells[3].append(el('small',tgReasons[invite.reason]||invite.reason));
+          if(invite?.text){
+            const actions=el('div');actions.style.cssText='display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:5px';
+            const copy=el('button','Копіювати запрошення','btn');copy.disabled=tgBusy;copy.addEventListener('click',()=>tgCopy(invite.text));actions.append(copy);
+            const handle=(item.usernames||[]).find(x=>/^@?[A-Za-z0-9_]{5,32}$/.test(x));
+            if(handle){const chat=el('a','Відкрити чат','btn');chat.href='https://t.me/'+handle.replace(/^@/,'');chat.target='_blank';chat.rel='noopener noreferrer';actions.append(chat);}
+            if(invite.status==='prepared'){const sent=el('button','Позначити надісланим','btn');sent.disabled=tgBusy;sent.addEventListener('click',()=>tgAction(item,'mark_sent'));actions.append(sent);}
+            if(invite.status==='review'&&invite.review_sender){
+              cells[3].append(el('p',(invite.review_name||'Telegram')+' · ID '+invite.review_sender));
+              const approve=el('button','Підтвердити особу','btn');approve.disabled=tgBusy;approve.addEventListener('click',()=>tgAction(item,'approve_identity'));actions.append(approve);
+            }
+            const cancel=el('button','Скасувати','btn');cancel.disabled=tgBusy;cancel.addEventListener('click',()=>tgAction(item,'cancel'));actions.append(cancel);
+            cells[3].append(actions);
+          }
           if(item.session)cells[3].append(el('small',' · '+item.session.node_id));
           line.append(...cells);body.append(line);
         }
@@ -2335,94 +2385,65 @@
         table.append(body);tgList.append(table);
       }else if(tgBusy){tgList.append(el('p','Завантаження контактів…'));}
       else{tgList.append(el('p','Оберіть сценарій і завантажте контакти.'));}
-      const readyVisible=visible.filter(x=>x.selectable);
+      const readyVisible=visible.filter(x=>x.can_prepare);
       tgSelectAll.checked=readyVisible.length>0&&readyVisible.every(x=>tgSelected.has(String(x.id)));
       tgSelectAll.indeterminate=!tgSelectAll.checked&&readyVisible.some(x=>tgSelected.has(String(x.id)));
       tgLoadButton.disabled=tgBusy||!select.value;
-      tgSearch.disabled=tgBusy;tgFilter.disabled=tgBusy;
-      tgSelectAll.disabled=tgBusy||!visible.some(x=>x.selectable);
+      tgSearch.disabled=tgBusy;tgFilter.disabled=tgBusy;tgTemplate.disabled=tgBusy;
+      tgSelectAll.disabled=tgBusy||!readyVisible.length;
       tgClear.disabled=tgBusy||!tgSelected.size;tgClear.style.display=tgSelected.size?'inline-flex':'none';
       tgRun.disabled=tgBusy||!tgSelected.size||tgLoadedCid!==select.value;tgRun.style.opacity=tgRun.disabled?'0.5':'1';
-      tgCopyLink.disabled=tgBusy||!tgActivationLink;
     };
-    const tgBase=cid=>'/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid);
-    async function tgFetch(cid){
-      const data=await api(tgBase(cid)+'/telegram-audience');
-      if(!Array.isArray(data.items))throw new Error('Некоректна відповідь Telegram-аудиторії');
-      return data;
-    }
     tgLoadButton.addEventListener('click',async()=>{
       const cid=select.value;
-      if(!cid){status('Оберіть збережений сценарій',true);return;}
+      if(!cid||tgBusy)return;
       if(tgLoadedCid!==cid){tgLoadedCid='';tgItems=[];tgSelected.clear();}
       tgBusy=true;tgDraw();
       try{
         const data=await tgFetch(cid);
         if(select.value!==cid||!telegramAudiencePanel.isConnected)return;
-        tgItems=data.items;tgLoadedCid=cid;tgActivationLink=data.activation_url||null;tgRuntime=data.runtime||{};
-        status('Telegram-контактів: '+data.total+' · Доступні: '+data.eligible);
+        tgApply(data,cid);
       }catch(e){status(String(e.message||e),true);}
       finally{tgBusy=false;tgDraw();}
     });
     tgSearch.addEventListener('input',tgDraw);tgFilter.addEventListener('change',tgDraw);
-    tgSelectAll.addEventListener('change',()=>{for(const x of tgVisibility())if(x.selectable){if(tgSelectAll.checked)tgSelected.add(String(x.id));else tgSelected.delete(String(x.id));}tgDraw();});
+    tgSelectAll.addEventListener('change',()=>{for(const x of tgVisibility())if(x.can_prepare){if(tgSelectAll.checked)tgSelected.add(String(x.id));else tgSelected.delete(String(x.id));}tgDraw();});
     tgClear.addEventListener('click',()=>{tgSelected.clear();tgDraw();});
-    tgCopyLink.addEventListener('click',async()=>{
-      const link=tgActivationLink;if(!link)return;
-      try{await navigator.clipboard.writeText(link);status('Посилання на бота скопійовано.');}
-      catch(_){window.prompt('Скопіюйте посилання для клієнта:',link);}
-    });
-    select.addEventListener('change',()=>{tgItems=[];tgLoadedCid='';tgSelected.clear();tgActivationLink=null;tgRuntime={};tgReport.replaceChildren();tgInfo.textContent='Завантажте контакти для обраного сценарію.';tgDraw();});
+    select.addEventListener('change',()=>{tgItems=[];tgLoadedCid='';tgSelected.clear();tgRuntime={};tgGraphHash='';tgTemplate.value='';tgReport.replaceChildren();tgInfo.textContent='Завантажте контакти для обраного сценарію.';tgDraw();});
     tgRun.addEventListener('click',async()=>{
-      const cid=select.value,ids=[...tgSelected];
+      const cid=select.value,ids=[...tgSelected],template=tgTemplate.value;
       if(managementBusy||!cid||tgLoadedCid!==cid||!ids.length)return;
       if(typeof window.crmCampaignCanvasCanRemoveDraft==='function'&&!window.crmCampaignCanvasCanRemoveDraft(cid)){status('Спочатку збережіть зміни в конструкторі.',true);return;}
-      const previousDisabled=select.disabled;
+      if(template.length<20||template.length>3000||template.split('{link}').length!==2){tgEdit.open=true;status('У тексті запрошення має бути одне {link}.',true);return;}
+      const previousDisabled=select.disabled,expected=tgGraphHash;
       tgBusy=true;select.disabled=true;tgDraw();
       try{
         const fresh=await tgFetch(cid);
-        tgItems=fresh.items;tgRuntime=fresh.runtime||{};tgActivationLink=fresh.activation_url||null;
+        tgApply(fresh,cid);
         const byId=new Map(fresh.items.map(x=>[String(x.id),x]));
         const chosen=ids.map(id=>byId.get(id));
-        if(chosen.some(x=>!x||!x.selectable)){
-          status('Доступність контактів змінилася. Перевірте оновлений список.',true);return;
+        if(expected!==fresh.graph_hash||chosen.some(x=>!x||!x.can_prepare)){
+          status('Граф або доступність контактів змінилися. Перевірте оновлений список.',true);return;
         }
-        if(!confirm('Запустити збережений сценарій і надати дозвіл на реальну автоматичну Telegram-доставку для '+chosen.length+' контактів?'))return;
-        tgReport.replaceChildren(el('h4','Результат запуску'));
-        let launched=0,failed=0;
-        const base=tgBase(cid);
-        for(const item of chosen){
-          let phase='створення сесії';
-          try{
-            const session=item.session||await api(base+'/graph-sessions',{contact_id:item.id,channel:'telegram',confirm:true});
-            if(!Number.isInteger(session.revision)||!['awaiting_manual_start','awaiting_operator_approval','waiting_for_verified_inbound','awaiting_manual_approval','awaiting_operator_classification','awaiting_continuation'].includes(session.status)||item.session&&session.status!=='awaiting_manual_start')throw new Error('Сесія існує, змінилася або потребує іншого режиму виконання.');
-            phase='погодження доставки';
-            const permission=await api(base+'/graph-delivery-permission',{contact_id:item.id,approved:true,expected_revision:session.revision});
-            if(permission.approved!==true)throw new Error('Дозвіл не підтверджено.');
-            phase='запуск графа';
-            const result=session.status==='awaiting_manual_start'?await api(base+'/graph-events',{contact_id:item.id,channel:'telegram',event_id:'ui-start:'+cid+':'+item.id,event_type:'manual_start',expected_revision:session.revision,approved:true}):session;
-            if(!Number.isInteger(result.revision))throw new Error('Немає підтвердження переходу.');
-            launched++;
-            tgReport.append(el('p',item.display_name+' · Запуск підтверджено · '+result.status));
-          }catch(e){
-            failed++;
-            tgReport.append(el('p',item.display_name+' · '+phase+' · '+String(e.message||e)));
-          }
-        }
+        const ready=chosen.filter(x=>x.prepare_mode==='launch').length;
+        if(!confirm('Підтвердити кампанію для '+chosen.length+' контактів? '+ready+' — почнуть автоматичну доставку, '+(chosen.length-ready)+' — отримають персональні запрошення для ручного надсилання. Після підтвердженої активації бота сценарій зможе надсилати повідомлення автоматично.'))return;
+        const result=await api(tgBase(cid)+'/telegram-invitations',{approved:true,contact_ids:ids,template,expected_graph_hash:fresh.graph_hash});
+        tgReport.replaceChildren(el('h4','Результат кампанії'),el('p','Запуск: '+result.started+' · Запрошення підготовлено: '+result.prepared));
+        for(const item of result.items||[])if(item.status==='blocked')tgReport.append(el('p',(byId.get(item.contact_id)?.display_name||item.contact_id)+' · '+(tgReasons[item.reason]||item.reason)));
         tgSelected.clear();
-        status('Запуск підтверджено: '+launched+' · Потрібна перевірка: '+failed,failed>0);
+        if(select.value===cid)tgApply(await tgFetch(cid),cid);
+        if(result.prepared){tgFilter.value='invited';status('Скопіюйте персональні запрошення та надішліть клієнтам.');}
         if(select.value===cid&&runs.isConnected)await loadRuns();
-        try{const updated=await tgFetch(cid);tgItems=updated.items;tgRuntime=updated.runtime||{};tgActivationLink=updated.activation_url||null;}catch(e){status('Оновіть список: '+String(e.message||e),true);}
       }catch(e){status(String(e.message||e),true);}
       finally{tgBusy=false;select.disabled=previousDisabled;tgDraw();}
     });
     const tgControls=el('div');tgControls.style.cssText='display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0';
     tgSearch.style.cssText='width:auto;min-width:190px;flex:2 1 240px;box-sizing:border-box;margin:0;padding:9px';
     tgFilter.style.cssText='width:auto;min-width:180px;flex:1 1 220px;box-sizing:border-box;margin:0;padding:9px';
-    tgControls.append(tgSearch,tgFilter,tgLoadButton,tgCopyLink);
+    tgControls.append(tgSearch,tgFilter,tgLoadButton);
     const tgFooterActions=el('div');tgFooterActions.style.cssText='display:flex;align-items:center;gap:8px;flex-wrap:wrap';
     tgFooterActions.append(tgClear,tgRun);tgFooter.append(tgCount,tgFooterActions);
-    telegramAudiencePanel.append(el('p','Виберіть отримувачів для останнього збереженого сценарію. Повідомлення надсилаються лише після підтвердження запуску.'),tgControls,tgInfo,tgNotice,tgList,tgFooter,tgReport);
+    telegramAudiencePanel.append(el('p','Виберіть усіх потрібних клієнтів. Активні отримають сценарій, для інших CRM підготує персональні запрошення, які ви надішлете вручну. Бот почне сценарій після їхньої згоди.'),tgControls,tgInfo,tgNotice,tgEdit,tgList,tgFooter,tgReport);
     const newDetails=el('details');newDetails.style.cssText='padding:8px 0';
     newDetails.append(el('summary','＋ Новий сценарій'),title,channel,create);
     const manageDetails=el('details');manageDetails.style.cssText='padding:8px 0';
@@ -2448,6 +2469,7 @@
       telegramAudiencePanel.style.display=mode==='launch'?'block':'none';
       manualDetails.style.display=mode==='launch'?'block':'none';
       runsPanel.style.display=mode==='runs'?'block':'none';
+      if(mode==='launch'&&select.value&&!tgBusy&&tgLoadedCid!==select.value)void tgLoadButton.click();
     };
     launchMode.addEventListener('click',()=>{if(managementBusy||tgBusy||open.disabled)return;setMode('launch');});
     executionMode.addEventListener('click',async()=>{if(managementBusy||tgBusy||open.disabled)return;setMode('runs');if(select.value)await loadRuns();});

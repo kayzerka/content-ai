@@ -204,7 +204,7 @@ class SchedulerTests(unittest.TestCase):
         router=APIRouter()
         worker=register_graph_sessions(router,lambda:None,self.connect)
         calls=[]
-        def send(draft_id,item,*,before_claim):
+        def send(draft_id,item,*,before_claim,campaign_authorization):
             db=self.connect()
             db.execute("BEGIN IMMEDIATE")
             before_claim(db)
@@ -230,7 +230,7 @@ class SchedulerTests(unittest.TestCase):
         router=APIRouter()
         worker=register_graph_sessions(router,lambda:None,self.connect)
         calls=[]
-        def send(draft_id,item,*,before_claim):
+        def send(draft_id,item,*,before_claim,campaign_authorization):
             db=self.connect()
             db.execute("BEGIN IMMEDIATE")
             before_claim(db)

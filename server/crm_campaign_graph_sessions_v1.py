@@ -818,18 +818,63 @@ def register_graph_sessions(router, auth, connect):
                 "held":sum(not r["advanced"] for r in results),"outbound":False}
 
     # CRM_TELEGRAM_AUDIENCE_V1
+    def _telegram_audience(db, cid):
+        from crm_telegram_audience_v1 import read_telegram_audience
+        from crm_telegram_campaign_invites_v1 import enrich_audience
+        _campaign(db, cid, "telegram")
+        compiled, raw = _graph(db, cid, "telegram")
+        initial = transition(compiled, compiled["start"], "initialize")["status"]
+        data = read_telegram_audience(
+            db, cid, blocked_contact=lambda contact: blocked(db, contact, "telegram"),
+            saved_graph=raw, initial_status=initial)
+        return enrich_audience(db, cid, data, raw, compiled), raw, compiled
+
     @router.get("/marketing-wizard/v3/drafts/{cid}/telegram-audience", dependencies=[Depends(auth)])
     def telegram_graph_audience(cid: str):
-        from crm_telegram_audience_v1 import read_telegram_audience
         db = connect()
         try:
+            return _telegram_audience(db, cid)[0]
+        finally:
+            db.close()
+
+    @router.post("/marketing-wizard/v3/drafts/{cid}/telegram-invitations", dependencies=[Depends(auth)])
+    def prepare_telegram_campaign(cid: str, body: dict):
+        from crm_telegram_campaign_invites_v1 import prepare, template_valid
+        ids = body.get("contact_ids")
+        if (body.get("approved") is not True or not isinstance(ids, list)
+                or not 1 <= len(ids) <= 200 or any(not isinstance(x, str) or not x for x in ids)
+                or len(set(ids)) != len(ids) or not template_valid(body.get("template"))):
+            raise HTTPException(422, "explicit_audience_confirmation_and_invitation_template_required")
+        db = connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            data, raw, compiled = _telegram_audience(db, cid)
+            if data["graph_hash"] != body.get("expected_graph_hash"):
+                raise HTTPException(409, "saved_graph_changed_reload")
+            result = prepare(db, cid, data, raw, compiled, ids, body["template"])
+            db.commit()
+            return result
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    @router.post("/marketing-wizard/v3/drafts/{cid}/telegram-invitations/{contact_id}", dependencies=[Depends(auth)])
+    def manage_telegram_invitation(cid: str, contact_id: str, body: dict):
+        from crm_telegram_campaign_invites_v1 import invitation_action
+        if body.get("confirmed") is not True:
+            raise HTTPException(422, "explicit_invitation_confirmation_required")
+        db = connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
             _campaign(db, cid, "telegram")
-            compiled, raw = _graph(db, cid, "telegram")
-            initial = transition(compiled, compiled["start"], "initialize")["status"]
-            return read_telegram_audience(
-                db, cid, blocked_contact=lambda contact: blocked(db, contact, "telegram"),
-                saved_graph=raw, initial_status=initial
-            )
+            result = invitation_action(db, cid, contact_id, body.get("action"), body)
+            db.commit()
+            return result
+        except Exception:
+            db.rollback()
+            raise
         finally:
             db.close()
 
@@ -843,6 +888,7 @@ def register_graph_sessions(router, auth, connect):
         from functools import partial
         from routes.crm_api_v1 import _telegram_send_explicit, TelegramOperatorIn
         from crm_graph_delivery_scheduler_v1 import require_permission, validate_claim
+        from crm_telegram_campaign_invites_v1 import campaign_chat_authorized
         from crm_telegram_outbox_v1 import approve
         if not body.approved or body.channel != "telegram":
             raise HTTPException(422,"explicit_telegram_approval_required")
@@ -874,7 +920,8 @@ def register_graph_sessions(router, auth, connect):
         if not already_sent:
             _telegram_send_explicit(draft_id,TelegramOperatorIn(operator_id="graph-delivery-executor"),
                 before_claim=partial(validate_claim,campaign_id=cid,contact_id=body.contact_id,
-                    revision=body.expected_revision,draft_id=draft_id,automatic=automatic))
+                    revision=body.expected_revision,draft_id=draft_id,automatic=automatic),
+                campaign_authorization=partial(campaign_chat_authorized,campaign_id=cid,contact_id=body.contact_id))
         return apply_graph_event(cid,OperatorEvent(contact_id=body.contact_id,channel=body.channel,
             event_id="receipt:"+draft_id,event_type="confirm_telegram_delivery",
             expected_revision=body.expected_revision,approved=True,draft_id=draft_id))

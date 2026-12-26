@@ -178,9 +178,9 @@ const api=async(path,payload)=>{
  requests.push({path,payload});
  if(!path.endsWith('/telegram-audience'))throw Error('Unexpected request: '+path);
  return {items:[
-   {id:'ready',display_name:'Ready',binding_state:'bot_bound',reason:'ready',selectable:true},
-   {id:'no',display_name:'Not active',binding_state:'needs_activation',reason:'needs_activation',selectable:false}
- ],total:2,eligible:1,runtime:{client_send:true,auto_delivery:true,client_bot_configured:true}};
+   {id:'ready',display_name:'Ready',binding_state:'bot_bound',reason:'ready',selectable:true,can_prepare:true,prepare_mode:'launch'},
+   {id:'no',display_name:'Not active',binding_state:'needs_activation',reason:'needs_activation',selectable:false,can_prepare:true,prepare_mode:'invite'}
+ ],graph_hash:'hash',invitation_template:'Invitation text {link}',total:2,eligible:1,runtime:{client_send:true,auto_delivery:true,client_bot_configured:true}};
 };
 """
         checks = """
@@ -195,23 +195,23 @@ const api=async(path,payload)=>{
  assert.equal(launch.tag,'div');assert.equal(manual.tag,'div');
  assert.ok(target.children.indexOf(launch)<target.children.indexOf(workspace));
  const chooser=target.children.find(x=>x.tag==='select'&&x.children.some(o=>o.value==='one'));
- const load=walk(launch).find(x=>x.textContent==='Завантажити Telegram-контакти');
+ const load=walk(launch).find(x=>x.textContent==='Оновити контакти');
  const modes=walk(target).find(x=>x.id==='crm-constructor-modes');
  assert.deepEqual(modes.children.map(x=>x.textContent),['Конструктор','Запуск','Виконання']);
  assert.equal(launch.style.display,'none');assert.equal(load.disabled,true);
  const mode=modes.children[1];await mode.click();
  assert.equal(launch.style.display,'block');assert.equal(workspace.style.display,'none');
  chooser.value='one';await chooser.dispatchEvent({type:'change'});
- assert.equal(load.disabled,false);await load.click();
+ await new Promise(r=>setImmediate(r));assert.equal(load.disabled,false);
  assert.ok(walk(launch).some(x=>x.textContent==='Ready'));
  assert.ok(walk(launch).some(x=>x.textContent==='Not active'));
  assert.ok(walk(launch).some(x=>x.tag==='table'));
- assert.ok(walk(launch).some(x=>x.tag==='th'&&x.textContent==='Статус Telegram'));
+ assert.ok(walk(launch).some(x=>x.tag==='th'&&x.textContent==='Telegram'));
  const boxes=walk(launch).filter(x=>x.type==='checkbox');
- assert.equal(boxes.length,3);assert.equal(boxes[2].disabled,true);
+ assert.equal(boxes.length,3);assert.equal(boxes[2].disabled,false);
  assert.ok(boxes.every(x=>x.style.cssText.includes('width:18px')));
  const all=boxes[0];all.checked=true;await all.dispatchEvent({type:'change'});
- const run=walk(launch).find(x=>x.textContent==='Запустити Telegram-сценарій');
+ const run=walk(launch).find(x=>x.textContent==='Підтвердити кампанію');
  assert.equal(run.disabled,false);
  await run.click(); // confirmation declined
  assert.equal(requests.length,2);
