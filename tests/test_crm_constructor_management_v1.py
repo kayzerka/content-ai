@@ -113,6 +113,14 @@ class ConstructorManagementTests(unittest.TestCase):
 
 
 class CanvasLayoutTests(unittest.TestCase):
+    def test_single_save_control_and_collapsible_graph_tools(self):
+        source = (ROOT / "server/static/js/crm-campaign-canvas-v5.js").read_text()
+        self.assertIn("toolbar.prepend(save)", source)
+        self.assertNotIn("action('💾 Зберегти сценарій'", source)
+        self.assertIn("graphTools.id='crm-canvas-graph-tools'", source)
+        self.assertIn("templateTools.id='crm-canvas-template-tools'", source)
+        self.assertIn("host.hidden=true", source)
+
     @unittest.skipUnless(shutil.which("node"), "requires Node.js")
     def test_api_graph_without_positions_or_text(self):
         file = ROOT / "server/static/js/crm-campaign-canvas-v5.js"
@@ -161,6 +169,7 @@ class Element {
 const el=(tag,text,cls)=>new Element(tag,text);
 const Option=class extends Element {constructor(text,value){super('option',text);this.value=value;}};
 const localStorage={getItem:()=>null};
+const window={crmCampaignCanvasForDraft:async()=>true};
 const items=[{id:'one',title:'Scenario',scenario:'constructor',status:'draft',channel:'telegram'}];
 const active='constructor',requests=[],statuses=[];
 const status=(...args)=>statuses.push(args);
@@ -187,20 +196,27 @@ const api=async(path,payload)=>{
  assert.ok(target.children.indexOf(launch)<target.children.indexOf(workspace));
  const chooser=target.children.find(x=>x.tag==='select'&&x.children.some(o=>o.value==='one'));
  const load=walk(launch).find(x=>x.textContent==='Завантажити Telegram-контакти');
- assert.equal(load.disabled,true);
+ const modes=walk(target).find(x=>x.id==='crm-constructor-modes');
+ assert.deepEqual(modes.children.map(x=>x.textContent),['Конструктор','Запуск','Виконання']);
+ assert.equal(launch.style.display,'none');assert.equal(load.disabled,true);
+ const mode=modes.children[1];await mode.click();
+ assert.equal(launch.style.display,'block');assert.equal(workspace.style.display,'none');
  chooser.value='one';await chooser.dispatchEvent({type:'change'});
  assert.equal(load.disabled,false);await load.click();
  assert.ok(walk(launch).some(x=>x.textContent==='Ready'));
  assert.ok(walk(launch).some(x=>x.textContent==='Not active'));
+ assert.ok(walk(launch).some(x=>x.tag==='table'));
+ assert.ok(walk(launch).some(x=>x.tag==='th'&&x.textContent==='Статус Telegram'));
  const boxes=walk(launch).filter(x=>x.type==='checkbox');
- assert.equal(boxes.length,2);assert.equal(boxes[1].disabled,true);
- const all=walk(launch).find(x=>x.textContent==='Вибрати всіх доступних у фільтрі');
- await all.click();
- const run=walk(launch).find(x=>x.textContent==='Запустити сценарій');
+ assert.equal(boxes.length,3);assert.equal(boxes[2].disabled,true);
+ assert.ok(boxes.every(x=>x.style.cssText.includes('width:18px')));
+ const all=boxes[0];all.checked=true;await all.dispatchEvent({type:'change'});
+ const run=walk(launch).find(x=>x.textContent==='Запустити Telegram-сценарій');
  assert.equal(run.disabled,false);
  await run.click(); // confirmation declined
  assert.equal(requests.length,2);
  assert.ok(requests.every(x=>x.payload===undefined));
+ await mode.click();assert.equal(launch.style.display,'block');
 })().catch(err=>{console.error(err);process.exitCode=1;});
 """
         test = subprocess.run(["node", "-e", prelude + render + checks], capture_output=True,

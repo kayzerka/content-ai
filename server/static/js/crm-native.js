@@ -1879,29 +1879,37 @@
   function renderConstructor(target) {
     target.replaceChildren();
     target.append(el('h2','Конструктор бізнес-процесів'));
-    target.append(el('p','Оберіть чернетку сценарію. Граф зберігається в CRM; тестування не надсилає повідомлень.'));
+    target.append(el('p','Оберіть сценарій, щоб редагувати, запускати або переглядати виконання.'));
     const select=el('select');
     select.append(new Option('Оберіть сценарій',''));
     for(const draft of items.filter(d=>!d.archived)) select.append(new Option(draft.title||draft.name||draft.id,String(draft.id)));
-    const open=el('button','Відкрити полотно','btn primary');
+    const open=el('button','Конструктор','btn primary');
+    const launchMode=el('button','Запуск','btn');
+    const executionMode=el('button','Виконання','btn');
+    const modeBar=el('div');modeBar.id='crm-constructor-modes';
+    modeBar.style.cssText='display:flex;flex-wrap:wrap;gap:6px;border-bottom:1px solid #e2e8f0;padding:10px 0;margin:8px 0 12px';
+    modeBar.append(open,launchMode,executionMode);
+    let currentMode='editor',openedDraftId='';
     const workspace=el('div');
     workspace.dataset.constructorWorkspace='1';
     open.addEventListener('click',async()=>{
-      if(managementBusy)return;
+      if(managementBusy||tgBusy)return;
+      setMode('editor');
       const draft=items.find(d=>String(d.id)===select.value);
       if(!draft){status('Оберіть сценарій',true);return;}
+      if(openedDraftId===String(draft.id)&&workspace.children.length){setMode('editor');return;}
       if(typeof window.crmCampaignCanvasForDraft!=='function'){status('Модуль полотна не завантажено',true);return;}
-      open.disabled=true;
+      open.disabled=true;const previousDisabled=select.disabled;select.disabled=true;
       try{
         const ok=await window.crmCampaignCanvasForDraft(draft,workspace);
-        if(ok){try{localStorage.setItem('crm.constructor.lastDraft',String(draft.id));}catch(_){}status('Конструктор відкрито');}
+        if(ok){openedDraftId=String(draft.id);try{localStorage.setItem('crm.constructor.lastDraft',openedDraftId);}catch(_){}status('Конструктор відкрито');}
       }catch(e){status(String(e.message||e),true);}
-      finally{open.disabled=false;}
+      finally{open.disabled=false;select.disabled=previousDisabled;setMode(currentMode);}
     });
     const title=el('input');title.placeholder='Назва нового сценарію';title.maxLength=200;
     const channel=el('select');
     for(const [value,label] of [['all','Усі канали'],['telegram','Telegram'],['instagram','Instagram']])channel.append(new Option(label,value));
-    const create=el('button','Новий сценарій','btn primary');
+    const create=el('button','Створити сценарій','btn primary');
     create.addEventListener('click',async()=>{
       if(title.value.trim().length<3){status('Введіть назву сценарію',true);return;}
       create.disabled=true;
@@ -1910,7 +1918,7 @@
         if(active!=='constructor'||!target.isConnected)return;
         items.unshift(draft);
         select.append(new Option(draft.title,String(draft.id)));
-        select.value=String(draft.id);title.value='';select.dispatchEvent(new Event('change'));open.click();
+        select.value=String(draft.id);title.value='';newDetails.open=false;setMode('editor');select.dispatchEvent(new Event('change'));
       }catch(e){status(String(e.message||e),true);}
       finally{create.disabled=false;}
     });
@@ -1970,7 +1978,7 @@
     });
     workspace.style.cssText='background:white;color:#172033;overflow:auto;min-width:0';
     const runs=el('div');
-    const refreshRuns=el('button','Виконання сценарію','btn');
+    const refreshRuns=el('button','Оновити виконання','btn');
     const loadRuns=async()=>{
       if(!select.value){status('Оберіть сценарій',true);return;}
       const cid=select.value;
@@ -1983,6 +1991,7 @@
         if(!data.items?.length)runs.append(el('p','Немає запущених екземплярів.'));
         const selectedDelivery=new Map();
         const permissionReport=el('div');
+        const batchActions=el('details');batchActions.append(el('summary','Масові дії з дозволами доставки'));
         for(const approved of [true,false]){
           const batchPermission=el('button',approved?'Погодити доставку вибраним':'Відкликати дозвіл вибраним','btn');
           batchPermission.addEventListener('click',async()=>{
@@ -1997,9 +2006,9 @@
               status('Змінено дозволів: '+r.changed);
             }catch(e){status(String(e.message||e),true);}finally{batchPermission.disabled=false;}
           });
-          runs.append(batchPermission);
+          batchActions.append(batchPermission);
         }
-        runs.append(permissionReport);
+        batchActions.append(permissionReport);runs.append(batchActions);
         const checkpoints=new Map();
         for(const item of data.items||[])if(item.status==='awaiting_continuation')checkpoints.set(JSON.stringify([item.channel,item.node_id]),item);
         for(const item of checkpoints.values()){
@@ -2018,8 +2027,15 @@
           runs.append(batch,report);
         }
         for(const item of data.items||[]){
-          const row=el('div');
-          row.append(el('span',item.contact_id+' · '+item.channel+' · '+item.node_id+' · '+item.status+' · r'+item.revision));
+          const shell=el('div');shell.style.cssText='display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid #e2e8f0;border-radius:10px;margin:8px 0';
+          const sessionDetails=el('details');sessionDetails.style.cssText='flex:1;min-width:0';
+          const sessionStates={awaiting_manual_start:'Очікує запуску',awaiting_operator_approval:'Очікує відправлення',waiting_for_verified_inbound:'Очікує відповіді',awaiting_specialist:'Передано спеціалісту',awaiting_manual_approval:'Очікує погодження',awaiting_operator_classification:'Потрібно вибрати гілку',awaiting_continuation:'Очікує продовження',completed:'Завершено'};
+          const contactName=item.display_name||tgItems.find(c=>String(c.id)===String(item.contact_id))?.display_name||('Контакт '+String(item.contact_id).slice(0,8));
+          const stateLabel=String(item.status).startsWith('paused:')?'Призупинено':(sessionStates[item.status]||item.status);
+          const sessionTitle=el('summary',contactName+' · '+item.channel+' · '+stateLabel+' · '+item.node_id);
+          sessionTitle.title=item.contact_id+' · r'+item.revision;
+          sessionDetails.append(sessionTitle);
+          const row=el('div');row.style.cssText='padding:10px 0;display:flex;flex-wrap:wrap;gap:6px;align-items:center';
           const history=el('button','Історія','btn');
           const detail=el('div');
           history.addEventListener('click',async()=>{
@@ -2087,7 +2103,7 @@
             const choice=el('input');choice.type='checkbox';
             choice.setAttribute('aria-label','Вибрати контакт '+item.contact_id);
             choice.addEventListener('change',()=>{if(choice.checked)selectedDelivery.set(item.contact_id,{contact_id:item.contact_id,revision:item.revision});else selectedDelivery.delete(item.contact_id);});
-            row.prepend(choice);
+            choice.style.cssText='width:16px;height:16px;flex:0 0 16px;padding:0;margin:3px 0';shell.append(choice);
             const permitted=Boolean(item.delivery_permission);
             const permission=el('button',permitted?'Відкликати дозвіл доставки':'Погодити автоматичну доставку','btn');
             permission.disabled=!permitted&&(item.automation_blocked||item.status==='completed');
@@ -2192,7 +2208,7 @@
             });
             row.append(stage,draftId,receipt);
           }
-          row.append(detail);runs.append(row);
+          row.append(detail);sessionDetails.append(row);shell.append(sessionDetails);runs.append(shell);
         }
       }catch(e){runs.replaceChildren(el('p',String(e.message||e)));}
     };
@@ -2252,12 +2268,17 @@
     const tgSearch=el('input');tgSearch.placeholder='Ім’я або збережений username';
     const tgFilter=el('select');
     tgFilter.append(new Option('Усі Telegram-контакти','all'),new Option('Доступні для запуску','ready'),new Option('Потрібна активація / прив’язка','activation'),new Option('Telegram Business','business'),new Option('Заблоковані або вже запущені','blocked'));
-    const tgSelectAll=el('button','Вибрати всіх доступних у фільтрі','btn');
+    const tgSelectAll=el('input');tgSelectAll.type='checkbox';tgSelectAll.setAttribute('aria-label','Вибрати всі доступні контакти у фільтрі');
+    const checkStyle='width:18px;height:18px;padding:0;margin:0;vertical-align:middle;accent-color:#172033';
+    tgSelectAll.style.cssText=checkStyle;
     const tgClear=el('button','Очистити вибір','btn');
-    const tgRun=el('button','Запустити сценарій','btn primary');
-    const tgCopyLink=el('button','Копіювати посилання на бота','btn');
+    const tgRun=el('button','Запустити Telegram-сценарій','btn primary');
+    const tgCopyLink=el('button','Скопіювати запрошення в бот','btn');
     const tgInfo=el('p','Спочатку оберіть збережений Telegram-сценарій і завантажте контакти.');
-    const tgList=el('div');tgList.style.maxHeight='420px';tgList.style.overflowY='auto';
+    const tgNotice=el('p');tgNotice.style.cssText='padding:10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;color:#9a3412';
+    const tgList=el('div');tgList.style.cssText='max-height:520px;overflow:auto;border:1px solid #e2e8f0;border-radius:8px';
+    const tgFooter=el('div');tgFooter.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:12px';
+    const tgCount=el('strong','Вибрано: 0');
     const tgReport=el('div');
     let tgItems=[],tgSelected=new Set(),tgLoadedCid='',tgBusy=false,tgActivationLink=null,tgRuntime={};
     const tgLabels={bot_bound:'Бот: підтверджена прив’язка',business_bound:'Telegram Business: є прив’язка',business_unbound:'Telegram Business: немає прив’язки',needs_binding:'Бот: потрібна підтверджена прив’язка',needs_activation:'Потрібна активація бота'};
@@ -2276,29 +2297,52 @@
       for(const id of tgSelected)if(!valid.has(id))tgSelected.delete(id);
       tgList.replaceChildren();
       const visible=tgVisibility();
+      tgNotice.style.display='none';
+      tgCount.textContent='Вибрано: '+tgSelected.size;
       if(tgLoadedCid){
-        tgInfo.textContent='Усього: '+tgItems.length+' · Доступні: '+valid.size+' · Вибрано: '+tgSelected.size+' · У фільтрі: '+visible.length+'. Автодоставка: '+(tgRuntime.client_send&&tgRuntime.auto_delivery&&tgRuntime.client_bot_configured?'увімкнено':'вимкнено або не налаштовано')+' · Доставка обмежена списком дозволених ID.';
-        if(!visible.length)tgList.append(el('p','Немає контактів у цьому фільтрі.'));
-        for(const item of visible){
-          const id=String(item.id),line=el('div');
-          line.style.display='flex';line.style.alignItems='flex-start';line.style.gap='10px';line.style.padding='9px 4px';line.style.borderBottom='1px solid rgba(128,128,128,.25)';
-          const check=el('input');check.type='checkbox';check.checked=tgSelected.has(id);check.disabled=tgBusy||!item.selectable;check.setAttribute('aria-label','Вибрати '+item.display_name);
-          check.addEventListener('change',()=>{if(check.checked)tgSelected.add(id);else tgSelected.delete(id);tgDraw();});
-          const detail=el('div');
-          detail.append(el('strong',item.display_name||id));
-          if(item.usernames?.length)detail.append(el('div',item.usernames.join(' · ')));
-          const state=el('div',tgLabels[item.binding_state]||item.binding_state);
-          const reason=el('small',tgReasons[item.reason]||item.reason);
-          detail.append(state,reason);
-          if(item.session)detail.append(el('div','Сесія: '+item.session.status+' · '+item.session.node_id));
-          line.append(check,detail);tgList.append(line);
+        const enabled=tgRuntime.client_send&&tgRuntime.auto_delivery&&tgRuntime.client_bot_configured;
+        tgInfo.textContent='Усього: '+tgItems.length+' · Доступні: '+valid.size+' · У фільтрі: '+visible.length+' · Автодоставка: '+(enabled?'увімкнена':'вимкнена або не налаштована');
+        if(!valid.size){
+          tgNotice.style.display='block';
+          tgNotice.textContent='Немає контактів, доступних для запуску цього сценарію. Перевірте статуси у таблиці. Доставка працює лише для підтверджених прив’язок і дозволених ID.';
         }
-      }
+        const table=el('table');table.style.cssText='width:100%;min-width:640px;border-collapse:collapse;table-layout:fixed';
+        const head=el('thead'),header=el('tr');
+        for(const [label,width] of [['', '48px'],['Контакт','34%'],['Статус Telegram','24%'],['Доступність','auto']]){
+          const th=el('th',label);th.style.cssText='position:sticky;top:0;z-index:1;background:#f1f5f9;text-align:left;padding:10px;width:'+width;
+          if(!label)th.append(tgSelectAll);
+          header.append(th);
+        }
+        head.append(header);table.append(head);
+        const body=el('tbody');
+        for(const item of visible){
+          const id=String(item.id),line=el('tr');
+          const cells=[el('td'),el('td'),el('td'),el('td')];
+          for(const cell of cells)cell.style.cssText='padding:10px;vertical-align:middle;overflow-wrap:anywhere;border-bottom:1px solid #e2e8f0';
+          const check=el('input');check.type='checkbox';check.style.cssText=checkStyle;check.checked=tgSelected.has(id);check.disabled=tgBusy||!item.selectable;check.setAttribute('aria-label','Вибрати '+item.display_name);
+          check.addEventListener('change',()=>{if(check.checked)tgSelected.add(id);else tgSelected.delete(id);tgDraw();});
+          cells[0].append(check);
+          const name=el('strong',item.display_name===id?'Контакт '+id.slice(0,8):item.display_name||'Контакт '+id.slice(0,8));name.title=id;cells[1].append(name);
+          if(item.usernames?.length)cells[1].append(el('div',item.usernames.join(' · ')));
+          cells[2].append(el('span',tgLabels[item.binding_state]||item.binding_state));
+          const reason=el('span',tgReasons[item.reason]||item.reason);
+          reason.style.cssText='font-size:12px;font-weight:600;color:'+(item.selectable?'#166534':'#475569');
+          cells[3].append(reason);
+          if(item.session)cells[3].append(el('small',' · '+item.session.node_id));
+          line.append(...cells);body.append(line);
+        }
+        if(!visible.length){const line=el('tr');const cell=el('td','Немає контактів у цьому фільтрі.');cell.colSpan=4;line.append(cell);body.append(line);}
+        table.append(body);tgList.append(table);
+      }else if(tgBusy){tgList.append(el('p','Завантаження контактів…'));}
+      else{tgList.append(el('p','Оберіть сценарій і завантажте контакти.'));}
+      const readyVisible=visible.filter(x=>x.selectable);
+      tgSelectAll.checked=readyVisible.length>0&&readyVisible.every(x=>tgSelected.has(String(x.id)));
+      tgSelectAll.indeterminate=!tgSelectAll.checked&&readyVisible.some(x=>tgSelected.has(String(x.id)));
       tgLoadButton.disabled=tgBusy||!select.value;
       tgSearch.disabled=tgBusy;tgFilter.disabled=tgBusy;
       tgSelectAll.disabled=tgBusy||!visible.some(x=>x.selectable);
-      tgClear.disabled=tgBusy||!tgSelected.size;
-      tgRun.disabled=tgBusy||!tgSelected.size||tgLoadedCid!==select.value;
+      tgClear.disabled=tgBusy||!tgSelected.size;tgClear.style.display=tgSelected.size?'inline-flex':'none';
+      tgRun.disabled=tgBusy||!tgSelected.size||tgLoadedCid!==select.value;tgRun.style.opacity=tgRun.disabled?'0.5':'1';
       tgCopyLink.disabled=tgBusy||!tgActivationLink;
     };
     const tgBase=cid=>'/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(cid);
@@ -2321,7 +2365,7 @@
       finally{tgBusy=false;tgDraw();}
     });
     tgSearch.addEventListener('input',tgDraw);tgFilter.addEventListener('change',tgDraw);
-    tgSelectAll.addEventListener('click',()=>{for(const x of tgVisibility())if(x.selectable)tgSelected.add(String(x.id));tgDraw();});
+    tgSelectAll.addEventListener('change',()=>{for(const x of tgVisibility())if(x.selectable){if(tgSelectAll.checked)tgSelected.add(String(x.id));else tgSelected.delete(String(x.id));}tgDraw();});
     tgClear.addEventListener('click',()=>{tgSelected.clear();tgDraw();});
     tgCopyLink.addEventListener('click',async()=>{
       const link=tgActivationLink;if(!link)return;
@@ -2332,6 +2376,7 @@
     tgRun.addEventListener('click',async()=>{
       const cid=select.value,ids=[...tgSelected];
       if(managementBusy||!cid||tgLoadedCid!==cid||!ids.length)return;
+      if(typeof window.crmCampaignCanvasCanRemoveDraft==='function'&&!window.crmCampaignCanvasCanRemoveDraft(cid)){status('Спочатку збережіть зміни в конструкторі.',true);return;}
       const previousDisabled=select.disabled;
       tgBusy=true;select.disabled=true;tgDraw();
       try{
@@ -2371,9 +2416,45 @@
       }catch(e){status(String(e.message||e),true);}
       finally{tgBusy=false;select.disabled=previousDisabled;tgDraw();}
     });
-    telegramAudiencePanel.append(el('p','Оберіть контакти з підтвердженою Telegram-прив’язкою. Запуск використовує останній збережений граф.'),tgLoadButton,tgSearch,tgFilter,tgSelectAll,tgClear,tgCopyLink,tgInfo,tgList,tgRun,tgReport);
+    const tgControls=el('div');tgControls.style.cssText='display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0';
+    tgSearch.style.cssText='width:auto;min-width:190px;flex:2 1 240px;box-sizing:border-box;margin:0;padding:9px';
+    tgFilter.style.cssText='width:auto;min-width:180px;flex:1 1 220px;box-sizing:border-box;margin:0;padding:9px';
+    tgControls.append(tgSearch,tgFilter,tgLoadButton,tgCopyLink);
+    const tgFooterActions=el('div');tgFooterActions.style.cssText='display:flex;align-items:center;gap:8px;flex-wrap:wrap';
+    tgFooterActions.append(tgClear,tgRun);tgFooter.append(tgCount,tgFooterActions);
+    telegramAudiencePanel.append(el('p','Виберіть отримувачів для останнього збереженого сценарію. Повідомлення надсилаються лише після підтвердження запуску.'),tgControls,tgInfo,tgNotice,tgList,tgFooter,tgReport);
+    const newDetails=el('details');newDetails.style.cssText='padding:8px 0';
+    newDetails.append(el('summary','＋ Новий сценарій'),title,channel,create);
+    const manageDetails=el('details');manageDetails.style.cssText='padding:8px 0';
+    manageDetails.append(el('summary','Керування сценаріями'),archive,remove,archiveList);
+    const setup=el('div');setup.style.cssText='display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start';setup.append(newDetails,manageDetails);
+    const editorHint=el('p','Оберіть сценарій, щоб відкрити полотно.');
+    const editorActions=el('div');editorActions.style.cssText='display:flex;justify-content:flex-end';editorActions.append(full);
+    const manualDetails=el('details');manualDetails.append(el('summary','Розширений ручний запуск (без надсилання)'),launchPanel);
+    const runsPanel=el('div');runsPanel.append(refreshRuns,runs);
+    const setMode=mode=>{
+      if(currentMode==='editor'&&mode!=='editor'){
+        const simulation=workspace.querySelector?.('#crm-graph-simulation-v1');
+        if(simulation&&!simulation.hidden)simulation.querySelector('button')?.click();
+      }
+      currentMode=mode;
+      for(const [key,button] of [['editor',open],['launch',launchMode],['runs',executionMode]]){
+        button.className='btn'+(key===mode?' primary':'');button.setAttribute('aria-pressed',String(key===mode));
+      }
+      const showEditor=mode==='editor',sameDraft=Boolean(select.value&&openedDraftId===select.value);
+      editorActions.style.display=showEditor&&sameDraft?'flex':'none';
+      workspace.style.display=showEditor&&sameDraft?'block':'none';
+      editorHint.style.display=showEditor&&!sameDraft?'block':'none';
+      telegramAudiencePanel.style.display=mode==='launch'?'block':'none';
+      manualDetails.style.display=mode==='launch'?'block':'none';
+      runsPanel.style.display=mode==='runs'?'block':'none';
+    };
+    launchMode.addEventListener('click',()=>{if(managementBusy||tgBusy||open.disabled)return;setMode('launch');});
+    executionMode.addEventListener('click',async()=>{if(managementBusy||tgBusy||open.disabled)return;setMode('runs');if(select.value)await loadRuns();});
+    select.addEventListener('change',()=>{setMode(currentMode);if(!select.value)return;if(currentMode==='editor')open.click();else if(currentMode==='runs')void loadRuns();});
     tgDraw();
-    target.append(title,channel,create,select,open,archive,remove,full,refreshRuns,archiveList,telegramAudiencePanel,workspace,launchPanel,runs);
+    target.append(select,setup,modeBar,telegramAudiencePanel,manualDetails,editorHint,editorActions,workspace,runsPanel);
+    setMode('editor');
     let lastDraft='';try{lastDraft=localStorage.getItem('crm.constructor.lastDraft')||'';}catch(_){}
     if(lastDraft&&items.some(d=>String(d.id)===lastDraft&&!d.archived)){select.value=lastDraft;updateManagement();tgDraw();queueMicrotask(()=>{if(active==='constructor'&&workspace.isConnected&&select.value===lastDraft&&!open.disabled)open.click();});}
   }

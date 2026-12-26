@@ -185,7 +185,7 @@ const ccPickMedia=(node,callback)=>{
 // crm-video-editor-v11 — original UI; manual timeline and brand preview, no automatic AI/video render.
 const ccVideoEditor=(node)=>{
  const overlay=style($('div'),'position:fixed;inset:0;z-index:100001;background:#0f172add;display:flex;align-items:center;justify-content:center;padding:14px');
- const dialog=style($('section'),'width:min(1100px,98vw);max-height:95vh;overflow:auto;background:white;color:#172033;border-radius:16px;padding:20px;box-shadow:0 18px 65px #0006');
+ const dialog=style($('div'),'width:min(1100px,98vw);max-height:95vh;overflow:auto;background:white;color:#172033;border-radius:16px;padding:20px;box-shadow:0 18px 65px #0006');
  dialog.style.setProperty('display','block','important');
  dialog.style.setProperty('visibility','visible','important');
  dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Відеоредактор');
@@ -277,7 +277,7 @@ const ccImageStudio=(node,onSaved)=>{
 
 const ccModal=(node)=>{
  const overlay=style($('div'),'position:fixed;inset:0;z-index:100006;background:#0f172acc;display:flex;align-items:center;justify-content:center;padding:18px');
- const dialog=style($('section'),'background:white;color:#172033;border-radius:14px;padding:20px;width:min(900px,96vw);max-height:90vh;overflow:auto;box-shadow:0 12px 60px #0005');
+ const dialog=style($('div'),'background:white;color:#172033;border-radius:14px;padding:20px;width:min(900px,96vw);max-height:90vh;overflow:auto;box-shadow:0 12px 60px #0005');
  dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Редактор контенту повідомлення');
  // crm-content-modal-visibility-v13: CRM global section styles can hide modal sections.
  dialog.style.setProperty('display','block','important');
@@ -361,8 +361,10 @@ const renderEditor=()=>{editor.replaceChildren();const n=nodes.find(x=>x.id===ch
  editor.append($('h4',universal?'Налаштування · '+(kinds.find(k=>k[0]===n.kind)?.[1]||n.kind):'Редагування цілі діалогу · '+n.id));
  if(universal){
  if(!channelEntries)editor.append(btn(n.id===effectiveEntry()?'✓ Стартовий блок':'Зробити стартовим',()=>{graphEntry=n.id;dirty=true;renderEditor();draw()}));
- for(const ch of ['telegram','instagram'])if(n.kind==='manual_trigger'||n.kind===ch+'_trigger')editor.append(btn((channelEntries?.[ch]===n.id?'✓ ':'')+'Старт '+ch,()=>{channelEntries={...(channelEntries||{}),[ch]:n.id};channel.value='all';testChannel=ch;dirty=true;renderEditor();draw()}));
- if(channelEntries)editor.append(btn('Одноканальний режим',()=>{if(!confirm('Видалити призначення каналів? Блоки залишаться.'))return;channelEntries=null;graphEntry=n.id;dirty=true;renderEditor();draw()}));
+ const channelTools=$('details');channelTools.open=Boolean(channelEntries);channelTools.append($('summary','Старт за каналами'));
+ for(const ch of ['telegram','instagram'])if(n.kind==='manual_trigger'||n.kind===ch+'_trigger')channelTools.append(btn((channelEntries?.[ch]===n.id?'✓ ':'')+'Старт '+ch,()=>{channelEntries={...(channelEntries||{}),[ch]:n.id};channel.value='all';testChannel=ch;dirty=true;renderEditor();draw()}));
+ if(channelEntries)channelTools.append(btn('Одноканальний режим',()=>{if(!confirm('Видалити призначення каналів? Блоки залишаться.'))return;channelEntries=null;graphEntry=n.id;dirty=true;renderEditor();draw()}));
+ if(channelTools.children.length>1)editor.append(channelTools);
  }
  const goal=$('textarea');goal.rows=3;goal.value=n.goal||'';goal.placeholder='Що AI має досягти на цьому етапі, з урахуванням відповіді клієнта?';goal.style.cssText='width:100%;box-sizing:border-box;padding:8px';goal.addEventListener('input',()=>{n.goal=goal.value;dirty=true;draw()});if(!universal||['message','question','ai_qualify'].includes(n.kind))editor.append(field('Мета AI на цьому етапі (головна інструкція)',goal));
  editor.append(field('Тип блока',select(kinds,n.kind,v=>{n.kind=v;dirty=true;renderEditor();draw()})));
@@ -414,9 +416,9 @@ const renderEditor=()=>{editor.replaceChildren();const n=nodes.find(x=>x.id===ch
  if(universal){
   const specialist=['human_handoff','manual_sale'].includes(n.kind);
   const modes=[['off','Вимкнено'],['analysis','Лише аналіз'],['draft','Чернетка для спеціаліста'],...(!specialist?[['hybrid','Гібридний'],['auto','Автоматичний']]:[])];
-  editor.append(field('AI-провайдер',select([['system','Системний'],['local','Локальна модель'],['deepseek','DeepSeek'],['openai','OpenAI'],['hybrid','Local + DeepSeek']],n.config?.ai_provider||'system',v=>{n.config={...(n.config||{}),ai_provider:v};dirty=true})));
-  editor.append(field('Режим AI',select(modes,n.config?.ai_mode||'off',v=>{n.config={...(n.config||{}),ai_mode:v};dirty=true})));
-  editor.append($('small','Політика чернетки: AI-виконання ще не підключене. Автоматичні відповіді не запускаються.'));
+  const aiTools=$('details');aiTools.open=Boolean(n.config?.ai_mode&&n.config.ai_mode!=='off');aiTools.append($('summary','Налаштування AI'));aiTools.append(field('AI-провайдер',select([['system','Системний'],['local','Локальна модель'],['deepseek','DeepSeek'],['openai','OpenAI'],['hybrid','Local + DeepSeek']],n.config?.ai_provider||'system',v=>{n.config={...(n.config||{}),ai_provider:v};dirty=true})));
+  aiTools.append(field('Режим AI',select(modes,n.config?.ai_mode||'off',v=>{n.config={...(n.config||{}),ai_mode:v};dirty=true})));
+  aiTools.append($('small','Режим AI налаштовує блок; реальне виконання залежить від дозволів та адаптерів.'));editor.append(aiTools);
  }
  editor.append(btn('Дублювати блок',()=>{if(nodes.length>=100)return notify('Ліміт 100 блоків');const copy={...JSON.parse(JSON.stringify(n)),id:allocateId(),x:Math.min(ccCanvasWidth-250,n.x+35),y:Math.min(ccCanvasHeight-150,n.y+35)};nodes.push(copy);chosen=copy.id;dirty=true;renderEditor();draw()}));
  editor.append(btn('🗑 Видалити блок',()=>{if(!confirm('Видалити блок та його зв’язки?'))return;nodes=nodes.filter(x=>x.id!==n.id);edges=edges.filter(x=>x.from!==n.id&&x.to!==n.id);chosen=nodes[0]?.id||'';dirty=true;renderEditor();draw()}));
@@ -443,14 +445,17 @@ const mount=()=>{if(retainedCanvasPanel){if(!retainedCanvasPanel.isConnected){re
  panel.append($('h3','🗺 Адаптивна карта діалогу · чернетка'));
  panel.append(style($('p','Перетягуйте етапи діалогу, описуйте ціль кожного вузла та розгалуження за відповідями клієнта. Текст вузла — приклад, а не обов’язковий скрипт: AI відповідає за змістом повідомлення й зважає на історію. Один граф для редактора та AI Sandbox; LIVE потребує окремого погодження.'),'font-size:13px;color:#475569'));
  const meta=style($('div'),'display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px');flowTitle=input('Нова кампанія',()=>{});segment=select([['all','Усі контакти CRM — холодні + теплі'],['cold','Усі холодні'],['warm','Усі теплі']],'cold',()=>{ccImportedCohort=null;dirty=true;ccAudienceMessage()});channel=select([['all','Instagram + Telegram'],['instagram','Instagram'],['telegram','Telegram']],'all',()=>{dirty=true;draw()});product=input('',()=>{});meta.append(field('Назва',flowTitle),field('Аудиторія',segment),field('Канал',channel),field('Продукт із каталогу (назва)',product));meta.id='crm-canvas-legacy-meta';panel.append(meta);const triggerHost=$('div');triggerHost.id='crm-instagram-trigger';panel.append(triggerHost);ccAudienceNote=style($('p','Завантаження груп CRM…'),'font-size:13px;color:#475569;margin:6px 0');panel.append(ccAudienceNote);const groupRefresh=btn('↻ Оновити групи інтересів',()=>void ccFetchGroups());groupRefresh.id='crm-canvas-legacy-groups';panel.append(groupRefresh);ccSetGroupOptions();void ccFetchGroups();
- const tools=style($('div'),'display:flex;flex-direction:column;align-items:stretch;gap:7px;margin:12px 0');const search=$('input');search.placeholder='Пошук блоків';const palette=style($('aside'),'min-width:0;max-height:65vh;overflow:auto;padding:10px;border:1px solid #cbd5e1;border-radius:10px');palette.append($('h4','Бібліотека блоків'),search);search.style.width='100%';const renderPalette=()=>{tools.replaceChildren();let last='';kinds.filter(([k,name])=>(k+' '+name).toLowerCase().includes(search.value.toLowerCase())).sort((a,b)=>String(blockMeta.get(a[0])?.category||'').localeCompare(String(blockMeta.get(b[0])?.category||''))).forEach(([k,name])=>{const category=blockMeta.get(k)?.category||'logic';if(category!==last){tools.append($('strong',({logic:'Логіка',communication:'Комунікація',sales:'Продажі',learning:'Навчання',trigger:'Тригери',crm:'CRM',marketing:'Маркетинг',google:'Google',ai:'AI'})[category]||category));last=category;}const add=btn('＋ '+name,()=>{if(nodes.length>=100)return notify('Ліміт 100 блоків');
+ const tools=style($('div'),'display:flex;flex-direction:column;align-items:stretch;gap:7px;margin:12px 0');const search=$('input');search.placeholder='Пошук блоків';const palette=style($('aside'),'min-width:0;max-height:65vh;overflow:auto;padding:10px;border:1px solid #cbd5e1;border-radius:10px');palette.append($('h4','Бібліотека блоків'),search);search.style.width='100%';const paletteOrder=['trigger','communication','logic','sales','crm','ai','learning','marketing','google'];
+ const paletteLabels={logic:'Логіка',communication:'Повідомлення та діалог',sales:'Продажі',learning:'Навчання',trigger:'Запуск',crm:'CRM',marketing:'Маркетинг',google:'Google',ai:'AI'};
+ const renderPalette=()=>{tools.replaceChildren();let last='',group=null;const rank=k=>{const i=paletteOrder.indexOf(blockMeta.get(k)?.category||'logic');return i<0?99:i;};
+ kinds.filter(([k,name])=>(k+' '+name).toLowerCase().includes(search.value.toLowerCase())).sort((a,b)=>rank(a[0])-rank(b[0])).forEach(([k,name])=>{const category=blockMeta.get(k)?.category||'logic';if(category!==last){group=$('details');group.open=Boolean(search.value.trim())||['trigger','communication','logic'].includes(category);group.append($('summary',paletteLabels[category]||category));tools.append(group);last=category;}const add=btn('＋ '+name,()=>{if(nodes.length>=100)return notify('Ліміт 100 блоків');
  if(k!=='message'){
   const n=makeNode(allocateId(),k,50+(nodes.length%4)*260,170+Math.floor(nodes.length/4)*145);
   nodes.push(n);chosen=n.id;dirty=true;renderEditor();draw();return;
  }
  const draft=makeNode(allocateId(),'message',50+(nodes.length%4)*260,170+Math.floor(nodes.length/4)*145);
  const overlay=style($('div'),'position:fixed;inset:0;z-index:99998;background:#0f172acc;display:flex;align-items:center;justify-content:center;padding:16px');
- const dialog=style($('section'),'background:#fff;border-radius:12px;padding:18px;width:min(620px,95vw);max-height:90vh;overflow:auto');
+ const dialog=style($('div'),'background:#fff;border-radius:12px;padding:18px;width:min(620px,95vw);max-height:90vh;overflow:auto');
  const close=()=>overlay.remove();dialog.append($('h3','✉️ Створити новий блок повідомлення'));
  dialog.append($('p','Це новий блок. Він з’явиться на карті тільки після натискання «Додати на карту».'));
  const ta=$('textarea');ta.rows=5;ta.value=draft.text;ta.style.cssText='width:100%;box-sizing:border-box;padding:9px;border:1px solid #cbd5e1;border-radius:8px';ta.addEventListener('input',()=>draft.text=ta.value);
@@ -467,7 +472,7 @@ const mount=()=>{if(retainedCanvasPanel){if(!retainedCanvasPanel.isConnected){re
  }),btn('➕ Додати на карту',()=>{
   draft.text=ta.value;if(nodes.length>=100){alert('Ліміт 100 блоків');return;}nodes.push(draft);chosen=draft.id;dirty=true;close();renderEditor();draw();
  }));dialog.append(actions);overlay.append(dialog);document.body.append(overlay);
- });add.draggable=true;add.addEventListener('dragstart',e=>e.dataTransfer.setData('application/x-crm-block',k));tools.append(add);});};
+ });add.draggable=true;add.addEventListener('dragstart',e=>e.dataTransfer.setData('application/x-crm-block',k));add.style.cssText+=';display:block;width:100%;margin:5px 0;text-align:left';group.append(add);});};
  search.addEventListener('input',renderPalette);renderPalette();
  const catalogNotice=$('p','Завантаження каталогу блоків…');
  palette.append(catalogNotice);
@@ -476,7 +481,7 @@ const mount=()=>{if(retainedCanvasPanel){if(!retainedCanvasPanel.isConnected){re
   if(!Array.isArray(data.items)||!data.items.length||data.items.some(b=>typeof b.kind!=='string'||typeof b.title!=='string'))throw Error('Некоректний каталог');
   blockMeta=new Map(data.items.map(b=>[b.kind,b]));kinds=data.items.map(b=>[b.kind,b.title]);
   renderPalette();renderEditor();draw();
-  catalogNotice.textContent='Каталог блоків завантажено з сервера. Автоматичне виконання вимкнено.';
+  catalogNotice.textContent='Каталог блоків завантажено.';
  }).catch(e=>{catalogNotice.textContent='Каталог недоступний: '+e.message+' · локальні блоки лише для чернетки.'});
  const timingQuick=style($('div'),'display:flex;gap:8px;flex-wrap:wrap;align-items:center;border:1px solid #93c5fd;border-radius:8px;padding:8px;margin:8px 0;background:#eff6ff');
  const jumpTiming=btn('⏱ Таймінг вибраного блока',()=>{
@@ -650,8 +655,8 @@ const mount=()=>{if(retainedCanvasPanel){if(!retainedCanvasPanel.isConnected){re
  canvas.addEventListener('dragover',e=>{if(Array.from(e.dataTransfer.types).includes('application/x-crm-block'))e.preventDefault()});
  canvas.addEventListener('drop',e=>{const k=e.dataTransfer.getData('application/x-crm-block');if(!kinds.some(x=>x[0]===k))return;e.preventDefault();if(nodes.length>=100)return notify('Ліміт 100 блоків');const r=canvas.getBoundingClientRect();const n=makeNode(allocateId(),k,Math.max(0,Math.min(ccCanvasWidth-250,(e.clientX-r.left)/canvasZoom)),Math.max(0,Math.min(ccCanvasHeight-150,(e.clientY-r.top)/canvasZoom)));nodes.push(n);chosen=n.id;dirty=true;renderEditor();draw()});
  editor=style($('aside'),'display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid #cbd5e1;border-radius:10px;max-height:65vh;overflow:auto;min-width:0');layout.append(palette,viewport,editor);panel.append(layout);testBox.id='crm-canvas-legacy-sandbox';panel.append(testBox);
- table=$('div');panel.append(table);const bottom=style($('div'),'display:flex;gap:10px;flex-wrap:wrap;margin-top:12px');const pick=$('input');pick.type='file';pick.accept='.json,application/json';pick.style.display='none';pick.addEventListener('change',()=>{loadFile(pick.files[0]);pick.value=''});
- bottom.append(btn('💾 Експорт JSON',download),btn('📂 Імпорт JSON',()=>pick.click()),btn('Очистити карту',()=>{if(!confirm('Очистити всю карту?'))return;nodes=[];edges=[];graphEntry=null;channelEntries=null;chosen='';dirty=true;renderEditor();draw()}),pick);panel.append(bottom);status=style($('p','Локальна чернетка. Не збережено на сервері. Без запуску та розсилок.'),'font-size:13px;color:#475569');panel.append(status);
+ const graphTools=$('details');graphTools.id='crm-canvas-graph-tools';graphTools.style.cssText='margin-top:12px;border:1px solid #e2e8f0;border-radius:8px;padding:8px';graphTools.append($('summary','Зв’язки та імпорт / експорт'));table=$('div');graphTools.append(table);const bottom=style($('div'),'display:flex;gap:10px;flex-wrap:wrap;margin-top:12px');const pick=$('input');pick.type='file';pick.accept='.json,application/json';pick.style.display='none';pick.addEventListener('change',()=>{loadFile(pick.files[0]);pick.value=''});
+ bottom.append(btn('💾 Експорт JSON',download),btn('📂 Імпорт JSON',()=>pick.click()),btn('Очистити карту',()=>{if(!confirm('Очистити всю карту?'))return;nodes=[];edges=[];graphEntry=null;channelEntries=null;chosen='';dirty=true;renderEditor();draw()}),pick);graphTools.append(bottom);panel.append(graphTools);status=style($('p','Оберіть сценарій або створіть новий граф.'),'font-size:13px;color:#475569');panel.append(status);
  studio.append(panel);const observer=new MutationObserver(()=>{if(panel.isConnected)refreshLink()});observer.observe(canvas,{childList:true});refreshLink();renderEditor();draw();
  return true; // crm-canvas-visibility-v7: single global open handler below
 };
@@ -666,12 +671,13 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
   const panel=document.getElementById(rootId);
   if(!panel)throw Error('Canvas не завантажено');
   const changedDraft=panel.dataset.campaignId!==String(draft.id);
+  let loadedSavedGraph=false;
   if(changedDraft){
    if(dirty&&panel.dataset.campaignId&&!confirm('Є незбережені зміни технічної воронки. Перейти до іншої кампанії без збереження?'))return false;
    let savedGraph=null;
    try{
      const response=await ccFetchJson('/api/crm/marketing-wizard/v3/drafts/'+encodeURIComponent(draft.id)+'/technical-graph');
-     savedGraph=response.graph;
+     savedGraph=response.graph;loadedSavedGraph=Boolean(savedGraph);
      channel.value=response.channel||draft.channel||"all";
    }catch(err){console.warn('[CRM technical graph load]',err);throw Error('Не вдалося перевірити збережену воронку: '+err.message)}
    const blocks=Array.isArray(draft.blocks)?draft.blocks:[];
@@ -744,6 +750,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
   if(product)product.value=draft.product_id||'';
   if(segment&&['cold','warm'].includes(draft.audience))segment.value=draft.audience;
   renderEditor();draw();
+  if(changedDraft)notify(loadedSavedGraph?'Завантажено збережений граф.':'Граф ще не збережено. Збережіть його перед запуском.');
   if(changedDraft)requestAnimationFrame(()=>{if(panel.isConnected&&panel.dataset.campaignId===String(draft.id))panel.querySelector('#crm-canvas-fit-graph')?.click();});
   let save=panel.querySelector('#crm-campaign-technical-save-v3');
   if(!save){
@@ -805,8 +812,8 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
   for(const id of ['crm-rebuild-graph-copy','crm-regenerate-graph-copy']){const el=panel.querySelector('#'+id);if(el)el.hidden=universal;}
   save.textContent=universal?'💾 Зберегти сценарій':'💾 Зберегти технічну воронку в CRM';
   if(!panel.querySelector('#crm-graph-simulation-v1')){
-    const host=$('div');host.id='crm-graph-simulation-v1';host.style.cssText='padding:8px;border:1px solid #cbd5e1;border-radius:8px;margin:6px 0;max-height:230px;overflow:auto';
-    host.append($('h3','Тестування графа без відправлень'),btn('✕ Закрити тест',()=>{simulationView=null;host.style.setProperty('display','none','important');draw();}));
+    const host=$('div');host.id='crm-graph-simulation-v1';host.style.cssText='padding:12px;border:1px solid #cbd5e1;border-radius:8px;margin:6px 0;max-height:420px;overflow:auto';host.hidden=true;host.style.setProperty('display','none','important');
+    host.append($('h3','Тестування графа без відправлень'),btn('✕ Закрити тест',()=>{simulationView=null;host.hidden=true;host.style.setProperty('display','none','important');draw();}));
     const output=$('div'), controls=$('div');
     const entry=$('select');
     const refreshEntry=()=>{const old=effectiveEntry();entry.replaceChildren();if(channelEntries){for(const ch of Object.keys(channelEntries)){const o=$('option',ch);o.value=ch;entry.append(o)}if(!channelEntries[testChannel])testChannel=Object.keys(channelEntries)[0];entry.value=testChannel;return;}for(const n of nodes){const o=$('option',n.id+' · '+(kinds.find(k=>k[0]===n.kind)?.[1]||n.kind));o.value=n.id;entry.append(o)}if(nodes.some(n=>n.id===old))entry.value=old;else if(nodes.some(n=>n.id==='campaign_0'))entry.value='campaign_0';};
@@ -887,7 +894,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
   let toolbar=panel.querySelector('#crm-constructor-toolbar');
   if(!toolbar){toolbar=style($('div'),'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0');toolbar.id='crm-constructor-toolbar';panel.querySelector('#crm-canvas-zoom-bar').before(toolbar);
     const action=(label,id,scroll)=>btn(label,()=>{const target=panel.querySelector('#'+id);if(!target)return notify('Не знайдено команду: '+label);if(target.disabled)return notify('Команда вже виконується');if(scroll){const simulation=panel.querySelector('#crm-graph-simulation-v1');simulation.hidden=false;simulation.style.setProperty('display','block','important');toolbar.after(simulation);}target.click();});
-    toolbar.append(action('💾 Зберегти сценарій','crm-campaign-technical-save-v3',false),action('✓ Перевірити граф','crm-graph-validate',true),action('▶ Тестувати сценарій','crm-graph-test',true),action('⏩ Автоматична симуляція','crm-graph-auto',true),action('Тест усіх переходів','crm-graph-test-all',true));
+    toolbar.append(action('✓ Перевірити граф','crm-graph-validate',true),action('▶ Тестувати без надсилання','crm-graph-test',true));
   }
   if(!toolbar.querySelector('#crm-sales-template')){
     const templates=[
@@ -901,17 +908,24 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
     ];
     const picker=$('select');picker.id='crm-sales-template';
     for(const [id,title] of [['','Оберіть шаблон продажу'],...templates.map(t=>t.slice(0,2))]){const o=$('option',title);o.value=id;picker.append(o);}
-    toolbar.append(picker,btn('Застосувати шаблон',()=>{
+    const templateTools=$('details');templateTools.id='crm-canvas-template-tools';templateTools.append($('summary','Шаблони продажу'),picker,btn('Застосувати шаблон',()=>{
       const template=templates.find(t=>t[0]===picker.value);if(!template)return notify('Оберіть шаблон');
       if(!template[2].every(k=>blockMeta.has(k)))return notify('Каталог блоків ще не готовий');
       if(!confirm('Замінити поточне полотно шаблоном? Незаповнені параметри потрібно налаштувати перед збереженням.'))return;
       nodes=template[2].map((kind,i)=>makeNode('n'+(i+1),kind,40+(i%4)*300,50+Math.floor(i/4)*190));
       edges=nodes.slice(0,-1).map((n,i)=>({from:n.id,to:nodes[i+1].id,label:'далі'}));
       graphEntry=nodes[0].id;channelEntries=null;next=nodes.length+1;chosen=graphEntry;dirty=true;simulationView=null;renderEditor();draw();notify('Шаблон завантажено. Заповніть параметри блоків.');
-    }));
+    }));toolbar.append(templateTools);
   }
   toolbar.style.display=universal?'flex':'none';
-  const simulationPanel=panel.querySelector('#crm-graph-simulation-v1');if(!universal){simulationPanel.style.removeProperty('display');panel.append(simulationPanel);}
+  const simulationPanel=panel.querySelector('#crm-graph-simulation-v1');
+  const graphTools=panel.querySelector('#crm-canvas-graph-tools');if(graphTools)graphTools.open=!universal;
+  if(universal){
+    toolbar.prepend(save);toolbar.after(status);
+    if(changedDraft){simulationPanel.querySelector('button')?.click();simulationPanel.hidden=true;}
+  }else{
+    panel.append(status,save,simulationPanel);simulationPanel.hidden=false;simulationPanel.style.removeProperty('display');
+  }
   // Do not offer partial text sync: it overwrites legacy copy without
   // synchronizing graph edges and creates the false impression of execution.
   const obsoleteSync=panel.querySelector('#crm-campaign-sync-copy-v1');
