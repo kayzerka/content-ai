@@ -139,6 +139,11 @@ def register_constructor_management(router, auth, connect, ensure_drafts):
             ensure_drafts(db)
             if not db.execute(f"SELECT 1 FROM {DRAFTS} WHERE id=?", (cid,)).fetchone():
                 raise HTTPException(404, "campaign_not_found")
+            from crm_presentation_pdf_v1 import validate_graph_assets
+            try:
+                validate_graph_assets(db, graph)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
             db.execute(f"""CREATE TABLE IF NOT EXISTS {GRAPH} (
                 campaign_id TEXT PRIMARY KEY, graph_json TEXT NOT NULL, updated_at TEXT NOT NULL)""")
             db.execute(f"""INSERT INTO {DRAFTS}

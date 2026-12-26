@@ -124,8 +124,18 @@ def continuation_target(old_graph, new_graph, checkpoint):
 
 BLOCK_TYPES["presentation"].update(status="awaiting_operator_approval",event="approved_delivery",simulation_only=False)
 
+def delivery_document(node):
+    from crm_presentation_pdf_v1 import pdf_spec
+    try:
+        return pdf_spec(node)
+    except ValueError as exc:
+        raise GraphContractError(str(exc)) from exc
+
+
 def delivery_text(node):
     if node["kind"] == "presentation":
+        if delivery_document(node):
+            return node.get("text") or "Презентація"
         from urllib.parse import urlsplit
         url = node.get("config",{}).get("url","")
         parsed = urlsplit(url)
@@ -184,7 +194,8 @@ def compile_graph(graph):
             raise GraphContractError("invalid_ai_mode")
         if node["kind"] in ("human_handoff", "manual_sale") and mode not in ("off", "analysis", "draft"):
             raise GraphContractError("specialist_auto_reply_forbidden")
-        for field in allowed[node["kind"]].get("required_config", []):
+        document = delivery_document(node) if node["kind"] == "presentation" else None
+        for field in ([] if document else allowed[node["kind"]].get("required_config", [])):
             if not isinstance(config.get(field), str) or not config[field].strip():
                 raise GraphContractError("required_config:" + field)
         by_id[ident] = deepcopy(node)
@@ -273,8 +284,12 @@ def transition(compiled, node_id, event, *, approved=False, branch_label=None, s
         return {"status": "completed", "node_id": node_id, "next_node": None}
     if kind in ("message", "question", "presentation"):
         if event != "approved_delivery" or not approved:
-            return {"status": "awaiting_operator_approval", "node_id": node_id,
-                    "text": delivery_text(node), "next_node": None}
+            result = {"status": "awaiting_operator_approval", "node_id": node_id,
+                      "text": delivery_text(node), "next_node": None}
+            document = delivery_document(node)
+            if document:
+                result["document"] = document
+            return result
         return {"status": "advance", "node_id": node_id,
                 "next_node": links[0]["to"]}
     if kind == "approval":

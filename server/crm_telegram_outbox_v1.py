@@ -168,4 +168,13 @@ def list_outbox(db, status=None, limit=100):
         params.append(status)
     sql += " ORDER BY created_at DESC LIMIT ?"
     params.append(max(1, min(int(limit), 200)))
-    return [dict(r) for r in db.execute(sql, params).fetchall()]
+    items = [dict(r) for r in db.execute(sql, params).fetchall()]
+    from crm_presentation_pdf_v1 import draft_document
+    for item in items:
+        try:
+            document = draft_document(db,item["id"])
+            if document:
+                item["document"] = document
+        except ValueError:
+            item["document_error"] = "presentation_pdf_unavailable"
+    return items

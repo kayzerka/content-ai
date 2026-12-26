@@ -937,6 +937,7 @@ def telegram_send_explicit(draft_id: str, item: TelegramOperatorIn,
 
 
 def _telegram_send_explicit(draft_id, item, *, before_claim=None, campaign_authorization=None):
+    import http.client
     if os.getenv("CRM_CLIENT_SEND_ENABLED") != "1":
         raise HTTPException(503, "CRM client delivery disabled")
     token = os.getenv("CLIENT_TELEGRAM_BOT_TOKEN", "").strip()
@@ -976,23 +977,36 @@ def _telegram_send_explicit(draft_id, item, *, before_claim=None, campaign_autho
                 raise HTTPException(409,"graph_delivery_draft_not_current")
             validate_claim(db,campaign_id=linked[0],contact_id=linked[1],
                 revision=linked[2],draft_id=draft_id,automatic=False)
-        claimed = claim_send(db, draft_id=draft_id, operator_id=item.operator_id)
-        req = urllib.request.Request(
-            "https://api.telegram.org/bot" + token + "/sendMessage",
-            data=json.dumps(build_telegram_payload(claimed)).encode("utf-8"),
-            headers={"Content-Type": "application/json"}, method="POST")
+        from crm_presentation_pdf_v1 import draft_document, build_document_request
         try:
-            with urllib.request.urlopen(req, timeout=12) as response:
+            document = draft_document(db,draft_id)
+            if document:
+                if row["created_by"] != "graph-operator":
+                    raise ValueError("graph_document_delivery_required")
+                req = build_document_request(db,token,row,document)
+            else:
+                req = urllib.request.Request(
+                    "https://api.telegram.org/bot" + token + "/sendMessage",
+                    data=json.dumps(build_telegram_payload(row)).encode("utf-8"),
+                    headers={"Content-Type": "application/json"}, method="POST")
+        except ValueError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        claim_send(db, draft_id=draft_id, operator_id=item.operator_id)
+        try:
+            with urllib.request.urlopen(req, timeout=90 if document else 12) as response:
                 result = json.load(response)
-            mid = result.get("result", {}).get("message_id") if result.get("ok") else None
-            if not mid:
-                finish_send(db, draft_id=draft_id, uncertain=True, error="Missing Telegram message ID")
+            sent = result.get("result") if isinstance(result, dict) and result.get("ok") is True else None
+            mid = sent.get("message_id") if isinstance(sent, dict) else None
+            receipt_doc = sent.get("document") if isinstance(sent, dict) else None
+            if not mid or (document and (not isinstance(receipt_doc, dict)
+                    or not isinstance(receipt_doc.get("file_id"), str) or not receipt_doc["file_id"])):
+                finish_send(db, draft_id=draft_id, uncertain=True, error="Missing Telegram document receipt" if document else "Missing Telegram message ID")
                 raise HTTPException(502, "Uncertain Telegram response; do not retry")
             finish_send(db, draft_id=draft_id, telegram_message_id=mid)
         except urllib.error.HTTPError as exc:
             finish_send(db, draft_id=draft_id, error="Telegram HTTP " + str(exc.code))
             raise HTTPException(502, "Telegram rejected request") from exc
-        except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as exc:
             finish_send(db, draft_id=draft_id, uncertain=True, error=type(exc).__name__)
             raise HTTPException(502, "Uncertain delivery; do not retry") from exc
         internal = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()

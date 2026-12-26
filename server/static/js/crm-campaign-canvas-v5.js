@@ -3,8 +3,8 @@
 const $=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e};
 const style=(e,s)=>{e.style.cssText=s;return e};
 let kinds=[['message','✉️ Повідомлення'],['question','❓ Запитання'],['branch','🔀 Умова / відповідь'],['wait','⏳ Очікування'],['end','🏁 Завершення']];
-const defaults={message:'Вітаю! Тут текст повідомлення.',question:'Яке питання поставити клієнту?',branch:'Відповідь клієнта: A / B / інше',wait:'Очікування відповіді (без автоматичних дій)',approval:'Погодити наступний крок',end:'Завершити сценарій'};
-const makeNode=(id,kind,x,y)=>({id,kind,x,y,text:defaults[kind]||"",attachment:'',branchA:'A / позитивна',branchB:'B / негативна'});
+const defaults={presentation:'Надсилаю вам презентацію. Ознайомтеся, будь ласка.',message:'Вітаю! Тут текст повідомлення.',question:'Яке питання поставити клієнту?',branch:'Відповідь клієнта: A / B / інше',wait:'Очікування відповіді (без автоматичних дій)',approval:'Погодити наступний крок',end:'Завершити сценарій'};
+const makeNode=(id,kind,x,y)=>({id,kind,x,y,text:defaults[kind]||"",attachment:'',branchA:'A / позитивна',branchB:'B / негативна',...(kind==='presentation'?{config:{presentation_mode:'pdf'}}:{})});
 const rootId='crm-campaign-canvas-v5';
 let blockMeta=new Map();
 let graphResources=null;
@@ -341,6 +341,10 @@ const draw=()=>{
   card.append(actions);
   if(n.attachment){const a=style($('div','📎 '+n.attachment),'font-size:11px;color:#475569;margin-top:5px;overflow-wrap:anywhere');card.append(a)}
  }
+ if(n.kind==='presentation'){
+  const text=ccPresentationMode(n)==='pdf'?(n.config?.pdf_filename?'📄 '+n.config.pdf_filename:'📎 PDF ще не обрано'):'🔗 HTTPS-посилання';
+  card.append(style($('div',text),'font-size:11px;color:#475569;margin-top:5px;overflow-wrap:anywhere'));
+ }
  if(retainedCanvasPanel?.dataset.universal==='1'){
   const port=(out)=>{const p=btn(out?'＋':'●',ev=>{ev.stopPropagation();if(out){pendingConnection=n.id;notify('Оберіть вхідний порт наступного блока');return;}const from=pendingConnection;pendingConnection=null;if(!from||from===n.id)return;const source=nodes.find(x=>x.id===from);if(!source||source.kind==='end')return;let label='далі';if(source.kind==='branch'){label=prompt('Назва умови переходу','');if(!label?.trim())return;label=label.trim();}if(edges.some(e=>e.from===from&&(source.kind!=='branch'||e.label===label)))return notify('Такий вихід уже зайнятий');edges.push({from,to:n.id,label});dirty=true;draw();});p.title=out?'Почати зв’язок':'Прийняти зв’язок';p.style.cssText='position:absolute;top:32px;'+(out?'right':'left')+':-12px;width:24px;height:24px;padding:0;border:2px solid #2563eb;border-radius:50%;background:white;color:#2563eb;cursor:crosshair;z-index:2';p.addEventListener('pointerdown',ev=>ev.stopPropagation());card.append(p);};port(false);if(n.kind!=='end')port(true);
  }
@@ -353,6 +357,70 @@ const draw=()=>{
  drawEdgesList();
 };
 const field=(label,element)=>{const l=style($('label'),'display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:600');l.append($('span',label),element);return l};
+const ccPdfPath='/api/crm/marketing-wizard/v3/presentation-pdfs';
+const ccPdfPending=new Set();
+const ccPdfMax=50000000;
+const ccPresentationMode=n=>n.config?.presentation_mode||(n.config?.url?'link':'pdf');
+const ccPdfSize=size=>Number.isFinite(size)?(size/1000000).toFixed(2)+' МБ':'';
+const ccPdfLink=(id,label='Переглянути PDF')=>{
+ const link=$('a',label);link.href=ccPdfPath+'/'+encodeURIComponent(id);link.target='_blank';link.rel='noopener noreferrer';
+ link.style.cssText='font-size:12px;color:#1d4ed8;text-decoration:underline';return link;
+};
+const ccUploadPresentationPdf=async(node,file)=>{
+ if(!file||ccPdfPending.has(node))return;
+ if(!/\.pdf$/i.test(file.name)||!file.size||file.size>ccPdfMax){notify('Оберіть PDF-файл розміром до 50 МБ.');return;}
+ const campaign=retainedCanvasPanel?.dataset.campaignId;
+ ccPdfPending.add(node);renderEditor();
+ try{
+  const path=ccPdfPath+'?filename='+encodeURIComponent(file.name);
+  const send=()=>fetch(path,{method:'POST',credentials:'same-origin',headers:{'X-CRM-Local-Session':'1','Content-Type':'application/pdf'},body:file});
+  let response=await send();
+  if(response.status===401){
+   const session=await fetch('/api/crm/local-session',{method:'POST',credentials:'same-origin',headers:{'X-CRM-Local-Session':'1'}});
+   if(!session.ok)throw Error('CRM session HTTP '+session.status);
+   response=await send();
+  }
+  if(!response.ok)throw Error('HTTP '+response.status+' '+(await response.text()).slice(0,200));
+  const result=await response.json();
+  if(result.outbound!==false||!result.asset_id||result.filename!==file.name||result.size!==file.size)throw Error('Не підтверджено збереження PDF.');
+  if(retainedCanvasPanel?.dataset.campaignId!==campaign||!nodes.includes(node)||node.kind!=='presentation'||ccPresentationMode(node)!=='pdf'){notify('PDF збережено в CRM, але блок змінився під час завантаження.');return;}
+  node.config={...(node.config||{}),presentation_mode:'pdf',pdf_asset_id:result.asset_id,pdf_filename:result.filename,pdf_size:result.size};
+  node.attachment='';dirty=true;draw();notify('PDF збережено в CRM. Збережіть сценарій або його копію.');
+ }catch(e){notify('Не вдалося завантажити PDF: '+e.message);}
+ finally{ccPdfPending.delete(node);if(nodes.includes(node)&&chosen===node.id)renderEditor();}
+};
+const ccPresentationEditor=(node,captionInput)=>{
+ const mode=ccPresentationMode(node);
+ const panel=$('div');panel.style.cssText='display:flex;flex-direction:column;gap:8px';
+ const picker=select([['pdf','PDF-файл у Telegram'],['link','HTTPS-посилання']],mode,value=>{
+  node.config={...(node.config||{}),presentation_mode:value};dirty=true;renderEditor();draw();
+ });
+ panel.append(field('Спосіб надсилання',picker));
+ if(mode==='pdf'){
+  captionInput.maxLength=1024;
+  const pick=$('input');pick.type='file';pick.accept='.pdf,application/pdf';pick.style.display='none';
+  pick.addEventListener('change',()=>{const file=pick.files?.[0];pick.value='';if(file)void ccUploadPresentationPdf(node,file);});
+  const busy=ccPdfPending.has(node);
+  const upload=btn(busy?'Завантаження PDF…':(node.config?.pdf_asset_id?'Замінити PDF':'📎 Завантажити PDF'),()=>pick.click());
+  upload.disabled=busy;panel.append(pick,upload);
+  if(node.config?.pdf_asset_id){
+   const preview=style($('div'),'border:1px solid #cbd5e1;border-radius:8px;padding:10px;background:#f8fafc;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:6px');
+   preview.append($('strong','📄 '+(node.config.pdf_filename||'Документ PDF')),$('small',ccPdfSize(node.config.pdf_size)),ccPdfLink(node.config.pdf_asset_id));
+   const caption=$('div',node.text||'Презентація');caption.style.whiteSpace='pre-wrap';preview.append(caption);
+   captionInput.addEventListener('input',()=>{caption.textContent=node.text||'Презентація';});
+   panel.append($('strong','Попередній перегляд у Telegram'),preview);
+   const clear=btn('Прибрати PDF з блока',()=>{
+    for(const key of ['pdf_asset_id','pdf_filename','pdf_size'])delete node.config[key];
+    dirty=true;renderEditor();draw();
+   });clear.disabled=busy;panel.append(clear);
+  }else panel.append($('small','Оберіть PDF розміром до 50 МБ. Файл зберігається в CRM і надсилається як документ, без Google Drive.'));
+ }else{
+  panel.append(field('Посилання HTTPS',input(String(node.config?.url||''),value=>{
+   node.config={...(node.config||{}),presentation_mode:'link',url:value};dirty=true;draw();
+  })));
+ }
+ return panel;
+};
 const input=(value,onchange)=>{const e=$('input');e.value=value;e.style.cssText='width:100%;box-sizing:border-box;padding:8px;border:1px solid #cbd5e1;border-radius:7px';e.addEventListener('input',()=>{onchange(e.value);dirty=true});return e};
 const select=(options,value,onchange)=>{const e=$('select');e.style.cssText='width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:7px';options.forEach(([v,t])=>{const o=$('option',t);o.value=v;e.append(o)});e.value=value;e.addEventListener('change',()=>{onchange(e.value);dirty=true});return e};
 const btn=(text,fn)=>{const b=$('button',text);b.type='button';b.style.cssText='padding:8px 11px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;cursor:pointer';b.addEventListener('click',fn);return b};
@@ -367,8 +435,9 @@ const renderEditor=()=>{editor.replaceChildren();const n=nodes.find(x=>x.id===ch
  if(channelTools.children.length>1)editor.append(channelTools);
  }
  const goal=$('textarea');goal.rows=3;goal.value=n.goal||'';goal.placeholder='Що AI має досягти на цьому етапі, з урахуванням відповіді клієнта?';goal.style.cssText='width:100%;box-sizing:border-box;padding:8px';goal.addEventListener('input',()=>{n.goal=goal.value;dirty=true;draw()});if(!universal||['message','question','ai_qualify'].includes(n.kind))editor.append(field('Мета AI на цьому етапі (головна інструкція)',goal));
- editor.append(field('Тип блока',select(kinds,n.kind,v=>{n.kind=v;dirty=true;renderEditor();draw()})));
- const ta=$('textarea');ta.rows=5;ta.value=n.text;ta.style.cssText='width:100%;box-sizing:border-box;padding:8px;border:1px solid #cbd5e1;border-radius:8px';ta.addEventListener('input',()=>{n.text=ta.value;dirty=true;draw()});if(!universal||['message','question','branch'].includes(n.kind))editor.append(field(['message','question'].includes(n.kind)?'Текст повідомлення':'Опис умови / внутрішня інструкція',ta));
+ editor.append(field('Тип блока',select(kinds,n.kind,v=>{n.kind=v;if(v==='presentation'){n.config={...(n.config||{}),presentation_mode:n.config?.url?'link':'pdf'};n.attachment='';}dirty=true;renderEditor();draw()})));
+ const ta=$('textarea');ta.rows=5;ta.value=n.text;ta.style.cssText='width:100%;box-sizing:border-box;padding:8px;border:1px solid #cbd5e1;border-radius:8px';ta.addEventListener('input',()=>{n.text=ta.value;dirty=true;draw()});if(!universal||['message','question','branch','presentation'].includes(n.kind))editor.append(field(n.kind==='presentation'?'Супровідний текст':['message','question'].includes(n.kind)?'Текст повідомлення':'Опис умови / внутрішня інструкція',ta));
+ if(n.kind==='presentation')editor.append(ccPresentationEditor(n,ta));
  if(n.kind==='message'){
   const schedule=$('input');schedule.type='datetime-local';schedule.value=n.config?.scheduled_local||'';
   const zone=$('input');zone.value=n.config?.scheduled_timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||'Europe/Berlin';
@@ -393,10 +462,10 @@ const renderEditor=()=>{editor.replaceChildren();const n=nodes.find(x=>x.id===ch
  if(n.kind==='message'){
   const media=ccMedia.get(n.id);
   editor.append(style($('p','Вкладення цього блока: '+(media?media.file.name+' (локально)':n.attachment||'немає')+' · Кнопки редактора і файлу розміщені безпосередньо на блоці карти.'),'font-size:12px;color:#475569'));
- }else if(!universal)editor.append(field('Назва вкладення або посилання (лише чернетка)',input(n.attachment,v=>{n.attachment=v})));
+ }else if(!universal&&n.kind!=='presentation')editor.append(field('Назва вкладення або посилання (лише чернетка)',input(n.attachment,v=>{n.attachment=v})));
  if(n.kind==='branch'){editor.append(field('Гілка A',input(n.branchA,v=>n.branchA=v)),field('Гілка B',input(n.branchB,v=>n.branchB=v)))}
  const resourcePanel=$('div');resourcePanel.append($('strong','Пов’язані ресурси блока (конфігурація чернетки)'));
- const required=blockMeta.get(n.kind)?.required_config||[];
+ const required=n.kind==='presentation'?[]:(blockMeta.get(n.kind)?.required_config||[]);
  if(blockMeta.get(n.kind)?.simulation_only)resourcePanel.append($('p','Режим симуляції: автоматична дія ще не підключена.'));
  if(!graphResources){resourcePanel.append($('p',graphResourceError||'Завантаження ресурсів…'));}
  else{
@@ -666,6 +735,7 @@ const ccScenarioSnapshot=()=>JSON.stringify({...entryFields(),nodes,edges,channe
 const ccSaveScenarioAs=async(panel,save,saveAs)=>{
  const sourceId=panel.dataset.campaignId;
  if(!sourceId||save.disabled||saveAs.disabled)return;
+ if(ccPdfPending.size)return notify('Дочекайтеся завершення завантаження PDF.');
  if(!valid())return alert('Перевірте зв’язки між блоками');
  if(nodes.some(n=>['message','question'].includes(n.kind)&&!String(n.text||'').trim()))return alert('Кожен етап має мати ціль AI або текстову інструкцію.');
  const value=prompt('Назва нового сценарію (оригінал не зміниться)',(flowTitle?.value||'Сценарій')+' — копія');
@@ -710,7 +780,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
   const changedDraft=panel.dataset.campaignId!==String(draft.id);
   let loadedSavedGraph=false;
   if(changedDraft){
-   if(panel.querySelector('#crm-campaign-technical-save-v3')?.disabled){notify('Дочекайтеся завершення збереження сценарію.');return false;}
+   if(ccPdfPending.size||panel.querySelector('#crm-campaign-technical-save-v3')?.disabled){notify('Дочекайтеся завершення збереження сценарію.');return false;}
    if(dirty&&panel.dataset.campaignId&&!confirm('Є незбережені зміни технічної воронки. Перейти до іншої кампанії без збереження?'))return false;
    let savedGraph=null;
    try{
@@ -795,6 +865,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
     save=btn('💾 Зберегти технічну воронку в CRM',async()=>{
       const campaignId=panel.dataset.campaignId;
       if(!campaignId)return alert('Спочатку відкрийте кампанію');
+      if(ccPdfPending.size)return notify('Дочекайтеся завершення завантаження PDF.');
       if(!valid())return alert('Перевірте зв’язки між блоками');
       if(nodes.some(n=>['message','question'].includes(n.kind)&&!String(n.text||'').trim()))return alert('Кожен етап має мати ціль AI або текстову інструкцію.');
       const saveAsButton=panel.querySelector('#crm-campaign-technical-save-as-v1');
@@ -892,11 +963,12 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
         output.replaceChildren($('strong','Поточний блок: '+simTitle(current)+' · '+simStatus(result.status)));
         for(const row of result.trace){const detail=$('details');detail.append($('summary',simTitle(row.node_id)+' → '+simStatus(row.outcome.status)+(row.outcome.next_node?' → '+simTitle(row.outcome.next_node):'')),style($('pre',JSON.stringify({input:row.input,outcome:row.outcome},null,2)),'white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px'));output.append(detail);}
         const node=nodes.find(n=>n.id===current);
+        if(node?.kind==='presentation'){output.append($('p',node.text||'Презентація'));if(ccPresentationMode(node)==='pdf'&&node.config?.pdf_asset_id)output.append(ccPdfLink(node.config.pdf_asset_id,'📄 '+node.config.pdf_filename));else if(ccPresentationMode(node)==='link')output.append($('p',node.config?.url||''));}
         if(result.step_limit_reached||events.length>=100){stopAuto();output.append($('p','Досягнуто ліміту 100 кроків симуляції.'));return;}
         if(!node||result.status==='completed'){stopAuto();return;}
         const choices=[];
         const add=(label,event)=>{choices.push(event);controls.append(btn(label,()=>{if(busy)return;const resume=automatic;stopAuto();automatic=resume;events.push(event);void run()}));};
-        if(node.kind==='message'||node.kind==='question')add('Імітувати погоджену доставку',{event:'approved_delivery',approved:true});
+        if(['message','question','presentation'].includes(node.kind))add('Імітувати погоджену доставку',{event:'approved_delivery',approved:true});
         if(node.kind==='wait')add('Імітувати вхідну відповідь',{event:'verified_inbound'});
         if(node.kind==='manual_trigger')add('Імітувати ручний запуск',{event:'manual_start',approved:true});
         if(node.kind==='approval')add('Імітувати погодження',{event:'operator_approval',approved:true});
@@ -982,7 +1054,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
   if(!panel.dataset.autoSyncInstalled){
     panel.dataset.autoSyncInstalled='1';
     window.addEventListener('beforeunload',event=>{
-      if(panel.dataset.universal==='1'&&panel.dataset.campaignId&&(dirty||panel.querySelector('#crm-campaign-technical-save-v3')?.disabled)){
+      if(panel.dataset.universal==='1'&&panel.dataset.campaignId&&(dirty||ccPdfPending.size||panel.querySelector('#crm-campaign-technical-save-v3')?.disabled)){
         event.preventDefault();event.returnValue='';
       }
     });
@@ -1009,7 +1081,7 @@ window.crmCampaignCanvasForDraft=async(draft,host)=>{
 };
 window.crmCampaignCanvasCanRemoveDraft=cid=>{
  const panel=retainedCanvasPanel;
- return !panel||panel.dataset.campaignId!==cid||(!dirty&&!panel.querySelector('#crm-campaign-technical-save-v3')?.disabled);
+ return !panel||panel.dataset.campaignId!==cid||(!dirty&&!ccPdfPending.size&&!panel.querySelector('#crm-campaign-technical-save-v3')?.disabled);
 };
 window.crmCampaignCanvasForgetDraft=cid=>{
  const panel=retainedCanvasPanel;

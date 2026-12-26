@@ -155,10 +155,11 @@ def confirmed_graph_course_access(db, *, campaign_id, contact_id, channel, cours
         (order_id,)).fetchone())
 
 
-from crm_campaign_graph_engine_v1 import delivery_text
+from crm_campaign_graph_engine_v1 import delivery_text, delivery_document
+from crm_presentation_pdf_v1 import attach_draft, draft_document, payload_hash, validate_graph_assets
 
 
-def bind_sent_telegram_message(db, *, campaign_id, contact_id, channel, node, draft_id):
+def bind_sent_telegram_message(db, *, campaign_id, contact_id, channel, node, draft_id, expected_revision=None):
     """Advance only on an actual, uniquely consumed outbox delivery receipt."""
     if channel != "telegram" or node["kind"] not in ("message", "question", "presentation"):
         return False
@@ -169,6 +170,27 @@ def bind_sent_telegram_message(db, *, campaign_id, contact_id, channel, node, dr
     row = db.execute("""SELECT message_text,telegram_message_id FROM crm_telegram_outbox
         WHERE id=? AND contact_id=? AND status='sent'""", (draft_id,contact_id)).fetchone()
     if not row or not row[1] or row[0] != delivery_text(node):
+        return False
+    try:
+        document = delivery_document(node)
+        if draft_document(db, draft_id) != document:
+            return False
+        if document:
+            if expected_revision is None:
+                return False
+            events = db.execute("""SELECT event_type,node_before,node_after
+                FROM crm_campaign_graph_events_v1 WHERE campaign_id=? AND contact_id=? AND channel=?
+                ORDER BY rowid DESC""", (campaign_id,contact_id,channel)).fetchall()
+            visit = delivery_visit_revision(expected_revision, events)
+            current = db.execute("""SELECT draft_id FROM crm_graph_telegram_drafts_v1
+                WHERE campaign_id=? AND contact_id=? AND channel=? AND revision BETWEEN ? AND ?""",
+                (campaign_id,contact_id,channel,visit,expected_revision)).fetchall()
+            if len(current) != 1 or current[0][0] != draft_id:
+                return False
+            digest = db.execute("SELECT message_hash FROM crm_telegram_outbox WHERE id=?", (draft_id,)).fetchone()
+            if not digest or digest[0] != payload_hash(row[0], document):
+                return False
+    except ValueError:
         return False
     db.execute("""CREATE TABLE IF NOT EXISTS crm_graph_telegram_receipts_v1 (
         draft_id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL, contact_id TEXT NOT NULL,
@@ -199,11 +221,14 @@ class OperatorEvent(BaseModel):
 
 
 def register_graph_sessions(router, auth, connect):
+    from crm_presentation_pdf_v1 import register_pdf_routes
+    register_pdf_routes(router, auth, connect)
+
     @router.post('/marketing-wizard/v3/drafts/{cid}/graph-telegram-draft', dependencies=[Depends(auth)])
     def stage_graph_telegram(cid: str, body: OperatorEvent):
         if not body.approved or body.channel != "telegram":
             raise HTTPException(422, "explicit_telegram_approval_required")
-        from crm_telegram_outbox_v1 import init_outbox, _digest
+        from crm_telegram_outbox_v1 import init_outbox
         import uuid
         db = connect()
         try:
@@ -216,8 +241,14 @@ def register_graph_sessions(router, auth, connect):
                 raise HTTPException(409, "graph_session_changed_or_paused")
             node = compile_graph(json.loads(session["graph_json"]))["nodes"][session["node_id"]]
             message = delivery_text(node)
-            if node["kind"] not in ("message", "question", "presentation") or node.get("attachment") or not message.strip() or len(message)>4096:
+            document = delivery_document(node)
+            if node["kind"] not in ("message", "question", "presentation") or node.get("attachment") or not message.strip() or len(message)>(1024 if document else 4096):
                 raise HTTPException(409, "supported_text_message_required")
+            if document:
+                try:
+                    validate_graph_assets(db, {"nodes":[node]})
+                except ValueError as exc:
+                    raise HTTPException(409, str(exc)) from exc
             db.execute("""CREATE TABLE IF NOT EXISTS crm_graph_telegram_drafts_v1(
                 campaign_id TEXT, contact_id TEXT, channel TEXT, revision INTEGER,
                 draft_id TEXT NOT NULL UNIQUE,
@@ -253,7 +284,9 @@ def register_graph_sessions(router, auth, connect):
             db.execute("""INSERT INTO crm_telegram_outbox(
                 id,contact_id,destination_kind,chat_id,message_text,message_hash,status,created_by,created_at,updated_at)
                 VALUES(?,?,'bot',?,?,?,'draft','graph-operator',?,?)""",
-                (draft_id,body.contact_id,bindings[0][0],message,_digest(message),now,now))
+                (draft_id,body.contact_id,bindings[0][0],message,payload_hash(message,document),now,now))
+            if document:
+                attach_draft(db,draft_id,document)
             db.execute("INSERT INTO crm_graph_telegram_drafts_v1 VALUES(?,?,?,?,?)",(*key,draft_id))
             db.commit()
             return {"draft_id":draft_id,"duplicate":False,"outbound":False}
@@ -357,7 +390,9 @@ def register_graph_sessions(router, auth, connect):
                 if channel not in routes:
                     raise GraphContractError("channel_entry_not_configured")
                 raw = routes[channel]
-            return compile_graph(raw), raw
+            compiled = compile_graph(raw)
+            validate_graph_assets(db,raw)
+            return compiled, raw
         except (GraphContractError, ValueError, TypeError) as exc:
             raise HTTPException(422, "invalid_saved_graph: " + str(exc)) from exc
 
@@ -550,6 +585,7 @@ def register_graph_sessions(router, auth, connect):
                 item["ai_mode"] = node.get("config", {}).get("ai_mode", "off")
                 item["ai_provider"] = node.get("config", {}).get("ai_provider", "system")
                 item["node_text"] = delivery_text(node) if node["kind"] in ("message","question","presentation") else node.get("text","")
+                item["node_document"] = delivery_document(node)
                 item["branch_options"] = [
                     edge["label"] for edge in compiled["outgoing"][session["node_id"]]
                 ] if node["kind"] == "branch" else []
@@ -702,7 +738,8 @@ def register_graph_sessions(router, auth, connect):
                     node = compiled["nodes"][session["node_id"]]
                     if not body.draft_id or not bind_sent_telegram_message(
                             db, campaign_id=cid, contact_id=body.contact_id,
-                            channel=body.channel, node=node, draft_id=body.draft_id):
+                            channel=body.channel, node=node, draft_id=body.draft_id,
+                            expected_revision=body.expected_revision):
                         raise HTTPException(409, "matching_unused_sent_telegram_receipt_required")
                     outcome = transition(compiled, session["node_id"], "approved_delivery", approved=True)
                 elif body.event_type == "verify_course_payment":

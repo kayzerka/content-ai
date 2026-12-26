@@ -124,6 +124,30 @@ class ConstructorManagementTests(unittest.TestCase):
             "edges": [{"from": "hello", "to": "end", "label": "sent"}],
         }
 
+    def test_save_as_preserves_immutable_pdf_reference(self):
+        from crm_presentation_pdf_v1 import store_pdf, ASSETS
+        db = self.connect()
+        spec = store_pdf(db, "Презентація.pdf", b"%PDF-1.4\n%%EOF\n")
+        db.close()
+        graph = self.snapshot()
+        graph["nodes"][0].update(kind="presentation", config={
+            "presentation_mode":"pdf", "pdf_asset_id":spec["asset_id"],
+            "pdf_filename":spec["filename"], "pdf_size":spec["size"]})
+        original = self.rows("SELECT * FROM crm_campaign_technical_graph_v3 WHERE campaign_id='used'")
+        result = self.client.post(f"{BASE}/used/save-as", json=graph)
+        self.assertEqual(result.status_code, 200, result.text)
+        copy_id = result.json()["id"]
+        db = self.connect()
+        saved = json.loads(db.execute("SELECT graph_json FROM crm_campaign_technical_graph_v3 WHERE campaign_id=?", (copy_id,)).fetchone()[0])
+        db.close()
+        self.assertEqual(saved["nodes"][0]["config"], graph["nodes"][0]["config"])
+        self.assertEqual(self.rows(f"SELECT count(*) FROM {ASSETS}"), [(1,)])
+        self.assertEqual(self.rows("SELECT * FROM crm_campaign_technical_graph_v3 WHERE campaign_id='used'"), original)
+        graph["nodes"][0]["config"]["pdf_asset_id"] = "0"*64
+        bad = self.client.post(f"{BASE}/used/save-as", json=graph)
+        self.assertEqual(bad.status_code, 422, bad.text)
+        self.assertEqual(len(self.rows("SELECT id FROM crm_marketing_campaign_drafts_v3")),4)
+
     def test_save_as_copies_editor_snapshot_not_source_or_history(self):
         # Original has active sessions and a saved graph; it must stay untouched.
         original = self.rows("SELECT * FROM crm_marketing_campaign_drafts_v3 WHERE id='used'")
@@ -243,6 +267,7 @@ let nodes=[{id:'a',kind:'message',text:'Edited',config:{ai_mode:'draft'}},{id:'b
 let edges=[{from:'a',to:'b',label:'sent'}],dirty=true,simulationView={};
 const entryFields=()=>({start:'a'}),channel={value:'telegram'},flowTitle={value:'Original'},valid=()=>true;
 const events=[],requests=[],notices=[],alerts=[];
+const ccPdfPending=new Set();
 const notify=x=>notices.push(x),alert=x=>alerts.push(x),confirm=()=>true;
 let answer='New scenario',prompt=()=>answer,fail=false,editDuringRequest=false;
 const localStorage={setItem(){}};

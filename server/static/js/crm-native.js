@@ -2132,10 +2132,11 @@
             row.append(permission);
           }
           if(item.node_text)row.append(el('p',item.node_text));
+          if(item.node_document){const file=el('a','📄 '+item.node_document.filename,'btn');file.href='/api/crm/marketing-wizard/v3/presentation-pdfs/'+encodeURIComponent(item.node_document.asset_id);file.target='_blank';file.rel='noopener noreferrer';row.append(file);}
           if(item.channel==='telegram'&&item.status==='awaiting_operator_approval'&&!item.automation_blocked&&['message','question','presentation'].includes(item.node_kind)){
             const deliver=el('button','Надіслати та перейти далі','btn primary');
             deliver.addEventListener('click',async()=>{
-              if(!confirm('Надіслати показане повідомлення цьому контакту через Telegram?'))return;
+              if(!confirm(item.node_document?'Надіслати PDF «'+item.node_document.filename+'» з показаним текстом цьому контакту через Telegram?':'Надіслати показане повідомлення цьому контакту через Telegram?'))return;
               deliver.disabled=true;
               try{await api(base+'/graph-deliver-step',{contact_id:item.contact_id,channel:item.channel,event_id:'deliver:'+crypto.randomUUID(),event_type:'approved_delivery',expected_revision:item.revision,approved:true});await loadRuns();}
               catch(e){status(String(e.message||e),true);}finally{deliver.disabled=false;}
@@ -2687,7 +2688,8 @@
       }
       if (active==='outbox') {
         const td=el('td');const action=el('button',item.status==='draft'?'Підтвердити':item.status==='approved'?'Надіслати':'—','btn');
-        action.disabled=!['draft','approved'].includes(item.status);
+        action.disabled=!['draft','approved'].includes(item.status)||Boolean(item.document_error);
+        if(item.document){const file=el('a','📄 '+item.document.filename);file.href='/api/crm/marketing-wizard/v3/presentation-pdfs/'+encodeURIComponent(item.document.asset_id);file.target='_blank';file.rel='noopener noreferrer';td.append(file,el('br'));}else if(item.document_error){td.append(el('p','PDF недоступний'));}
         action.addEventListener('click',async()=>{
           const operator=window.prompt(item.status==='draft'?'ID оператора, який підтверджує:':'ID іншого оператора, який надсилає:');
           if(!operator)return;

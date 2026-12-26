@@ -35,8 +35,8 @@ def require_permission(db, campaign_id, contact_id, session):
 def validate_claim(db, *, campaign_id, contact_id, revision, draft_id, automatic):
     """Run inside the SAME immediate transaction as the outbox claim."""
     from crm_campaign_graph_sessions_v1 import delivery_visit_revision
-    from crm_campaign_graph_engine_v1 import compile_graph, delivery_text
-    from crm_telegram_outbox_v1 import _digest
+    from crm_campaign_graph_engine_v1 import compile_graph, delivery_text, delivery_document
+    from crm_presentation_pdf_v1 import draft_document, payload_hash
     import json
 
     if not db.in_transaction:
@@ -64,10 +64,16 @@ def validate_claim(db, *, campaign_id, contact_id, revision, draft_id, automatic
         raise HTTPException(409, "graph_delivery_draft_not_current")
     node = compile_graph(json.loads(row["graph_json"]))["nodes"][row["node_id"]]
     message = delivery_text(node)
+    document = delivery_document(node)
+    try:
+        stored_document = draft_document(db,draft_id)
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from exc
     draft = db.execute("SELECT * FROM crm_telegram_outbox WHERE id=?", (draft_id,)).fetchone()
     if (node["kind"] not in ("message", "question", "presentation") or node.get("attachment")
             or not draft or draft["contact_id"] != contact_id or draft["destination_kind"] != "bot"
-            or draft["message_text"] != message or draft["message_hash"] != _digest(message)):
+            or stored_document != document or draft["message_text"] != message
+            or draft["message_hash"] != payload_hash(message,document)):
         raise HTTPException(409, "graph_delivery_payload_changed")
     bindings = db.execute("""SELECT DISTINCT contact_id,chat_id FROM crm_telegram_bindings
         WHERE destination_kind='bot' AND business_connection_id=''

@@ -458,6 +458,11 @@ def register(router, auth, connect):
                 campaign_id TEXT PRIMARY KEY, graph_json TEXT NOT NULL,
                 updated_at TEXT NOT NULL)""")
             with db:
+                from crm_presentation_pdf_v1 import validate_graph_assets
+                try:
+                    validate_graph_assets(db, graph)
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from exc
                 if payload.channel is not None:
                     db.execute("UPDATE crm_marketing_campaign_drafts_v3 SET channel=?,updated_at=? WHERE id=? AND channel<>?", (payload.channel,datetime.now(timezone.utc).isoformat(),cid,payload.channel))
                 db.execute("""INSERT INTO crm_campaign_technical_graph_v3

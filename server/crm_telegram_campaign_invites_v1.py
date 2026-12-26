@@ -255,7 +255,10 @@ def current_graph(db, row):
             raw = compile_channel_routes(raw)["telegram"]
         if raw != json.loads(row["graph_json"]):
             return None, None
-        return raw, compile_graph(raw)
+        compiled = compile_graph(raw)
+        from crm_presentation_pdf_v1 import validate_graph_assets
+        validate_graph_assets(db,raw)
+        return raw, compiled
     except (ValueError, KeyError, TypeError):
         return None, None
 
