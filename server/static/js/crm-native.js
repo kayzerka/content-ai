@@ -1931,6 +1931,25 @@
         if(select.value!==cid||!runs.isConnected)return;
         runs.replaceChildren(el('h3','Екземпляри виконання'));
         if(!data.items?.length)runs.append(el('p','Немає запущених екземплярів.'));
+        const selectedDelivery=new Map();
+        const permissionReport=el('div');
+        for(const approved of [true,false]){
+          const batchPermission=el('button',approved?'Погодити доставку вибраним':'Відкликати дозвіл вибраним','btn');
+          batchPermission.addEventListener('click',async()=>{
+            const items=[...selectedDelivery.values()];
+            if(!items.length){status('Виберіть контакти',true);return;}
+            if(!confirm((approved?'Погодити':'Відкликати')+' дозвіл для '+items.length+' контактів?'))return;
+            batchPermission.disabled=true;
+            try{
+              const r=await api(base+'/graph-delivery-permission-batch',{approved,items});
+              permissionReport.replaceChildren(el('p','Змінено: '+r.changed+' / '+items.length));
+              for(const x of r.items||[])if(!x.ok)permissionReport.append(el('p',x.contact_id+' · '+x.reason));
+              status('Змінено дозволів: '+r.changed);
+            }catch(e){status(String(e.message||e),true);}finally{batchPermission.disabled=false;}
+          });
+          runs.append(batchPermission);
+        }
+        runs.append(permissionReport);
         const checkpoints=new Map();
         for(const item of data.items||[])if(item.status==='awaiting_continuation')checkpoints.set(JSON.stringify([item.channel,item.node_id]),item);
         for(const item of checkpoints.values()){
@@ -2015,6 +2034,10 @@
             row.append(release);
           }
           if(item.channel==='telegram'){
+            const choice=el('input');choice.type='checkbox';
+            choice.setAttribute('aria-label','Вибрати контакт '+item.contact_id);
+            choice.addEventListener('change',()=>{if(choice.checked)selectedDelivery.set(item.contact_id,{contact_id:item.contact_id,revision:item.revision});else selectedDelivery.delete(item.contact_id);});
+            row.prepend(choice);
             const permitted=Boolean(item.delivery_permission);
             const permission=el('button',permitted?'Відкликати дозвіл доставки':'Погодити автоматичну доставку','btn');
             permission.disabled=!permitted&&(item.automation_blocked||item.status==='completed');

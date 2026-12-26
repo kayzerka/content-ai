@@ -924,3 +924,23 @@ def register_graph_sessions(router, auth, connect):
             return {"approved":body["approved"],"outbound":False}
         finally:
             db.close()
+
+    @router.post("/marketing-wizard/v3/drafts/{cid}/graph-delivery-permission-batch", dependencies=[Depends(auth)])
+    def graph_delivery_permission_batch(cid: str, body: dict):
+        items = body.get("items")
+        approved = body.get("approved")
+        if type(approved) is not bool or not isinstance(items,list) or not 1 <= len(items) <= 200:
+            raise HTTPException(422,"explicit_permission_and_1_to_200_contacts_required")
+        seen = set()
+        for item in items:
+            if not isinstance(item,dict) or not isinstance(item.get("contact_id"),str) or type(item.get("revision")) is not int or item["contact_id"] in seen:
+                raise HTTPException(422,"invalid_or_duplicate_contact")
+            seen.add(item["contact_id"])
+        results = []
+        for item in items:
+            try:
+                graph_delivery_permission(cid,{"contact_id":item["contact_id"],"expected_revision":item["revision"],"approved":approved})
+                results.append({"contact_id":item["contact_id"],"ok":True})
+            except HTTPException as exc:
+                results.append({"contact_id":item["contact_id"],"ok":False,"reason":exc.detail})
+        return {"items":results,"changed":sum(r["ok"] for r in results),"outbound":False}
