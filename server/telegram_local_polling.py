@@ -8,7 +8,7 @@ import time
 import requests
 
 
-def run():
+def _run():
     from crm_warm_group_intake_v1 import process_group_update
     from dotenv import load_dotenv
     load_dotenv(Path(__file__).with_name(".env"))
@@ -147,10 +147,23 @@ def run():
             print(
                 "[telegram-local] error:",
                 type(exc).__name__,
-                str(exc)[:250],
+                "request failed; inspect configuration",
                 flush=True,
             )
             time.sleep(5)
+
+
+def run():
+    # One consumer per checkout, including manually launched bridges.
+    import fcntl
+    lock_path = Path(__file__).with_name(".telegram_local_offset.lock")
+    with lock_path.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("[telegram-local] another bridge owns the polling lock", flush=True)
+            return
+        _run()
 
 
 if __name__ == "__main__":

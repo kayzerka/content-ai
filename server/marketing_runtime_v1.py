@@ -47,6 +47,8 @@ def maintenance(connect,stop):
 def start(app,connect):
     from marketing_integration_status_v1 import apply_saved_flags
     apply_saved_flags()
+    from telegram_polling_runtime_v1 import start as start_polling
+    start_polling(app)
     # Graph delivery is independent from public marketing publication flags.
     if os.getenv("CRM_GRAPH_AUTO_DELIVERY_ENABLED") == "1" and not getattr(app.state,"crm_graph_worker_v1",None):
         from routes.crm_api_v1 import graph_delivery_worker_tick
@@ -75,6 +77,8 @@ def start(app,connect):
     monitor.start()
 
 def shutdown(app):
+    from telegram_polling_runtime_v1 import shutdown as stop_polling
+    stop_polling(app)
     graph_runtime=getattr(app.state,"crm_graph_worker_v1",None)
     if graph_runtime:
         graph_stop,graph_worker=graph_runtime
