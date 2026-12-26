@@ -324,6 +324,7 @@ class ConstructorLaunchUITests(unittest.TestCase):
 const assert=require('node:assert/strict');
 class Element {
  constructor(tag,text=''){this.tag=tag;this.textContent=text;this.children=[];this.style={};this.dataset={};this.handlers={};this.value='';this.isConnected=true;}
+ get options(){return this.children;}
  append(...nodes){for(const node of nodes){this.children.push(node);if(this.tag==='select'&&this.children.length===1)this.value=node.value;}}
  replaceChildren(...nodes){this.children=[];this.append(...nodes);}
  addEventListener(event,fn){(this.handlers[event]??=[]).push(fn);}
@@ -335,17 +336,22 @@ const el=(tag,text,cls)=>new Element(tag,text);
 const Option=class extends Element {constructor(text,value){super('option',text);this.value=value;}};
 const localStorage={getItem:()=>null};
 const window={crmCampaignCanvasForDraft:async()=>true};
-const items=[{id:'one',title:'Scenario',scenario:'constructor',status:'draft',channel:'telegram'}];
+const items=[{id:'one',title:'Scenario',scenario:'constructor',status:'draft',channel:'telegram'},{id:'unsaved',title:'Unsaved',scenario:'constructor',status:'draft',channel:'telegram'}];
 const active='constructor',requests=[],statuses=[];
 const status=(...args)=>statuses.push(args);
 const confirm=()=>false;
 const api=async(path,payload)=>{
  requests.push({path,payload});
+ const contacts=[
+   {id:'ready',display_name:'Ready',binding_state:'bot_bound',bot_activation_state:'bound',reason:'ready',selectable:true,can_prepare:true,prepare_mode:'launch'},
+   {id:'seen',display_name:'Wrote bot',binding_state:'business_bound',bot_activation_state:'unbound',reason:'business_transport_unsupported',selectable:false,can_prepare:true,prepare_mode:'invite',usernames:['seen_user']},
+   {id:'held',display_name:'Opted out',binding_state:'bot_bound',bot_activation_state:'bound',reason:'contact_opted_out',selectable:false,can_prepare:false},
+   {id:'no',display_name:'Not active',binding_state:'needs_activation',bot_activation_state:'not_recorded',reason:'needs_activation',selectable:false,can_prepare:true,prepare_mode:'invite'}
+ ];
+ if(path.endsWith('/telegram-contacts'))return {items:contacts,total:4,read_only:true,outbound:false};
+ if(path.includes('/unsaved/'))throw Error('HTTP 409 · save_technical_graph_first');
  if(!path.endsWith('/telegram-audience'))throw Error('Unexpected request: '+path);
- return {items:[
-   {id:'ready',display_name:'Ready',binding_state:'bot_bound',reason:'ready',selectable:true,can_prepare:true,prepare_mode:'launch'},
-   {id:'no',display_name:'Not active',binding_state:'needs_activation',reason:'needs_activation',selectable:false,can_prepare:true,prepare_mode:'invite'}
- ],graph_hash:'hash',invitation_template:'Invitation text {link}',total:2,eligible:1,runtime:{client_send:true,auto_delivery:true,client_bot_configured:true}};
+ return {items:contacts,graph_hash:'hash',invitation_template:'Invitation text {link}',total:4,eligible:1,runtime:{client_send:true,auto_delivery:true,client_bot_configured:true}};
 };
 """
         checks = """
@@ -363,29 +369,53 @@ const api=async(path,payload)=>{
  const load=walk(launch).find(x=>x.textContent==='Оновити контакти');
  const modes=walk(target).find(x=>x.id==='crm-constructor-modes');
  assert.deepEqual(modes.children.map(x=>x.textContent),['Конструктор','Запуск','Виконання']);
- assert.equal(launch.style.display,'none');assert.equal(load.disabled,true);
+ assert.equal(launch.style.display,'none');assert.equal(load.disabled,false);
  const mode=modes.children[1];await mode.click();
+ const wait=()=>new Promise(r=>setImmediate(r));
+ await wait();
  assert.equal(launch.style.display,'block');assert.equal(workspace.style.display,'none');
- chooser.value='one';await chooser.dispatchEvent({type:'change'});
- await new Promise(r=>setImmediate(r));assert.equal(load.disabled,false);
- assert.ok(walk(launch).some(x=>x.textContent==='Ready'));
- assert.ok(walk(launch).some(x=>x.textContent==='Not active'));
- assert.ok(walk(launch).some(x=>x.tag==='table'));
- assert.ok(walk(launch).some(x=>x.tag==='th'&&x.textContent==='Telegram'));
- const boxes=walk(launch).filter(x=>x.type==='checkbox');
- assert.equal(boxes.length,3);assert.equal(boxes[2].disabled,false);
- assert.ok(boxes.every(x=>x.style.cssText.includes('width:18px')));
- const all=boxes[0];all.checked=true;await all.dispatchEvent({type:'change'});
+ assert.equal(requests[0].path,'/api/crm/marketing-wizard/v3/telegram-contacts');
+ const filter=walk(launch).find(x=>x.tag==='select'&&x.children.some(o=>o.value==='bot_active'));
  const run=walk(launch).find(x=>x.textContent==='Підтвердити кампанію');
+ const hasName=name=>walk(launch).some(x=>x.textContent===name);
+ assert.ok(hasName('Ready')&&hasName('Not active'));
+ assert.ok(walk(launch).some(x=>x.textContent.includes('Активовані в боті: 3 (прив’язані: 2, без прив’язки: 1)')));
+ assert.equal(run.disabled,true);
+ assert.equal(walk(launch).filter(x=>x.type==='checkbox').length,0);
+ assert.ok(filter.options.find(x=>x.value==='ready').disabled);
+ filter.value='bot_active';await filter.dispatchEvent({type:'change'});
+ assert.ok(hasName('Ready')&&hasName('Wrote bot')&&hasName('Opted out')&&!hasName('Not active'));
+ filter.value='bot_unbound';await filter.dispatchEvent({type:'change'});
+ assert.ok(hasName('Wrote bot')&&!hasName('Ready')&&!hasName('Opted out'));
+ filter.value='bot_unknown';await filter.dispatchEvent({type:'change'});
+ assert.ok(hasName('Not active')&&!hasName('Ready'));
+ chooser.value='unsaved';await chooser.dispatchEvent({type:'change'});await wait();
+ assert.equal(requests[1].path,'/api/crm/marketing-wizard/v3/drafts/unsaved/telegram-audience');
+ assert.equal(requests[2].path,'/api/crm/marketing-wizard/v3/telegram-contacts');
+ assert.ok(run.disabled&&hasName('Not active'));
+ chooser.value='one';await chooser.dispatchEvent({type:'change'});await wait();
+ assert.equal(load.disabled,false);
+ filter.value='bot_active';await filter.dispatchEvent({type:'change'});
+ assert.ok(hasName('Ready')&&hasName('Wrote bot')&&hasName('Opted out')&&!hasName('Not active'));
+ const visibleBoxes=walk(launch).filter(x=>x.type==='checkbox');
+ assert.equal(visibleBoxes.length,4);assert.equal(visibleBoxes[3].disabled,true);
+ assert.ok(visibleBoxes.every(x=>x.style.cssText.includes('width:18px')));
+ visibleBoxes[0].checked=true;await visibleBoxes[0].dispatchEvent({type:'change'});
+ assert.equal(run.disabled,false);
+ // Changing status filters must not leave hidden recipients selected.
+ filter.value='ready';await filter.dispatchEvent({type:'change'});
+ assert.equal(run.disabled,true);assert.ok(hasName('Ready')&&!hasName('Wrote bot'));
+ const boxes=walk(launch).filter(x=>x.type==='checkbox');assert.equal(boxes.length,2);
+ boxes[0].checked=true;await boxes[0].dispatchEvent({type:'change'});
  assert.equal(run.disabled,false);
  await run.click(); // confirmation declined
- assert.equal(requests.length,2);
+ assert.equal(requests.length,5);
  assert.ok(requests.every(x=>x.payload===undefined));
  await mode.click();assert.equal(launch.style.display,'block');
  await workspace.dispatchEvent({type:'crm-scenario-saved-as',detail:{draft:{id:'copy',title:'Saved copy',channel:'telegram',scenario:'constructor',status:'draft',saved:true,outbound:false},activate:true}});
  assert.equal(chooser.value,'copy');assert.ok(chooser.children.some(o=>o.value==='copy'&&o.textContent==='Saved copy'));
  assert.equal(launch.style.display,'none');assert.equal(workspace.style.display,'block');
- assert.equal(requests.length,2);
+ assert.equal(requests.length,5);
 })().catch(err=>{console.error(err);process.exitCode=1;});
 """
         test = subprocess.run(["node", "-e", prelude + render + checks], capture_output=True,

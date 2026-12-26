@@ -866,6 +866,15 @@ def register_graph_sessions(router, auth, connect):
             saved_graph=raw, initial_status=initial)
         return enrich_audience(db, cid, data, raw, compiled), raw, compiled
 
+    @router.get("/marketing-wizard/v3/telegram-contacts", dependencies=[Depends(auth)])
+    def telegram_contact_inventory():
+        from crm_telegram_audience_v1 import read_telegram_contact_inventory
+        db = connect()
+        try:
+            return read_telegram_contact_inventory(db)
+        finally:
+            db.close()
+
     @router.get("/marketing-wizard/v3/drafts/{cid}/telegram-audience", dependencies=[Depends(auth)])
     def telegram_graph_audience(cid: str):
         db = connect()

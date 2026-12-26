@@ -12,7 +12,7 @@ from unittest.mock import patch
 from fastapi import APIRouter, FastAPI, Header, HTTPException
 from fastapi.testclient import TestClient
 from crm_campaign_graph_sessions_v1 import register_graph_sessions
-from crm_telegram_audience_v1 import read_telegram_audience
+from crm_telegram_audience_v1 import read_telegram_audience, read_telegram_contact_inventory
 
 
 MANUAL_GRAPH = {
@@ -91,6 +91,31 @@ class AudienceTests(unittest.TestCase):
         self.assertNotIn("chat_id", items["a"])
         self.assertEqual(self.db.total_changes, before)
 
+    def test_activation_state_is_independent_of_campaign_and_business(self):
+        # A Business contact with a recorded bot identity has activated the
+        # bot even if there is not a verified bot binding.
+        self.db.execute("INSERT INTO crm_identities VALUES ('c','telegram_bot','11','carol')")
+        before = self.db.total_changes
+        items = self.items(env=dict(ENV, CRM_GRAPH_AUTO_DELIVERY_ENABLED="0"))
+        expected = {"a":"bound", "b":"not_recorded", "c":"unbound",
+                    "e":"bound", "f":"unbound", "g":"bound", "h":"bound",
+                    "i":"bound", "j":"bound", "k":"not_recorded"}
+        self.assertEqual({k:v["bot_activation_state"] for k,v in items.items()}, expected)
+        self.assertEqual(items["a"]["reason"],"delivery_disabled")
+        self.assertEqual(items["c"]["reason"],"business_transport_unsupported")
+        self.assertEqual(items["i"]["reason"],"contact_opted_out")
+        data = read_telegram_contact_inventory(self.db)
+        self.assertTrue(data["read_only"])
+        self.assertFalse(data["outbound"])
+        self.assertEqual(data["total"], len(expected))
+        self.assertEqual({x["id"]:x["bot_activation_state"] for x in data["items"]}, expected)
+        self.assertTrue(all(not x["selectable"] and not x["can_prepare"] and
+                            x["prepare_mode"] is None for x in data["items"]))
+        self.assertEqual(next(x for x in data["items"] if x["id"]=="i")["reason"],"contact_opted_out")
+        self.assertNotIn("chat_id",json.dumps(data))
+        self.assertNotIn("graph_json",json.dumps(data))
+        self.assertEqual(self.db.total_changes,before)
+
     def test_runtime_and_specialist(self):
         self.assertEqual(self.items(env=dict(ENV, CRM_GRAPH_AUTO_DELIVERY_ENABLED="0"))["a"]["reason"], "delivery_disabled")
         self.assertEqual(self.items(env=dict(ENV, CLIENT_TELEGRAM_BOT_TOKEN=""))["a"]["reason"], "client_bot_not_configured")
@@ -165,6 +190,28 @@ class AudienceRouteTests(unittest.TestCase):
             self.assertFalse(db.execute("SELECT 1 FROM sqlite_master WHERE name='crm_telegram_outbox'").fetchone())
             self.assertFalse(db.execute("SELECT 1 FROM sqlite_master WHERE name='crm_campaign_graph_sessions_v1'").fetchone())
             self.assertFalse(db.execute("SELECT 1 FROM sqlite_master WHERE name='crm_graph_delivery_permissions_v1'").fetchone())
+
+    def test_inventory_authenticated_and_available_without_saved_graph(self):
+        path = "/marketing-wizard/v3/telegram-contacts"
+        self.assertEqual(self.client.get(path,headers={"x-test-auth":""}).status_code,401)
+        response = self.client.get(path)
+        self.assertEqual(response.status_code,200,response.text)
+        data = response.json()
+        self.assertEqual(data["total"],2)
+        self.assertEqual({x["id"]:x["bot_activation_state"] for x in data["items"]},
+                         {"a":"bound","b":"not_recorded"})
+        self.assertTrue(data["read_only"])
+        self.assertFalse(data["outbound"])
+        self.assertTrue(all(not x["can_prepare"] for x in data["items"]))
+        with self.connect() as db:
+            db.execute("DELETE FROM crm_campaign_technical_graph_v3")
+            db.execute("DELETE FROM crm_marketing_campaign_drafts_v3")
+        # No usable campaign is required for the contact directory.
+        self.assertEqual(self.client.get(path).json(),data)
+        with self.connect() as db:
+            for table in ("crm_telegram_outbox", "crm_campaign_graph_sessions_v1",
+                          "crm_graph_delivery_permissions_v1", "crm_telegram_campaign_invites_v1"):
+                self.assertFalse(db.execute("SELECT 1 FROM sqlite_master WHERE name=?",(table,)).fetchone())
 
     def launch_to_permission(self, cid):
         base = self.base(cid)

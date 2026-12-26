@@ -2284,7 +2284,8 @@
     const tgLoadButton=el('button','Оновити контакти','btn');
     const tgSearch=el('input');tgSearch.placeholder='Ім’я або username';
     const tgFilter=el('select');
-    tgFilter.append(new Option('Усі Telegram-контакти','all'),new Option('Готові до запуску','ready'),new Option('Потрібне запрошення','activation'),new Option('Запрошення підготовлені','invited'),new Option('Не доступні / вже запущені','blocked'));
+    tgFilter.append(new Option('Усі Telegram-контакти','all'),new Option('Активовані в боті','bot_active'),new Option('Активовані та прив’язані','bot_bound'),new Option('Писали боту, без прив’язки','bot_unbound'),new Option('Активацію не зафіксовано','bot_unknown'),new Option('Готові до запуску','ready'),new Option('Потрібне запрошення','activation'),new Option('Запрошення підготовлені','invited'),new Option('Не доступні / вже запущені','blocked'));
+    const tgInventoryFilters=new Set(['all','bot_active','bot_bound','bot_unbound','bot_unknown']);
     const tgSelectAll=el('input');tgSelectAll.type='checkbox';tgSelectAll.setAttribute('aria-label','Вибрати всі доступні контакти у фільтрі');
     const checkStyle='width:18px;height:18px;padding:0;margin:0;vertical-align:middle;accent-color:#172033';
     tgSelectAll.style.cssText=checkStyle;
@@ -2294,18 +2295,25 @@
     const tgConsent=el('p');tgConsent.style.cssText='font-size:12px;color:#475569';
     const tgEdit=el('details');tgEdit.style.cssText='margin:10px 0';
     tgEdit.append(el('summary','Текст запрошення для клієнтів'),el('p','Змініть текст за потреби. {link} буде замінено персональним посиланням. Нижче автоматично додається пояснення згоди.'),tgTemplate,tgConsent);
-    const tgInfo=el('p','Завантажте контакти для обраного сценарію.');
+    const tgInfo=el('p','Завантажте Telegram-контакти.');
+    const tgCampaignInfo=el('p');tgCampaignInfo.style.cssText='font-size:13px;color:#475569;margin:4px 0';
     const tgNotice=el('p');tgNotice.style.cssText='padding:10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;color:#9a3412';
     const tgList=el('div');tgList.style.cssText='max-height:520px;overflow:auto;border:1px solid #e2e8f0;border-radius:8px';
     const tgFooter=el('div');tgFooter.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:12px';
     const tgCount=el('strong','Вибрано: 0');
     const tgReport=el('div');
-    let tgItems=[],tgSelected=new Set(),tgLoadedCid='',tgBusy=false,tgRuntime={},tgGraphHash='';
-    const tgLabels={bot_bound:'Бот активний',business_bound:'Telegram Business',business_unbound:'Telegram Business',needs_binding:'Потрібна прив’язка',needs_activation:'Бот не активований'};
+    let tgItems=[],tgSelected=new Set(),tgLoadedCid='',tgInventoryFor=null,tgBusy=false,tgRuntime={},tgGraphHash='';
+    const tgLabels={bot_bound:'Активований · прив’язаний',business_bound:'Telegram Business',business_unbound:'Telegram Business',needs_binding:'Потрібна прив’язка',needs_activation:'Активацію не зафіксовано'};
+    // Compatibility with server versions before bot_activation_state was exposed.
+    const tgBotState=item=>item.bot_activation_state||(item.binding_state==='bot_bound'?'bound':(item.platforms||[]).some(x=>x==='telegram_bot'||x.startsWith('telegram_bot:'))?'unbound':'not_recorded');
     const tgReasons={ready:'Можна запустити зараз',outside_allowlist:'Потрібна згода на цю кампанію',delivery_disabled:'Автодоставка вимкнена',existing_session:'Сценарій уже запущено',stale_session_graph:'Інша версія сценарію',client_bot_not_configured:'Клієнтський бот не налаштовано',contact_opted_out:'Контакт відмовився від повідомлень',graph_entry_not_launchable:'Потрібен інший початковий блок',specialist_takeover:'Діалог передано спеціалісту',multiple_bindings:'Неоднозначна прив’язка',business_transport_unsupported:'Потрібне запрошення в бот',business_unbound:'Потрібне запрошення в бот',needs_binding:'Потрібне запрошення в бот',needs_activation:'Потрібне запрошення в бот',another_active_scenario:'Виконується інший сценарій',campaign_archived:'Сценарій архівовано',invitation_entry_message_required:'Першим має бути текстове повідомлення (після ручного запуску)',saved_graph_changed:'Граф змінено. Скасуйте та підготуйте нове запрошення.',identity_review_required:'Перевірте, кому належить Telegram-акаунт'};
     const tgInviteLabels={prepared:'Готове до надсилання вручну',invited:'Запрошення надіслано · чекаємо активації',activated:'Активовано · сценарій запущено',review:'Потрібна перевірка особи',expired:'Запрошення прострочено',cancelled:'Запрошення скасовано',opted_out:'Клієнт відмовився від повідомлень'};
     const tgVisibility=()=>tgItems.filter(item=>{
-      const mode=tgFilter.value;
+      const mode=tgFilter.value,state=tgBotState(item);
+      if(mode==='bot_active'&&state==='not_recorded')return false;
+      if(mode==='bot_bound'&&state!=='bound')return false;
+      if(mode==='bot_unbound'&&state!=='unbound')return false;
+      if(mode==='bot_unknown'&&state!=='not_recorded')return false;
       if(mode==='ready'&&item.prepare_mode!=='launch')return false;
       if(mode==='activation'&&item.prepare_mode!=='invite')return false;
       if(mode==='invited'&&!item.invitation)return false;
@@ -2321,9 +2329,20 @@
     }
     function tgApply(data,cid){
       const changed=tgLoadedCid!==cid;
-      tgItems=data.items;tgRuntime=data.runtime||{};tgGraphHash=data.graph_hash;tgLoadedCid=cid;
+      tgItems=data.items;tgRuntime=data.runtime||{};tgGraphHash=data.graph_hash;tgLoadedCid=cid;tgInventoryFor=null;
       if(changed||!tgTemplate.value)tgTemplate.value=data.invitation_template||'';
       tgConsent.textContent=data.consent_text||'';
+    }
+    async function tgFetchInventory(){
+      const data=await api('/api/crm/marketing-wizard/v3/telegram-contacts');
+      if(!Array.isArray(data.items)||data.read_only!==true||data.outbound!==false)throw new Error('Не підтверджено режим перегляду контактів.');
+      return data;
+    }
+    function tgApplyInventory(data,cid){
+      tgInventoryFor=cid;tgLoadedCid='';tgGraphHash='';tgRuntime={};tgSelected.clear();
+      // A standalone contact inventory must never be treated as a launchable audience.
+      tgItems=data.items.map(item=>({...item,can_prepare:false,prepare_mode:null,invitation:null,session:null}));
+      if(!tgInventoryFilters.has(tgFilter.value))tgFilter.value='bot_active';
     }
     async function tgCopy(message){
       try{await navigator.clipboard.writeText(message);status('Персональне запрошення скопійовано. Надішліть його клієнту в особистому чаті.');}
@@ -2331,7 +2350,7 @@
     }
     async function tgAction(item,action){
       const cid=select.value;
-      if(tgBusy||tgLoadedCid!==cid)return;
+      if(tgBusy||!cid||tgInventoryFor!==null||tgLoadedCid!==cid)return;
       if(action==='cancel'&&!confirm('Скасувати це запрошення? Посилання більше не запускатиме сценарій.'))return;
       if(action==='approve_identity'&&!confirm('Ви особисто перевірили, що '+(item.invitation.review_name||'цей Telegram-акаунт')+' (ID '+item.invitation.review_sender+') належить контакту '+item.display_name+'? Після підтвердження сценарій зможе надсилати повідомлення.'))return;
       tgBusy=true;tgDraw();
@@ -2343,7 +2362,8 @@
       finally{tgBusy=false;tgDraw();}
     }
     const tgDraw=()=>{
-      const valid=new Set(tgItems.filter(x=>x.can_prepare).map(x=>String(x.id)));
+      const inventory=tgInventoryFor!==null;
+      const valid=new Set(tgItems.filter(x=>!inventory&&x.can_prepare).map(x=>String(x.id)));
       for(const id of tgSelected)if(!valid.has(id))tgSelected.delete(id);
       tgList.replaceChildren();
       const visible=tgVisibility();
@@ -2351,16 +2371,28 @@
       const selected=tgItems.filter(x=>tgSelected.has(String(x.id)));
       const ready=selected.filter(x=>x.prepare_mode==='launch').length;
       tgCount.textContent='Вибрано: '+selected.length+' · Запуск зараз: '+ready+' · Запрошення: '+(selected.length-ready);
-      if(tgLoadedCid){
+      tgEdit.style.display=inventory?'none':'';
+      tgFooter.style.display=inventory?'none':'flex';
+      for(const option of tgFilter.options)option.disabled=inventory&&!tgInventoryFilters.has(option.value);
+      tgCampaignInfo.textContent='';
+      if(tgLoadedCid||inventory){
         const enabled=tgRuntime.client_send&&tgRuntime.auto_delivery&&tgRuntime.client_bot_configured;
-        tgInfo.textContent='Усього: '+tgItems.length+' · Готові: '+tgItems.filter(x=>x.prepare_mode==='launch').length+' · Потрібне запрошення: '+tgItems.filter(x=>x.prepare_mode==='invite').length+' · Очікують активації: '+tgItems.filter(x=>['prepared','invited','review'].includes(x.invitation?.status)).length+' · Активовано: '+tgItems.filter(x=>x.invitation?.status==='activated').length;
-        if(!enabled||!valid.size){
+        const bound=tgItems.filter(x=>tgBotState(x)==='bound').length;
+        const unbound=tgItems.filter(x=>tgBotState(x)==='unbound').length;
+        tgInfo.textContent='Усього: '+tgItems.length+' · Активовані в боті: '+(bound+unbound)+' (прив’язані: '+bound+', без прив’язки: '+unbound+') · Активацію не зафіксовано: '+(tgItems.length-bound-unbound)+' · Показано: '+visible.length;
+        if(inventory){
+          tgCampaignInfo.textContent='Перегляд контактів без запуску. Для розсилки оберіть збережений Telegram-сценарій.';
+        }else{
+          tgCampaignInfo.textContent='Готові до запуску: '+tgItems.filter(x=>x.prepare_mode==='launch').length+' · Потрібне запрошення: '+tgItems.filter(x=>x.prepare_mode==='invite').length+' · Очікують активації: '+tgItems.filter(x=>['prepared','invited','review'].includes(x.invitation?.status)).length+' · Запустили через запрошення: '+tgItems.filter(x=>x.invitation?.status==='activated').length;
+        }
+        if(!inventory&&(!enabled||!valid.size)){
           tgNotice.style.display='block';
           tgNotice.textContent=!enabled?'Автодоставка вимкнена. Запрошення можна підготувати; сценарій не надсилатиме повідомлення, доки автодоставку не увімкнено.':'Нових контактів для підготовки немає. Перевірте поточні запрошення та статуси.';
         }
         const table=el('table');table.style.cssText='width:100%;min-width:720px;border-collapse:collapse;table-layout:fixed';
         const head=el('thead'),header=el('tr');
-        for(const [label,width] of [['','48px'],['Контакт','25%'],['Telegram','20%'],['Кампанія / запрошення','auto']]){
+        const columns=inventory?[['Контакт','40%'],['Telegram','35%'],['Розсилка','auto']]:[['','48px'],['Контакт','25%'],['Telegram','20%'],['Кампанія / запрошення','auto']];
+        for(const [label,width] of columns){
           const th=el('th',label);th.style.cssText='position:sticky;top:0;z-index:1;background:#f1f5f9;text-align:left;padding:10px;width:'+width;
           if(!label)th.append(tgSelectAll);
           header.append(th);
@@ -2371,14 +2403,18 @@
           const id=String(item.id),line=el('tr');
           const cells=[el('td'),el('td'),el('td'),el('td')];
           for(const cell of cells)cell.style.cssText='padding:10px;vertical-align:middle;overflow-wrap:anywhere;border-bottom:1px solid #e2e8f0';
-          const check=el('input');check.type='checkbox';check.style.cssText=checkStyle;check.checked=tgSelected.has(id);check.disabled=tgBusy||!item.can_prepare;check.setAttribute('aria-label','Вибрати '+item.display_name);
+          const check=el('input');check.type='checkbox';check.style.cssText=checkStyle;check.checked=tgSelected.has(id);check.disabled=inventory||tgBusy||!item.can_prepare;check.setAttribute('aria-label','Вибрати '+item.display_name);
           check.addEventListener('change',()=>{if(check.checked)tgSelected.add(id);else tgSelected.delete(id);tgDraw();});
           cells[0].append(check);
           const name=el('strong',item.display_name===id?'Контакт '+id.slice(0,8):item.display_name||'Контакт '+id.slice(0,8));name.title=id;cells[1].append(name);
           if(item.usernames?.length)cells[1].append(el('div',item.usernames.join(' · ')));
-          cells[2].append(el('span',tgLabels[item.binding_state]||item.binding_state));
+          const botState=tgBotState(item);
+          const botStatus=el('span',botState==='bound'?'Активований · прив’язаний':botState==='unbound'?'Писав боту · без прив’язки':'Активацію не зафіксовано');
+          botStatus.style.cssText='font-weight:600;color:'+(botState==='bound'?'#166534':botState==='unbound'?'#92400e':'#64748b');
+          cells[2].append(botStatus);
+          if(item.binding_state==='business_bound'||item.binding_state==='business_unbound')cells[2].append(el('div',tgLabels[item.binding_state]));
           const invite=item.invitation;
-          const reason=el('div',invite?tgInviteLabels[invite.status]||invite.status:tgReasons[item.reason]||item.reason);
+          const reason=el('div',inventory?(item.reason==='contact_opted_out'?'Відмовився від повідомлень':'Не перевірено для кампанії'):invite?tgInviteLabels[invite.status]||invite.status:tgReasons[item.reason]||item.reason);
           reason.style.cssText='font-size:13px;font-weight:600;color:'+(item.prepare_mode==='launch'||invite?.status==='activated'?'#166534':'#475569');
           cells[3].append(reason);
           if(invite?.reason)cells[3].append(el('small',tgReasons[invite.reason]||invite.reason));
@@ -2396,40 +2432,65 @@
             cells[3].append(actions);
           }
           if(item.session)cells[3].append(el('small',' · '+item.session.node_id));
-          line.append(...cells);body.append(line);
+          line.append(...(inventory?cells.slice(1):cells));body.append(line);
         }
-        if(!visible.length){const line=el('tr');const cell=el('td','Немає контактів у цьому фільтрі.');cell.colSpan=4;line.append(cell);body.append(line);}
+        if(!visible.length){const line=el('tr');const cell=el('td','Немає контактів у цьому фільтрі.');cell.colSpan=columns.length;line.append(cell);body.append(line);}
         table.append(body);tgList.append(table);
       }else if(tgBusy){tgList.append(el('p','Завантаження контактів…'));}
-      else{tgList.append(el('p','Оберіть сценарій і завантажте контакти.'));}
+      else{tgList.append(el('p','Завантажте контакти. Сценарій потрібен лише для розсилки.'));}
       const readyVisible=visible.filter(x=>x.can_prepare);
       tgSelectAll.checked=readyVisible.length>0&&readyVisible.every(x=>tgSelected.has(String(x.id)));
       tgSelectAll.indeterminate=!tgSelectAll.checked&&readyVisible.some(x=>tgSelected.has(String(x.id)));
-      tgLoadButton.disabled=tgBusy||!select.value;
+      tgLoadButton.disabled=tgBusy;
       tgSearch.disabled=tgBusy;tgFilter.disabled=tgBusy;tgTemplate.disabled=tgBusy;
       tgSelectAll.disabled=tgBusy||!readyVisible.length;
       tgClear.disabled=tgBusy||!tgSelected.size;tgClear.style.display=tgSelected.size?'inline-flex':'none';
-      tgRun.disabled=tgBusy||!tgSelected.size||tgLoadedCid!==select.value;tgRun.style.opacity=tgRun.disabled?'0.5':'1';
+      tgRun.disabled=inventory||tgBusy||!tgSelected.size||tgLoadedCid!==select.value;tgRun.style.opacity=tgRun.disabled?'0.5':'1';
     };
     tgLoadButton.addEventListener('click',async()=>{
       const cid=select.value;
-      if(!cid||tgBusy)return;
+      if(tgBusy)return;
       if(tgLoadedCid!==cid){tgLoadedCid='';tgItems=[];tgSelected.clear();}
+      tgInventoryFor=null;
       tgBusy=true;tgDraw();
       try{
-        const data=await tgFetch(cid);
+        if(cid){
+          try{
+            const data=await tgFetch(cid);
+            if(select.value!==cid||!telegramAudiencePanel.isConnected)return;
+            tgApply(data,cid);
+            return;
+          }catch(e){
+            // A missing/incompatible saved graph cannot prevent viewing contacts.
+            // Never ignore authentication, connectivity or unexpected server errors.
+            if(!/^HTTP (404|409|422) · /.test(String(e.message||e)))throw e;
+          }
+        }
         if(select.value!==cid||!telegramAudiencePanel.isConnected)return;
-        tgApply(data,cid);
-      }catch(e){status(String(e.message||e),true);}
-      finally{tgBusy=false;tgDraw();}
+        tgLoadedCid='';tgItems=[];tgSelected.clear();tgGraphHash='';tgRuntime={};
+        const data=await tgFetchInventory();
+        if(select.value!==cid||!telegramAudiencePanel.isConnected)return;
+        tgApplyInventory(data,cid);
+      }catch(e){
+        if(select.value===cid&&telegramAudiencePanel.isConnected){
+          tgLoadedCid='';tgInventoryFor=null;tgItems=[];tgSelected.clear();tgGraphHash='';tgRuntime={};
+          tgInfo.textContent='Не вдалося завантажити контакти. Спробуйте оновити список.';
+          status(String(e.message||e),true);
+        }
+      }
+      finally{
+        tgBusy=false;tgDraw();
+        if(select.value!==cid&&currentMode==='launch'&&telegramAudiencePanel.isConnected)void tgLoadButton.click();
+      }
     });
-    tgSearch.addEventListener('input',tgDraw);tgFilter.addEventListener('change',tgDraw);
+    tgSearch.addEventListener('input',tgDraw);
+    tgFilter.addEventListener('change',()=>{tgSelected.clear();tgDraw();});
     tgSelectAll.addEventListener('change',()=>{for(const x of tgVisibility())if(x.can_prepare){if(tgSelectAll.checked)tgSelected.add(String(x.id));else tgSelected.delete(String(x.id));}tgDraw();});
     tgClear.addEventListener('click',()=>{tgSelected.clear();tgDraw();});
-    select.addEventListener('change',()=>{tgItems=[];tgLoadedCid='';tgSelected.clear();tgRuntime={};tgGraphHash='';tgTemplate.value='';tgReport.replaceChildren();tgInfo.textContent='Завантажте контакти для обраного сценарію.';tgDraw();});
+    select.addEventListener('change',()=>{tgItems=[];tgLoadedCid='';tgInventoryFor=null;tgSelected.clear();tgRuntime={};tgGraphHash='';tgTemplate.value='';tgReport.replaceChildren();tgInfo.textContent='Завантажте Telegram-контакти.';tgDraw();});
     tgRun.addEventListener('click',async()=>{
       const cid=select.value,ids=[...tgSelected],template=tgTemplate.value;
-      if(managementBusy||!cid||tgLoadedCid!==cid||!ids.length)return;
+      if(managementBusy||!cid||tgInventoryFor!==null||tgLoadedCid!==cid||!ids.length)return;
       if(typeof window.crmCampaignCanvasCanRemoveDraft==='function'&&!window.crmCampaignCanvasCanRemoveDraft(cid)){status('Спочатку збережіть зміни в конструкторі.',true);return;}
       if(template.length<20||template.length>3000||template.split('{link}').length!==2){tgEdit.open=true;status('У тексті запрошення має бути одне {link}.',true);return;}
       const previousDisabled=select.disabled,expected=tgGraphHash;
@@ -2460,7 +2521,7 @@
     tgControls.append(tgSearch,tgFilter,tgLoadButton);
     const tgFooterActions=el('div');tgFooterActions.style.cssText='display:flex;align-items:center;gap:8px;flex-wrap:wrap';
     tgFooterActions.append(tgClear,tgRun);tgFooter.append(tgCount,tgFooterActions);
-    telegramAudiencePanel.append(el('p','Виберіть усіх потрібних клієнтів. Активні отримають сценарій, для інших CRM підготує персональні запрошення, які ви надішлете вручну. Бот почне сценарій після їхньої згоди.'),tgControls,tgInfo,tgNotice,tgEdit,tgList,tgFooter,tgReport);
+    telegramAudiencePanel.append(el('p','Активація означає, що CRM зафіксувала взаємодію з ботом або підтверджену прив’язку. Це не гарантія доставки чи згода на цю кампанію.'),tgControls,tgInfo,tgCampaignInfo,tgNotice,tgEdit,tgList,tgFooter,tgReport);
     const newDetails=el('details');newDetails.style.cssText='padding:8px 0';
     newDetails.append(el('summary','＋ Новий сценарій'),title,channel,create);
     const manageDetails=el('details');manageDetails.style.cssText='padding:8px 0';
@@ -2471,6 +2532,7 @@
     const manualDetails=el('details');manualDetails.append(el('summary','Розширений ручний запуск (без надсилання)'),launchPanel);
     const runsPanel=el('div');runsPanel.append(refreshRuns,runs);
     const setMode=mode=>{
+      const previousMode=currentMode;
       if(currentMode==='editor'&&mode!=='editor'){
         const simulation=workspace.querySelector?.('#crm-graph-simulation-v1');
         if(simulation&&!simulation.hidden)simulation.querySelector('button')?.click();
@@ -2486,7 +2548,7 @@
       telegramAudiencePanel.style.display=mode==='launch'?'block':'none';
       manualDetails.style.display=mode==='launch'?'block':'none';
       runsPanel.style.display=mode==='runs'?'block':'none';
-      if(mode==='launch'&&select.value&&!tgBusy&&tgLoadedCid!==select.value)void tgLoadButton.click();
+      if(mode==='launch'&&!tgBusy&&!(tgLoadedCid&&tgLoadedCid===select.value)&&(tgInventoryFor!==select.value||previousMode!=='launch'))void tgLoadButton.click();
     };
     launchMode.addEventListener('click',()=>{if(managementBusy||tgBusy||open.disabled)return;setMode('launch');});
     executionMode.addEventListener('click',async()=>{if(managementBusy||tgBusy||open.disabled)return;setMode('runs');if(select.value)await loadRuns();});

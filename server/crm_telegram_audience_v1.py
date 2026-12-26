@@ -74,7 +74,7 @@ def read_telegram_audience(db, campaign_id, *, blocked_contact, saved_graph,
                 bindings.setdefault(cid, set()).add((kind, chat))
 
     sessions = {}
-    if _exists(db, "crm_campaign_graph_sessions_v1"):
+    if campaign_id is not None and _exists(db, "crm_campaign_graph_sessions_v1"):
         for cid, node, status, rev, graph_json in db.execute(
             "SELECT contact_id,node_id,status,revision,graph_json FROM crm_campaign_graph_sessions_v1 "
             "WHERE campaign_id=? AND channel='telegram'", (campaign_id,)
@@ -140,10 +140,35 @@ def read_telegram_audience(db, campaign_id, *, blocked_contact, saved_graph,
                 reason = "delivery_disabled"
             else:
                 reason = "ready"
+        # Separate historical activation evidence from campaign eligibility.
+        # A bot identity is recorded by inbound intake or invitation activation.
+        # A confirmed binding is stronger but is not a live reachability check.
+        activation_state = ("bound" if bot else "unbound" if any(
+            x == "telegram_bot" or x.startswith("telegram_bot:") for x in platforms
+        ) else "not_recorded")
         items.append({"id": cid, "display_name": name or cid,
                       "platforms": platforms, "usernames": handles,
-                      "binding_state": state, "reason": reason,
+                      "binding_state": state, "bot_activation_state": activation_state,
+                      "reason": reason,
                       "selectable": reason == "ready", "session": session})
     return {"items": items, "runtime": runtime, "activation_url": activation_url,
             "initial_status": initial_status, "total": len(items),
             "eligible": sum(x["selectable"] for x in items)}
+
+
+def read_telegram_contact_inventory(db):
+    """Read the entire Telegram contact inventory without a campaign or graph.
+
+    Reuse the identity/binding classification; never return a campaign launch
+    permission, invite token, bot token or numeric destination here.
+    """
+    data = read_telegram_audience(db, None, blocked_contact=lambda _: False,
+                                  saved_graph=None, initial_status=None, env={})
+    keys = ("id", "display_name", "platforms", "usernames",
+            "binding_state", "bot_activation_state")
+    items = [{**{key: item[key] for key in keys},
+              "reason": ("contact_opted_out" if item["reason"] == "contact_opted_out"
+                         else "inventory_only"),
+              "can_prepare": False, "selectable": False, "prepare_mode": None}
+             for item in data["items"]]
+    return {"items": items, "total": len(items), "read_only": True, "outbound": False}
