@@ -1,0 +1,33 @@
+diff --git a/server/static/js/horary.js b/server/static/js/horary.js
+--- a/server/static/js/horary.js
++++ b/server/static/js/horary.js
+@@ -51,7 +51,7 @@
+ import {startLiveChart} from './horary-live-chart.js?v=frawley-shared-zet-v1';
+ import {resolveLocalTime} from './horary-time.js?v=horar-manual-v89-935fc2cc4a4a558f';
+ // The renderer owns the only versioned report import. Both callers share its state.
+-import {node, renderAnalysis, renderError, bootTechnicalReport, invalidateTechnicalReport} from './horary-render.js?v=career-r3r4';
++import {node, renderAnalysis, renderError, bootTechnicalReport, invalidateTechnicalReport} from './horary-render.js?v=war-victory-render-v5';
+ import {mountAuthorContextV64} from './horary-author-context-v64.js?v=horar-manual-v89-935fc2cc4a4a558f';
+ 
+ const byId = id => document.getElementById(id);
+@@ -1549,20 +1549,6 @@
+       if(evidence?.version==='HORAR_WAR_VICTORY_EVIDENCE_V2'){
+         const gate=evidence.consultation_gate;
+         section.append(node('p',gate?.status==='NOT_VOC'?'Місяць: не без курсу (Modern 10).':gate?.warning||'Місяць: статус не підтверджено.'));
+-        const review=evidence.symbolic_judgment_v4;
+-        if(review?.version==='HORAR_WAR_VICTORY_SYMBOLIC_V4'){
+-          const labels={SUBJECT_CONTACT_ADVANTAGE:'Контактні свідчення на боці першої сторони',OPPONENT_CONTACT_ADVANTAGE:'Контактні свідчення на боці другої сторони',
+-            SUBJECT_CONDITION_ADVANTAGE:'Стан першої сторони відносно сильніший; реалізацію не встановлено',OPPONENT_CONDITION_ADVANTAGE:'Стан другої сторони відносно сильніший; реалізацію не встановлено',
+-            MIXED_TESTIMONY:'Різноспрямовані свідчення',INDETERMINATE:'Односторонню перевагу не встановлено',PARTIAL_EVIDENCE:'Нативні свідчення неповні',
+-            MANUAL_ROLE_CONTEXT_REQUIRED:'Потрібні чотири підтверджені ролі',CONSULTATION_BLOCKED:'Консультаційний допуск не підтверджено або зупинено'};
+-          section.append(node('h4','Символічне судження за трьома профілями'));
+-          section.append(node('p',labels[review.status]||'Судження не визначено'));
+-          for(const [author,title] of [['MODERN_10','Modern 10'],['LILLY','Ліллі'],['FRAWLEY','Фроулі']]){
+-            const m=review.models?.[author];
+-            if(m)section.append(node('p',title+': '+(labels[m.judgment?.status]||'Судження не визначено')));
+-          }
+-          section.append(node('p','Проєктне порівняння нативних свідчень, не прогноз фактичної перемоги.','hint'));
+-        }else section.append(node('p','Для символічного судження потрібен перерахунок за початковим моментом.','hint'));
+         for(const [model,title] of [['MODERN_10','Modern 10'],['TRADITIONAL_7','Традиційні управителі (Ліллі / Фроулі)']]){
+           const rows=evidence.profiles?.[model]?.roles||[];
+           if(!rows.length)continue;
