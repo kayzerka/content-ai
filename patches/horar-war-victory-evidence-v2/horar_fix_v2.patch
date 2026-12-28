@@ -1,0 +1,189 @@
+diff --git a/server/services/horary/war_victory_v1.py b/server/services/horary/war_victory_v1.py
+--- a/server/services/horary/war_victory_v1.py
++++ b/server/services/horary/war_victory_v1.py
+@@ -121,6 +121,8 @@
+             md.pop(key,None)
+     md["war_victory_v1"]={"version":VERSION,"scope":"PROJECT_SYMBOLIC_GEOMETRY_ONLY" if auto else "MANUAL_CHART_ONLY",
+                           "roles":geometry,"proposed_roles":roles(entity),"terminal_authority":False}
++    from .war_victory_evidence_v2 import KEY, safe_build, context
++    evidence=safe_build(event,chart,bindings)
+     timing=TimingIntent(entity.timing_intent)
+     payload=HoraryAnalysisPayloadV1(engine=engine_identity(),question=request.question,chart_calculation="SUCCESS",
+         doctrine_status="UNRESOLVED",semantic_metadata=md,event=event.to_dict(),chart=serialize_structure(chart),
+@@ -128,6 +130,7 @@
+         proposition_type=TYPE,subject_entity_v2_1=entity,subject_mode="OTHER",
+         proposition={"proposition_type":TYPE,"proposition_family":TYPE,"role_bindings":bindings,"scope":md["war_victory_v1"]["scope"]},
+         timing_intent=timing,timing_requested=timing!=TimingIntent.NONE,
++        doctrine_comparison={KEY:evidence,"contextual_judgment_v78":context(evidence)},
+         perfection={},perfection_summary={"status":"NOT_EVALUABLE","reason":"WAR_VICTORY_TERMINAL_RULE_NOT_CERTIFIED"},
+         capabilities={"significators":True,"perfection_analysis":False,"final_judgment":False,"outcome_timing":False},
+         limitations=("WAR_VICTORY_TERMINAL_RULE_NOT_CERTIFIED",),
+diff --git a/server/services/horary/war_victory_evidence_v2.py b/server/services/horary/war_victory_evidence_v2.py
+new file mode 100644
+--- /dev/null
++++ b/server/services/horary/war_victory_evidence_v2.py
+@@ -0,0 +1,114 @@
++"""Native astronomical evidence for the project's four-role victory hypothesis.
++
++Role ownership is not an author-certified war doctrine. Neither geometric
++aspects nor planetary conditions are a terminal judgment of a real conflict.
++"""
++from itertools import combinations
++import logging
++
++KEY = "war_victory_evidence_v2"
++VERSION = "HORAR_WAR_VICTORY_EVIDENCE_V2"
++ROLE_NAMES = {"VICTORY_SUBJECT":"Сторона питання", "OPPOSING_SIDE":"Протилежна сторона",
++              "SUBJECT_VICTORY":"Успіх сторони питання", "OPPONENT_VICTORY":"Успіх протилежної сторони"}
++
++def build(event, chart, bindings):
++    from horary_engine.dual_chart import build_dual_chart, chart_planet_facts
++    from horary_engine.doctrine_profiles import MODERN_10, TRADITIONAL_7, get_doctrine_profile
++    from horary_engine.dual_aspect_evidence import doctrine_aspect_geometry
++    from .modern_voc_gate import safe_chart_gate
++    from .profile_evidence_v31 import SIGNS, full_reception
++    from .serialization import serialize_structure
++    views = build_dual_chart(event.utc_datetime, event.latitude, event.longitude, b"R")
++    trad, modern = views[TRADITIONAL_7], views[MODERN_10]
++    if trad.jd_ut != chart.jd_ut or tuple(trad.cusps) != tuple(chart.cusps) or trad.planets != chart.planets:
++        raise ValueError("WAR_VICTORY_TRADITIONAL_CHART_IDENTITY")
++    if modern.jd_ut != chart.jd_ut or tuple(modern.cusps) != tuple(chart.cusps) or any(modern.planets[p] != v for p,v in trad.planets.items()):
++        raise ValueError("WAR_VICTORY_MODERN_CHART_IDENTITY")
++    gate = safe_chart_gate(modern)
++    out = {"version":VERSION, "status":"READY", "epoch_jd":chart.jd_ut,
++           "scope":"PROJECT_ROLE_HYPOTHESIS_GEOMETRY_ONLY", "terminal_authority":False,
++           "consultation_gate":gate, "profiles":{}}
++    for model, native in ((MODERN_10,modern),(TRADITIONAL_7,trad)):
++        try:
++            profile = get_doctrine_profile(model)
++            rows = []
++            for r in bindings:
++                h = r["radical_house"]
++                sign = SIGNS[int(native.cusps[h-1]%360//30)]
++                planet = profile.ruler_of(sign)
++                facts = chart_planet_facts(native,model,planet)
++                rows.append({**r,"cusp_sign":sign,"planet":planet,"facts":facts})
++            pairs = []
++            for a,b in combinations(rows,2):
++                p,q = a["planet"],b["planet"]
++                same = p == q
++                pairs.append({"roles":[a["role"],b["role"]],"planets":[p,q],
++                    "status":"SHARED_RULER" if same else "GEOMETRY_ONLY",
++                    "geometry":None if same else doctrine_aspect_geometry(model,native,p,q),
++                    "traditional_reception":full_reception(native,p,q) if model==TRADITIONAL_7 and not same else None})
++            out["profiles"][model]={"roles":rows,"pairs":pairs,
++                "status":"ROLE_GEOMETRY_READY" if rows else "MANUAL_CHART_ONLY",
++                "author_judgment":None}
++        except Exception as exc:
++            logging.getLogger(__name__).exception("WAR_VICTORY_PROFILE_UNAVAILABLE")
++            out["status"]="PARTIAL"
++            out["profiles"][model]={"status":"UNAVAILABLE","roles":[],"pairs":[],
++                                    "reason":type(exc).__name__,"author_judgment":None}
++    return serialize_structure(out)
++
++def safe_build(event,chart,bindings):
++    from .modern_voc_gate import gate
++    try:
++        return build(event,chart,bindings)
++    except Exception as exc:
++        logging.getLogger(__name__).exception("WAR_VICTORY_EVIDENCE_UNAVAILABLE")
++        return {"version":VERSION,"status":"UNAVAILABLE","epoch_jd":chart.jd_ut,
++                "terminal_authority":False,"profiles":{},
++                "consultation_gate":gate("UNKNOWN","WAR_VICTORY_EVIDENCE_UNAVAILABLE",error_type=type(exc).__name__)}
++
++def context(evidence):
++    # Standard consumer path for UI, archive and consultation API. No generic
++    # modern EVENT verdict or legacy terminal result is synthesized.
++    return {"modern_primary":{"primary_model":"MODERN_10",
++             "legacy_model":"TRADITIONAL_7_LEGACY_ENGINE",
++             "status":"INPUT_UNRESOLVED","judgment":None,"terminal_authority":False,
++             "systems":{},"consultation_gate":evidence["consultation_gate"]}}
++
++def expert_response(completed):
++    """Read-only deterministic description of a verified immutable snapshot."""
++    a = completed.analysis.model_dump(mode="json")
++    if a.get("proposition_type") != "WAR_VICTORY":return None
++    data = (a.get("doctrine_comparison") or {}).get(KEY) or {}
++    if data.get("version") != VERSION or data.get("epoch_jd") != (a.get("chart") or {}).get("jd_ut"):
++        return None  # old archive: must recalculate, never invent evidence
++    from .modern_voc_gate import completed_gate
++    g = completed_gate(completed)
++    if g["blocked"]:return None  # preserve existing HTTP 409 policy
++    state = g["status"]
++    intro = ("Розраховано геометрію сигніфікаторів за проєктною схемою H1/H7/H10/H4. "
++             "Авторське правило перемоги не підтверджено; однозначне судження не визначено."
++             if data.get("profiles",{}).get("MODERN_10",{}).get("roles")
++             else "Карта або ручний вибір дому доступні, але повний рольовий розбір не підтверджено.")
++    intro += " Місяць: " + {"NOT_VOC":"не без курсу.","UNKNOWN":"статус не підтверджено."}[state]
++    sections = [{"id":"synthesis","title":"Висновок за свідченнями","authority":"ARCHIVE_GROUNDED_SERVER",
++                 "paragraphs":[{"text":intro,"fact_ids":[KEY]}]}]
++    ids=[KEY]
++    for model,title in (("MODERN_10","Modern 10"),("TRADITIONAL_7","Традиційні управителі (Ліллі / Фроулі)")):
++        rows = data.get("profiles",{}).get(model,{}).get("roles",[])
++        if not rows:continue
++        paragraphs=[]
++        for r in rows:
++            fid=KEY+":"+model+":"+r["role"]
++            facts=r["facts"]
++            s=f"{ROLE_NAMES.get(r['role'],r['role'])}: {r['entity']} — H{r['radical_house']}, {r['cusp_sign']}, {r['planet']}."
++            if isinstance(facts.get("longitude"),(int,float)):s+=f" Довгота {facts['longitude']:.2f}°."
++            paragraphs.append({"text":s,"fact_ids":[fid]});ids.append(fid)
++        sections.append({"id":model.lower(),"title":title,"authority":"ARCHIVE_GROUNDED_SERVER","paragraphs":paragraphs})
++    return {"analysis_sha256":completed.analysis_sha256,
++            "expert_interpretation":{"version":"HORAR_EXPERT_PROSE_V24","mode":"SERVER_GROUNDED_CLIENT_SUMMARY",
++                "prose_contract":VERSION,"primary_status":"UNRESOLVED","client_answer":intro,
++                "client_answer_source":"ARCHIVED_WAR_VICTORY_GEOMETRY",
++                "client_explanation":{"text":intro,"fact_ids":[KEY]},
++                "narrative_authority":"SERVER_GROUNDED_NO_AI_GENERATION","sections":sections,
++                "cited_fact_ids":ids,KEY:data},
++            "generation_attempt":{"status":"ARCHIVE_GROUNDED_WAR_VICTORY_EVIDENCE","new_generation_saved":False}}
+diff --git a/server/routes/horary_api.py b/server/routes/horary_api.py
+--- a/server/routes/horary_api.py
++++ b/server/routes/horary_api.py
+@@ -572,6 +572,9 @@
+     voc_gate=completed_gate(completed)
+     if voc_gate['blocked']:
+         return JSONResponse(status_code=409,content={'status':'BLOCKED','code':'MOON_VOID_OF_COURSE','stage':'consultation_gate','message':voc_gate['warning'],'consultation_gate':voc_gate})
++    from services.horary.war_victory_evidence_v2 import expert_response as victory_expert
++    victory=await run_in_threadpool(victory_expert,completed)
++    if victory is not None:return victory
+     # HORAR_MARKET_EXPERT_ROUTE_V1
+     from services.horary.market_expert_v1 import respond as _market_expert_respond_v1
+     _market_view_v1=await run_in_threadpool(_market_expert_respond_v1,repository,completed,True)
+@@ -1474,6 +1477,9 @@
+         gate=completed_gate(completed)
+         if gate["blocked"]:
+             return JSONResponse(status_code=409,content={"status":"BLOCKED","code":"MOON_VOID_OF_COURSE","stage":"consultation_gate","message":gate["warning"],"consultation_gate":gate})
++        from services.horary.war_victory_evidence_v2 import expert_response as victory_expert
++        victory=await run_in_threadpool(victory_expert,completed)
++        if victory is not None:return victory
+         # HORAR_MARKET_EXPERT_ROUTE_V1
+         from services.horary.market_expert_v1 import respond as _market_expert_respond_v1
+         _market_view_v1=await run_in_threadpool(_market_expert_respond_v1,repository,completed,False)
+diff --git a/server/static/js/horary.js b/server/static/js/horary.js
+--- a/server/static/js/horary.js
++++ b/server/static/js/horary.js
+@@ -1545,9 +1545,21 @@
+       section.append(node('h3','Рольова схема перемоги'));
+       const labels={VICTORY_SUBJECT:'Сторона питання',OPPOSING_SIDE:'Протилежна сторона',
+         SUBJECT_VICTORY:'Успіх сторони питання',OPPONENT_VICTORY:'Успіх протилежної сторони'};
+-      if(victory.roles?.length){
++      const evidence=result.analysis?.doctrine_comparison?.war_victory_evidence_v2;
++      if(evidence?.version==='HORAR_WAR_VICTORY_EVIDENCE_V2'){
++        const gate=evidence.consultation_gate;
++        section.append(node('p',gate?.status==='NOT_VOC'?'Місяць: не без курсу (Modern 10).':gate?.warning||'Місяць: статус не підтверджено.'));
++        for(const [model,title] of [['MODERN_10','Modern 10'],['TRADITIONAL_7','Традиційні управителі (Ліллі / Фроулі)']]){
++          const rows=evidence.profiles?.[model]?.roles||[];
++          if(!rows.length)continue;
++          section.append(node('h4',title));
++          for(const r of rows)section.append(node('p',`${labels[r.role]||r.role}: ${r.entity} · H${r.radical_house} · ${r.planet||'—'}`));
++        }
++      }else if(victory.roles?.length){
++        section.append(node('p','Стара карта: управителі традиційного профілю. Для VOC і Modern 10 потрібен повторний розрахунок.'));
+         for(const r of victory.roles)section.append(node('p',`${labels[r.role]||r.role}: ${r.entity} · H${r.radical_house} · ${r.planet||'—'}`));
+-      }else section.append(node('p','Карта розрахована за ручним вибором дому. Автоматична рольова схема не застосована.'));
++      }
++      if(!victory.roles?.length)section.append(node('p','Карта розрахована за ручним вибором дому. Автоматична рольова схема не застосована.'));
+       section.append(node('p','Астрологічні ролі та геометрія карти не встановлюють фактичного переможця; окреме правило судження не підтверджено.','hint'));
+       byId('result').prepend(section);
+     }
