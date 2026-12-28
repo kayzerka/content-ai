@@ -1,0 +1,377 @@
+diff --git a/server/routes/horary_api.py b/server/routes/horary_api.py
+index 5c2c776..2df0f33 100644
+--- a/server/routes/horary_api.py
++++ b/server/routes/horary_api.py
+@@ -579,8 +579,8 @@ async def expert_interpretation_v22(
+     voc_gate=completed_gate(completed)
+     if voc_gate['blocked']:
+         return JSONResponse(status_code=409,content={'status':'BLOCKED','code':'MOON_VOID_OF_COURSE','stage':'consultation_gate','message':voc_gate['warning'],'consultation_gate':voc_gate})
+-    from services.horary.war_victory_evidence_v2 import expert_response as victory_expert
+-    victory=await run_in_threadpool(victory_expert,completed)
++    from services.horary.war_victory_evidence_v2 import expert_delivery as victory_expert
++    victory=await run_in_threadpool(victory_expert,repository,completed,getattr(request.app.state,"horary_explanation_provider",None),generate=True)
+     if victory is not None:return victory
+     # HORAR_MARKET_EXPERT_ROUTE_V1
+     from services.horary.market_expert_v1 import respond as _market_expert_respond_v1
+@@ -1484,8 +1484,8 @@ async def get_saved_expert_v1(
+         gate=completed_gate(completed)
+         if gate["blocked"]:
+             return JSONResponse(status_code=409,content={"status":"BLOCKED","code":"MOON_VOID_OF_COURSE","stage":"consultation_gate","message":gate["warning"],"consultation_gate":gate})
+-        from services.horary.war_victory_evidence_v2 import expert_response as victory_expert
+-        victory=await run_in_threadpool(victory_expert,completed)
++        from services.horary.war_victory_evidence_v2 import expert_delivery as victory_expert
++        victory=await run_in_threadpool(victory_expert,repository,completed)
+         if victory is not None:return victory
+         # HORAR_MARKET_EXPERT_ROUTE_V1
+         from services.horary.market_expert_v1 import respond as _market_expert_respond_v1
+diff --git a/server/services/horary/frawley_workspace_v1.py b/server/services/horary/frawley_workspace_v1.py
+index acd429f..7d292bb 100644
+--- a/server/services/horary/frawley_workspace_v1.py
++++ b/server/services/horary/frawley_workspace_v1.py
+@@ -159,12 +159,22 @@ def build(a,source):
+     from horary_engine.contextual_judgment_v78 import marriage_context_valid
+     metadata=a.get("semantic_metadata") or {}
+     candidates=[metadata.get("author_context"),(metadata.get("semantic_contract_v75") or {}).get("author_context")]
++    shared=None
++    if mode=="PROJECT_VICTORY_ROLE_HYPOTHESIS":
++        from horary_engine.contextual_judgment_v78 import rulers,lunar_pair,horizon,inventory
++        pairs=[]
++        for b in specs:
++            pair=rulers(chart,b["owner"],b["target"]);pairs.append(pair)
++            lp=lunar_pair(b["owner"],b["target"],pair)
++            if lp:pairs.append(lp)
++        if any(x[0]!=x[1] for x in pairs):
++            shared=inventory(chart,past_days=2.,future_days=horizon(chart,pairs))
+     branches=[]
+     for b in specs:
+         intent=b["intent"] if b["intent"]!="COMPARISON" else "QUALITY"
+         result=evaluate(chart,owner=b["owner"],target=b["target"],intent=intent,matter=b["matter"],
+             proposition=b["proposition"],event_kind=b["event_kind"],bound=b["bound"] or b["manual_contact_only"],
+-            author_context=next((x for x in candidates if marriage_context_valid(x,b["owner"],b["target"],b["matter"],b["proposition"],b["bound"])),None))
++            shared_inventory=shared,author_context=next((x for x in candidates if marriage_context_valid(x,b["owner"],b["target"],b["matter"],b["proposition"],b["bound"])),None))
+         n=result["models"]["FRAWLEY"]
+         # HORAR_CAREER_THREE_DOCTRINE_CONTEXT_V2
+         from horary_engine.career_route_context_v2 import frawley_context
+@@ -188,10 +198,11 @@ def build(a,source):
+         source_analysis_sha256=source,chart=a["chart"],event=a["event"],question=a["question"],
+         engine=engine_identity(),branches=branches,role_mode=mode,semantic_context=ctx,rows=rows,
+         complete_doctrine=False,event_prediction_certified=False))
+-    p["synthesis"]=serialize_structure(synthesis(p))
++    p["synthesis"]=serialize_structure(synthesis(p)) if mode!="PROJECT_VICTORY_ROLE_HYPOTHESIS" else {"combined_judgment":None,"event":None,"real_event_date":None}
+     p["conclusion"]=" ".join(str(x["binding"]["label"])+" — "+x["text"] for x in p["branches"]) or "Збережених ролей недостатньо для окремого судження. Доступна геометрія карти."
+     if len(branches)>1:p["conclusion"]+=" "+synthesis_text(p)
+-    return search_attach(p,search)
++    from .war_victory_judgment_v4 import attach_workspace
++    return attach_workspace(a,search_attach(p,search),"FRAWLEY")
+ 
+ def client_pdf(p,ai=None):
+     from reportlab.platypus import SimpleDocTemplate,Paragraph,Spacer,Table,TableStyle
+diff --git a/server/services/horary/lilly_saved_engine_v1.py b/server/services/horary/lilly_saved_engine_v1.py
+index b5a5406..9385ba5 100644
+--- a/server/services/horary/lilly_saved_engine_v1.py
++++ b/server/services/horary/lilly_saved_engine_v1.py
+@@ -42,9 +42,14 @@ def build(a,source_hash):
+         if isinstance(model.get("relationship_end_assessment_v3"),dict):
+             from horary_engine.relationship_end_judgment_v3 import project_native
+             project_native(model,a)
+-        judgment=qualify(model,lunar,evaluation_intent)
+-        assessment=assess(chart,b,model,lunar,out.get("search"),shared)
+-        judgment=apply(judgment,assessment)
++        if mode=="PROJECT_VICTORY_ROLE_HYPOTHESIS":
++            judgment={"status":"CONTACT_TESTIMONY_ONLY","symbolic_outcome":None,
++                      "reason":"PROJECT_VICTORY_ROLE_HYPOTHESIS"}
++            model.update(symbolic_outcome=None,terminal_route_certified=False,event_prediction_certified=False)
++        else:
++            judgment=qualify(model,lunar,evaluation_intent)
++            assessment=assess(chart,b,model,lunar,out.get("search"),shared)
++            judgment=apply(judgment,assessment)
+         if b["manual_contact_only"]:
+             # Geometry can be analysed using the selected houses; without
+             # verified event semantics it cannot authorize an event outcome.
+@@ -73,7 +78,8 @@ def build(a,source_hash):
+         "semantic_context":context,"doctrine_revision":DOCTRINE_REVISION,
+         "branches":branches,"combined_judgment":None,"complete_doctrine":False,
+         "terminal_authority":False,"event_prediction_certified":False,"source":SOURCE}
+-    return search_attach(packet,search)
++    from .war_victory_judgment_v4 import attach_workspace
++    return attach_workspace(a,search_attach(packet,search),"LILLY")
+ 
+ # HORAR_COHABITATION_V4
+ 
+diff --git a/server/services/horary/local_chart_reading_v5.py b/server/services/horary/local_chart_reading_v5.py
+index 20219ad..15d14e4 100644
+--- a/server/services/horary/local_chart_reading_v5.py
++++ b/server/services/horary/local_chart_reading_v5.py
+@@ -83,6 +83,19 @@ def build_packet(completed):
+         add("CONTACT",b.get("contact_testimony"))
+         lunar=d(b.get("lunar"))
+         add("LUNAR",{k:lunar[k] for k in ("history","contacts","sign_exit_jd") if k in lunar})
++    if a.get("proposition_type")=="WAR_VICTORY" and school=="MODERN_10":
++        from .war_victory_evidence_v2 import KEY as VICTORY_KEY
++        from .war_victory_judgment_v4 import KEY as SYMBOLIC_KEY
++        review=d(d(d(a.get("doctrine_comparison")).get(VICTORY_KEY)).get(SYMBOLIC_KEY))
++        if review.get("epoch_jd")==chart.get("jd_ut") and review.get("terminal_authority") is False:
++            model=d(d(review.get("models")).get("MODERN_10"))
++            for h,c in d(model.get("conditions")).items():
++                add("VICTORY_ROLE_CONDITION",{"role_house":h,**c})
++            for k,r in d(model.get("pairs")).items():
++                add("VICTORY_CONTACT",{"role_pair":k,"status":r.get("status"),"pair":r.get("pair"),
++                    "geometry":d(r.get("native_review")).get("geometry"),"receptions":r.get("receptions"),
++                    "admitted_contacts":r.get("admitted_contacts")})
++            add("VICTORY_SYMBOLIC_COMPARISON",d(model.get("judgment")).get("text"))
+     if g.get("status") in ("VOC","NOT_VOC"):
+         add("VOC",{"status":g["status"],"reason":g.get("reason"),"scope":g.get("scope")})
+     p={"version":VERSION,"question":q,"model":school,"scope":"SYMBOLIC_CHART_ONLY",
+@@ -91,7 +104,10 @@ def build_packet(completed):
+     if len(canonical(p).encode())>48000:raise ValueError("DESCRIPTIVE_EVIDENCE_TOO_LARGE")
+     return p
+ class Payload:
+-    def __init__(self,data):self.data=data
++    def __init__(self,data):
++        self.data=data
++        self.question=data.get("question") or d(data.get("packet")).get("question") or ""
++        self.proposition_type="WAR_VICTORY" if any(f.get("kind")=="VICTORY_ROLE_CONDITION" for f in d((data.get("packet") or data).get("facts")).values()) else ""
+     def model_dump(self,mode="json"):return self.data
+ 
+ WRITER_PROMPT=WRITE+"""
+@@ -157,29 +173,34 @@ def interpret(completed,provider_factory=None):
+         "scope":"SYMBOLIC_ONLY_NOT_ENGINE_JUDGMENT","generation_id":str(uuid4()),
+         "generated_at":datetime.now(timezone.utc).isoformat()}
+ TABLE="horary_local_chart_readings_v5"
+-def latest(repo,h):
++def latest(repo,h,*,provider="LOCAL_QWEN"):
++    table=TABLE if provider=="LOCAL_QWEN" else DEEPSEEK_TABLE
+     con=repo._connect()
+     try:
+-        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(TABLE,)).fetchone() is None:return None
+-        row=con.execute("SELECT * FROM "+TABLE+" WHERE analysis_sha256=? ORDER BY sequence DESC LIMIT 1",(h,)).fetchone()
++        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone() is None:return None
++        row=con.execute("SELECT * FROM "+table+" WHERE analysis_sha256=? ORDER BY sequence DESC LIMIT 1",(h,)).fetchone()
+         if row is None:return None
+         raw=row["reading_json"]
+         if hashlib.sha256(raw.encode()).hexdigest()!=row["content_sha256"]:raise ValueError("LOCAL_READING_ARCHIVE_HASH")
+         result=json.loads(raw)
+-        if result.get("analysis_sha256")!=h or result.get("version")!=VERSION or result.get("provider")!="LOCAL_QWEN" or result.get("reviewed") is not True:raise ValueError("LOCAL_READING_ARCHIVE_IDENTITY")
++        if result.get("analysis_sha256")!=h or result.get("version")!=VERSION or result.get("provider")!=provider or result.get("reviewed") is not True:raise ValueError("LOCAL_READING_ARCHIVE_IDENTITY")
+         return result
+     finally:con.close()
++DEEPSEEK_TABLE="horary_victory_deepseek_readings_v6"
+ def save(repo,result):
++    provider=result.get("provider")
++    if provider not in ("LOCAL_QWEN","DEEPSEEK"):raise ValueError("READING_PROVIDER")
++    table=TABLE if provider=="LOCAL_QWEN" else DEEPSEEK_TABLE
+     raw=canonical(result);h=result["analysis_sha256"]
+     con=repo._connect()
+     try:
+-        con.execute("CREATE TABLE IF NOT EXISTS "+TABLE+" (sequence INTEGER PRIMARY KEY AUTOINCREMENT, analysis_sha256 TEXT NOT NULL REFERENCES horary_analyses(analysis_sha256), generation_id TEXT NOT NULL UNIQUE, reading_json TEXT NOT NULL, content_sha256 TEXT NOT NULL)")
++        con.execute("CREATE TABLE IF NOT EXISTS "+table+" (sequence INTEGER PRIMARY KEY AUTOINCREMENT, analysis_sha256 TEXT NOT NULL REFERENCES horary_analyses(analysis_sha256), generation_id TEXT NOT NULL UNIQUE, reading_json TEXT NOT NULL, content_sha256 TEXT NOT NULL)")
+         with con:
+             con.execute("BEGIN IMMEDIATE")
+             if con.execute("SELECT 1 FROM horary_analyses WHERE analysis_sha256=?",(h,)).fetchone() is None:raise ValueError("LOCAL_READING_PARENT_MISSING")
+-            con.execute("INSERT INTO "+TABLE+"(analysis_sha256,generation_id,reading_json,content_sha256) VALUES(?,?,?,?)",(h,result["generation_id"],raw,hashlib.sha256(raw.encode()).hexdigest()))
++            con.execute("INSERT INTO "+table+"(analysis_sha256,generation_id,reading_json,content_sha256) VALUES(?,?,?,?)",(h,result["generation_id"],raw,hashlib.sha256(raw.encode()).hexdigest()))
+     finally:con.close()
+-    back=latest(repo,h)
++    back=latest(repo,h,provider=provider)
+     if back!=result:raise ValueError("LOCAL_READING_READBACK")
+     return back
+ def generate(repo,completed):return save(repo,interpret(completed))
+diff --git a/server/services/horary/saved_role_geometry_v1.py b/server/services/horary/saved_role_geometry_v1.py
+index 1f7a8e5..9ca243f 100644
+--- a/server/services/horary/saved_role_geometry_v1.py
++++ b/server/services/horary/saved_role_geometry_v1.py
+@@ -232,3 +232,22 @@ def binding(a,m):
+     from .directional_workspace_r7 import binding as directional
+     selected=directional(a)
+     return selected if selected is not None else _directional_r7_previous_binding(a,m)
++
++# HORAR_WAR_VICTORY_INTEGRATION_V6
++_before_victory_binding= binding
++def binding(a,m):
++    if a.get("proposition_type") != "WAR_VICTORY":
++        return _before_victory_binding(a,m)
++    from .war_victory_evidence_v2 import replay_evidence_ready
++    from .war_victory_judgment_v4 import PAIRS
++    ctx={"intent":"EVENT","logic":"INDEPENDENT","order":[],"timing_intent":"NONE",
++         "event_judgment_authorized":False}
++    if not replay_evidence_ready(a) or not (a.get("proposition") or {}).get("role_bindings"):
++        return [],"VICTORY_ROLE_CONTEXT_REQUIRED",ctx
++    if (m.get("consultation_gate") or {}).get("status")!="NOT_VOC":
++        return [],"VICTORY_CONSULTATION_BLOCKED",ctx
++    return [{"id":k,"label":k.replace("_","–"),"owner_id":"ROOT","owner":h1,"target":h2,
++             "relative_house":(h2-h1)%12+1,"intent":"EVENT","matter":"ARMED_CONFLICT",
++             "proposition":"WAR_VICTORY","event_kind":None,"bound":True,
++             "event_semantics_verified":False,"manual_contact_only":True,
++             "origin":"ARCHIVED_PROJECT_VICTORY_HYPOTHESIS"} for k,(h1,h2) in PAIRS.items()], "PROJECT_VICTORY_ROLE_HYPOTHESIS",ctx
+diff --git a/server/services/horary/war_victory_evidence_v2.py b/server/services/horary/war_victory_evidence_v2.py
+index 784d8e9..997d57c 100644
+--- a/server/services/horary/war_victory_evidence_v2.py
++++ b/server/services/horary/war_victory_evidence_v2.py
+@@ -193,3 +193,55 @@ def expert_response(completed):
+                 "narrative_authority":"SERVER_GROUNDED_NO_AI_GENERATION","sections":sections,
+                 "cited_fact_ids":ids,KEY:data},
+             "generation_attempt":{"status":"ARCHIVE_GROUNDED_WAR_VICTORY_EVIDENCE","new_generation_saved":False}}
++
++def expert_delivery(repo,completed,configured=None,*,generate=False):
++    """Explicit POST generates reviewed DeepSeek prose; GET is read-only."""
++    response=expert_response(completed)
++    if response is None:return None
++    from . import local_chart_reading_v5 as reading
++    from .war_victory_judgment_v4 import KEY as REVIEW_KEY
++    body=response["expert_interpretation"]
++    review=(body.get(KEY) or {}).get(REVIEW_KEY) or {}
++    if set(review.get("models") or {})!={"MODERN_10","LILLY","FRAWLEY"} or review.get("status")=="PARTIAL_EVIDENCE":
++        return response
++    prior=reading.latest(repo,completed.analysis_sha256,provider="DEEPSEEK")
++    saved=prior;failure=None
++    if generate:
++        try:
++            from .hybrid_v3_transport import provider_mode
++            from .local_expert_provider_v1 import deepseek_reserve
++            if provider_mode()=="disabled":raise RuntimeError("AI_DISABLED")
++            provider=deepseek_reserve(configured)
++            if provider is None:raise RuntimeError("DEEPSEEK_NOT_CONFIGURED")
++            p=reading.build_packet(completed)
++            if p["model"]!="MODERN_10" or not any(f["kind"]=="VICTORY_ROLE_CONDITION" for f in p["facts"].values()):
++                raise ValueError("VICTORY_AI_FACT_SCOPE")
++            marker="\nHORAR_EXPERT_COMPACT_CONTRACT_V28"
++            draft=reading.validate(p,provider.generate(system_prompt=reading.WRITER_PROMPT+marker,payload=reading.Payload(p)))
++            check=provider.generate(system_prompt=reading.REVIEW_PROMPT+marker,payload=reading.Payload({"packet":p,"draft":draft}))
++            if check!={"accepted":"YES"}:raise ValueError("DEEPSEEK_REVIEW_REJECTED")
++            saved=reading.save(repo,{"version":reading.VERSION,"analysis_sha256":completed.analysis_sha256,
++                "mode":"DEEPSEEK_REVIEWED_SYMBOLIC_READING","provider":"DEEPSEEK","reviewed":True,
++                "model":p["model"],"answer":draft["analysis"]+" "+reading.boundary(p),
++                "analysis":draft["analysis"],"fact_ids":draft["fact_ids"],
++                "evidence":{i:p["facts"][i] for i in draft["fact_ids"]},"voc":p["voc"],
++                "scope":"SYMBOLIC_ONLY_NOT_ENGINE_JUDGMENT","generation_id":str(reading.uuid4()),
++                "generated_at":reading.datetime.now(reading.timezone.utc).isoformat()})
++        except Exception as exc:
++            import logging
++            failure=type(exc).__name__ if not isinstance(exc,(ValueError,RuntimeError)) else str(exc)[:96]
++            logging.getLogger(__name__).warning("HORAR_VICTORY_DEEPSEEK rejected=%s",type(exc).__name__)
++    if saved is not None:
++        ids=["VICTORY_AI:"+i for i in saved["fact_ids"]]
++        body.update(mode="AI_VALIDATED_PROSE",narrative_authority="AI_VALIDATED_PROSE",
++                    expert_provider={"selected":"DEEPSEEK","accepted":True,"attempts":[]},
++                    ai_cited_fact_ids=ids,deepseek_reading=saved)
++        body["sections"].insert(0,{"id":"deepseek_victory","title":"DeepSeek — перевірене символічне читання Modern 10",
++            "authority":"AI_VALIDATED_PROSE","paragraphs":[{"text":saved["answer"],"fact_ids":ids}]})
++        body["cited_fact_ids"].extend(ids)
++        response["generation_attempt"]={"status":"REJECTED_PREVIOUS_PRESERVED" if failure else "ACCEPTED" if generate else "ARCHIVED",
++            "new_generation_saved":bool(generate and not failure),"reason":failure}
++    elif generate:
++        response["generation_attempt"]={"status":"REJECTED_NO_PREVIOUS","new_generation_saved":False,"reason":failure}
++        body["expert_provider"]={"selected":"SERVER","accepted":False,"attempts":[{"provider":"DEEPSEEK","status":"REJECTED","reason":failure}]}
++    return response
+diff --git a/server/services/horary/war_victory_judgment_v4.py b/server/services/horary/war_victory_judgment_v4.py
+index 3355fe9..097bfab 100644
+--- a/server/services/horary/war_victory_judgment_v4.py
++++ b/server/services/horary/war_victory_judgment_v4.py
+@@ -27,6 +27,7 @@ LABELS={
+ P={"CONJUNCTION":"з’єднання","SEXTILE":"секстиль","SQUARE":"квадрат","TRINE":"тригон","OPPOSITION":"опозиція"}
+ D={"domicile":"обитель","exaltation":"екзальтація","triplicity":"трипліцитет","term":"терм","face":"фас","detriment":"вигнання","fall":"падіння"}
+ MOTION={"DIRECT":1,"RETROGRADE":0}
++SOLAR={"COMBUST":0,"COMBUSTION":0,"UNDER_BEAMS":1,"OUTSIDE_BEAMS":2,"CAZIMI":3}
+ HOUSE={"ANGULAR":2,"SUCCEDENT":1,"CADENT":0}
+ MAJOR_POS={"domicile","exaltation"}
+ MAJOR_NEG={"detriment","fall"}
+@@ -39,7 +40,7 @@ def condition_axes(a,b):
+     """No weighted score. Compare only observed like-for-like dimensions."""
+     if not a or not b or a.get("planet")==b.get("planet"):return {}
+     x={}
+-    for field,levels in (("motion",MOTION),("house_class",HOUSE)):
++    for field,levels in (("motion",MOTION),("house_class",HOUSE),("solar",SOLAR)):
+         x[field]=direction(levels.get(a.get(field)),levels.get(b.get(field)))
+     for field,families,reverse in (("dignities",MAJOR_POS,False),("debilities",MAJOR_NEG,True)):
+         def rank(r):
+@@ -57,6 +58,19 @@ def support(row,author):
+             and c.get("aspect") in ("TRINE","SEXTILE")
+             and (author!="MODERN_10" or c.get("reason")=="SUPPORT")]
+ 
++def goal_reception(author,row):
++    pair=row.get("pair") or []
++    rec=row.get("receptions") or {}
++    dirs=rec.get("directions") or []
++    if len(pair)!=2 or pair[0]==pair[1] or len(dirs)!=2:return None
++    target=(pair[0],pair[1],"ACTOR_IN_OTHER_DIGNITY") if author=="FRAWLEY" else (pair[1],pair[0],"HOST_RECEIVES" if author=="MODERN_10" else "RECEIVER_DIGNITIES")
++    if len({(d.get("from"),d.get("to")) for d in dirs})!=2:return None
++    selected=[d for d in dirs if (d.get("from"),d.get("to"),d.get("basis"))==target]
++    if len(selected)!=1:return None
++    d=selected[0]
++    if set(d.get("negative",[]))&MAJOR_NEG:return 0
++    return int(bool(set(d.get("positive",[]))&MAJOR_POS))
++
+ def compare(author,pairs,conditions):
+     # Compare both sides and both corresponding outcome rulers, not H1 alone.
+     if set(pairs)!=set(PAIRS) or set(conditions)!={"1","7","10","4"}:
+@@ -66,6 +80,7 @@ def compare(author,pairs,conditions):
+         return {"status":"PARTIAL_EVIDENCE","reason":"NATIVE_CONTACT_SCOPE_INCOMPLETE"}
+     axes={"parties":condition_axes(conditions["1"],conditions["7"]),
+           "outcomes":condition_axes(conditions["10"],conditions["4"])}
++    axes["receptions"]={"own_goal_major_reception":direction(goal_reception(author,pairs["H1_H10"]),goal_reception(author,pairs["H7_H4"]))}
+     votes={v for rows in axes.values() for v in rows.values() if v in ("SUBJECT","OPPONENT")}
+     own_a=support(pairs["H1_H10"],author);own_b=support(pairs["H7_H4"],author)
+     # A missing contact is NOT a negative judgment; conditional or shared
+@@ -85,7 +100,8 @@ def compare(author,pairs,conditions):
+     else:status="INDETERMINATE"
+     return {"status":status,"condition_axes":axes,"supporting_contacts":{"subject":own_a,"opponent":own_b},
+             "cross_supporting_contacts":{"subject":cross_a,"opponent":cross_b},
+-            "reason":"PROJECT_EQUAL_SCOPE_UNWEIGHTED_COMPARISON_V1","terminal_authority":False}
++            "reception_context":{k:r.get("receptions") for k,r in pairs.items()},
++            "reason":"PROJECT_EQUAL_SCOPE_UNWEIGHTED_COMPARISON_V2","terminal_authority":False}
+ 
+ def consensus(models):
+     if set(models)!=set(AUTHORS):return "PARTIAL_EVIDENCE"
+@@ -108,7 +124,7 @@ def build(trad,modern,bindings,gate,timezone):
+     from .conflict_synthesis_v7 import capture,condition_rows,receptions
+     from .serialization import serialize_structure
+     out={"version":VERSION,"epoch_jd":trad.jd_ut,"status":"INDETERMINATE","models":{},
+-         "policy":"PROJECT_EQUAL_SCOPE_UNWEIGHTED_COMPARISON_V1",
++         "policy":"PROJECT_EQUAL_SCOPE_UNWEIGHTED_COMPARISON_V2",
+          "role_authority":"ACCEPTED_PROJECT_HYPOTHESIS_NOT_AUTHOR_CERTIFICATION",
+          "terminal_authority":False,"event_prediction_certified":False,"real_event_date":None}
+     if not bindings:
+@@ -191,6 +207,8 @@ def sections(packet):
+             text=f"H{h}: {c.get('planet')} · {c.get('sign') or '—'} · дім {c.get('house') or '—'}."
+             if terms:text+=" "+", ".join(terms)+"."
+             if c.get("motion"):text+=" Рух: "+str(c["motion"])+"."
++            solar={"COMBUST":"спалення","COMBUSTION":"спалення","UNDER_BEAMS":"під променями","OUTSIDE_BEAMS":"поза променями","CAZIMI":"казімі"}.get(c.get("solar"))
++            if solar:text+=" Сонячний стан: "+solar+"."
+             paragraphs.append({"text":text,"fact_ids":[jid+":"+h]})
+         for k,r in m.get("pairs",{}).items():
+             geom=(r.get("native_review") or {}).get("geometry") or {}
+@@ -200,7 +218,34 @@ def sections(packet):
+             else:text+="геометрія окремого аспекту не встановлена."
+             text+=" Допущених контактів: "+str(len(r.get("admitted_contacts") or []))+"."
+             if r.get("status")=="CONTACT_CONTEXT_REQUIRED":text+=" Потрібна додаткова оцінка умов контакту."
++            rec=r.get("receptions") or {}
++            for d in rec.get("directions",[]):
++                pos=", ".join(D.get(x,x) for x in d.get("positive",[])) or "немає"
++                neg=", ".join(D.get(x,x) for x in d.get("negative",[])) or "немає"
++                text+=f" Рецепція {d['from']} → {d['to']} ({d['basis']}): {pos}; негативна: {neg}."
++            if rec.get("mutual"):text+=" Взаємна мажорна рецепція."
+             paragraphs.append({"text":text,"fact_ids":[jid+":"+k]})
+         result.append({"id":"victory_"+author.lower(),"title":NAMES[author]+" — символічне судження",
+                        "authority":"ARCHIVE_GROUNDED_SERVER","paragraphs":paragraphs})
+     return result
++
++def attach_workspace(a,p,author):
++    if p.get("role_mode")!="PROJECT_VICTORY_ROLE_HYPOTHESIS":return p
++    from .war_victory_evidence_v2 import KEY as EVIDENCE_KEY
++    review=((a.get("doctrine_comparison") or {}).get(EVIDENCE_KEY) or {}).get(KEY) or {}
++    m=(review.get("models") or {}).get(author) or {}
++    if review.get("epoch_jd")!=p["chart"]["jd_ut"] or set(m.get("pairs",{}))!=set(PAIRS):return p
++    p["victory_symbolic_judgment"]=deepcopy(m["judgment"])
++    p["victory_symbolic_authority"]="PROJECT_COMPARISON_OF_NATIVE_TESTIMONY"
++    p["combined_judgment"]=None
++    p["terminal_authority"]=False
++    p["event_prediction_certified"]=False
++    for b in p["branches"]:
++        key=b["binding"]["id"]
++        b["victory_native_testimony"]=deepcopy(m["pairs"][key])
++        # Prevent a native generic EVENT reduction or alternative ruler from
++        # being presented as the war outcome.
++        b["native"].update(symbolic_outcome=None,terminal_route_certified=False,event_prediction_certified=False)
++    p["conclusion"]=m["judgment"]["text"]
++    p["victory_sections"]=[s for s in sections(review) if s["id"]=="victory_"+author.lower()]
++    return p
