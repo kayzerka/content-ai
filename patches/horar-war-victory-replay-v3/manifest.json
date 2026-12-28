@@ -1,0 +1,18 @@
+{
+  "server/services/horary/war_victory_evidence_v2.py": {
+    "before": "f615e6155510edf0c79fd2b55fe0060184f5d367451000f617b2ce6a004452f1",
+    "after": "c8e768f4fadd6ad9c60f5e2be2739a6fdf7e74e9161ef984a18cc2f6bbcfc3e7"
+  },
+  "server/services/horary/archive_modern_v1.py": {
+    "before": "44bc0ef78c173c71a6ef44d8bff08621020ec3e40d95815359835b064485f760",
+    "after": "c971ecff0d054f69804cd35e7ffc6cc4a8542e116c6e24bc7eb1527cae5d891c"
+  },
+  "server/routes/horary_api.py": {
+    "before": "462462544217b28399028d2b2d23c9d3880da22f992e35e5e0622ed4cf7ef844",
+    "after": "5068da13163bdc7d34adf45181769933fa8879af97f0c0281552d80237e87ab2"
+  },
+  "server/static/js/horary.js": {
+    "before": "98004f847ea8950f97c6e55fbf0d3928a618e4c703b4b501b72db43f62fa3b66",
+    "after": "51adc2e52bf514705d21aedbc18236d5f25b0d24ead4ddbba80866826cc1d482"
+  }
+}

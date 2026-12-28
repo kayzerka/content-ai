@@ -1,0 +1,142 @@
+diff --git a/server/services/horary/war_victory_evidence_v2.py b/server/services/horary/war_victory_evidence_v2.py
+--- a/server/services/horary/war_victory_evidence_v2.py
++++ b/server/services/horary/war_victory_evidence_v2.py
+@@ -71,8 +71,76 @@
+     # modern EVENT verdict or legacy terminal result is synthesized.
+     return {"modern_primary":{"primary_model":"MODERN_10",
+              "legacy_model":"TRADITIONAL_7_LEGACY_ENGINE",
+-             "status":"INPUT_UNRESOLVED","judgment":None,"terminal_authority":False,
++             "status":"DOCTRINE_UNRESOLVED","reason":"WAR_VICTORY_TERMINAL_RULE_NOT_CERTIFIED",
++             "judgment":None,"terminal_authority":False,
+              "systems":{},"consultation_gate":evidence["consultation_gate"]}}
++
++def replay_evidence_ready(a):
++    """Recognize only a complete, non-terminal victory snapshot.
++
++    Do not waive generic Modern errors for other question types, incomplete
++    native evidence, mismatched lunar epochs, or unconfirmed role geometry.
++    """
++    from .modern_voc_gate import VERSION as VOC_VERSION, EPS
++    from math import isfinite
++    from itertools import combinations
++    if (a.get("proposition_type")!="WAR_VICTORY" or a.get("chart_calculation")!="SUCCESS"
++            or a.get("doctrine_status")!="UNRESOLVED" or a.get("final_judgment") is not None
++            or (a.get("capabilities") or {}).get("final_judgment") is not False
++            or (a.get("perfection_summary") or {}).get("reason")!="WAR_VICTORY_TERMINAL_RULE_NOT_CERTIFIED"):
++        return False
++    dc=a.get("doctrine_comparison") or {}
++    d=dc.get(KEY) or {}
++    epoch=(a.get("chart") or {}).get("jd_ut")
++    if (d.get("version")!=VERSION or d.get("status")!="READY" or d.get("epoch_jd")!=epoch
++            or d.get("terminal_authority") is not False
++            or d.get("scope")!="PROJECT_ROLE_HYPOTHESIS_GEOMETRY_ONLY"):
++        return False
++    m=(dc.get("contextual_judgment_v78") or {}).get("modern_primary") or {}
++    g=d.get("consultation_gate") or {}
++    ge=g.get("evidence") or {}
++    def num(x):return type(x) in (float,int) and isfinite(x)
++    end=ge.get("sign_exit_jd"); first=ge.get("first_contact_jd")
++    if (m.get("primary_model")!="MODERN_10" or m.get("status") not in ("DOCTRINE_UNRESOLVED","INPUT_UNRESOLVED")
++            or m.get("terminal_authority") is not False or m.get("judgment") is not None
++            or m.get("consultation_gate")!=g or g.get("policy")!=VOC_VERSION
++            or g.get("model")!="MODERN_10" or g.get("status") not in ("VOC","NOT_VOC")
++            or g.get("blocked") is not (g["status"]=="VOC")
++            or g.get("is_void_of_course") is not (g["status"]=="VOC")
++            or not num(epoch) or ge.get("epoch_jd")!=epoch or not num(end) or not epoch<end<=epoch+4):
++        return False
++    if g["status"]=="VOC":
++        if first is not None or ge.get("contact_count")!=0:return False
++    elif (not num(first) or not epoch-EPS<=first<end-EPS
++          or type(ge.get("contact_count")) is not int or ge["contact_count"]<=0):
++        return False
++    bindings=(a.get("proposition") or {}).get("role_bindings") or []
++    md=(a.get("semantic_metadata") or {}).get("war_victory_v1") or {}
++    if (md.get("version")!="WAR_VICTORY_GEOMETRY_V1" or md.get("terminal_authority") is not False
++            or (md.get("scope")=="PROJECT_SYMBOLIC_GEOMETRY_ONLY" and
++                [(r.get("role"),r.get("radical_house")) for r in bindings]!=list(zip(ROLE_NAMES,(1,7,10,4))))
++            or (md.get("scope")=="MANUAL_CHART_ONLY" and bindings)
++            or md.get("scope") not in ("PROJECT_SYMBOLIC_GEOMETRY_ONLY","MANUAL_CHART_ONLY")):
++        return False
++    profiles=d.get("profiles") or {}
++    if set(profiles)!={"MODERN_10","TRADITIONAL_7"}:return False
++    for model,profile in profiles.items():
++        rows=profile.get("roles") or []; pairs=profile.get("pairs") or []
++        if (profile.get("status")!=("ROLE_GEOMETRY_READY" if bindings else "MANUAL_CHART_ONLY")
++                or profile.get("author_judgment") is not None or len(rows)!=len(bindings)
++                or len(pairs)!=len(list(combinations(rows,2)))):return False
++        for binding,r in zip(bindings,rows):
++            f=r.get("facts") or {}
++            if (any(r.get(k)!=binding.get(k) for k in ("role","radical_house","entity","rule_id"))
++                    or not r.get("planet") or f.get("planet")!=r.get("planet")
++                    or f.get("doctrine_id")!=model or f.get("jd_ut")!=epoch
++                    or not num(f.get("longitude")) or not 0<=f["longitude"]<360):return False
++        for pair,(x,y) in zip(pairs,combinations(rows,2)):
++            expected_status="SHARED_RULER" if x["planet"]==y["planet"] else "GEOMETRY_ONLY"
++            if (pair.get("roles")!=[x["role"],y["role"]] or pair.get("planets")!=[x["planet"],y["planet"]]
++                    or pair.get("status")!=expected_status or "geometry" not in pair
++                    or (expected_status=="SHARED_RULER" and pair["geometry"] is not None)):return False
++    return True
+ 
+ def expert_response(completed):
+     """Read-only deterministic description of a verified immutable snapshot."""
+diff --git a/server/services/horary/archive_modern_v1.py b/server/services/horary/archive_modern_v1.py
+--- a/server/services/horary/archive_modern_v1.py
++++ b/server/services/horary/archive_modern_v1.py
+@@ -80,13 +80,24 @@
+     same_chart(a,b)
+     p=new.primary_result or {}
+     m=(((b.get("doctrine_comparison") or {}).get("contextual_judgment_v78") or {}).get("modern_primary") or {})
+-    if (p.get("model")!="MODERN_10" and m.get("primary_model")!="MODERN_10") or "CALCULATION_ERROR" in (p.get("status"),m.get("status")):
++    from .war_victory_evidence_v2 import replay_evidence_ready
++    scoped_victory=(a.get("proposition_type")==b.get("proposition_type")=="WAR_VICTORY"
++                    and a.get("house_resolution")==b.get("house_resolution")
++                    and a.get("proposition")==b.get("proposition")
++                    and replay_evidence_ready(b))
++    rejected=((p.get("model")!="MODERN_10" and m.get("primary_model")!="MODERN_10")
++              or "CALCULATION_ERROR" in (p.get("status"),m.get("status")))
++    # The generic projection has no terminal victory policy. A separately
++    # verified astronomical snapshot may be saved without inventing one.
++    if rejected and not scoped_victory:
+         import logging
+         logging.getLogger(__name__).error(
+             "MODERN_REPLAY_NATIVE_REJECT primary_model=%r primary_status=%r primary_reason=%r native_model=%r native_status=%r native_reason=%r",
+             p.get("model"),p.get("status"),str(p.get("reason") or "")[:400],
+             m.get("primary_model"),m.get("status"),str(m.get("reason") or "")[:400])
+         raise ValueError("NO_MODERN_RESULT")
++    if b.get("proposition_type")=="WAR_VICTORY" and not scoped_victory:
++        raise ValueError("WAR_VICTORY_REPLAY_EVIDENCE_INCOMPLETE")
+     src,dst=old.analysis_sha256,new.analysis_sha256
+     if src==dst:return new
+     repo.save(q,new)
+diff --git a/server/routes/horary_api.py b/server/routes/horary_api.py
+--- a/server/routes/horary_api.py
++++ b/server/routes/horary_api.py
+@@ -331,6 +331,13 @@
+     # the new primary independently, rather than relabel its legacy status.
+     from services.horary.modern_primary_bridge import primary_projection
+     primary=primary_projection(completed.analysis)
++    from services.horary.war_victory_evidence_v2 import replay_evidence_ready
++    if replay_evidence_ready(completed.analysis.model_dump(mode="json")):
++        return {"analysis_sha256":analysis_sha256,"primary_result":primary,
++            "readiness":"IMPLEMENTATION_LIMIT","canonical_status":None,
++            "manual_review_required":True,"implementation_gaps":["WAR_VICTORY_TERMINAL_RULE_NOT_CERTIFIED"],
++            "input_gaps":[],"traditional_readiness":result,"universal_symbolic_v73":symbolic,
++            "war_victory_evidence_ready":True}
+     if not primary["historical"]:
+         return {"analysis_sha256":analysis_sha256,"primary_result":primary,
+             "readiness":"CALCULATION_OR_DATA_ERROR" if primary["status"]=="CALCULATION_ERROR" else "IMPLEMENTATION_LIMIT",
+diff --git a/server/static/js/horary.js b/server/static/js/horary.js
+--- a/server/static/js/horary.js
++++ b/server/static/js/horary.js
+@@ -2908,6 +2908,11 @@
+ 
+ // HORAR_ARCHIVE_REPAIR_V2
+ function horarBindArchiveRepairV2(result){
++  // WAR_VICTORY has a dedicated geometry/VOC snapshot. Do not hide its
++  // expert panel or run generic terminal repair for a complete snapshot.
++  const victory=result?.analysis?.doctrine_comparison?.war_victory_evidence_v2;
++  if(result?.analysis?.proposition_type==='WAR_VICTORY'&&victory?.version==='HORAR_WAR_VICTORY_EVIDENCE_V2'
++    &&victory.status==='READY'&&['NOT_VOC','VOC'].includes(victory.consultation_gate?.status))return;
+   if(result?.primary_result?.model!=='MODERN_10'||result.primary_result.status!=='CALCULATION_ERROR')return;
+   const target=byId('result'),hash=result.analysis_sha256;
+   if(!hashPattern.test(hash||''))return;
