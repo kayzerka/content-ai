@@ -1,0 +1,14 @@
+{
+  "server/services/horary/war_victory_evidence_v2.py": {
+    "before": "c8e768f4fadd6ad9c60f5e2be2739a6fdf7e74e9161ef984a18cc2f6bbcfc3e7",
+    "after": "59f0a017e13706740cee809c66cd2b8fa5e3b132bdaea07fb0be625e83ff6352"
+  },
+  "server/services/horary/war_victory_judgment_v4.py": {
+    "before": null,
+    "after": "dd35d7a6a393234a377564eeb4cf0160e4444e30a2acc33b51fbd38fe14605dc"
+  },
+  "server/static/js/horary.js": {
+    "before": "51adc2e52bf514705d21aedbc18236d5f25b0d24ead4ddbba80866826cc1d482",
+    "after": "414ca4efe416403d5c69f6cf7f31fcaa1c30d6da65b7c6606b96bec6fd14b521"
+  }
+}

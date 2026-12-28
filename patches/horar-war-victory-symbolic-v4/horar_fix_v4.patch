@@ -1,0 +1,272 @@
+diff --git a/server/services/horary/war_victory_evidence_v2.py b/server/services/horary/war_victory_evidence_v2.py
+--- a/server/services/horary/war_victory_evidence_v2.py
++++ b/server/services/horary/war_victory_evidence_v2.py
+@@ -54,6 +54,8 @@
+             out["status"]="PARTIAL"
+             out["profiles"][model]={"status":"UNAVAILABLE","roles":[],"pairs":[],
+                                     "reason":type(exc).__name__,"author_judgment":None}
++    from .war_victory_judgment_v4 import KEY as JUDGMENT_KEY, safe_build as build_judgment
++    out[JUDGMENT_KEY]=build_judgment(trad,modern,bindings,gate,event.to_dict()["timezone"])
+     return serialize_structure(out)
+ 
+ def safe_build(event,chart,bindings):
+@@ -158,6 +160,13 @@
+              if data.get("profiles",{}).get("MODERN_10",{}).get("roles")
+              else "Карта або ручний вибір дому доступні, але повний рольовий розбір не підтверджено.")
+     intro += " Місяць: " + {"NOT_VOC":"не без курсу.","UNKNOWN":"статус не підтверджено."}[state]
++    from .war_victory_judgment_v4 import KEY as JUDGMENT_KEY, VERSION as JUDGMENT_VERSION, LABELS, sections as judgment_sections
++    review=data.get(JUDGMENT_KEY) or {}
++    review_ok=(review.get("version")==JUDGMENT_VERSION and review.get("epoch_jd")==data.get("epoch_jd")
++               and review.get("terminal_authority") is False and review.get("event_prediction_certified") is False)
++    if review_ok:
++        intro += " " + LABELS.get(review.get("status"),LABELS["INDETERMINATE"]) + " Це проєктне астрологічне порівняння, не прогноз фактичного результату війни."
++
+     sections = [{"id":"synthesis","title":"Висновок за свідченнями","authority":"ARCHIVE_GROUNDED_SERVER",
+                  "paragraphs":[{"text":intro,"fact_ids":[KEY]}]}]
+     ids=[KEY]
+@@ -172,6 +181,10 @@
+             if isinstance(facts.get("longitude"),(int,float)):s+=f" Довгота {facts['longitude']:.2f}°."
+             paragraphs.append({"text":s,"fact_ids":[fid]});ids.append(fid)
+         sections.append({"id":model.lower(),"title":title,"authority":"ARCHIVE_GROUNDED_SERVER","paragraphs":paragraphs})
++    if review_ok:
++        extra=judgment_sections(review)
++        sections.extend(extra)
++        ids.extend(i for sect in extra for para in sect["paragraphs"] for i in para["fact_ids"])
+     return {"analysis_sha256":completed.analysis_sha256,
+             "expert_interpretation":{"version":"HORAR_EXPERT_PROSE_V24","mode":"SERVER_GROUNDED_CLIENT_SUMMARY",
+                 "prose_contract":VERSION,"primary_status":"UNRESOLVED","client_answer":intro,
+diff --git a/server/services/horary/war_victory_judgment_v4.py b/server/services/horary/war_victory_judgment_v4.py
+new file mode 100644
+--- /dev/null
++++ b/server/services/horary/war_victory_judgment_v4.py
+@@ -0,0 +1,206 @@
++"""Three independent native contact/condition reviews of a four-role hypothesis.
++
++The comparison is an explicit application policy, not a quotation or
++certification of a historical author's war-outcome rule. Findings are
++symbolic testimony, not a prediction of military outcomes or dates.
++"""
++from copy import deepcopy
++import logging
++
++KEY="symbolic_judgment_v4"
++VERSION="HORAR_WAR_VICTORY_SYMBOLIC_V4"
++AUTHORS=("MODERN_10","LILLY","FRAWLEY")
++PAIRS={"H1_H7":(1,7),"H1_H10":(1,10),"H1_H4":(1,4),
++       "H7_H10":(7,10),"H7_H4":(7,4),"H10_H4":(10,4)}
++NAMES={"MODERN_10":"Modern 10","LILLY":"Ліллі","FRAWLEY":"Фроулі"}
++LABELS={
++    "SUBJECT_CONTACT_ADVANTAGE":"Символічні контактні свідчення виразніші на боці першої сторони.",
++    "OPPONENT_CONTACT_ADVANTAGE":"Символічні контактні свідчення виразніші на боці другої сторони.",
++    "SUBJECT_CONDITION_ADVANTAGE":"Стан сигніфікаторів першої сторони має відносну символічну перевагу; свідчення реалізації не встановлено.",
++    "OPPONENT_CONDITION_ADVANTAGE":"Стан сигніфікаторів другої сторони має відносну символічну перевагу; свідчення реалізації не встановлено.",
++    "MIXED_TESTIMONY":"Свідчення різноспрямовані; односторонню символічну перевагу не встановлено.",
++    "INDETERMINATE":"Достатніх односторонніх символічних свідчень не встановлено.",
++    "PARTIAL_EVIDENCE":"Нативні свідчення неповні; порівняльне судження не встановлено.",
++    "MANUAL_ROLE_CONTEXT_REQUIRED":"Для порівняння потрібні підтверджені чотири ролі.",
++    "CONSULTATION_BLOCKED":"Консультаційний допуск Місяця не підтверджено або зупинено.",
++}
++P={"CONJUNCTION":"з’єднання","SEXTILE":"секстиль","SQUARE":"квадрат","TRINE":"тригон","OPPOSITION":"опозиція"}
++D={"domicile":"обитель","exaltation":"екзальтація","triplicity":"трипліцитет","term":"терм","face":"фас","detriment":"вигнання","fall":"падіння"}
++MOTION={"DIRECT":1,"RETROGRADE":0}
++HOUSE={"ANGULAR":2,"SUCCEDENT":1,"CADENT":0}
++MAJOR_POS={"domicile","exaltation"}
++MAJOR_NEG={"detriment","fall"}
++
++def direction(a,b):
++    if a is None or b is None:return None
++    return "SUBJECT" if a>b else "OPPONENT" if a<b else "EQUAL"
++
++def condition_axes(a,b):
++    """No weighted score. Compare only observed like-for-like dimensions."""
++    if not a or not b or a.get("planet")==b.get("planet"):return {}
++    x={}
++    for field,levels in (("motion",MOTION),("house_class",HOUSE)):
++        x[field]=direction(levels.get(a.get(field)),levels.get(b.get(field)))
++    for field,families,reverse in (("dignities",MAJOR_POS,False),("debilities",MAJOR_NEG,True)):
++        def rank(r):
++            if not isinstance(r.get(field),list) or set(r.get("unevaluated") or [])&families:return None
++            return int(bool(set(r[field])&families))
++        ra,rb=rank(a),rank(b)
++        x[field]=direction(rb,ra) if reverse else direction(ra,rb)
++    return x
++
++def support(row,author):
++    if row.get("status")!="CONTACT_TIMING_AVAILABLE":return []
++    # Hard aspects/undifferentiated conjunctions and unbound mediated
++    # geometry are preserved as evidence, never automatic victory points.
++    return [c for c in row.get("admitted_contacts",[]) if c.get("kind")=="DIRECT"
++            and c.get("aspect") in ("TRINE","SEXTILE")
++            and (author!="MODERN_10" or c.get("reason")=="SUPPORT")]
++
++def compare(author,pairs,conditions):
++    # Compare both sides and both corresponding outcome rulers, not H1 alone.
++    if set(pairs)!=set(PAIRS) or set(conditions)!={"1","7","10","4"}:
++        return {"status":"PARTIAL_EVIDENCE","reason":"MISSING_NATIVE_ROWS"}
++    valid={"CONTACT_TIMING_AVAILABLE","CONTACT_CONTEXT_REQUIRED","NO_ADMITTED_CONTACT","SHARED_RULER"}
++    if any(v.get("status") not in valid for v in pairs.values()):
++        return {"status":"PARTIAL_EVIDENCE","reason":"NATIVE_CONTACT_SCOPE_INCOMPLETE"}
++    axes={"parties":condition_axes(conditions["1"],conditions["7"]),
++          "outcomes":condition_axes(conditions["10"],conditions["4"])}
++    votes={v for rows in axes.values() for v in rows.values() if v in ("SUBJECT","OPPONENT")}
++    own_a=support(pairs["H1_H10"],author);own_b=support(pairs["H7_H4"],author)
++    # A missing contact is NOT a negative judgment; conditional or shared
++    # rival route cannot establish unilateral contact superiority.
++    oa=pairs["H1_H10"]["status"];ob=pairs["H7_H4"]["status"]
++    cross_a=support(pairs["H1_H4"],author);cross_b=support(pairs["H7_H10"],author)
++    if (own_a and own_b) or (own_a and cross_b) or (own_b and cross_a) or len(votes)>1:
++        status="MIXED_TESTIMONY"
++    elif own_a and ob=="NO_ADMITTED_CONTACT" and "OPPONENT" not in votes and not cross_b:
++        status="SUBJECT_CONTACT_ADVANTAGE"
++    elif own_b and oa=="NO_ADMITTED_CONTACT" and "SUBJECT" not in votes and not cross_a:
++        status="OPPONENT_CONTACT_ADVANTAGE"
++    elif own_a or own_b:
++        status="INDETERMINATE"
++    elif votes=={"SUBJECT"}:status="SUBJECT_CONDITION_ADVANTAGE"
++    elif votes=={"OPPONENT"}:status="OPPONENT_CONDITION_ADVANTAGE"
++    else:status="INDETERMINATE"
++    return {"status":status,"condition_axes":axes,"supporting_contacts":{"subject":own_a,"opponent":own_b},
++            "cross_supporting_contacts":{"subject":cross_a,"opponent":cross_b},
++            "reason":"PROJECT_EQUAL_SCOPE_UNWEIGHTED_COMPARISON_V1","terminal_authority":False}
++
++def consensus(models):
++    if set(models)!=set(AUTHORS):return "PARTIAL_EVIDENCE"
++    states=[models[k]["judgment"]["status"] for k in AUTHORS]
++    if "PARTIAL_EVIDENCE" in states:return "PARTIAL_EVIDENCE"
++    if len(set(states))==1:return states[0]
++    if any(s.startswith("SUBJECT_") for s in states) and any(s.startswith("OPPONENT_") for s in states):
++        return "MIXED_TESTIMONY"
++    if "MIXED_TESTIMONY" in states:return "MIXED_TESTIMONY"
++    return "INDETERMINATE" # never majority vote between authors
++
++def build(trad,modern,bindings,gate,timezone):
++    from horary_engine.contextual_judgment_v78 import evaluate,horizon,rulers
++    from horary_engine.dual_aspect_evidence import doctrine_contact_inventory,evaluate_modern_primary
++    from horary_engine.chronology_audit import inventory
++    from horary_engine.author_terminal_v63 import contact_id
++    from horary_engine.doctrine_profiles import get_doctrine_profile
++    from .profile_evidence_v31 import SIGNS
++    from .conflict_cycle_v6 import row
++    from .conflict_synthesis_v7 import capture,condition_rows,receptions
++    from .serialization import serialize_structure
++    out={"version":VERSION,"epoch_jd":trad.jd_ut,"status":"INDETERMINATE","models":{},
++         "policy":"PROJECT_EQUAL_SCOPE_UNWEIGHTED_COMPARISON_V1",
++         "role_authority":"ACCEPTED_PROJECT_HYPOTHESIS_NOT_AUTHOR_CERTIFICATION",
++         "terminal_authority":False,"event_prediction_certified":False,"real_event_date":None}
++    if not bindings:
++        out["status"]="MANUAL_ROLE_CONTEXT_REQUIRED";return out
++    if gate.get("status")!="NOT_VOC" or gate.get("blocked") is not False:
++        out["status"]="CONSULTATION_BLOCKED";return out
++    if [r["radical_house"] for r in bindings]!=[1,7,10,4]:
++        raise ValueError("VICTORY_ROLE_SCOPE")
++    # Same immutable epoch; one bounded inventory for each planetary scope.
++    # This is a current-chart mechanism review, not a calendar war forecast.
++    budget=max(1.,float(horizon(trad,[rulers(trad,a,b) for a,b in PAIRS.values()])))
++    ti=inventory(trad,past_days=2.,future_days=budget)
++    mi=doctrine_contact_inventory("MODERN_10",modern,future_days=35.)
++    if ti["epoch_jd"]!=trad.jd_ut or mi["epoch_jd"]!=trad.jd_ut:
++        raise ValueError("VICTORY_CHRONOLOGY_EPOCH")
++    roots={contact_id(r):r["jd_ut"] for r in ti["events"] if r["kind"]=="ASPECT" and r.get("dynamically_verified") is True}
++    out["search_scope"]={"modern_days":mi["future_days"],"traditional_days":ti["future_days"],
++        "purpose":"CURRENT_NATIVE_CONTACT_TESTIMONY_ONLY","event_window_complete":False}
++    model_rows={a:{"pairs":{},"conditions":{},"author":a} for a in AUTHORS}
++    for key,(h1,h2) in PAIRS.items():
++        # Dedicated question type is retained, no relabeling as WAR_START.
++        t=evaluate(trad,owner=h1,target=h2,intent="EVENT",matter="ARMED_CONFLICT",
++                   proposition="WAR_VICTORY",event_kind=None,bound=True,authors=True,shared_inventory=ti)
++        m=evaluate_modern_primary(modern,h1,h2,bound=True,intent="EVENT",shared_inventory=mi,scope=None)
++        for author,native,ch,inv in (
++            ("MODERN_10",m,modern,mi),("LILLY",t["models"]["LILLY"],trad,ti),
++            ("FRAWLEY",t["models"]["FRAWLEY"],trad,ti)):
++            profile=get_doctrine_profile("MODERN_10" if author=="MODERN_10" else "TRADITIONAL_7")
++            expected=[profile.ruler_of(SIGNS[int(ch.cusps[h-1]%360//30)]) for h in (h1,h2)]
++            actual=list(native["binding"]["pair"] if author=="MODERN_10" else native["pair"])
++            if actual!=expected:
++                # The engine may suggest an alternative in a shared-ruler
++                # pair. Preserve as diagnostic, don't substitute ownership.
++                model_rows[author]["pairs"][key]={"status":"SHARED_RULER" if len(set(expected))==1 else "ROLE_MISMATCH",
++                    "pair":expected,"alternative_pair":actual,"admitted_contacts":[]}
++                continue
++            native={**native,"truncated_routes":inv.get("truncated_routes",[])}
++            v=row(author,actual,native,ch.jd_ut,inv["future_days"],timezone,
++                  scope="PROJECT_VICTORY_ROLE_HYPOTHESIS",gate=gate,roots=roots if author!="MODERN_10" else None)
++            v["native_review"]=capture(ch,native,inv,actual,author,"PROJECT_VICTORY_ROLE_HYPOTHESIS",timezone)
++            v["native_conditions"]=deepcopy(native.get("conditions"))
++            v["native_reception"]=deepcopy(native.get("reception"))
++            v["receptions"]=receptions(author,actual,native.get("reception"))
++            # Never import a generic EVENT verdict or native timing units as
++            # the winner/date of a war.
++            v["terminal_authority"]=False
++            model_rows[author]["pairs"][key]=v
++            cs=condition_rows(author,actual,native.get("conditions") or {},v["native_review"].get("geometry"))
++            if len(cs)==2:
++                for h,c in zip((h1,h2),cs):
++                    if h in (1,7,10,4) and str(h) not in model_rows[author]["conditions"]:
++                        model_rows[author]["conditions"][str(h)]=c
++    for author,v in model_rows.items():
++        # Historical rule in CA does not distinguish victory/reconciliation,
++        # and requires a concerned own-side context not present in this query.
++        if author=="LILLY":v["historical_victory_rule"]={"status":"ROLE_CONTEXT_NOT_CERTIFIED",
++            "source":"LILLY_WAR","scope":"VICTORY_OR_ATTEMPTED_RECONCILIATION"}
++        v["judgment"]=compare(author,v["pairs"],v["conditions"])
++        v["judgment"]["text"]=LABELS[v["judgment"]["status"]]
++    out["models"]=model_rows;out["status"]=consensus(model_rows)
++    out["text"]=LABELS[out["status"]]
++    return serialize_structure(out)
++
++def safe_build(trad,modern,bindings,gate,timezone):
++    try:return build(trad,modern,bindings,gate,timezone)
++    except Exception as exc:
++        logging.getLogger(__name__).exception("VICTORY_SYMBOLIC_NATIVE_FAILED")
++        return {"version":VERSION,"epoch_jd":trad.jd_ut,"status":"PARTIAL_EVIDENCE",
++                "text":LABELS["PARTIAL_EVIDENCE"],"models":{},"reason":type(exc).__name__,
++                "terminal_authority":False,"event_prediction_certified":False,"real_event_date":None}
++
++def sections(packet):
++    """Human-readable, archive-grounded evidence, no AI-generated guess."""
++    result=[]
++    for author,m in packet.get("models",{}).items():
++        jid=KEY+":"+author
++        paragraphs=[{"text":m["judgment"]["text"],"fact_ids":[jid]}]
++        for h,c in m.get("conditions",{}).items():
++            terms=[D.get(k,k) for k in c.get("dignities",[])+c.get("debilities",[])]
++            text=f"H{h}: {c.get('planet')} · {c.get('sign') or '—'} · дім {c.get('house') or '—'}."
++            if terms:text+=" "+", ".join(terms)+"."
++            if c.get("motion"):text+=" Рух: "+str(c["motion"])+"."
++            paragraphs.append({"text":text,"fact_ids":[jid+":"+h]})
++        for k,r in m.get("pairs",{}).items():
++            geom=(r.get("native_review") or {}).get("geometry") or {}
++            text=k.replace("_","–")+": "
++            if geom:
++                text+=P.get(geom["aspect"],geom["aspect"])+", "+{"APPLYING":"сходящийся","SEPARATING":"розхідний","EXACT":"точний"}.get(geom["phase"],geom["phase"])+f", дуга {geom['arc_deg']:.2f}°."
++            else:text+="геометрія окремого аспекту не встановлена."
++            text+=" Допущених контактів: "+str(len(r.get("admitted_contacts") or []))+"."
++            if r.get("status")=="CONTACT_CONTEXT_REQUIRED":text+=" Потрібна додаткова оцінка умов контакту."
++            paragraphs.append({"text":text,"fact_ids":[jid+":"+k]})
++        result.append({"id":"victory_"+author.lower(),"title":NAMES[author]+" — символічне судження",
++                       "authority":"ARCHIVE_GROUNDED_SERVER","paragraphs":paragraphs})
++    return result
+diff --git a/server/static/js/horary.js b/server/static/js/horary.js
+--- a/server/static/js/horary.js
++++ b/server/static/js/horary.js
+@@ -1549,6 +1549,20 @@
+       if(evidence?.version==='HORAR_WAR_VICTORY_EVIDENCE_V2'){
+         const gate=evidence.consultation_gate;
+         section.append(node('p',gate?.status==='NOT_VOC'?'Місяць: не без курсу (Modern 10).':gate?.warning||'Місяць: статус не підтверджено.'));
++        const review=evidence.symbolic_judgment_v4;
++        if(review?.version==='HORAR_WAR_VICTORY_SYMBOLIC_V4'){
++          const labels={SUBJECT_CONTACT_ADVANTAGE:'Контактні свідчення на боці першої сторони',OPPONENT_CONTACT_ADVANTAGE:'Контактні свідчення на боці другої сторони',
++            SUBJECT_CONDITION_ADVANTAGE:'Стан першої сторони відносно сильніший; реалізацію не встановлено',OPPONENT_CONDITION_ADVANTAGE:'Стан другої сторони відносно сильніший; реалізацію не встановлено',
++            MIXED_TESTIMONY:'Різноспрямовані свідчення',INDETERMINATE:'Односторонню перевагу не встановлено',PARTIAL_EVIDENCE:'Нативні свідчення неповні',
++            MANUAL_ROLE_CONTEXT_REQUIRED:'Потрібні чотири підтверджені ролі',CONSULTATION_BLOCKED:'Консультаційний допуск не підтверджено або зупинено'};
++          section.append(node('h4','Символічне судження за трьома профілями'));
++          section.append(node('p',labels[review.status]||'Судження не визначено'));
++          for(const [author,title] of [['MODERN_10','Modern 10'],['LILLY','Ліллі'],['FRAWLEY','Фроулі']]){
++            const m=review.models?.[author];
++            if(m)section.append(node('p',title+': '+(labels[m.judgment?.status]||'Судження не визначено')));
++          }
++          section.append(node('p','Проєктне порівняння нативних свідчень, не прогноз фактичної перемоги.','hint'));
++        }else section.append(node('p','Для символічного судження потрібен перерахунок за початковим моментом.','hint'));
+         for(const [model,title] of [['MODERN_10','Modern 10'],['TRADITIONAL_7','Традиційні управителі (Ліллі / Фроулі)']]){
+           const rows=evidence.profiles?.[model]?.roles||[];
+           if(!rows.length)continue;
