@@ -1,0 +1,34 @@
+{
+  "server/routes/horary_api.py": {
+    "before": "b39b0940a3f976bb788a7066a86cb2e9a243ef97d5ed3c10b708af7df7f6d751",
+    "after": "4f1363237cca262d9cd448b96bab5beef67f2038bc7648a43d56523d3661aa1e"
+  },
+  "server/services/horary/calculation.py": {
+    "before": "7410efc8150695366cee026a4716fa293b9854c813d8e4097bd6090c72987758",
+    "after": "1615a016a2cde2a153e5962d6d6d5e3840b25de02e644832d983bbcc9d6a4879"
+  },
+  "server/services/horary/house_assistant.py": {
+    "before": "cace9aef864aad89d37317411a71a11d814541e1aa7b65d5a19a7b4465d34a01",
+    "after": "6dd94fa5d7afed9556e4d79a3e8e2a8c410078a5734482949ade46f50a9b9beb"
+  },
+  "server/services/horary/models.py": {
+    "before": "732257c9a77c7531c8041ab90f1e38fd036294f9a4e4a0dc21181a8110643a26",
+    "after": "5f7c08f0e49fc6c9379fd804993716ac872c1e3f37833c9a7c137b791f2f6d61"
+  },
+  "server/services/horary/subject_entity_v21.py": {
+    "before": "228e921aa98dfb145de4e8a211c6aa61da0db5cc05a6f8e3dd701533bc8d37cb",
+    "after": "039212e151e35626858ae16ae4633a2db6ffdb2e3c5e2905d33ea6441d071c10"
+  },
+  "server/services/horary/war_victory_v1.py": {
+    "before": null,
+    "after": "e177df410a8df9dcb48b6b64d6af52d9ab7f4eb163615cd971fdc2ac3d642814"
+  },
+  "server/static/js/horary.js": {
+    "before": "08866e0971c21151f7370e8358c69de421475d099bd2c072889795cc88422a81",
+    "after": "b745abb067c7675ffc784019043bf669c2c1ad99a7c6e97f48cc6d87174c6368"
+  },
+  "server/templates/horary.html": {
+    "before": "3cab5791e6aa4771d3678e8fec79ac54c66717a3ec2d27118e1ea546f089edf1",
+    "after": "2159c6e468bc821ecdc012c08f7f403b925922241531b56c6d7ed67b35659e94"
+  }
+}

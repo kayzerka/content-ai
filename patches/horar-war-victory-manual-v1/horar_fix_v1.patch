@@ -1,0 +1,440 @@
+diff --git a/server/routes/horary_api.py b/server/routes/horary_api.py
+--- a/server/routes/horary_api.py
++++ b/server/routes/horary_api.py
+@@ -698,6 +698,9 @@
+     # A confirmed ordinary school question is a deterministic semantic domain;
+     # call the unchanged native resolver before the local-provider scope gate.
+     # HORAR_DIRECTIONAL_HTTP_R6
++    from services.horary.war_victory_v1 import recommend as victory_recommend
++    victory=victory_recommend(payload)
++    if victory is not None:return victory
+     from services.horary.directional_state_policy_r6 import recommend as directional_state_r6
+     directional_r6 = directional_state_r6(payload)
+     if directional_r6 is not None:
+diff --git a/server/services/horary/calculation.py b/server/services/horary/calculation.py
+--- a/server/services/horary/calculation.py
++++ b/server/services/horary/calculation.py
+@@ -723,3 +723,13 @@
+ def calculate(request):
+     from .directional_workspace_r7 import finalize
+     return finalize(_directional_r7_previous_calculate(request))
++
++
++# HORAR_WAR_VICTORY_GEOMETRY_V1: separate from attack and conflict lifecycle.
++_before_war_victory_v1_calculate=calculate
++def calculate(request):
++    from .war_victory_v1 import classify,snapshot
++    perspective=(request.semantic_metadata or {}).get("questioner_perspective",request.questioner_perspective)
++    entity=classify(request.question,perspective)
++    if entity is not None:return snapshot(request,entity)
++    return _before_war_victory_v1_calculate(request)
+diff --git a/server/services/horary/house_assistant.py b/server/services/horary/house_assistant.py
+--- a/server/services/horary/house_assistant.py
++++ b/server/services/horary/house_assistant.py
+@@ -1137,10 +1137,13 @@
+ # HORAR_CONFLICT_CYCLE_V6_R2
+ _before_conflict_cycle_v6_recommendation=recommendation_from_subject_entity_v21
+ def recommendation_from_subject_entity_v21(entity):
++    if entity.proposition_type=="WAR_VICTORY":
++        from .war_victory_v1 import recommendation as victory_recommendation
++        return victory_recommendation(entity)
+     from .conflict_cycle_semantics_v6 import recommendation
+     return recommendation(entity,QuestionTargetRecommendation,_before_conflict_cycle_v6_recommendation)
+ from .conflict_cycle_semantics_v6 import TYPES as _conflict_cycle_types
+-SUPPORTED_PROPOSITION_TYPES.update(_conflict_cycle_types)
++SUPPORTED_PROPOSITION_TYPES.update((*_conflict_cycle_types,"WAR_VICTORY"))
+ 
+ 
+ # HORAR_MARKET_FORECAST_V2
+diff --git a/server/services/horary/models.py b/server/services/horary/models.py
+--- a/server/services/horary/models.py
++++ b/server/services/horary/models.py
+@@ -450,6 +450,7 @@
+         "WAR_START",
+         "ARMED_CONTACT_BETWEEN_SIDES",
+         "WAR_END",
++        "WAR_VICTORY",
+         "CEASEFIRE", "CEASEFIRE_END", "NEGOTIATION_START", "NEGOTIATION_RESULT",
+         "NEGOTIATION_END", "PEACE_AGREEMENT",  # HORAR_CONFLICT_CYCLE_V6_R2
+     ] | None = None
+diff --git a/server/services/horary/subject_entity_v21.py b/server/services/horary/subject_entity_v21.py
+--- a/server/services/horary/subject_entity_v21.py
++++ b/server/services/horary/subject_entity_v21.py
+@@ -25,6 +25,8 @@
+     if re.fullmatch(r"(?:кра[їі]н[иі]|держав[иі]|стран[ыи])\s+(?:балтії|балтик[иі])|балтійськ[іи]\s+(?:кра[їі]ни|держави)|baltic states", folded):
+         return "Baltic states", "STATE_GROUP"
+     patterns = {
++        r"сша|америк[аиіу]|америкою|сполучен[іих]\s+штат[иів]+(?:\s+америки)?|united states(?: of america)?|usa|u\.s\.a\.?|america": "United States",
++        r"куб[аиіу]|кубою|кубой|cuba": "Cuba",
+         r"росі[яїєю]|росия|россия|россии|рф|російськ[аоїу]+\s+федераці[яїєю]|russia": "Russia",
+         r"україн[аиіу]|украина|украины|ukraine": "Ukraine",
+         r"німеччин[аиіу]|германи[яию]|germany": "Germany",
+@@ -2556,6 +2558,9 @@
+ _r9_previous_certified=certified_directional_state_entity
+ 
+ def classify_subject_entity_v21(question, *, questioner_role="UNRESOLVED", armed_contact_home_side=None):
++    from .war_victory_v1 import classify as classify_victory
++    victory=classify_victory(question,questioner_role)
++    if victory is not None:return victory
+     from .directional_semantic_r9 import normalize,finish
+     normal=normalize(question,_explicit_state_label)
+     if normal is not None and armed_contact_home_side is None:
+diff --git a/server/services/horary/war_victory_v1.py b/server/services/horary/war_victory_v1.py
+new file mode 100644
+--- /dev/null
++++ b/server/services/horary/war_victory_v1.py
+@@ -0,0 +1,136 @@
++"""Explicit two-state victory question; house geometry only, not a war forecast."""
++import re
++from datetime import timezone
++
++VERSION = "WAR_VICTORY_GEOMETRY_V1"
++TYPE = "WAR_VICTORY"
++_PATTERNS = (
++    r"(?:чи\s+)?(?:переможе|переможуть|виграє|виграють)\s+(.+?)\s+(?:у|в)\s+війн[іи]\s+(?:з|із|зі|проти)\s+(.+?)",
++    r"(?:чи\s+)?(.+?)\s+(?:переможе|переможуть|виграє|виграють)\s+(?:у|в)\s+війн[іи]\s+(?:з|із|зі|проти)\s+(.+?)",
++    r"(?:чи\s+)?(?:здобуде|здобудуть|отримає|отримають)\s+(.+?)\s+перемогу\s+(?:у|в)\s+війн[іи]\s+(?:з|із|зі|проти)\s+(.+?)",
++    r"(?:чи\s+)?(.+?)\s+(?:здобуде|здобудуть|отримає|отримають)\s+перемогу\s+(?:у|в)\s+війн[іи]\s+(?:з|із|зі|проти)\s+(.+?)",
++    r"will\s+(.+?)\s+win\s+(?:the|a)\s+war\s+(?:with|against)\s+(.+?)",
++    r"(?:победит|победят|выиграет|выиграют)\s+(.+?)\s+в\s+войне\s+(?:с|со|против)\s+(.+?)",
++)
++def classify(question, questioner_role="UNRESOLVED"):
++    from .subject_entity_v21 import _explicit_state_label, _timing, SubjectEntityV21, EntityRefV21
++    q=" ".join((question or "").strip().rstrip("?! .").split())
++    if not q or len(q)>300 or re.search(r"[;!?]", q): return None
++    match=next((m for pattern in _PATTERNS if (m:=re.fullmatch(pattern,q,re.I))),None)
++    if not match: return None
++    a,b=match.groups()
++    timing, qualifier=_timing(q)
++    b=re.sub(r"\s+(?:у|в)\s+20\d{2}\s*(?:році|року|р\.?)?$","",b,flags=re.I)
++    # Instrumental forms are frequent after “з/із/зі”. Normalize only
++    # the complete label; do not infer a state from arbitrary person names.
++    inflected={"росією":"росія","україною":"україна","німеччиною":"німеччина",
++               "францією":"франція","іспанією":"іспанія","естонією":"естонія",
++               "латвією":"латвія","литвою":"литва","польщею":"польща",
++               "білоруссю":"білорусь","фінляндією":"фінляндія","швецією":"швеція",
++               "норвегією":"норвегія","румунією":"румунія","молдовою":"молдова"}
++    a,ak=_explicit_state_label(inflected.get(a.casefold(),a))
++    b,bk=_explicit_state_label(inflected.get(b.casefold(),b))
++    if ak!="COUNTRY" or bk!="COUNTRY" or not a or not b or a==b: return None
++    role=getattr(questioner_role,"value",questioner_role)
++    return SubjectEntityV21(questioner={"role":role,"perspective":role},
++        primary_subject=EntityRefV21(kind="COUNTRY",name=a,role="VICTORY_SUBJECT"),
++        counterparty=EntityRefV21(kind="COUNTRY",name=b,role="OPPOSING_SIDE"),
++        object_entity=EntityRefV21(kind="PUBLIC_EVENT",role=TYPE),
++        matter="ARMED_CONFLICT",context=("ARMED_CONFLICT",),proposition_type=TYPE,
++        timing_intent=timing,timing_qualifier=qualifier,matter_direction="VICTORY_OVER_OPPONENT",
++        reason_codes=(VERSION,"EXPLICIT_STATE_VICTORY_QUESTION"))
++
++def roles(entity):
++    a=entity.primary_subject.name; b=entity.counterparty.name
++    return [{"role":r,"entity":n,"radical_house":h,"binding_scope":"FORM",
++             "binding_status":"PROJECT_SYMBOLIC_ROLE_BOUND","rule_id":VERSION,
++             "provenance":"QUESTION_SUBJECT_H1_PROJECT_HYPOTHESIS"}
++            for r,n,h in (("VICTORY_SUBJECT",a,1),("OPPOSING_SIDE",b,7),
++                          ("SUBJECT_VICTORY",a,10),("OPPONENT_VICTORY",b,4))]
++
++def recommendation(entity):
++    from .house_assistant import QuestionTargetRecommendation, validate_recommendation
++    r=roles(entity)
++    explanation=("Проєктна символічна схема: "+entity.primary_subject.name+
++        " H1, "+entity.counterparty.name+" H7; успіх першої сторони H10, другої H4. "
++        "H1 позначає предмет запитання, не політичну належність кверента. "
++        "Окреме правило судження про перемогу та строки не підтверджено.")
++    return validate_recommendation(QuestionTargetRecommendation(
++        proposition_type=TYPE,house_source="UNSUPPORTED",subject_role="VICTORY_SUBJECT",
++        matter_role="ARMED_CONFLICT",entity_type="COUNTRY",confidence_class="DETERMINISTIC",
++        reason_codes=[VERSION,"HOUSE_BINDING_READY"],explanation=explanation,
++        doctrine_refs=[VERSION],semantic_status="HOUSE_BINDING_READY",structure_type="MULTI_ROLE",
++        role_requirements=[x["role"] for x in r],role_bindings=r,
++        semantic_result=entity,questioner_perspective=entity.questioner["perspective"],
++        event_semantics="UNKNOWN",timing_intent=entity.timing_intent,
++        timing_requested=entity.timing_intent!="NONE",primary_doctrine="MODERN_10",
++        selected_frontend_doctrine="MODERN_10",
++        modern_house_recommendation={"status":"READY","apply_allowed":True,
++            "scope":"PROJECT_SYMBOLIC_GEOMETRY_ONLY","authority":"APPLICATION_HOUSE_POLICY_NOT_AUTHOR_CERTIFICATION",
++            "rule_identifier":VERSION,"radical_house":10,"role_bindings":r,"explanation":explanation},
++        lilly_house_recommendation={"status":"HOUSE_DOCTRINE_UNRESOLVED"},
++        frawley_house_recommendation={"status":"HOUSE_DOCTRINE_UNRESOLVED"},
++        judgment_status="JUDGMENT_NOT_CERTIFIED",timing_status="TIMING_NOT_CERTIFIED"))
++
++def recommend(request):
++    if request.clarification is not None: return None
++    entity=classify(request.question,request.questioner_perspective)
++    return recommendation(entity) if entity else None
++
++def accepted(request, entity):
++    """Server recomputes role ownership; manual choice never inherits AI authority."""
++    from .house_assistant import QuestionTargetRecommendation, recommendation_hash
++    md=request.semantic_metadata or {}
++    if request.house_selection_source!="AI_RECOMMENDED_ACCEPTED": return False
++    raw=md.get("house_assistant")
++    if not isinstance(raw,dict): raise ValueError("WAR_VICTORY_RECOMMENDATION_REQUIRED")
++    rec=QuestionTargetRecommendation.model_validate(raw)
++    expected=recommendation(entity)
++    if (rec.recommendation_hash!=request.house_recommendation_hash
++        or rec.recommendation_hash!=recommendation_hash(rec.model_copy(update={"recommendation_hash":None}))
++        or rec.recommendation_hash!=expected.recommendation_hash
++        or request.house.mode!="RADICAL" or request.house.radical_house!=10):
++        raise ValueError("WAR_VICTORY_RECOMMENDATION_MISMATCH")
++    return True
++
++def snapshot(request, entity):
++    from .models import CompletedAnalysis, HoraryAnalysisPayloadV1, TimingIntent
++    from .config import engine_identity
++    from .serialization import serialize_structure, analysis_sha256
++    from horary_engine.event import HoraryEvent
++    from horary_engine.chart import build_chart_from_event
++    from horary_engine.houses import resolve_radical_house, resolve_turned_house
++    from horary_engine.significators import resolve_significators
++    from horary_engine.integration import chart_cusp_signs
++    from horary_engine.rulership import domicile_ruler
++    from .native_visual_v8 import attach as visual
++    auto=accepted(request,entity)
++    event=HoraryEvent.from_utc(utc_datetime=request.event.datetime.astimezone(timezone.utc),
++        timezone_name=request.event.timezone,latitude=request.event.latitude,
++        longitude=request.event.longitude,location_name=request.event.location_name)
++    chart=build_chart_from_event(event)
++    house=resolve_radical_house(request.house.radical_house) if request.house.mode=="RADICAL" else resolve_turned_house(request.house.reference_house,request.house.turned_house_number)
++    signs=chart_cusp_signs(chart)
++    bindings=roles(entity) if auto else []
++    geometry=[{**r,"planet":serialize_structure(domicile_ruler(signs[r["radical_house"]-1])),
++               "cusp_sign":serialize_structure(signs[r["radical_house"]-1])} for r in bindings]
++    md=dict(request.semantic_metadata)
++    md.update(subject_entity_v2_1=entity.model_dump(mode="json"),proposition_type=TYPE)
++    if not auto:
++        for key in ("house_assistant","open_house_operator_confirmed","manual_semantic_advisory"):
++            md.pop(key,None)
++    md["war_victory_v1"]={"version":VERSION,"scope":"PROJECT_SYMBOLIC_GEOMETRY_ONLY" if auto else "MANUAL_CHART_ONLY",
++                          "roles":geometry,"proposed_roles":roles(entity),"terminal_authority":False}
++    timing=TimingIntent(entity.timing_intent)
++    payload=HoraryAnalysisPayloadV1(engine=engine_identity(),question=request.question,chart_calculation="SUCCESS",
++        doctrine_status="UNRESOLVED",semantic_metadata=md,event=event.to_dict(),chart=serialize_structure(chart),
++        house_resolution=serialize_structure(house),significators=serialize_structure(resolve_significators(signs,house)),
++        proposition_type=TYPE,subject_entity_v2_1=entity,subject_mode="OTHER",
++        proposition={"proposition_type":TYPE,"proposition_family":TYPE,"role_bindings":bindings,"scope":md["war_victory_v1"]["scope"]},
++        timing_intent=timing,timing_requested=timing!=TimingIntent.NONE,
++        perfection={},perfection_summary={"status":"NOT_EVALUABLE","reason":"WAR_VICTORY_TERMINAL_RULE_NOT_CERTIFIED"},
++        capabilities={"significators":True,"perfection_analysis":False,"final_judgment":False,"outcome_timing":False},
++        limitations=("WAR_VICTORY_TERMINAL_RULE_NOT_CERTIFIED",),
++        timing_answer={"status":"TIMING_NOT_REQUESTED" if timing==TimingIntent.NONE else "TIMING_NOT_ELIGIBLE","intent":timing.value,"reason":"WAR_VICTORY_TERMINAL_RULE_NOT_CERTIFIED"},
++        final_judgment=None)
++    return visual(CompletedAnalysis(analysis=payload,analysis_sha256=analysis_sha256(payload)))
+diff --git a/server/static/js/horary.js b/server/static/js/horary.js
+--- a/server/static/js/horary.js
++++ b/server/static/js/horary.js
+@@ -340,18 +340,35 @@
+   return target && attacker ? {target: Number(target.house), attacker: Number(attacker.house)} : null;
+ }
+ 
++// WAR_VICTORY_GEOMETRY_V1: four independent roles; H10 is transport target.
++function warVictoryBindingV1(rec) {
++  if(rec?.proposition_type!=='WAR_VICTORY'||rec.semantic_status!=='HOUSE_BINDING_READY'||
++     !rec.reason_codes?.includes('WAR_VICTORY_GEOMETRY_V1')||
++     !/^[0-9a-f]{64}$/i.test(rec.recommendation_hash||'')||
++     rec.clarification_required||rec.clarification||
++     rec.modern_house_recommendation?.apply_allowed!==true)return null;
++  const e=rec.semantic_result, roles=certifiedMultiRoleHouseBinding(rec)?.bindings;
++  if(e?.proposition_type!=='WAR_VICTORY'||e.primary_subject?.role!=='VICTORY_SUBJECT'||
++     e.counterparty?.role!=='OPPOSING_SIDE'||e.primary_subject.kind!=='COUNTRY'||
++     e.counterparty.kind!=='COUNTRY'||e.primary_subject.name===e.counterparty.name||
++     !Array.isArray(roles)||roles.length!==4)return null;
++  const expected=[['VICTORY_SUBJECT',e.primary_subject.name,1],['OPPOSING_SIDE',e.counterparty.name,7],
++    ['SUBJECT_VICTORY',e.primary_subject.name,10],['OPPONENT_VICTORY',e.counterparty.name,4]];
++  return expected.every(([role,entity,house])=>roles.filter(b=>b.role===role&&b.entity===entity&&b.house===house).length===1)
++    ?{target:10}:null;
++}
+ function acceptedMultiRoleCalculationHouse() {
+   if (!acceptedMultiRoleHouseBinding) return null;
+   const bindings = Array.isArray(acceptedMultiRoleHouseBinding.bindings)
+     ? acceptedMultiRoleHouseBinding.bindings
+     : [];
+-  if (bindings.length !== 2) return null;
++  if (bindings.length !== (warVictoryBindingV1(houseAssistantRecommendation)?4:2)) return null;
+   const validBindings = bindings.every(binding => {
+     const house = Number(binding?.house);
+     return Number.isInteger(house) && house >= 1 && house <= 12;
+   });
+   if (!validBindings) return null;
+-  return {mode: 'RADICAL', radical_house: directionalStateHouseBindingR4(houseAssistantRecommendation)?.target || conflictContextBindingV13(houseAssistantRecommendation)?.target || 1};
++  return {mode: 'RADICAL', radical_house: warVictoryBindingV1(houseAssistantRecommendation)?.target || directionalStateHouseBindingR4(houseAssistantRecommendation)?.target || conflictContextBindingV13(houseAssistantRecommendation)?.target || 1};
+ }
+ 
+ function houseSelectionReady() {
+@@ -676,6 +693,7 @@
+     ACQUISITION: 'Отримання або придбання',
+     RECOVERY: 'Повернення / відновлення',
+     EVENT_OCCURRENCE: 'Подія',
++    WAR_VICTORY: 'Перемога у війні (символічна схема)',
+     LOSS_OR_DAMAGE: 'Втрата або шкода',
+     AMBIGUOUS: 'Потрібне уточнення',
+     UNSUPPORTED_PROPOSITION: 'Непідтримуваний тип питання',
+@@ -706,7 +724,7 @@
+       output.append(node('p', `Джерела для review: ${rec.doctrine_proposal_sources.join(', ')}`, 'hint'));
+     }
+   }
+-  if (!compactReady && rec.explanation) output.append(node('p', rec.explanation));
++  if ((!compactReady || warVictoryBindingV1(rec)) && rec.explanation) output.append(node('p', rec.explanation));
+   if (rec.ambiguity_notes && rec.ambiguity_notes.length) output.append(node('p', rec.ambiguity_notes.join(' '), 'hint'));
+   if (Array.isArray(rec.alternatives) && rec.alternatives.length) {
+     output.append(node('h3', 'Допустимі варіанти структури', 'subheading'));
+@@ -838,7 +856,7 @@
+       ? 'Потрібно визначити, з позиції якої сторони поставлено питання.'
+       : semanticStatus === 'HOUSE_BINDING_READY'
+         ? (certifiedMultiRoleBinding
+-            ? 'Сертифіковане рольове зв’язування домів готове до застосування.'
++            ? (warVictoryBindingV1(rec)?'Символічна рольова схема готова до застосування.':'Сертифіковане рольове зв’язування домів готове до застосування.')
+             : 'Рольове зв’язування домів визначено, але воно недоступне для автоматичного застосування.')
+       : semanticStatus === 'SEMANTICALLY_UNCLEAR'
+         ? houseContextMessageV90(rec,'Потрібно уточнити предмет питання.')
+@@ -1179,7 +1197,7 @@
+       ? multiRoleBinding.bindings
+       : [];
+ 
+-    if (bindings.length !== 2) {
++    if (bindings.length !== (warVictoryBindingV1(rec)?4:2)) {
+       acceptedMultiRoleHouseBinding = null;
+       showHouseAssistantStatus(
+         'Сертифіковане рольове зв’язування не містить рівно двох домів. Автоматичне застосування зупинено.'
+@@ -1210,7 +1228,7 @@
+     // subject_entity_v2_1. Do not mirror them into TURNED controls, which would
+     // change their meaning to a derived-house calculation.
+     // DIRECTIONAL_STATE_R4_SCALAR
+-    byId('radical-house').value = String(directionalStateHouseBindingR4(rec)?.target || conflictContextBindingV13(rec)?.target || 1);
++    byId('radical-house').value = String(warVictoryBindingV1(rec)?.target || directionalStateHouseBindingR4(rec)?.target || conflictContextBindingV13(rec)?.target || 1);
+     byId('radical-house').dispatchEvent(new Event('input', {bubbles: true}));
+ 
+     const summary = bindings
+@@ -1521,6 +1539,18 @@
+     };
+     horarFixedSetV7(result);
+     renderAnalysis(byId('result'), repeatedSnapshot ? {...result, historical_technical_analysis_v3:response.analysis?.analysis} : result);
++    const victory=result.analysis?.semantic_metadata?.war_victory_v1;
++    if(victory?.version==='WAR_VICTORY_GEOMETRY_V1'){
++      const section=node('section',undefined,'help-card');
++      section.append(node('h3','Рольова схема перемоги'));
++      const labels={VICTORY_SUBJECT:'Сторона питання',OPPOSING_SIDE:'Протилежна сторона',
++        SUBJECT_VICTORY:'Успіх сторони питання',OPPONENT_VICTORY:'Успіх протилежної сторони'};
++      if(victory.roles?.length){
++        for(const r of victory.roles)section.append(node('p',`${labels[r.role]||r.role}: ${r.entity} · H${r.radical_house} · ${r.planet||'—'}`));
++      }else section.append(node('p','Карта розрахована за ручним вибором дому. Автоматична рольова схема не застосована.'));
++      section.append(node('p','Астрологічні ролі та геометрія карти не встановлюють фактичного переможця; окреме правило судження не підтверджено.','hint'));
++      byId('result').prepend(section);
++    }
+     horarRetainAuthoritativeMomentV1(result,submittedQuestion);
+     horarMomentResultV1(result);
+     placeManualAlternativesV4(byId('result'),result);
+@@ -1603,9 +1633,9 @@
+   if (!retained && timeSource() === 'MANUAL' && (timeError || !occurrences.length)) { localError(timeError || 'Введіть повні дату, час і часовий пояс питання.'); return; }
+   if (!resolvedLocation || !byId('latitude').value || !byId('longitude').value || !byId('timezone').value) { localError('Не вдалося визначити координати місця хорарного запиту. Уточніть місто та країну.'); return; }
+   syncSubjectReferenceV85();
+-  if (!houseSelectionReady() && !histActiveV3() && !mmrActiveV1()
++  if (byId('house-selection-mode')?.value!=='MANUAL' && !houseSelectionReady() && !histActiveV3() && !mmrActiveV1()
+       && (!houseAssistantRecommendation || houseAssistantStale)) {
+-    const form = event.currentTarget;
++    const form = formV88;
+     const recommendation = await requestHouseRecommendation();
+     // Re-enter the normal submit path to revalidate current chart, identity,
+     // location and timing after the asynchronous recommendation request.
+@@ -1661,7 +1691,7 @@
+   const inferredHorizon = inferHorizon(byId('question').value);
+   const perspective = byId('questioner-perspective').value;
+   const rawSubjectMode = document.querySelector('[name="subject-mode"]:checked')?.value;
+-  const directionalStateBinding = Boolean(acceptedSubjectEntityV21 && directionalStateHouseBindingR4(houseAssistantRecommendation));
++  const directionalStateBinding = Boolean(acceptedSubjectEntityV21 && (directionalStateHouseBindingR4(houseAssistantRecommendation)||warVictoryBindingV1(houseAssistantRecommendation)));
+   const subjectMode = directionalStateBinding ? 'OTHER' : (rawSubjectMode === 'QUERENT' ? 'SELF' : (rawSubjectMode === 'OTHER' && byId('subject-name')?.value.trim() ? 'OTHER_PERSON' : (rawSubjectMode || 'SELF')));
+   const subjectEntityV2 = houseAssistantRecommendation && !houseAssistantStale
+     && !houseAssistantRecommendation.semantic_result ? {
+@@ -3266,7 +3296,7 @@
+     armed:typeof armedContactHomeSide==='undefined'?null:armedContactHomeSide||null});
+ }
+ function autoHousePolicyReadyV88(rec){
+-  if (directionalStateHouseBindingR4(rec)) return true;
++  if (directionalStateHouseBindingR4(rec)||warVictoryBindingV1(rec)) return true;
+   if (rec?.reason_codes?.includes('V13_UKRAINE_CONFLICT_CONTEXT')) return Boolean(conflictContextBindingV13(rec));
+   const m=rec?.modern_house_recommendation;
+   return Boolean(rec&&rec.primary_doctrine==='MODERN_10'&&
+@@ -3386,13 +3416,19 @@
+   if(autoHouseSubmitBusyV88)return false;
+   if(!byId('question').value.trim()){localError('Введіть ваше хорарне питання.');return false;}
+   if(autoHouseManualConfirmedV88())return true;
+-  if(byId('house-selection-mode')?.value==='MANUAL'){
+-    localError('Виберіть дім і підтвердьте ручну структуру для поточного питання.');return false;
++  const selectionMode=byId('house-selection-mode')?.value||'AUTO';
++  if(selectionMode==='MANUAL'&&!autoHouseManualActiveV88()){
++    if(manualHouseFieldsV89())return confirmManualHouseV89();
++    localError('Виберіть радикальний дім або обидва поля похідного дому.');return false;
+   }
+   if(autoHouseManualActiveV88()){
+     localError('Підтвердьте ручну структуру або вимкніть ручний режим для автоматичного визначення дому.');return false;
+   }
+   if(autoHouseAcceptedV88())return true;
++  if(selectionMode==='HYBRID'&&houseSelectionSource==='MANUAL'&&
++     autoHouseManualKeyV88===autoHouseIdentityV88()&&manualHouseFieldsV89()){
++    return confirmManualHouseV89();
++  }
+   if(byId('house-advanced')?.open&&manualHouseFieldsV89()){
+     localError('Підтвердьте ручний вибір дому для поточного питання. Автоматична рекомендація не потрібна.');
+     return false;
+@@ -3434,7 +3470,12 @@
+   document.addEventListener('click',markManualHouseV88,true);
+ }
+ mountAutoHouseV88();
+-
++byId('question').addEventListener('input',()=>{
++  if(!autoHouseManualKeyV88||autoHouseManualActiveV88()||
++     !['MANUAL','HYBRID'].includes(byId('house-selection-mode')?.value))return;
++  autoHouseManualKeyV88=null;
++  for(const id of ['radical-house','reference-house','turned-house'])byId(id).value='';
++});
+ 
+ // HORAR_EXPLICIT_MANUAL_HOUSE_V89
+ function manualHouseFieldsV89(){
+@@ -3450,6 +3491,7 @@
+   }
+   const selected=manualHouseFieldsV89();
+   invalidateSubjectRecommendation();
++  globalThis.__horarDecisionV80=null;
+   if(selected.mode==='RADICAL')byId('radical-house').value=String(selected.radical_house);
+   else{byId('reference-house').value=String(selected.reference_house);byId('turned-house').value=String(selected.turned_house_number);}
+   acceptedMultiRoleHouseBinding=null;
+@@ -3562,14 +3604,25 @@
+   for(const id of ['house-resolution-summary','semantic-status','house-advanced',
+                    'mmr-panel-v1','horar-house-button-status-v1'])
+     suppressHouseDuplicateV91(byId(id));
+-  showHouseAssistantStatus('ШІ не зміг класифікувати доми.');
++  showHouseAssistantStatus('ШІ не зміг класифікувати доми. Ви можете розрахувати карту вручну.');
++  const fallback=node('button','Перейти до ручного визначення дому','secondary-action');
++  fallback.type='button'; fallback.id='house-failure-manual-v1';
++  fallback.addEventListener('click',()=>{
++    const mode=byId('house-selection-mode'); mode.value='MANUAL';
++    mode.dispatchEvent(new Event('change',{bubbles:true}));
++    byId('manual-house-workflow').hidden=false;
++    const turned=document.querySelector('[name="house-mode"]:checked')?.value==='TURNED';
++    byId(turned?'reference-house':'radical-house').focus();
++  });
++  status.insertAdjacentElement('afterend',fallback);
+ }
+ 
+ function clearHouseContextV91(){
+   const status=byId('house-assistant-status');
++  byId('house-failure-manual-v1')?.remove();
+   if(status?.dataset.singleFailure){
+     delete status.dataset.singleFailure;
+-    if(status.textContent==='ШІ не зміг класифікувати доми.')showHouseAssistantStatus('',true);
++    if(status.textContent.startsWith('ШІ не зміг класифікувати доми.'))showHouseAssistantStatus('',true);
+   }
+   document.getElementById('house-context-visible-v91')?.remove();
+   for(const id of ['semantic-status','house-advanced','mmr-panel-v1','house-resolution-summary','house-assistant-status','horar-house-button-status-v1']){
+diff --git a/server/templates/horary.html b/server/templates/horary.html
+--- a/server/templates/horary.html
++++ b/server/templates/horary.html
+@@ -5,7 +5,7 @@
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <title>Хорарна астрологія · Content AI</title>
+   <link rel="stylesheet" href="/static/css/horary.css?v=verdict-d9b915ff1345ad">
+-  <script type="module" src="/static/js/horary.js?v=career-r3r4"></script>
++  <script type="module" src="/static/js/horary.js?v=war-victory-manual-v1"></script>
+   <link rel="stylesheet" href="/static/css/horary-live-chart.css?v=horar-manual-v89-935fc2cc4a4a558f">
+ <link rel="stylesheet" href="/static/css/horar-voc-calendar-v1.css?v=32ecd0aa98223e">
+ <link rel="stylesheet" href="/static/css/horar-lilly-workspace-v7.css?v=frawley-shared-zet-v1">
