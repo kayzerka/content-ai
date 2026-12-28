@@ -1,0 +1,117 @@
+diff --git a/server/services/horary/lilly_saved_engine_v1.py b/server/services/horary/lilly_saved_engine_v1.py
+index 9385ba5..c1a436e 100644
+--- a/server/services/horary/lilly_saved_engine_v1.py
++++ b/server/services/horary/lilly_saved_engine_v1.py
+@@ -42,15 +42,18 @@ def build(a,source_hash):
+         if isinstance(model.get("relationship_end_assessment_v3"),dict):
+             from horary_engine.relationship_end_judgment_v3 import project_native
+             project_native(model,a)
++        # Keep the actual native assessment contract: the Lilly ledger
++        # enrichment and the report/AI catalog consume doctrine_assessment.
++        judgment=qualify(model,lunar,evaluation_intent)
++        assessment=assess(chart,b,model,lunar,out.get("search"),shared)
++        judgment=apply(judgment,assessment)
+         if mode=="PROJECT_VICTORY_ROLE_HYPOTHESIS":
+-            judgment={"status":"CONTACT_TESTIMONY_ONLY","symbolic_outcome":None,
+-                      "reason":"PROJECT_VICTORY_ROLE_HYPOTHESIS"}
++            if not isinstance(judgment.get("doctrine_assessment"),dict):
++                raise ValueError("LILLY_VICTORY_NATIVE_ASSESSMENT_MISSING")
++            judgment.update(status="CONTACT_TESTIMONY_ONLY",symbolic_outcome=None,
++                            reason="PROJECT_VICTORY_ROLE_HYPOTHESIS")
+             model.update(symbolic_outcome=None,terminal_route_certified=False,event_prediction_certified=False)
+-        else:
+-            judgment=qualify(model,lunar,evaluation_intent)
+-            assessment=assess(chart,b,model,lunar,out.get("search"),shared)
+-            judgment=apply(judgment,assessment)
+-        if b["manual_contact_only"]:
++        if b["manual_contact_only"] and mode!="PROJECT_VICTORY_ROLE_HYPOTHESIS":
+             # Geometry can be analysed using the selected houses; without
+             # verified event semantics it cannot authorize an event outcome.
+             judgment.update(status="CONTACT_TESTIMONY_ONLY",symbolic_outcome=None,
+diff --git a/server/services/horary/lilly_voc_alternative_v1.py b/server/services/horary/lilly_voc_alternative_v1.py
+index 260459c..b1e92e9 100644
+--- a/server/services/horary/lilly_voc_alternative_v1.py
++++ b/server/services/horary/lilly_voc_alternative_v1.py
+@@ -1,6 +1,6 @@
+ """Separate alternative response and PDF; no primary archive writes."""
+ from datetime import datetime
+-import base64,hashlib,html,io,json,os,subprocess,sys
++import base64,hashlib,html,io,json,logging,os,subprocess,sys
+ from pathlib import Path
+ from math import cos,sin,radians
+ from threading import BoundedSemaphore
+@@ -266,9 +266,17 @@ def generate(completed):
+     if not _LIMIT.acquire(blocking=False):raise RuntimeError("ALTERNATIVE_BUSY")
+     try:
+         env=dict(os.environ,PYTHONPATH=os.pathsep.join((engine,server)),PYTHONDONTWRITEBYTECODE="1")
+-        proc=subprocess.run([sys.executable,"-P","-m","services.horary.lilly_voc_alternative_v1"],
+-            cwd=server,env=env,input=json.dumps({"analysis":a,"source_analysis_sha256":h},ensure_ascii=False),
+-            capture_output=True,text=True,timeout=300,check=True)
++        try:
++            proc=subprocess.run([sys.executable,"-P","-m","services.horary.lilly_voc_alternative_v1"],
++                cwd=server,env=env,input=json.dumps({"analysis":a,"source_analysis_sha256":h},ensure_ascii=False),
++                capture_output=True,text=True,timeout=300,check=True)
++        except subprocess.CalledProcessError as exc:
++            # stderr remains local; do not send traces or filesystem paths to clients.
++            logging.getLogger(__name__).error("HORAR_LILLY_WORKER_FAILED exit=%s\n%s",exc.returncode,(exc.stderr or "")[-6000:])
++            raise
++        except subprocess.TimeoutExpired:
++            logging.getLogger(__name__).error("HORAR_LILLY_WORKER_TIMEOUT seconds=300")
++            raise
+         result=json.loads(proc.stdout)
+         if result.get("version")!=VERSION or result.get("source_analysis_sha256")!=h or hashlib.sha256(canonical(result["packet"])).hexdigest()!=result["alternative_sha256"]:
+             raise RuntimeError("ALTERNATIVE_IDENTITY")
+@@ -282,7 +290,7 @@ def generate(completed):
+ # HORAR_DIRECTIONAL_WORKSPACE_R7
+ _directional_r7_previous_synthesis = synthesis
+ def synthesis(p):
+-    if p.get("role_mode")=="DIRECTIONAL_STATE_GEOMETRY_ONLY_R7":
++    if p.get("role_mode") in ("DIRECTIONAL_STATE_GEOMETRY_ONLY_R7","PROJECT_VICTORY_ROLE_HYPOTHESIS"):
+         return {"event":None,"comparison":None,"influence":None,"combined_judgment":None,
+                 "real_world_recommendation":None,"real_event_date":None}
+     return _directional_r7_previous_synthesis(p)
+diff --git a/server/services/horary/lilly_workspace_v7.py b/server/services/horary/lilly_workspace_v7.py
+index 2e67719..7bd3aa2 100644
+--- a/server/services/horary/lilly_workspace_v7.py
++++ b/server/services/horary/lilly_workspace_v7.py
+@@ -91,6 +91,15 @@ def enrich_packet(p):
+     if p.get("doctrine_revision") in ("LILLY_DOCTRINE_TESTIMONY_V17","LILLY_DOCTRINE_TESTIMONY_V17_R1"):
+         from horary_engine.lilly_doctrine_testimony_v10 import attach_ledger
+         attach_ledger(p)
++    if p.get("role_mode")=="PROJECT_VICTORY_ROLE_HYPOTHESIS":
++        # Set only after the actual native ledger is built successfully.
++        p["victory_workspace_revision"]="LILLY_VICTORY_WORKSPACE_V7"
++        p["combined_judgment"]=None
++        p["terminal_authority"]=False
++        p["event_prediction_certified"]=False
++        for b in p["branches"]:
++            b["judgment"].update(status="CONTACT_TESTIMONY_ONLY",symbolic_outcome=None,
++                                 reason="PROJECT_VICTORY_ROLE_HYPOTHESIS")
+     return p
+ 
+ def validate_packet(p,source,alt):
+@@ -411,8 +420,10 @@ def calculate(completed,root):
+             from .config import engine_identity
+             packet=cached["packet"]
+             current=engine_identity()["source_sha256"]
++            is_victory=completed.analysis.model_dump(mode="json").get("proposition_type")=="WAR_VICTORY"
+             if (packet.get("alternative_engine",{}).get("source_sha256")==current
+-                and packet.get("role_mode")!="PROTECTED_SPECIALIZED"):
++                and packet.get("role_mode")!="PROTECTED_SPECIALIZED"
++                and (not is_victory or packet.get("victory_workspace_revision")=="LILLY_VICTORY_WORKSPACE_V7")):
+                 return cached
+         # HORAR_SPECIALIZED_CACHE_REFRESH_V2: preserve old immutable bundles.
+ 
+@@ -504,3 +515,12 @@ def conclusion(p):
+         details=(b.get("judgment",{}).get("doctrine_assessment") or {}).get("explanation")
+         return s+(" "+details if isinstance(details,str) and details else "")
+     return _r13_conclusion(p)
++
++# HORAR_LILLY_VICTORY_WORKSPACE_V7
++_before_victory_conclusion=conclusion
++def conclusion(p):
++    if p.get("role_mode")=="PROJECT_VICTORY_ROLE_HYPOTHESIS":
++        j=p.get("victory_symbolic_judgment") or {}
++        if p.get("terminal_authority") is False and j.get("terminal_authority") is False and isinstance(j.get("text"),str):
++            return j["text"]
++    return _before_victory_conclusion(p)
