@@ -21,6 +21,8 @@ app.include_router(outbound_router)
 app.include_router(private_reply_router)
 from meta_publication import router as publication_router
 app.include_router(publication_router)
+from meta_course_reply import router as course_reply_router
+app.include_router(course_reply_router)
 
 
 @app.get("/health")
